@@ -9,15 +9,18 @@ from probes import prologue
 from probes_b4a import NL, _lines
 NS = list(range(0, 16)) + [16, 20, 24, 28, 32]
 KINDS = ['n%d' % n for n in NS] + ['v%d' % n for n in NS]
+WKINDS = ['w%d' % n for n in NS] + ['c%d' % n for n in NS]     # w = one data port word write (VRAM, display on), c = one register write to the control port ($8F02)
 FRAME = 262 * 3420
 
 
 def src(kind):
     n = int(kind[1:])
     s = prologue(True, True, regs={1: 0x74, 0: 0x04, 15: 2})
-    s += _lines('    lea ($FF0000).l,a0', '    move.l #0,(a0)', '    move.w #0,($FF0004).l', '    lea ($C00008).l,a1', '    move.w #$2000,sr', 'main:')
+    s += _lines('    lea ($FF0000).l,a0', '    move.l #0,(a0)', '    move.w #0,($FF0004).l', '    lea ($C00008).l,a1', '    lea ($C00000).l,a3', '    lea ($C00004).l,a4', '    move.l #$40000000,(a4)', '    moveq #0,d0', '    move.w #$2000,sr', 'main:')
     s += ('    nop' + NL) * n
     if kind[0] == 'v': s += _lines('    move.b (a1),d2')
+    if kind[0] == 'w': s += _lines('    move.w d0,(a3)')
+    if kind[0] == 'c': s += _lines('    move.w #$8F02,(a4)')
     return s + _lines('    addq.l #1,(a0)', '    bra.w main', 'handler:', '    addq.w #1,($FF0004).l', '    cmpi.w #50,($FF0004).l', '    bne.s h1', '    move.l (a0),($FF000C).l',
                       'h1: move.l (a0),($FF0008).l', '    rte')
 
@@ -31,12 +34,12 @@ def decode(ram):
 
 def ideal(kind):
     """68000 clocks of the lap by the cycle table: nop 4, move.b (a1),d2 8, addq.l #1,(a0) 20, bra.w 10."""
-    n = int(kind[1:]); return 4 * n + 30 + (8 if kind[0] == 'v' else 0)
+    n = int(kind[1:]); return 4 * n + 30 + {'n': 0, 'v': 8, 'w': 8, 'c': 12}[kind[0]]
 
 
 if __name__ == '__main__':
     mode, S = sys.argv[1], sys.argv[2]
-    for kind in KINDS:
+    for kind in (WKINDS if os.environ.get('SWEEP') == 'w' else KINDS):
         name = 'ss_' + kind
         if mode == 'build':
             shutil.copy(b4a.make_rom(name, src(kind), {30: 'handler'}, 'JUE'), os.path.join(S, 'emerald', 'roms', name + '.bin')); continue
