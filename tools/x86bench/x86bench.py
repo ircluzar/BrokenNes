@@ -380,7 +380,7 @@ def cmd_diff(args):
                 df = ImageChops.difference(ia, ib)
                 mx = max(hi for lo, hi in df.getextrema())
                 mask = df.convert("L").point(lambda v: 255 if v else 0)
-                changed = sum(1 for v in mask.getdata() if v)
+                changed = mask.histogram()[255]
                 # the diff picture: unchanged pixels as a dim copy of A, changed ones bright red (scaled by delta)
                 base = Image.eval(ia.convert("L"), lambda v: v // 4).convert("RGB")
                 red = Image.new("RGB", ia.size, (255, 0, 0))
