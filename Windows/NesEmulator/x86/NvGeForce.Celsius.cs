@@ -656,9 +656,11 @@ public sealed partial class NvGeForce
         }
     }
 
+    private readonly Vec4[] _cbRegA = new Vec4[16], _cbRegB = new Vec4[16];   // combiner registers, used in turn per stage (no per-pixel allocation)
+
     private Vec4 Combine(uint inst, Vec4 prim, Vec4 sec, Vec4 t0, Vec4 t1, Vec4 fog)
     {
-        var reg = new Vec4[16];
+        var reg = _cbRegA; var spare = _cbRegB; Array.Clear(reg);
         reg[1] = Vec4.FromArgb(G(inst, 0x270)); reg[2] = Vec4.FromArgb(G(inst, 0x274));
         reg[3] = fog; reg[4] = prim; reg[5] = sec; reg[8] = t0; reg[9] = t1;
         reg[12] = new Vec4(0, 0, 0, t0.W);   // spare0 starts with texture 0's alpha (GL rule)
@@ -674,10 +676,10 @@ public sealed partial class NvGeForce
             // alpha
             float aA = InA(reg, inA >> 24), aB = InA(reg, inA >> 16), aC = InA(reg, inA >> 8), aD = InA(reg, inA);
             float aab = aA * aB, acd = aC * aD, asum = (outA & 0x4000) != 0 ? (reg[12].W >= 0.5f ? acd : aab) : aab + acd;
-            var nr = (Vec4[])reg.Clone();
+            var nr = spare; Array.Copy(reg, nr, 16);   // (stage outputs written to the copy: every input reads the old registers)
             WriteOut(nr, (int)(outC >> 4) & 15, Scale(ab, outC), true); WriteOut(nr, (int)outC & 15, Scale(cd, outC), true); WriteOut(nr, (int)(outC >> 8) & 15, Scale(sum, outC), true);
             WriteOutA(nr, (int)(outA >> 4) & 15, ScaleA(aab, outA)); WriteOutA(nr, (int)outA & 15, ScaleA(acd, outA)); WriteOutA(nr, (int)(outA >> 8) & 15, ScaleA(asum, outA));
-            reg = nr;
+            spare = reg; reg = nr;
         }
         // final: rgb = A*B + (1-A)*C + D, alpha = G; E*F and spare0+secondary are inputs
         uint f0 = G(inst, 0x288), f1 = G(inst, 0x28c);

@@ -597,6 +597,10 @@ public sealed partial class NvGeForce
     private static readonly HashSet<int> PackUnsigned = new((Environment.GetEnvironmentVariable("X86_NVPKUNS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => Convert.ToInt32(x, 16)));
     private static readonly int[] PkMap = (Environment.GetEnvironmentVariable("X86_NVPKMAP") ?? "1,3,2,-1,0,4,13,-1").Split(',').Select(int.Parse).ToArray();
 
+    // per-pixel scratch (no heap allocation per pixel / instruction / combiner stage)
+    private readonly float[] _fres = new float[4], _fpv = new float[4];
+    private readonly Vec4[] _rcRegA = new Vec4[16], _rcRegB = new Vec4[16];
+
     private bool RunFp(uint inst, int px, int py)
     {
         Array.Clear(_fcc); _fpHalfOut = false;
@@ -679,7 +683,7 @@ public sealed partial class NvGeForce
                         float pu = a[0], pvv = a[1], pr = a[2];
                         if (op == 0x2f && a[3] != 0) { pu /= a[3]; pvv /= a[3]; pr /= a[3]; }
                         uint tc = RTex(inst, (int)(f.W0 >> 17) & 15, pu, pvv, pr, 0);
-                        pv = new[] { ((tc >> 16) & 0xff) / 255f, ((tc >> 8) & 0xff) / 255f, (tc & 0xff) / 255f, (tc >> 24) / 255f };
+                        pv = _fpv; pv[0] = ((tc >> 16) & 0xff) / 255f; pv[1] = ((tc >> 8) & 0xff) / 255f; pv[2] = (tc & 0xff) / 255f; pv[3] = (tc >> 24) / 255f;
                         uns = true;
                     }
                     for (int c = 0; c < 4; c++)
@@ -714,7 +718,7 @@ public sealed partial class NvGeForce
             bool half = (f.W0 & 0x80) != 0;
             int di = (int)(f.W0 >> 1) & 63;
             bool none = (f.W0 & (1u << 30)) != 0 && false;   // (NV40 only)
-            float[] res = { r0, r1, r2, r3 };
+            float[] res = _fres; res[0] = r0; res[1] = r1; res[2] = r2; res[3] = r3;
             int cnd = (int)(f.W1 >> 18) & 7;
             for (int c = 0; c < 4; c++)
             {
@@ -1065,7 +1069,7 @@ public sealed partial class NvGeForce
 
     private void RunRc(uint inst, bool fromFp)
     {
-        var reg = new Vec4[16];
+        var reg = _rcRegA; var spare = _rcRegB; Array.Clear(reg);
         uint en = G(inst, 0x8fc);
         int n = Math.Clamp((int)(en & 15), 1, 8);
         reg[1] = Vec4.FromArgb(G(inst, 0x8ec)); reg[2] = Vec4.FromArgb(G(inst, 0x8f0));
@@ -1124,10 +1128,10 @@ public sealed partial class NvGeForce
             Vec4 sum = (outC & 0x4000) != 0 ? (reg[12].W >= 0.5f ? cd : ab) : new Vec4(ab.X + cd.X, ab.Y + cd.Y, ab.Z + cd.Z, 0);
             float aA = InA(reg, inA >> 24), aB = InA(reg, inA >> 16), aC = InA(reg, inA >> 8), aD = InA(reg, inA);
             float aab = aA * aB, acd = aC * aD, asum = (outA & 0x4000) != 0 ? (reg[12].W >= 0.5f ? acd : aab) : aab + acd;
-            var nr = (Vec4[])reg.Clone();
+            var nr = spare; Array.Copy(reg, nr, 16);   // (stage outputs written to the copy: every input reads the old registers)
             WriteOut(nr, (int)(outC >> 4) & 15, Scale(ab, outC), true); WriteOut(nr, (int)outC & 15, Scale(cd, outC), true); WriteOut(nr, (int)(outC >> 8) & 15, Scale(sum, outC), true);
             WriteOutA(nr, (int)(outA >> 4) & 15, ScaleA(aab, outA)); WriteOutA(nr, (int)outA & 15, ScaleA(acd, outA)); WriteOutA(nr, (int)(outA >> 8) & 15, ScaleA(asum, outA));
-            reg = nr;
+            spare = reg; reg = nr;
             if (_pkDiag < 40 && OpLog != null) _rcTrace.Append($" s{s}[t0 {reg[8].X:F2},{reg[8].Y:F2},{reg[8].Z:F2},{reg[8].W:F2} t1 {reg[9].X:F2},{reg[9].W:F2} t3 {reg[11].X:F2} p {reg[4].X:F2} sp0 {reg[12].X:F2},{reg[12].W:F2} c0 {reg[1].Z:F2}]");
         }
         reg[1] = Vec4.FromArgb(G(inst, 0x8ec)); reg[2] = Vec4.FromArgb(G(inst, 0x8f0));
