@@ -61,6 +61,9 @@ def make_steps(save_dir, monitor_frames, every, cp_every):
     add(r'@10=>D:\GAME\START.BAT', 'run_dialog')       # upper case: \G \S are no key escapes
     add('@10=>{enter}', 'typed')
     meta['launch'] = len(st)                            # first shot after START.BAT was started
+    # two early shots (95 and 190 frames after Enter): a 3D game on the FX rasteriser can run at ~0.4% real time
+    # (Quake II GL 640x480: 95 frames = 6 min on the dev PC), so the first 600-frame shot could take most of an hour
+    add('@60=>', 'game'); add('@60=>', 'game')
     k, gap, per_cp = 0, max(1, every - 35), max(1, cp_every // every)
     while k * every < monitor_frames:
         k += 1

@@ -53,9 +53,9 @@ def classify(rd, meta, steps, stopped):
     # START ran: after Enter the picture is no longer the desktop with the Run box (a DOS box, a mode change, a game window)
     out['START ran'] = bool(game) and pre is not None and any(st[i]['h'] != pre['h'] for i in game[:5])
     # the game draws: late shots are not the teal desktop, not all black, and keep changing
-    late = game[len(game) // 3:] if len(game) >= 3 else game
+    late = game[1:] if len(game) >= 2 else game
     hashes = [st[i]['h'] for i in late]
-    moving = len(set(hashes)) > max(1, len(hashes) // 4)
+    moving = len(set(hashes)) > max(1, len(hashes) // 4) or (len(hashes) == 1 and st[late[0]]['colours'] > 40)
     notdesk = sum(1 for i in late if st[i]['teal'] < 0.25 and st[i]['black'] < 0.97 and st[i]['colours'] > 8)
     out['game drawing'] = bool(late) and moving and notdesk >= len(late) // 2
     # stuck: the last third of the shots is one picture, or the machine stopped
@@ -92,7 +92,7 @@ def write(rd):
     cs = contact(rd, shots, st, phase) if shots else None
     launch = meta['launch']; last = steps[-1]['i'] if steps else None
     boot = speed(steps, 0, 2)
-    game_from = launch + max(1, 3000 // meta['every'])     # skip ~3000 frames of loading after START.BAT
+    game_from = launch + 1 if last is not None and last - launch >= 2 else launch   # skip the launch shot when there is more
     gs = speed(steps, game_from, last) if last and last > game_from else None
     whole = speed(steps, 0, last) if last else None
     peak = {}
@@ -111,7 +111,7 @@ def write(rd):
             L.append(f"| {k} | {'yes' if verdict[k] else 'no'} |")
     L += ['', '## Speed (100% = real time, 70.09 frames per second of machine time)', '',
           f"- Boot (steps 0-2): {f'{boot:.0f}%' if boot else '-'}",
-          f"- Game (from ~3000 frames after START.BAT to the end): {f'{gs:.0f}%' if gs else '-'}",
+          f"- Game (first shot after START.BAT to the last): {f'{gs:.2g}%' if gs else '-'}",
           f"- Whole run: {f'{whole:.0f}%' if whole else '-'}",
           f"- {ft or 'frametimes: -'}", '',
           f"## Host RAM", '', f"- Peak working set: {peak.get('ws_mb', '-')} MB, peak private: {peak.get('private_mb', '-')} MB"
