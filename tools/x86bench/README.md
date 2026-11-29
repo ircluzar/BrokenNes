@@ -150,3 +150,14 @@ step parser turns `\d`, `\l`, `\u`, `\r`, `\w`, `\n`, `\t` and `\e` into control
 The files are in `C:\BrokenNes-work\x86bench\mkgf\` (td6.steps, t6.log, t6_step*.png, mk7.log). On that 2026-11-29 run, the frames
 right after a `{save:}` differed from a run without the save. This looks like a save-state side effect worth a look; loading
 was deterministic.
+
+## Baseline (main 8a464a73 + this kit, dev PC, 2026-11-29, 120 frames, one run each)
+
+| Preset | mean ms | p50 | p99 | real time | instr/frame | peak MB |
+|---|---|---|---|---|---|---|
+| q2 | 4122.8 | 3798.1 | 9499.5 | 0.35% | 12.18 M | 4417 |
+| gf256 | 186.5 | 103.8 | 523.3 | 7.66% | 2.15 M | 1574 |
+
+Self-test: `ab` of the same build against itself on gf256 (60 frames, 2 reps) gave identical frames across all 4 runs, and the
+median means were within 0.4% of each other. Runs are in `C:\BrokenNes-work\x86bench\runs\` (main_q2_120, main_gf256_120,
+selftest_ab_gf256).
