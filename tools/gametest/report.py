@@ -140,8 +140,12 @@ def end_state(p, rc, wall_sec):
     adv = sum(x['plus'] for x in recent)
     span = max(1, b['sec'] - recent[0]['sec'] + 60)
     tail = f", {len(after)} heartbeats after the last step line" if after else ''
+    if adv == 0:
+        return (f"{how}; slow or hung: unknown (no new frame in the last {span} s, under the {HUNG_SEC} s that count as hung; "
+                f"frame counter {b['frames']}, step {b['step']}{tail})")
+    stall = f"; but no new frame in the last {still} s" if still else ''
     return (f"{how}; SLOW, not hung: frames still advancing (+{adv} frames in the last {span} s = "
-            f"{adv / FPS / span * 100:.2g}% real time, step {b['step']}{tail})")
+            f"{adv / FPS / span * 100:.2g}% real time, step {b['step']}{tail}{stall})")
 
 
 def pct(v):

@@ -104,9 +104,47 @@ def read_steps_txt(src):
             errs.append(f'STEPS.txt line {k}: not a step ("@FRAMES=>KEYS"): {t[:60]}')
         elif re.search(r'\{(save|load|typefile|cd):', t, re.I):
             errs.append(f'STEPS.txt line {k}: {{save:}} {{load:}} {{cd:}} {{typefile:}} are not allowed in STEPS.txt: {t[:60]}')
+        elif (bad := bad_token(t[t.index('=>') + 2:])):
+            errs.append(f'STEPS.txt line {k}: {bad}')
         else:
             lines.append(t)
     return lines, errs
+
+
+# the {token}s x86boot's TypeText knows (X86BootCli.TokenKey): a typo would only fail when the step runs, maybe an hour into the run
+_KEY_NAMES = {'win', 'menu', 'esc', 'tab', 'enter', 'space', 'bs', 'alt', 'ctrl', 'shift', 'up', 'down', 'left', 'right',
+              'home', 'end', 'pgup', 'pgdn', 'del', 'ins', 'kpmul'}
+_INT = r'-?\d+'
+
+
+def bad_token(keys):
+    """None, or what is wrong with the first {token} of a step's keys that x86boot would refuse (or crash on) when it runs."""
+    i = 0
+    while i < len(keys):
+        if keys[i] == '{' and i + 1 < len(keys) and keys[i + 1] == '{':
+            i += 2; continue                                    # "{{" types a literal '{'
+        e = keys.find('}', i) if keys[i] == '{' else -1
+        if e < 0:
+            i += 1; continue
+        tok = keys[i + 1:e].lower(); i = e + 1
+        ok = True
+        if tok.startswith('m:'):
+            ok = re.fullmatch(rf'{_INT},{_INT}(,{_INT})?', tok[2:]) is not None
+        elif tok.startswith('click:'):
+            ok = re.fullmatch(rf'{_INT},{_INT}', tok[6:]) is not None
+        elif tok.startswith('wait:'):
+            ok = re.fullmatch(r'\d+', tok[5:]) is not None
+        elif tok.startswith('until:') or tok.startswith('peek:'):
+            ok = True
+        else:
+            parts = tok.split('+')
+            key = parts[-1]
+            ok = all(p in ('ctrl', 'alt', 'shift', 'win') for p in parts[:-1]) and (
+                key in _KEY_NAMES or re.fullmatch(r'f\d+', key) is not None or (len(key) == 1 and ' ' <= key <= '~'))
+        if not ok:
+            return (f'{{{tok}}} is not a key or command x86boot knows (keys: {{enter}} {{esc}} {{f1}} {{alt+f4}} ...; '
+                    f'mouse: {{m:DX,DY}} or {{m:DX,DY,BUTTONS}}; {{wait:FRAMES}}; {{click:DX,DY}})')
+    return None
 
 
 # ---------------------------------------------------------------- host memory (peak working set of the emulator)
