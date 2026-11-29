@@ -61,6 +61,7 @@ internal static class Program
         if (args.Length > 0 && args[0].Equals("--sega-chips-test", StringComparison.OrdinalIgnoreCase)) return Sega.SegaChipsTestCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--z80test", StringComparison.OrdinalIgnoreCase)) return Sega.Z80TestCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86test", StringComparison.OrdinalIgnoreCase)) return X86.X86TestCli.Run(args);
+        if (args.Length > 0 && args[0].Equals("--x87jitdiff", StringComparison.OrdinalIgnoreCase)) return X86.X87JitDiff.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86cpu", StringComparison.OrdinalIgnoreCase)) return X86.X86CpuCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86p6", StringComparison.OrdinalIgnoreCase)) return X86.X86P6Cli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86sse", StringComparison.OrdinalIgnoreCase)) return X86.X86SseCli.Run(args);
