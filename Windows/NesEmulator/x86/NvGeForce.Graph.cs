@@ -10,6 +10,8 @@ using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.IO;
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 
 namespace NesEmulator.X86;
 
@@ -264,6 +266,36 @@ public sealed partial class NvGeForce
         Put(d, x, y, v);
     }
 
+    // Draw() over [x0,x1) x [y0,y1), rows top to bottom, left to right. The bounds are clamped to the pixels Draw() keeps
+    // (clip, and x,y >= 0), so the same pixels are drawn in the same order without testing every pixel outside the clip.
+    private void FillRect(uint inst, in Surf d, int x0, int y0, int x1, int y1, uint col, int rop, (int x0, int y0, int x1, int y1) clip)
+    {
+        int xs = Math.Max(x0, Math.Max(clip.x0, 0)), xe = Math.Min(x1, clip.x1);
+        int ys = Math.Max(y0, Math.Max(clip.y0, 0)), ye = Math.Min(y1, clip.y1);
+        if (xs >= xe || ys >= ye) return;
+        int n = xe - xs, bpp = d.Bpp;
+        if (rop == 0xcc && bpp is 1 or 2 or 4)
+        {
+            // SRCCOPY writes col to every pixel and reads nothing, so a row whose bytes do not wrap the VRAM mask or run past
+            // the end is one span fill with the same bytes Put() writes; other rows go through Put() pixel by pixel.
+            var r = _v.Ram;
+            for (int yy = ys; yy < ye; yy++)
+            {
+                uint a = (uint)(d.Base + yy * d.Pitch + xs * bpp) & VramMask;
+                if ((long)a + (long)n * bpp <= VramBytes)
+                {
+                    var row = r.AsSpan((int)a, n * bpp);
+                    if (bpp == 4) MemoryMarshal.Cast<byte, uint>(row).Fill(col);   // native order, as BitConverter.TryWriteBytes
+                    else if (bpp == 2) MemoryMarshal.Cast<byte, ushort>(row).Fill(BitConverter.IsLittleEndian ? (ushort)col : BinaryPrimitives.ReverseEndianness((ushort)col));   // low byte first
+                    else row.Fill((byte)col);
+                }
+                else for (int xx = xs; xx < xe; xx++) Put(d, xx, yy, col);
+            }
+            return;
+        }
+        for (int yy = ys; yy < ye; yy++) for (int xx = xs; xx < xe; xx++) Draw(inst, d, xx, yy, col, rop, clip);
+    }
+
     // ================= 0x39 memory to memory =================
 
     private void M2mf(uint inst)
@@ -315,7 +347,7 @@ public sealed partial class NvGeForce
             uint col = G(inst, 0x3fc);
             var clip = ClipOf(inst);
             OpLog?.Invoke($"rectA {x},{y} {w}x{h} col {col:X} rop {rop:X2} surf {d.Base:X}/{d.Pitch}/{d.Bpp} clip {clip}");
-            for (int yy = y; yy < y + h; yy++) for (int xx = x; xx < x + w; xx++) Draw(inst, d, xx, yy, col, rop, clip);
+            FillRect(inst, d, x, y, x + w, y + h, col, rop, clip);
             return;
         }
         if (mthd is >= 0x600 and < 0x700 && (mthd & 4) != 0)   // CLIPPED_RECTANGLE: top left / bottom right (y << 16 | x), clip B 0x5F4 / 0x5F8, colour 0x5FC
@@ -325,7 +357,7 @@ public sealed partial class NvGeForce
             var clip = Isect(ClipOf(inst), G(inst, 0x5f4), G(inst, 0x5f8));
             uint col = G(inst, 0x5fc);
             OpLog?.Invoke($"rectB {x0},{y0}-{x1},{y1} col {col:X} rop {rop:X2} surf {d.Base:X}/{d.Pitch} clip {clip}");
-            for (int yy = y0; yy < y1; yy++) for (int xx = x0; xx < x1; xx++) Draw(inst, d, xx, yy, col, rop, clip);
+            FillRect(inst, d, x0, y0, x1, y1, col, rop, clip);
             return;
         }
         if (mthd == 0x7fc) _ifcPix = 0;
@@ -361,7 +393,7 @@ public sealed partial class NvGeForce
         int x = (short)(pt & 0xffff), y = (short)(pt >> 16), w = (int)(data & 0xffff), h = (int)(data >> 16);
         int rop = Rop(inst); var clip = ClipOf(inst);
         OpLog?.Invoke($"solid {x},{y} {w}x{h} col {col:X} surf {d.Base:X}/{d.Pitch}/{d.Bpp}");
-        for (int yy = y; yy < y + h; yy++) for (int xx = x; xx < x + w; xx++) Draw(inst, d, xx, yy, col, rop, clip);
+        FillRect(inst, d, x, y, x + w, y + h, col, rop, clip);
     }
 
     // 0x7B texture upload from CPU into a swizzled surface (0x52: 0x300 = format | log2 w << 16 | log2 h << 24, 0x304 offset, DMA 0x184):
