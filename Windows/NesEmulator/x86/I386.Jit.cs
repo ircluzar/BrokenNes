@@ -618,7 +618,7 @@ public sealed partial class I386
     private static readonly Lazy<Dictionary<string, MethodInfo>> JitMethods = new(() =>
     {
         var d = new Dictionary<string, MethodInfo>();
-        foreach (var n in new[] { "JRam", "JSegKey", "JGetCF", "JSegLoad", "JSSame", "JSSameLive", "JSpecFail", "JSOk", "JSRd", "JSBase", "JSSpan", "JSLo", "JSegOk", "JSegRdOk", "JSegBase", "JSegLim", "JSegLo", "JSegSpan", "JCond", "JAlu", "JIncDec", "JNextIp", "JPrep", "JGrp2", "JGrp3", "JImul2", "JGrp5", "JLeave", "JMovSeg", "JSegSel", "JRepStr", "JFpu", "JFpuNmRefund", "JMmxNmRefund", "JMmx", "JCodeSame", "JCall", "JRet",
+        foreach (var n in new[] { "JRam", "JSegKey", "JGetCF", "JSegLoad", "JSSame", "JSSameLive", "JSpecFail", "JSOk", "JSRd", "JSBase", "JSSpan", "JSLo", "JSegOk", "JSegRdOk", "JSegBase", "JSegLim", "JSegLo", "JSegSpan", "JCond", "JAlu", "JIncDec", "JNextIp", "JPrep", "JGrp2", "JGrp3", "JImul2", "JGrp5", "JLeave", "JMovSeg", "JSegSel", "JRepStr", "JFpu", "JFxMem", "JFxReg", "JFpuNmRefund", "JMmxNmRefund", "JMmx", "JCodeSame", "JCall", "JRet",
                      "JExitOk", "JExitLink", "JExitFail", "JLimitFault", "JCycle", "JSteps", "JIp", "JRdSlow", "JWrSlow", "JInterp", "JStill", "JSpm",
                      "JXlat", "JFlagOp", "JStk", "JPa", "JRdLin", "JWrLin", "JPhys", "JSpinRam", "CodeWrite" })
             d[n] = M(n);
@@ -1955,9 +1955,22 @@ public sealed partial class I386
                 {
                     // #NM (CR0.EM / TS: Win98's lazy FPU switch) comes before the interpreter decodes the ModR/M, so it charges no memory
                     // operand then: take back the cost the instruction was charged with (savestates: JIT == interpreter)
+                    // the common forms first try the fast path (I386.FpuJit.cs): it declines, changing nothing, whenever the instruction could fault
+                    bool fx = !NoFpuFast && (mem ? FxMemForm(op, e.Reg) : FxRegForm(op, e.Reg, e.Rm));
+                    var fxDone = il.DefineLabel();
+                    if (fx)
+                    {
+                        var fxSlow = il.DefineLabel();
+                        if (mem) { Ld0(); I4(op << 3 | e.Reg); I4(e.Mod << 6 | e.Reg << 3 | e.Rm); I4(e.Seg); Bool(e.A16); IpAt(pa); il.Emit(OpCodes.Ldloc, ea); Call("JFxMem"); }
+                        else { Ld0(); I4(op << 6 | e.Reg << 3 | e.Rm); IpAt(pa); Call("JFxReg"); }
+                        il.Emit(OpCodes.Brfalse, fxSlow);
+                        il.Emit(OpCodes.Br, fxDone);
+                        il.MarkLabel(fxSlow);
+                    }
                     if (mem) { il.Emit(OpCodes.Ldloc, cyc); Ld0(); Call("JFpuNmRefund"); il.Emit(OpCodes.Conv_I8); il.Emit(OpCodes.Sub); il.Emit(OpCodes.Stloc, cyc); }
                     Prep();
                     Ld0(); I4(op); Call("JFpu"); FailIfFalse();
+                    il.MarkLabel(fxDone);
                     bool load = op is 0 or 2 or 4 or 6 || (op == 1 && e.Reg is 0 or 4 or 5) || (op == 3 && e.Reg is 0 or 5) || (op == 5 && e.Reg is 0 or 4)
                         || (op == 7 && e.Reg is 0 or 4 or 5);
                     if (mem && !load)

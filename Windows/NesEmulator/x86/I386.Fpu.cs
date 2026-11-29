@@ -80,8 +80,43 @@ public sealed partial class I386
 
     private int Phys(int i) => (_ftop + i) & 7;
     private bool StEmpty(int i) => ((_fempty >> Phys(i)) & 1) != 0;
-    private double St(int i) { int p = Phys(i); return ExtToDouble(_fm[p], _fe[p]); }
-    private void SetSt(int i, double v) { int p = Phys(i); DoubleToExt(v, out _fm[p], out _fe[p]); _fempty &= ~(1 << p); _ftagValid &= ~(1 << p); }
+    // A cache of ExtToDouble per physical register: _fd[p] is ExtToDouble(_fdM[p], _fdE[p]). It is used only when register p still holds
+    // exactly that 80-bit value, so whatever writes _fm / _fe (FXCH, FCHS, FRSTOR, MMX, a state load) cannot make it stale, and it is not
+    // part of the state. Zeroed arrays are valid: (0, 0) is +0.0. (X86 3D speed plan s10: Quake II spends much of its x87 time here.)
+    private readonly double[] _fd = new double[8];
+    private readonly ulong[] _fdM = new ulong[8];
+    private readonly ushort[] _fdE = new ushort[8];
+    private static readonly bool NoFpuCache = Environment.GetEnvironmentVariable("X86_NOFPUCACHE") != null;
+    private static readonly bool FpuCacheCheck = Environment.GetEnvironmentVariable("X86_FPUCACHECHECK") != null;   // (checks every hit)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void FpuCacheVerify(int p)
+    {
+        if (BitConverter.DoubleToInt64Bits(_fd[p]) != BitConverter.DoubleToInt64Bits(ExtToDouble(_fdM[p], _fdE[p])))
+            throw new InvalidOperationException($"x87 double cache: {_fd[p]:R} for {_fdE[p]:X4}:{_fdM[p]:X16}");
+    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private double St(int i)
+    {
+        int p = Phys(i);
+        ulong m = _fm[p]; ushort se = _fe[p];
+        if (m == _fdM[p] && se == _fdE[p] && !NoFpuCache)
+        {
+            if (FpuCacheCheck) FpuCacheVerify(p);
+            return _fd[p];
+        }
+        double d = ExtToDouble(m, se);
+        _fd[p] = d; _fdM[p] = m; _fdE[p] = se;
+        return d;
+    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void SetSt(int i, double v)
+    {
+        int p = Phys(i);
+        DoubleToExt(v, out ulong m, out ushort se);
+        _fm[p] = m; _fe[p] = se; _fempty &= ~(1 << p); _ftagValid &= ~(1 << p);
+        // (every non-NaN double comes back from its 80-bit form unchanged; a NaN gets its quiet bit set, so it is left to St)
+        if (!double.IsNaN(v)) { _fd[p] = v; _fdM[p] = m; _fdE[p] = se; }
+    }
     private void SetStRaw(int i, ulong m, ushort se) { int p = Phys(i); _fm[p] = m; _fe[p] = se; _fempty &= ~(1 << p); _ftagValid &= ~(1 << p); }
     private void FPop() { _fempty |= 1 << Phys(0); _ftop = (_ftop + 1) & 7; }
 
@@ -111,7 +146,11 @@ public sealed partial class I386
         else _fsw &= ~FSW_C1;
         _ftop = p; _fm[p] = m; _fe[p] = se; _fempty &= ~(1 << p); _ftagValid &= ~(1 << p);
     }
-    private void FPush(double v) { DoubleToExt(v, out ulong m, out ushort se); FPushRaw(m, se); }
+    private void FPush(double v)
+    {
+        DoubleToExt(v, out ulong m, out ushort se); FPushRaw(m, se);
+        if (!double.IsNaN(v)) { int p = _ftop; _fd[p] = v; _fdM[p] = m; _fdE[p] = se; }   // (the cache is keyed by the 80-bit value: right wherever it lands)
+    }
 
     /// <summary>Stack underflow check for reading ST(i): true = it is empty (IE + SF raised, C1 cleared).</summary>
     private bool FUnder(int i)
@@ -324,14 +363,18 @@ public sealed partial class I386
     {
         uint ip0 = Ip;
         if (!DecodeModrm()) return FAIL;
+        if (JitStats) FpuOps[(_mod == 3 ? 64 : 0) | (int)(b1 & 7) << 3 | _reg]++;
         return FpuBody(b1, ip0);
     }
     /// <summary>The compiled code's ESC (after JPrep: the ModR/M and the address are set): FpuExec past the decode. False = a fault.</summary>
     private bool JFpu(int b1)
     {
         if ((Cr0 & 0xc) != 0) { K(Throw0(EX_NM)); return false; }
+        if (JitStats) FpuOps[128 | (_mod == 3 ? 64 : 0) | b1 << 3 | _reg]++;
         return FpuBody((uint)(0xd8 | b1), Ip) != FAIL;
     }
+    /// <summary>JITSTAT: x87 instructions run, by (compiled 128) | (register form 64) | ESC 0-7 &lt;&lt; 3 | reg.</summary>
+    public readonly long[] FpuOps = new long[256];
     private int FpuBody(uint b1, uint ip0)
     {
         int reg = _reg;
@@ -375,9 +418,7 @@ public sealed partial class I386
                     case 0: { if (!FLd32(out uint d)) return FAIL; FPush(BitConverter.Int32BitsToSingle((int)d)); return OK; }
                     case 2: case 3:
                     {
-                        uint bits;
-                        if (FUnder(0)) { if (!IeMasked) return OK; bits = 0xffc00000u; }
-                        else bits = (uint)BitConverter.SingleToInt32Bits((float)St(0));
+                        if (!FStVal32(out uint bits)) return OK;
                         if (!FSt32(bits)) return FAIL;
                         if (reg == 3) FPop();
                         return OK;
@@ -412,9 +453,7 @@ public sealed partial class I386
                     case 0: { if (!FLd64(out ulong q)) return FAIL; FPush(BitConverter.Int64BitsToDouble((long)q)); return OK; }
                     case 2: case 3:
                     {
-                        ulong q;
-                        if (FUnder(0)) { if (!IeMasked) return OK; q = 0xfff8000000000000UL; }
-                        else q = (ulong)BitConverter.DoubleToInt64Bits(St(0));
+                        if (!FStVal64(out ulong q)) return OK;
                         if (!FSt64(q)) return FAIL;
                         if (reg == 3) FPop();
                         return OK;
@@ -447,15 +486,33 @@ public sealed partial class I386
         return K(Throw0(EX_UD));
     }
 
+    /// <summary>FST / FSTP m32's value; false = an empty ST(0) with IE unmasked (nothing is stored, the stack is left).</summary>
+    private bool FStVal32(out uint bits)
+    {
+        if (FUnder(0)) { bits = 0; if (!IeMasked) return false; bits = 0xffc00000u; }
+        else bits = (uint)BitConverter.SingleToInt32Bits((float)St(0));
+        return true;
+    }
+    /// <summary>FST / FSTP m64's value, as <see cref="FStVal32"/>.</summary>
+    private bool FStVal64(out ulong q)
+    {
+        if (FUnder(0)) { q = 0; if (!IeMasked) return false; q = 0xfff8000000000000UL; }
+        else q = (ulong)BitConverter.DoubleToInt64Bits(St(0));
+        return true;
+    }
+    /// <summary>FIST / FISTP's value; false = an unmasked invalid operation (nothing is stored, the stack is left).</summary>
+    private bool FIntVal(int bits, out long v)
+    {
+        v = 0;
+        if (!FUnder(0)) { int p = Phys(0); if (ExtToLong(_fm[p], _fe[p], Rc, bits, out v)) return true; }
+        if (!FRaise(FSW_IE)) return false;
+        v = bits == 16 ? unchecked((short)0x8000) : bits == 32 ? int.MinValue : long.MinValue;
+        return true;
+    }
+
     private int FIntStore(int bits, bool pop)
     {
-        long v;
-        bool ok;
-        if (FUnder(0)) ok = false;
-        else { int p = Phys(0); ok = ExtToLong(_fm[p], _fe[p], Rc, bits, out v); if (ok) goto store; }
-        if (!FRaise(FSW_IE)) return OK;
-        v = bits == 16 ? unchecked((short)0x8000) : bits == 32 ? int.MinValue : long.MinValue;
-    store:
+        if (!FIntVal(bits, out long v)) return OK;
         if (bits == 16) FPut16(0, (uint)v); else if (bits == 32) FPut32(0, (uint)v); else FPut64(0, (ulong)v);
         if (!FWrite(bits / 8)) return FAIL;
         if (pop) FPop();

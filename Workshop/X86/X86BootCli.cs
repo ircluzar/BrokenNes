@@ -563,6 +563,7 @@ internal static class X86BootCli
             foreach (int i in Enumerable.Range(0, 257).OrderByDescending(i => m.Cpu.InterpTicks[i]).Take(16))
                 Console.WriteLine($"  {(i == 256 ? "page" : i.ToString("X2"))}: {m.Cpu.InterpCount[i]} steps, {m.Cpu.InterpTicks[i] * tf:F0} ms, {m.Cpu.InterpTicks[i] * tf * 1e6 / Math.Max(1, m.Cpu.InterpCount[i]):F0} ns each");
         }
+        if (args.Contains("--jitstat")) Console.WriteLine($"  x87 interpreted {m.Cpu.FpuOps.Take(128).Sum()} compiled {m.Cpu.FpuOps.Skip(128).Sum()} (fast path {m.Cpu.FpuFastRan}, handed back {m.Cpu.FpuFastBack}); top (J=compiled, r=register form, D8+esc/reg): " + string.Join(" ", Enumerable.Range(0, 256).Where(i => m.Cpu.FpuOps[i] > 0).OrderByDescending(i => m.Cpu.FpuOps[i]).Take(40).Select(i => $"{((i & 128) != 0 ? "J" : "")}{((i & 64) != 0 ? "r" : "")}{0xd8 + (i >> 3 & 7):X2}/{i & 7}={m.Cpu.FpuOps[i]}")));
         if (args.Contains("--jitstat")) Console.WriteLine($"  exec1 steps {m.Cpu.Step1Calls} of which compiled-block entries {m.Cpu.Step1Jit}; halt batches {m.HaltBatches}");
         if (args.Contains("--jitstat")) Console.WriteLine("  linkpage nopg/pageend/limit/notlb/notag/io/ok: " + string.Join(" ", m.Cpu.LinkPageWhy));
         if (args.Contains("--jitstat")) Console.WriteLine("  linkwhy budget/depth/linked/nocode/otherpage: " + string.Join(" ", m.Cpu.LinkWhy));
