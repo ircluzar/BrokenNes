@@ -16,13 +16,67 @@ namespace NesEmulator.X86;
 public sealed partial class NvGeForce
 {
     private readonly uint[] _notifyObj = new uint[8];
-    private readonly SortedDictionary<ulong, uint> _gs = new();   // (instance << 16 | method) -> last value written (| 0x8000: a context's instance)
+    // The graphics state: (instance << 16 | method) -> last value written (| 0x8000: a context's instance). Kept flat: one array per object
+    // instance, indexed by method / 4, plus a "was written" bit per entry (a save state lists exactly the keys written, in key order, as the
+    // SortedDictionary this replaced did). Keys that do not fit (an unaligned or out-of-range method) go to _gsOdd. _gVer counts writes: the
+    // rasterizers' per-draw snapshots (RcSnap / CbSnap) are retaken when it moves.
+    private sealed class GObj { public readonly uint[] V = new uint[0x4000]; public readonly ulong[] Set = new ulong[0x4000 / 64]; public int Count; }
+    private readonly Dictionary<uint, GObj> _gObj = new();
+    private readonly SortedDictionary<ulong, uint> _gsOdd = new();
+    private uint _gLastInst; private GObj? _gLast;
+    private long _gVer;
     private int _ifcPix;                                          // pixels of the current image-from-CPU / text transfer done
     public long GraphOps;                                         // diagnostics
     public Action<string>? OpLog;
 
-    private uint G(uint inst, int m) => _gs.TryGetValue((ulong)inst << 16 | (uint)m, out var v) ? v : 0;
-    private void GSet(uint inst, int m, uint v) => _gs[(ulong)inst << 16 | (uint)m] = v;
+    private uint G(uint inst, int m)
+    {
+        if ((m & ~0xfffc) != 0) return GKey((ulong)inst << 16 | (uint)m);
+        var o = _gLast;
+        if (o == null || inst != _gLastInst) { if (!_gObj.TryGetValue(inst, out o)) return 0; _gLast = o; _gLastInst = inst; }
+        return o.V[m >> 2];
+    }
+
+    private uint GKey(ulong k)
+    {
+        if ((k & 3) == 0 && (k >> 16) <= uint.MaxValue) return G((uint)(k >> 16), (int)(k & 0xffff));
+        return _gsOdd.TryGetValue(k, out var v) ? v : 0;
+    }
+
+    private void GSet(uint inst, int m, uint v)
+    {
+        _gVer++;
+        ulong k = (ulong)inst << 16 | (uint)m;
+        if ((k & 3) != 0 || (k >> 16) > uint.MaxValue) { _gsOdd[k] = v; return; }
+        inst = (uint)(k >> 16); int i = (int)(k & 0xffff) >> 2;
+        var o = _gLast;
+        if (o == null || inst != _gLastInst)
+        {
+            if (!_gObj.TryGetValue(inst, out o)) _gObj[inst] = o = new GObj();
+            _gLast = o; _gLastInst = inst;
+        }
+        o.V[i] = v;
+        ref ulong b = ref o.Set[i >> 6]; ulong bit = 1ul << (i & 63);
+        if ((b & bit) == 0) { b |= bit; o.Count++; }
+    }
+
+    private void GClear() { _gObj.Clear(); _gsOdd.Clear(); _gLast = null; _gLastInst = 0; _gVer++; }
+
+    /// <summary>Every written key and value in key order (the save-state layout).</summary>
+    private List<KeyValuePair<ulong, uint>> GEntries()
+    {
+        var l = new List<KeyValuePair<ulong, uint>>(_gsOdd.Count + _gObj.Values.Sum(o => o.Count));
+        foreach (var (inst, o) in _gObj)
+            for (int w = 0; w < o.Set.Length; w++)
+                for (ulong b = o.Set[w]; b != 0; b &= b - 1)
+                {
+                    int i = w * 64 + System.Numerics.BitOperations.TrailingZeroCount(b);
+                    l.Add(new((ulong)inst << 16 | (uint)(i << 2), o.V[i]));
+                }
+        l.AddRange(_gsOdd);
+        l.Sort((a, b) => a.Key.CompareTo(b.Key));
+        return l;
+    }
     private int ClassAt(uint inst) => Alias((int)(Ramin32(inst) & 0xfff));
     /// <summary>The NV30 (FX) 2D classes keep the NV04/NV10 method layouts (envytools nv_object.xml): run them as those.</summary>
     // (X86_NVNOALIAS=362,389,...: diagnostics, leave those classes unaliased)
@@ -498,8 +552,9 @@ public sealed partial class NvGeForce
     {
         foreach (var o in _notifyObj) w.Write(o);
         w.Write(_ifcPix);
-        w.Write(_gs.Count);
-        foreach (var (k, v) in _gs) { w.Write(k); w.Write(v); }
+        var gs = GEntries();
+        w.Write(gs.Count);
+        foreach (var (k, v) in gs) { w.Write(k); w.Write(v); }
         SaveCelsius(w);
     }
 
@@ -507,9 +562,9 @@ public sealed partial class NvGeForce
     {
         for (int i = 0; i < 8; i++) _notifyObj[i] = r.ReadUInt32();
         _ifcPix = r.ReadInt32();
-        _gs.Clear();
+        GClear();
         int n = r.ReadInt32();
-        for (int i = 0; i < n; i++) { ulong k = r.ReadUInt64(); _gs[k] = r.ReadUInt32(); }
+        for (int i = 0; i < n; i++) { ulong k = r.ReadUInt64(); uint v = r.ReadUInt32(); if ((k & 3) == 0 && (k >> 16) <= uint.MaxValue) GSet((uint)(k >> 16), (int)(k & 0xffff), v); else _gsOdd[k] = v; }
         if (ver >= 6) LoadCelsius(r); else { _cPrim = 0; _cWords.Clear(); _cVerts.Clear(); }
     }
 }

@@ -658,15 +658,31 @@ public sealed partial class NvGeForce
 
     private readonly Vec4[] _cbRegA = new Vec4[16], _cbRegB = new Vec4[16];   // combiner registers, used in turn per stage (no per-pixel allocation)
 
+    // the combiner + blend state of the draw, taken from the graphics state once and retaken whenever any method has been written since
+    // (_gVer) or another object draws: the pixel loop reads fields, not G()
+    private uint _cbsInst; private long _cbsVer = -1;
+    private Vec4 _cbsC0, _cbsC1, _cbsBc; private uint _cbsF0, _cbsF1, _cbsSf, _cbsDf, _cbsEq;
+    private readonly uint[] _cbsInA = new uint[2], _cbsInC = new uint[2], _cbsOutA = new uint[2], _cbsOutC = new uint[2];
+
+    private void CbSnap(uint inst)
+    {
+        _cbsInst = inst; _cbsVer = _gVer;
+        _cbsC0 = Vec4.FromArgb(G(inst, 0x270)); _cbsC1 = Vec4.FromArgb(G(inst, 0x274));
+        for (int s = 0; s < 2; s++) { _cbsInA[s] = G(inst, 0x260 + s * 4); _cbsInC[s] = G(inst, 0x268 + s * 4); _cbsOutA[s] = G(inst, 0x278 + s * 4); _cbsOutC[s] = G(inst, 0x280 + s * 4); }
+        _cbsF0 = G(inst, 0x288); _cbsF1 = G(inst, 0x28c);
+        _cbsSf = G(inst, 0x344); _cbsDf = G(inst, 0x348); _cbsEq = G(inst, 0x350); _cbsBc = Vec4.FromArgb(G(inst, 0x34c));
+    }
+
     private Vec4 Combine(uint inst, Vec4 prim, Vec4 sec, Vec4 t0, Vec4 t1, Vec4 fog)
     {
+        if (inst != _cbsInst || _gVer != _cbsVer) CbSnap(inst);
         var reg = _cbRegA; var spare = _cbRegB; Array.Clear(reg);
-        reg[1] = Vec4.FromArgb(G(inst, 0x270)); reg[2] = Vec4.FromArgb(G(inst, 0x274));
+        reg[1] = _cbsC0; reg[2] = _cbsC1;
         reg[3] = fog; reg[4] = prim; reg[5] = sec; reg[8] = t0; reg[9] = t1;
         reg[12] = new Vec4(0, 0, 0, t0.W);   // spare0 starts with texture 0's alpha (GL rule)
         for (int s = 0; s < 2; s++)
         {
-            uint inA = G(inst, 0x260 + s * 4), inC = G(inst, 0x268 + s * 4), outA = G(inst, 0x278 + s * 4), outC = G(inst, 0x280 + s * 4);
+            uint inA = _cbsInA[s], inC = _cbsInC[s], outA = _cbsOutA[s], outC = _cbsOutC[s];
             if (inC == 0 && inA == 0 && outC == 0 && outA == 0) continue;
             // rgb
             Vec4 A = In(reg, inC >> 24, false), B = In(reg, inC >> 16, false), C = In(reg, inC >> 8, false), D = In(reg, inC, false);
@@ -682,7 +698,7 @@ public sealed partial class NvGeForce
             spare = reg; reg = nr;
         }
         // final: rgb = A*B + (1-A)*C + D, alpha = G; E*F and spare0+secondary are inputs
-        uint f0 = G(inst, 0x288), f1 = G(inst, 0x28c);
+        uint f0 = _cbsF0, f1 = _cbsF1;
         var E = In(reg, f1 >> 24, true); var Fv = In(reg, f1 >> 16, true);
         reg[15] = new Vec4(E.X * Fv.X, E.Y * Fv.Y, E.Z * Fv.Z, 0);
         reg[14] = new Vec4(reg[12].X + reg[5].X, reg[12].Y + reg[5].Y, reg[12].Z + reg[5].Z, 0);
@@ -740,8 +756,9 @@ public sealed partial class NvGeForce
 
     private Vec4 Blend(uint inst, Vec4 s, Vec4 d)
     {
-        uint sf = G(inst, 0x344), df = G(inst, 0x348), eq = G(inst, 0x350);
-        Vec4 cc = Vec4.FromArgb(G(inst, 0x34c));
+        if (inst != _cbsInst || _gVer != _cbsVer) CbSnap(inst);
+        uint sf = _cbsSf, df = _cbsDf, eq = _cbsEq;
+        Vec4 cc = _cbsBc;
         Vec4 Fac(uint f) => f switch
         {
             0 => new(0, 0, 0, 0), 1 => new(1, 1, 1, 1),

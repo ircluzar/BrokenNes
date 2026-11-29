@@ -1067,14 +1067,37 @@ public sealed partial class NvGeForce
     private static readonly uint CubeAlign = Convert.ToUInt32(Environment.GetEnvironmentVariable("X86_NVCUBEALIGN") ?? "256");
     private static readonly string? FpRcEnv = Environment.GetEnvironmentVariable("X86_NVFPRC");   // default: every FP feeds the combiners (the NV30 pipe); 0 = FP output only   // experiment, off by default: GT1 gains lighting but GT2's PS 1.x passes go wrong
 
+    // the combiner state of the draw (RC_ENABLE, constants, fog, the 8 stages, the final combiner), taken from the graphics state once and
+    // retaken whenever any method has been written since (_gVer) or another object draws: the pixel loop reads fields, not G()
+    private uint _rcsInst; private long _rcsVer = -1;
+    private uint _rcsEn, _rcsFogc, _rcsF0, _rcsF1; private bool _rcsFog; private Vec4 _rcsC0, _rcsC1;
+    private readonly uint[] _rcsInA = new uint[8], _rcsInC = new uint[8], _rcsOutA = new uint[8], _rcsOutC = new uint[8];
+    private readonly Vec4[] _rcsK0 = new Vec4[8], _rcsK1 = new Vec4[8];
+
+    private void RcSnap(uint inst)
+    {
+        _rcsInst = inst; _rcsVer = _gVer;
+        _rcsEn = G(inst, 0x8fc);
+        _rcsC0 = Vec4.FromArgb(G(inst, 0x8ec)); _rcsC1 = Vec4.FromArgb(G(inst, 0x8f0));
+        _rcsFogc = G(inst, 0x370); _rcsFog = G(inst, 0x36c) != 0;
+        for (int s = 0; s < 8; s++)
+        {
+            int o = 0x900 + s * 32;
+            _rcsInA[s] = G(inst, o); _rcsInC[s] = G(inst, o + 4); _rcsOutA[s] = G(inst, o + 0x10); _rcsOutC[s] = G(inst, o + 0x14);
+            _rcsK0[s] = Vec4.FromArgb(G(inst, o + 8)); _rcsK1[s] = Vec4.FromArgb(G(inst, o + 12));
+        }
+        _rcsF0 = G(inst, 0x8f4); _rcsF1 = G(inst, 0x8f8);
+    }
+
     private void RunRc(uint inst, bool fromFp)
     {
+        if (inst != _rcsInst || _gVer != _rcsVer) RcSnap(inst);
         var reg = _rcRegA; var spare = _rcRegB; Array.Clear(reg);
-        uint en = G(inst, 0x8fc);
+        uint en = _rcsEn;
         int n = Math.Clamp((int)(en & 15), 1, 8);
-        reg[1] = Vec4.FromArgb(G(inst, 0x8ec)); reg[2] = Vec4.FromArgb(G(inst, 0x8f0));
-        uint fogc = G(inst, 0x370);
-        float fogf = G(inst, 0x36c) != 0 ? Math.Clamp(_fin[12], 0, 1) : 1;
+        reg[1] = _rcsC0; reg[2] = _rcsC1;
+        uint fogc = _rcsFogc;
+        float fogf = _rcsFog ? Math.Clamp(_fin[12], 0, 1) : 1;
         reg[3] = new Vec4((fogc & 0xff) / 255f, ((fogc >> 8) & 0xff) / 255f, ((fogc >> 16) & 0xff) / 255f, fogf);   // (FOG_COLOR is R in the low byte)
         reg[4] = new Vec4(Math.Clamp(_fin[4], 0, 1), Math.Clamp(_fin[5], 0, 1), Math.Clamp(_fin[6], 0, 1), Math.Clamp(_fin[7], 0, 1));
         reg[5] = new Vec4(Math.Clamp(_fin[8], 0, 1), Math.Clamp(_fin[9], 0, 1), Math.Clamp(_fin[10], 0, 1), Math.Clamp(_fin[11], 0, 1));
@@ -1118,10 +1141,9 @@ public sealed partial class NvGeForce
         _rcTrace.Clear();
         for (int s = 0; s < n; s++)
         {
-            int o = 0x900 + s * 32;
-            uint inA = G(inst, o), inC = G(inst, o + 4), outA = G(inst, o + 0x10), outC = G(inst, o + 0x14);
-            if ((en & RcStageMask0) != 0) reg[1] = Vec4.FromArgb(G(inst, o + 8));   // per-stage constants (envytools: bits 12-15 / 16-19, "maybe";
-            if ((en & RcStageMask1) != 0) reg[2] = Vec4.FromArgb(G(inst, o + 12));  //  the 45.23 driver's PS 1.x passes set bit 28)
+            uint inA = _rcsInA[s], inC = _rcsInC[s], outA = _rcsOutA[s], outC = _rcsOutC[s];
+            if ((en & RcStageMask0) != 0) reg[1] = _rcsK0[s];   // per-stage constants (envytools: bits 12-15 / 16-19, "maybe";
+            if ((en & RcStageMask1) != 0) reg[2] = _rcsK1[s];   //  the 45.23 driver's PS 1.x passes set bit 28)
             Vec4 A = In(reg, inC >> 24, false), B = In(reg, inC >> 16, false), C = In(reg, inC >> 8, false), D = In(reg, inC, false);
             Vec4 ab = (outC & 0x2000) != 0 ? Dot(A, B) : new Vec4(A.X * B.X, A.Y * B.Y, A.Z * B.Z, 0);
             Vec4 cd = (outC & 0x1000) != 0 ? Dot(C, D) : new Vec4(C.X * D.X, C.Y * D.Y, C.Z * D.Z, 0);
@@ -1134,8 +1156,8 @@ public sealed partial class NvGeForce
             spare = reg; reg = nr;
             if (_pkDiag < 40 && OpLog != null) _rcTrace.Append($" s{s}[t0 {reg[8].X:F2},{reg[8].Y:F2},{reg[8].Z:F2},{reg[8].W:F2} t1 {reg[9].X:F2},{reg[9].W:F2} t3 {reg[11].X:F2} p {reg[4].X:F2} sp0 {reg[12].X:F2},{reg[12].W:F2} c0 {reg[1].Z:F2}]");
         }
-        reg[1] = Vec4.FromArgb(G(inst, 0x8ec)); reg[2] = Vec4.FromArgb(G(inst, 0x8f0));
-        uint f0 = G(inst, 0x8f4), f1 = G(inst, 0x8f8);
+        reg[1] = _rcsC0; reg[2] = _rcsC1;
+        uint f0 = _rcsF0, f1 = _rcsF1;
         var E = In(reg, f1 >> 24, true); var Fv = In(reg, f1 >> 16, true);
         reg[15] = new Vec4(E.X * Fv.X, E.Y * Fv.Y, E.Z * Fv.Z, 0);
         reg[14] = new Vec4(reg[12].X + reg[5].X, reg[12].Y + reg[5].Y, reg[12].Z + reg[5].Z, 0);
