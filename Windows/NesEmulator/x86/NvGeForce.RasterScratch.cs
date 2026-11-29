@@ -24,6 +24,7 @@ public sealed partial class NvGeForce
         public readonly Stack<int> VpStack = new();                      // RunVp call stack
         public readonly FpInsn[] FpBuf = new FpInsn[512];                // LoadFp
         public readonly FpInsn[]?[] FpByLen = new FpInsn[]?[513];        // LoadFp: the program array, one per length
+        public readonly float[] FpConst = new float[512 * 4];          // LoadFp: the program's inline constants for the compiled form (per raster context)
         // ---- raster path (one per raster thread) ----
         public readonly List<RVert> ClipPool = new(); public int ClipN;  // RTri: vertices made by clipping / points / lines (reset per flush)
         public List<RVert> PolyA = new(), PolyB = new();                 // RTri: the clip polygon, double-buffered

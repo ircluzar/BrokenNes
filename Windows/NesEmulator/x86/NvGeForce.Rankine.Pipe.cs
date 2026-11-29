@@ -599,6 +599,7 @@ public sealed partial class NvGeForce
         _fpPacks = Array.Exists(_fp, f => ((f.W0 >> 24) & 0x3f) is 0x13 or 0x24 or 0x27 or 0x29 or 0x2e or 0x2f);
         _fpFetchOnly = _fpPacks && !Array.Exists(_fp, f => ((f.W0 >> 24) & 0x3f) is 0x13 or 0x24 or 0x27 or 0x29 or 0x2f)
                        && Array.FindAll(_fp, f => ((f.W0 >> 24) & 0x3f) == 0x2e && ((f.W0 >> 17) & 15) >= 4).Length > 0;   // (fetches from units 4+: GT4 terrain; GT3's stay on 0-3)
+        FpJitLoad();
         if (RankinePrims < 3 && OpLog != null)
         {
             uint o2 = p & ~3u; var sb = new System.Text.StringBuilder();
@@ -635,6 +636,18 @@ public sealed partial class NvGeForce
     private readonly Vec4[] _rcRegA = new Vec4[16], _rcRegB = new Vec4[16];
 
     private bool RunFp(uint inst, int px, int py)
+    {
+        var j = _fpJit;
+        if (j == null || OpLog != null) return RunFpRef(inst, px, py);
+        if (ShaderJitDiff) return RunFpDiff(j, inst, px, py);
+        if (_fpPacks) { Array.Clear(_pk); _pkSet = 0; }
+        bool ok = j.Fn(this, inst, _fin, _rs.FpConst, _fr, _fh);
+        _fpHalfOut = j.HalfOut;
+        return ok;
+    }
+
+    /// <summary>The fragment program interpreter (the reference for the compiled form, NvGeForce.ShaderJit.cs).</summary>
+    private bool RunFpRef(uint inst, int px, int py)
     {
         Array.Clear(_fcc); _fpHalfOut = false;
         Array.Clear(_fr, 0, 16); Array.Clear(_fh, 0, 32); if (_fpPacks) { Array.Clear(_pk); _pkSet = 0; }
@@ -1193,14 +1206,20 @@ public sealed partial class NvGeForce
             _rcsK0[s] = Vec4.FromArgb(G(inst, o + 8)); _rcsK1[s] = Vec4.FromArgb(G(inst, o + 12));
         }
         _rcsF0 = G(inst, 0x8f4); _rcsF1 = G(inst, 0x8f8);
+        RcJitSnap();
     }
 
     private void RunRc(uint inst, bool fromFp)
     {
         if (inst != _rcsInst || _gVer != _rcsVer) RcSnap(inst);
-        var reg = _rcRegA; var spare = _rcRegB; Array.Clear(reg);
-        uint en = _rcsEn;
-        int n = Math.Clamp((int)(en & 15), 1, 8);
+        if (fromFp && !_fpPacks && RcFpJitFn(_fpHalfOut) is { } ff)
+        {   // compiled setup + combiners
+            if (ShaderJitDiff) RcFpDiff(ff, inst);
+            else ff(_fin, _fr, _fh, _rcsK, _fr);
+            _fpHalfOut = false;
+            return;
+        }
+        var reg = _rcRegA; Array.Clear(reg);
         reg[1] = _rcsC0; reg[2] = _rcsC1;
         uint fogc = _rcsFogc;
         float fogf = _rcsFog ? Math.Clamp(_fin[12], 0, 1) : 1;
@@ -1244,6 +1263,22 @@ public sealed partial class NvGeForce
             }
             reg[12] = new Vec4(0, 0, 0, Sp0Zero ? 0 : reg[8].W);
         }
+        if (RcJitFn(!(fromFp && _fpPacks)) is { } fn)
+        {
+            if (ShaderJitDiff) RcDiff(fn, reg, _rcsK, r => { RcStagesRef(r); return new Vec4(_fr[0], _fr[1], _fr[2], _fr[3]); }, "rankine");
+            else fn(reg, _rcsK, _fr);
+            _fpHalfOut = false;
+            return;
+        }
+        RcStagesRef(reg);
+    }
+
+    /// <summary>The combiner stages + final combiner on the prepared registers (the interpreter: the reference for the compiled form).</summary>
+    private void RcStagesRef(Vec4[] reg)
+    {
+        var spare = _rcRegB;
+        uint en = _rcsEn;
+        int n = Math.Clamp((int)(en & 15), 1, 8);
         _rcTrace.Clear();
         for (int s = 0; s < n; s++)
         {

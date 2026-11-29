@@ -686,15 +686,29 @@ public sealed partial class NvGeForce
         for (int s = 0; s < 2; s++) { _cbsInA[s] = G(inst, 0x260 + s * 4); _cbsInC[s] = G(inst, 0x268 + s * 4); _cbsOutA[s] = G(inst, 0x278 + s * 4); _cbsOutC[s] = G(inst, 0x280 + s * 4); }
         _cbsF0 = G(inst, 0x288); _cbsF1 = G(inst, 0x28c);
         _cbsSf = G(inst, 0x344); _cbsDf = G(inst, 0x348); _cbsEq = G(inst, 0x350); _cbsBc = Vec4.FromArgb(G(inst, 0x34c));
+        CbJitSnap();
     }
 
     private Vec4 Combine(uint inst, Vec4 prim, Vec4 sec, Vec4 t0, Vec4 t1, Vec4 fog)
     {
         if (inst != _cbsInst || _gVer != _cbsVer) CbSnap(inst);
-        var reg = _cbRegA; var spare = _cbRegB; Array.Clear(reg);
+        var reg = _cbRegA; Array.Clear(reg);
         reg[1] = _cbsC0; reg[2] = _cbsC1;
         reg[3] = fog; reg[4] = prim; reg[5] = sec; reg[8] = t0; reg[9] = t1;
         reg[12] = new Vec4(0, 0, 0, t0.W);   // spare0 starts with texture 0's alpha (GL rule)
+        if (CbJitFn() is { } fn)
+        {
+            if (ShaderJitDiff) { RcDiff(fn, reg, _cbsK, CbStagesRef, "celsius"); return CbStagesRef(reg); }
+            fn(reg, _cbsK, _cbOut);
+            return new Vec4(_cbOut[0], _cbOut[1], _cbOut[2], _cbOut[3]);
+        }
+        return CbStagesRef(reg);
+    }
+
+    /// <summary>The combiner stages + final combiner on the prepared registers (the interpreter: the reference for the compiled form).</summary>
+    private Vec4 CbStagesRef(Vec4[] reg)
+    {
+        var spare = reg == _cbRegA ? _cbRegB : _cbRegA;
         for (int s = 0; s < 2; s++)
         {
             uint inA = _cbsInA[s], inC = _cbsInC[s], outA = _cbsOutA[s], outC = _cbsOutC[s];
