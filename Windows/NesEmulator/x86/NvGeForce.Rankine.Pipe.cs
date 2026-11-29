@@ -4,6 +4,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace NesEmulator.X86;
 
@@ -26,7 +29,7 @@ public sealed partial class NvGeForce
         switch (mthd)
         {
             case 0x1808:
-                if (data != 0) { _rPrim = (int)data; _inline.Clear(); _elems.Clear(); _immN = 0; if (_imm.Count > 1 << 16) _imm.RemoveRange(1 << 16, _imm.Count - (1 << 16)); }
+                if (data != 0) { _rPrim = (int)data; _inline.Clear(); _elems.Clear(); _immN = 0; if (_imm.Count > 1 << 16) _imm.RemoveRange(1 << 16, _imm.Count - (1 << 16)); TrimPools(); }
                 else { RankineFlush(inst); _rPrim = 0; }
                 return true;
             case 0x1818: _inline.Add(data); return true;
@@ -104,20 +107,26 @@ public sealed partial class NvGeForce
 
     private static int AttrWords(int type, int size) => size == 0 ? 0 : type switch { 2 => size, 0 or 4 or 7 => 1, _ => (size + 1) / 2 };
 
-    private static void DecodeAttr(int type, int size, Func<int, uint> word, float[] dst, int o)
+    // the words of one attribute: from the inline VERTEX_DATA (InlineWords) or a vertex buffer (DmaWords, read through the DMA object at
+    // each call, in the same order as before: a read can reach a BAR); structs, so decoding allocates nothing
+    private interface IAttrWords { uint Word(int k); }
+    private readonly struct InlineWords : IAttrWords { private readonly List<uint> _l; private readonly int _b; public InlineWords(List<uint> l, int b) { _l = l; _b = b; } public uint Word(int k) => _l[_b + k]; }
+    private readonly struct DmaWords : IAttrWords { private readonly NvGeForce _g; private readonly uint _dma, _a; public DmaWords(NvGeForce g, uint dma, uint a) { _g = g; _dma = dma; _a = a; } public uint Word(int k) => _g.DmaReadU32(_dma, _a + (uint)k * 4); }
+
+    private static void DecodeAttr<TW>(int type, int size, in TW src, float[] dst, int o) where TW : struct, IAttrWords
     {
         dst[o] = 0; dst[o + 1] = 0; dst[o + 2] = 0; dst[o + 3] = 1;
         switch (type)
         {
-            case 2: for (int c = 0; c < size && c < 4; c++) dst[o + c] = F32(word(c)); break;
+            case 2: for (int c = 0; c < size && c < 4; c++) dst[o + c] = F32(src.Word(c)); break;
             case 0:                                                           // B8G8R8A8 UNORM: x = R (byte 2), y = G, z = B, w = A
-            { uint w = word(0); dst[o] = ((w >> 16) & 0xff) / 255f; dst[o + 1] = ((w >> 8) & 0xff) / 255f; dst[o + 2] = (w & 0xff) / 255f; dst[o + 3] = (w >> 24) / 255f; break; }
+            { uint w = src.Word(0); dst[o] = ((w >> 16) & 0xff) / 255f; dst[o + 1] = ((w >> 8) & 0xff) / 255f; dst[o + 2] = (w & 0xff) / 255f; dst[o + 3] = (w >> 24) / 255f; break; }
             case 4: case 7:
-            { uint w = word(0); for (int c = 0; c < size && c < 4; c++) { float b = (w >> (8 * c)) & 0xff; dst[o + c] = type == 4 ? b / 255f : b; } break; }
+            { uint w = src.Word(0); for (int c = 0; c < size && c < 4; c++) { float b = (w >> (8 * c)) & 0xff; dst[o + c] = type == 4 ? b / 255f : b; } break; }
             default:                                                          // 16-bit: SNORM (1), half float (3), SSCALED (5)
                 for (int c = 0; c < size && c < 4; c++)
                 {
-                    uint w = word(c >> 1); short s = (short)(w >> (16 * (c & 1)));
+                    uint w = src.Word(c >> 1); short s = (short)(w >> (16 * (c & 1)));
                     dst[o + c] = type == 1 ? Math.Max(-1f, s / 32767f) : type == 3 ? (float)BitConverter.Int16BitsToHalf(s) : s;
                 }
                 break;
@@ -136,11 +145,22 @@ public sealed partial class NvGeForce
         _attrCur.AsSpan().CopyTo(_imm[_immN++]);
     }
 
-    private List<float[]> RankineVertices(uint inst)
+    private float[] VinSlot(int i)
     {
-        if (_immN > 0) return _imm.GetRange(0, _immN);
-        var res = new List<float[]>();
-        var fmt = new (int type, int size, int stride)[16];
+        var p = _rs.Vin;
+        if (i == p.Count) p.Add(new float[64]);
+        var v = p[i]; Array.Copy(_attrCur, v, 64);
+        return v;
+    }
+
+    private readonly (int type, int size, int stride)[] _vfmt = new (int, int, int)[16];
+
+    /// <summary>The vertices of the open BEGIN_END: list[0..count) (pooled arrays, valid until the next draw).</summary>
+    private int RankineVertices(uint inst, out List<float[]> list)
+    {
+        if (_immN > 0) { list = _imm; return _immN; }
+        list = _rs.Vin; int nres = 0;
+        var fmt = _vfmt;
         int perVtx = 0;
         for (int i = 0; i < 16; i++)
         {
@@ -150,34 +170,33 @@ public sealed partial class NvGeForce
         }
         if (_inline.Count > 0 && perVtx > 0)
         {
-            for (int b = 0; b + perVtx <= _inline.Count && res.Count < 1 << 20; b += perVtx)
+            for (int b = 0; b + perVtx <= _inline.Count && nres < 1 << 20; b += perVtx)
             {
-                var v = (float[])_attrCur.Clone(); int o = b;
+                var v = VinSlot(nres); int o = b;
                 for (int i = 0; i < 16; i++)
                 {
                     int n = AttrWords(fmt[i].type, fmt[i].size); if (n == 0) continue;
-                    int bo = o; DecodeAttr(fmt[i].type, fmt[i].size, k => _inline[bo + k], v, i * 4); o += n;
+                    DecodeAttr(fmt[i].type, fmt[i].size, new InlineWords(_inline, o), v, i * 4); o += n;
                 }
-                res.Add(v);
+                nres++;
             }
-            return res;
+            return nres;
         }
         foreach (int e in _elems)
         {
-            var v = (float[])_attrCur.Clone();
+            var v = VinSlot(nres);
             for (int i = 0; i < 16; i++)
             {
                 if (fmt[i].size == 0) continue;
                 uint vb = G(inst, 0x1680 + i * 4);
                 uint dma = G(inst, ((vb & 0x80000000) != 0 ? 0x1a0 : 0x19c) | 0x8000);
                 uint a = (vb & 0x0fffffff) + (uint)(e * fmt[i].stride);
-                uint aa = a;
-                DecodeAttr(fmt[i].type, fmt[i].size, k => DmaReadU32(dma, aa + (uint)k * 4), v, i * 4);
+                DecodeAttr(fmt[i].type, fmt[i].size, new DmaWords(this, dma, a), v, i * 4);
             }
-            res.Add(v);
-            if (res.Count >= 1 << 20) break;
+            nres++;
+            if (nres >= 1 << 20) break;
         }
-        return res;
+        return nres;
     }
 
     private uint DmaReadU32(uint dma, uint a)
@@ -203,7 +222,7 @@ public sealed partial class NvGeForce
         for (int i = 0; i < 64; i++) vout[i] = 0;
         vout[3 * 4 + 3] = vout[4 * 4 + 3] = 1;
         int pc = (int)G(inst, 0x1ea0);
-        var stack = new Stack<int>();
+        var stack = _rs.VpStack; stack.Clear();
         for (int steps = 0; steps < 4096 && pc is >= 0 and < 544; steps++)
         {
             int b = pc * 4;
@@ -221,8 +240,7 @@ public sealed partial class NvGeForce
             if ((h0 & (1u << 14)) != 0)
             {
                 int cond = (int)(h0 >> 11) & 7; pass = false;
-                int[] cs = { (int)(h0 >> 9) & 3, (int)(h0 >> 7) & 3, (int)(h0 >> 5) & 3, (int)(h0 >> 3) & 3 };
-                for (int c = 0; c < 4; c++) if (CondTest(cond, _vcc[cs[c]])) pass = true;   // (per component for writes; any for branches)
+                for (int c = 0; c < 4; c++) if (CondTest(cond, _vcc[(int)(h0 >> (9 - 2 * c)) & 3])) pass = true;   // (per component for writes; any for branches)
             }
             bool last = (h3 & 1) != 0;
             // scalar flow control
@@ -361,7 +379,7 @@ public sealed partial class NvGeForce
     {
         for (int i = 0; i < 64; i++) vout[i] = 0;
         float x = vin[0], y = vin[1], z = vin[2], w = vin[3];
-        float[] mv = RMat(inst, 0x480), pj = RMat(inst, 0x680);
+        float[] mv = RMatInto(inst, 0x480, _rs.Mv), pj = RMatInto(inst, 0x680, _rs.Pj);
         // the 45.23 driver loads the composite world-view-projection into PROJECTION (MODELVIEW is the lighting/eye matrix): clip = P x v
         // (DotProduct3 SDK sample: MV z' = 2 - z, P w = 2 - z; P x MV x v put the quad behind the eye). X86_NVFFMV=1: clip = P x MV x v
         float ex = x, ey = y, ez = z, ew = w;
@@ -396,7 +414,7 @@ public sealed partial class NvGeForce
             int si = (8 + t) * 4;
             if (G(inst, 0x240 + t * 4) != 0)
             {
-                float[] tm = RMat(inst, 0x6c0 + t * 64);
+                float[] tm = RMatInto(inst, 0x6c0 + t * 64, _rs.Tm);
                 for (int r = 0; r < 4; r++) vout[si + r] = tm[r * 4] * vin[si] + tm[r * 4 + 1] * vin[si + 1] + tm[r * 4 + 2] * vin[si + 2] + tm[r * 4 + 3] * vin[si + 3];
             }
             else for (int c = 0; c < 4; c++) vout[si + c] = vin[si + c];
@@ -423,9 +441,11 @@ public sealed partial class NvGeForce
     }
     private static readonly bool FfNoFog = Environment.GetEnvironmentVariable("X86_NVFFNOFOG") == "1";   // old: no fixed-function fog factor
 
-    private float[] RMat(uint inst, int b)
+    private float[] RMat(uint inst, int b) => RMatInto(inst, b, new float[16]);
+
+    private float[] RMatInto(uint inst, int b, float[] m)
     {
-        var m = new float[16]; bool any = false;
+        Array.Clear(m); bool any = false;
         for (int i = 0; i < 16; i++) { uint u = G(inst, b + i * 4); m[FfTranspose ? (i & 3) * 4 + (i >> 2) : i] = F32(u); any |= u != 0; }
         if (!any) m[0] = m[5] = m[10] = m[15] = 1;
         return m;
@@ -452,18 +472,20 @@ public sealed partial class NvGeForce
     {
         if (_rPrim == 0) return;
         if (NoRaster) return;   // (X86_NVNORASTER: no vertex fetch either - it only reads memory)
-        var vin = RankineVertices(inst);
-        if (vin.Count == 0) return;
+        int nv = RankineVertices(inst, out var vin);
+        if (nv == 0) return;
+        _rs.RtValid = false; _rs.ClipN = 0;   // (the CPU may have changed PRAMIN / VRAM since the last draw)
         float tx = F32(G(inst, 0xa20)), ty = F32(G(inst, 0xa24)), tz = F32(G(inst, 0xa28));
         float sx = F32(G(inst, 0xa30)), sy = F32(G(inst, 0xa34)), sz = F32(G(inst, 0xa38));
-        var vs = new RVert[vin.Count];
+        var vs = _rs.Vs;
+        while (vs.Count < nv) vs.Add(new RVert());
         bool clipSpace = (G(inst, 0x1e94) & 0x102) == 2 && !ScreenVp;
         _clipZ = clipSpace; _clipZ0 = F32(G(inst, 0xa28));
-        var vout = new float[64];
-        for (int i = 0; i < vin.Count; i++)
+        var vout = _rs.Vout;
+        for (int i = 0; i < nv; i++)
         {
             if ((G(inst, 0x1e94) & 2) != 0) RunVp(inst, vin[i], vout); else FixedFunction(inst, vin[i], vout);
-            var v = new RVert();
+            var v = vs[i];
             Array.Copy(vout, v.Var, 64);
             // Kelvin-style: the program's position is already in screen space (x, y in pixels, z in depth units); w is the clip w,
             // used for perspective-correct varyings only (X86_RKW=rhw: read it as 1/w instead)
@@ -474,7 +496,6 @@ public sealed partial class NvGeForce
                 v.X = vout[0] * iw * sx + tx; v.Y = vout[1] * iw * sy + ty; v.Z = vout[2] * iw * sz + tz; v.Iw = iw;
             }
             else { v.X = vout[0]; v.Y = vout[1]; v.Z = vout[2]; v.Iw = RkwRhw ? w : 1 / w; }
-            vs[i] = v;
         }
         if (OpLog != null && ProgDump)
         {
@@ -497,7 +518,7 @@ public sealed partial class NvGeForce
                 sb.Append(" ->");
                 for (int oi = 0; oi < 16; oi++) if (o0.Var[oi * 4] != 0 || o0.Var[oi * 4 + 1] != 0 || o0.Var[oi * 4 + 2] != 0) sb.Append($" o{oi}=({o0.Var[oi * 4]:G4},{o0.Var[oi * 4 + 1]:G4},{o0.Var[oi * 4 + 2]:G4},{o0.Var[oi * 4 + 3]:G4})");
                 if ((eng & 2) == 0) OpLog($"rankine ffmat mv {string.Join(",", RMat(inst, 0x480).Select(v => v.ToString("G4")))} pj {string.Join(",", RMat(inst, 0x680).Select(v => v.ToString("G4")))} vp {F32(G(inst, 0xa30))},{F32(G(inst, 0xa34))},{F32(G(inst, 0xa38))} / {F32(G(inst, 0xa20))},{F32(G(inst, 0xa24))},{F32(G(inst, 0xa28))}");
-                OpLog($"rankine draw eng {eng:X} rc {G(inst, 0x8fc):X}/{G(inst, 0x900):X}/{G(inst, 0x904):X}/{G(inst, 0x910):X}/{G(inst, 0x914):X} s1 {G(inst, 0x920):X}/{G(inst, 0x924):X}/{G(inst, 0x930):X}/{G(inst, 0x934):X} fin {G(inst, 0x8f4):X}/{G(inst, 0x8f8):X} fpc {G(inst, 0x1d60):X} vp {vps} fp {fpa:X} prim {_rPrim} n {vin.Count} zt {G(inst, 0xa74)} zf {G(inst, 0xa6c):X} blend {G(inst, 0x310)} {G(inst, 0x314):X}/{G(inst, 0x318):X} at {G(inst, 0x304)} cull {G(inst, 0x183c)} tex0 {RTexInfo(inst, 0)} tex1 {RTexInfo(inst, 1)} tex2 {RTexInfo(inst, 2)} cube2 {(G(inst, 0x1a44) & 4) != 0} tex3 {RTexInfo(inst, 3)}{sb}");
+                OpLog($"rankine draw eng {eng:X} rc {G(inst, 0x8fc):X}/{G(inst, 0x900):X}/{G(inst, 0x904):X}/{G(inst, 0x910):X}/{G(inst, 0x914):X} s1 {G(inst, 0x920):X}/{G(inst, 0x924):X}/{G(inst, 0x930):X}/{G(inst, 0x934):X} fin {G(inst, 0x8f4):X}/{G(inst, 0x8f8):X} fpc {G(inst, 0x1d60):X} vp {vps} fp {fpa:X} prim {_rPrim} n {nv} zt {G(inst, 0xa74)} zf {G(inst, 0xa6c):X} blend {G(inst, 0x310)} {G(inst, 0x314):X}/{G(inst, 0x318):X} at {G(inst, 0x304)} cull {G(inst, 0x183c)} tex0 {RTexInfo(inst, 0)} tex1 {RTexInfo(inst, 1)} tex2 {RTexInfo(inst, 2)} cube2 {(G(inst, 0x1a44) & 4) != 0} tex3 {RTexInfo(inst, 3)}{sb}");
             }
         }
         if (RankinePrims < 4 && OpLog != null)
@@ -508,7 +529,7 @@ public sealed partial class NvGeForce
             for (int ai = 0; ai < 16; ai++) { uint vf = G(inst, 0x1740 + ai * 4); if ((vf & 0xf0) != 0) sb2.Append($" a{ai}[{vf:X} @{G(inst, 0x1680 + ai * 4):X}]=({i0[ai * 4]:G4},{i0[ai * 4 + 1]:G4},{i0[ai * 4 + 2]:G4},{i0[ai * 4 + 3]:G4})"); }
             OpLog($"rankine attrs{sb2} vpstart {G(inst, 0x1ea0)} vpinst@start {_vpInst[G(inst, 0x1ea0) * 4]:X8} {_vpInst[G(inst, 0x1ea0) * 4 + 1]:X8} {_vpInst[G(inst, 0x1ea0) * 4 + 2]:X8} {_vpInst[G(inst, 0x1ea0) * 4 + 3]:X8}");
             OpLog($"rankine in v0 ({i0[0]},{i0[1]},{i0[2]},{i0[3]}) v3 ({i0[12]:F2},{i0[13]:F2},{i0[14]:F2},{i0[15]:F2}) inline {_inline.Count} elems {_elems.Count} fmt0 {G(inst, 0x1740):X} c118 ({F32(_vpConst[472])},{F32(_vpConst[473])},{F32(_vpConst[474])},{F32(_vpConst[475])}) c119 ({F32(_vpConst[476])},{F32(_vpConst[477])},{F32(_vpConst[478])},{F32(_vpConst[479])})");
-            OpLog($"rankine prim {_rPrim} verts {vs.Length} v0 scr ({v0.X:F1},{v0.Y:F1},{v0.Z:F1}) iw {v0.Iw:G3} col0 ({v0.Var[12]:F2},{v0.Var[13]:F2},{v0.Var[14]:F2},{v0.Var[15]:F2}) tc0 ({v0.Var[32]:F2},{v0.Var[33]:F2}) vp {G(inst, 0x1ea0)} vt {tx},{ty},{tz} vsc {sx},{sy},{sz}");
+            OpLog($"rankine prim {_rPrim} verts {nv} v0 scr ({v0.X:F1},{v0.Y:F1},{v0.Z:F1}) iw {v0.Iw:G3} col0 ({v0.Var[12]:F2},{v0.Var[13]:F2},{v0.Var[14]:F2},{v0.Var[15]:F2}) tc0 ({v0.Var[32]:F2},{v0.Var[33]:F2}) vp {G(inst, 0x1ea0)} vt {tx},{ty},{tz} vsc {sx},{sy},{sz}");
         }
         Array.Clear(_passTc);
         foreach (var f in _fp)
@@ -516,7 +537,7 @@ public sealed partial class NvGeForce
             uint op = (f.W0 >> 24) & 0x3f; int dst = (int)((f.W0 >> 1) & 63), inp = (int)((f.W0 >> 13) & 15);
             if (op == 1 && (f.W0 & 0x80) != 0 && dst < 4 && (f.W1 & 3) == 1 && inp == 4 + dst) _passTc[dst] = true;
         }
-        int n = vs.Length;
+        int n = nv;
         switch (_rPrim)
         {
             case 5: for (int i = 0; i + 2 < n; i += 3) RTri(inst, vs[i], vs[i + 1], vs[i + 2]); break;                   // TRIANGLES
@@ -524,7 +545,7 @@ public sealed partial class NvGeForce
             case 7: case 10: for (int i = 1; i + 1 < n; i++) RTri(inst, vs[0], vs[i], vs[i + 1]); break;                // FAN, POLYGON
             case 8: for (int i = 0; i + 3 < n; i += 4) { RTri(inst, vs[i], vs[i + 1], vs[i + 2]); RTri(inst, vs[i], vs[i + 2], vs[i + 3]); } break;
             case 9: for (int i = 0; i + 3 < n; i += 2) { RTri(inst, vs[i], vs[i + 1], vs[i + 3]); RTri(inst, vs[i], vs[i + 3], vs[i + 2]); } break;
-            case 1: foreach (var v in vs) RPoint(inst, v); break;                                                       // POINTS
+            case 1: for (int i = 0; i < n; i++) RPoint(inst, vs[i]); break;                                                       // POINTS
             case 2: for (int i = 0; i + 1 < n; i += 2) RLine(inst, vs[i], vs[i + 1]); break;                           // LINES
             case 3: for (int i = 0; i < n; i++) RLine(inst, vs[i], vs[(i + 1) % n]); break;                             // LINE_LOOP
             case 4: for (int i = 0; i + 1 < n; i++) RLine(inst, vs[i], vs[i + 1]); break;                               // LINE_STRIP
@@ -536,7 +557,7 @@ public sealed partial class NvGeForce
             uint cb = (cdma != 0 ? DmaAddr(cdma, G(inst, 0x210)).addr : G(inst, 0x210)) & VramMask;
             int cp = (int)(G(inst, 0x20c) & 0xffff);
             uint probe = (uint)(cb + DtProbe[1] * cp + DtProbe[0] * 4) & VramMask;
-            OpLog($"rankine dt eng {G(inst, 0x1e94):X} fp {G(inst, 0x8e4):X} rt {G(inst, 0x210):X} prim {_rPrim} n {vin.Count} pix {RankinePixels - _dtLastPix} blend {G(inst, 0x310)} {G(inst, 0x314):X}/{G(inst, 0x318):X} eq {G(inst, 0x320):X} zt {G(inst, 0xa74)} zf {G(inst, 0xa6c):X} st {G(inst, 0x328)} cmask {G(inst, 0x324):X} centre {BitConverter.ToUInt32(_v.Ram, (int)probe):X8} cb {cb:X} rej {string.Join("/", _dc)} vp {G(inst, 0x1ea0)} v0 ({vs[0].X:F0},{vs[0].Y:F0},{vs[0].Z:G3},{vs[0].Iw:G3})");
+            OpLog($"rankine dt eng {G(inst, 0x1e94):X} fp {G(inst, 0x8e4):X} rt {G(inst, 0x210):X} prim {_rPrim} n {nv} pix {RankinePixels - _dtLastPix} blend {G(inst, 0x310)} {G(inst, 0x314):X}/{G(inst, 0x318):X} eq {G(inst, 0x320):X} zt {G(inst, 0xa74)} zf {G(inst, 0xa6c):X} st {G(inst, 0x328)} cmask {G(inst, 0x324):X} centre {BitConverter.ToUInt32(_v.Ram, (int)probe):X8} cb {cb:X} rej {string.Join("/", _dc)} vp {G(inst, 0x1ea0)} v0 ({vs[0].X:F0},{vs[0].Y:F0},{vs[0].Z:G3},{vs[0].Iw:G3})");
             _dtLastPix = RankinePixels; Array.Clear(_dc);
         }
         if (RankinePrims < 12 && OpLog != null)
@@ -546,13 +567,14 @@ public sealed partial class NvGeForce
     // ---------------- the rasterizer + fragment program ----------------
     private struct FpInsn { public uint W0, W1, W2, W3; public float C0, C1, C2, C3; public bool HasConst; }
     private FpInsn[] _fp = Array.Empty<FpInsn>();
+    private int _fpFinMask = 0xfff;
 
     private void LoadFp(uint inst)
     {
         uint p = G(inst, 0x8e4);
         uint dma = G(inst, ((p & 2) != 0 ? 0x188 : 0x184) | 0x8000);
         uint off = p & ~3u;
-        var list = new List<FpInsn>();
+        var list = _rs.FpBuf; int nf = 0;
         static uint Sw(uint w) => w;   // (the NVIDIA driver uploads native-order words; Mesa halfword-swaps its own uploads)
         for (int i = 0; i < 512; i++)
         {
@@ -565,10 +587,13 @@ public sealed partial class NvGeForce
                 f.C0 = F32(Sw(DmaRead32Any(dma, off))); f.C1 = F32(Sw(DmaRead32Any(dma, off + 4))); f.C2 = F32(Sw(DmaRead32Any(dma, off + 8))); f.C3 = F32(Sw(DmaRead32Any(dma, off + 12)));
                 off += 16;
             }
-            list.Add(f);
+            list[nf++] = f;
             if ((f.W0 & 1) != 0) break;
         }
-        _fp = list.ToArray();
+        _fpFinMask = 0;   // the FP inputs the program reads (FpSrc type 1: f[input], clamped to 11)
+        for (int i = 0; i < nf; i++) { ref var q = ref list[i]; if ((q.W1 & 3) == 1 || (q.W2 & 3) == 1 || (q.W3 & 3) == 1) _fpFinMask |= 1 << Math.Min((int)(q.W0 >> 13) & 15, 11); }
+        _fp = _rs.FpByLen[nf] ??= new FpInsn[nf];   // (one array per program length: _fp.Length is the program length)
+        Array.Copy(list, _fp, nf);
         // programs that hand the combiners packed values (pack opcodes into R0/R1: the PS 1.x path) are not modelled: their FP output is
         // used directly; the others feed H0-H3 to the combiners
         _fpPacks = Array.Exists(_fp, f => ((f.W0 >> 24) & 0x3f) is 0x13 or 0x24 or 0x27 or 0x29 or 0x2e or 0x2f);
@@ -787,6 +812,7 @@ public sealed partial class NvGeForce
         t.Mip = t.Levels > 1 && t.MinF >= 3;
         if (t.Fmt == 0xb) { uint p = G(inst, 0x1840 + u * 4); t.Pal = p & ~0x3fu; t.PalDma = G(inst, ((p & 2) != 0 ? 0x188 : 0x184) | 0x8000); }   // TEX_PALETTE_OFFSET (A8R8G8B8 entries)
         t.Ok = t.W > 0 && t.H > 0 && t.Dma != 0;
+        t.Bpp = TexBpp(t.Fmt);
         return t;
     }
 
@@ -839,16 +865,17 @@ public sealed partial class NvGeForce
         uint faceBytes = 0; int w = t.W, h = t.H;
         for (int l = 0; l < t.Levels; l++) { faceBytes += LevelBytes(t.Fmt, w, h); w = Math.Max(1, w >> 1); h = Math.Max(1, h >> 1); }
         faceBytes = (faceBytes + CubeAlign - 1) & ~(CubeAlign - 1);   // (faces 256-byte aligned: GT1 32x32 X8R8G8B8 faces 0x1600 apart)
-        var tf = t; tf.Base = t.Base + (uint)face * faceBytes; tf.WrapS = tf.WrapT = 3;
+        var tf = t; tf.Base = t.Base + (uint)face * faceBytes; tf.Addr = t.Addr + (uint)face * faceBytes; tf.WrapS = tf.WrapT = 3;
         return SampleLevel(tf, 0, fu, fv, tf.Lin);
     }
 
-    private static RVert Moved(RVert v, float dx, float dy)
+    private RVert Moved(RVert v, float dx, float dy)
     {
-        var r = new RVert { X = v.X + dx, Y = v.Y + dy, Z = v.Z, Iw = v.Iw };
+        var r = ClipVert(); r.X = v.X + dx; r.Y = v.Y + dy; r.Z = v.Z; r.Iw = v.Iw;
         Array.Copy(v.Var, r.Var, 64);
         return r;
     }
+    private static readonly float[] SpriteU = { 0, 1, 1, 0 }, SpriteV = { 0, 0, 1, 1 };
 
     /// <summary>A point: a screen-aligned square of the point size (output 6 .x, or POINT_SIZE), texcoords 0..1 across it when point
     /// sprites are on (0x1EE8 POINT_SPRITE).</summary>
@@ -858,14 +885,16 @@ public sealed partial class NvGeForce
         if (!(size > 0)) size = 1;
         float h = Math.Clamp(size, 1, 256) * 0.5f;
         bool sprite = (G(inst, 0x1ee8) & 1) != 0;
-        var q = new[] { Moved(v, -h, -h), Moved(v, h, -h), Moved(v, h, h), Moved(v, -h, h) };
+        int mark = _rs.ClipN;   // (the pooled corner vertices are free again once the two triangles are drawn)
+        RVert q0 = Moved(v, -h, -h), q1 = Moved(v, h, -h), q2 = Moved(v, h, h), q3 = Moved(v, -h, h);
         if (sprite)
-        {
-            float[] su = { 0, 1, 1, 0 }, sv = { 0, 0, 1, 1 };
-            for (int k = 0; k < 4; k++) for (int t = 0; t < 8; t++) { q[k].Var[(8 + t) * 4] = su[k]; q[k].Var[(8 + t) * 4 + 1] = sv[k]; }
-        }
+            for (int k = 0; k < 4; k++)
+            {
+                var qk = k == 0 ? q0 : k == 1 ? q1 : k == 2 ? q2 : q3;
+                for (int t = 0; t < 8; t++) { qk.Var[(8 + t) * 4] = SpriteU[k]; qk.Var[(8 + t) * 4 + 1] = SpriteV[k]; }
+            }
         _noCullR = true;
-        try { RTri(inst, q[0], q[1], q[2]); RTri(inst, q[0], q[2], q[3]); } finally { _noCullR = false; }
+        try { RTri(inst, q0, q1, q2); RTri(inst, q0, q2, q3); } finally { _noCullR = false; _rs.ClipN = mark; }
     }
 
     /// <summary>A line: a one-pixel-wide quad along it.</summary>
@@ -875,12 +904,13 @@ public sealed partial class NvGeForce
         float len = MathF.Sqrt(dx * dx + dy * dy); if (len == 0) return;
         float nx = -dy / len * 0.5f, ny = dx / len * 0.5f;
         _noCullR = true;
+        int mark = _rs.ClipN;
         try
         {
             var a0 = Moved(a, nx, ny); var a1 = Moved(a, -nx, -ny); var b0 = Moved(b, nx, ny); var b1 = Moved(b, -nx, -ny);
             RTri(inst, a0, b0, b1); RTri(inst, a0, b1, a1);
         }
-        finally { _noCullR = false; }
+        finally { _noCullR = false; _rs.ClipN = mark; }
     }
     private bool _noCullR;
 
@@ -896,15 +926,23 @@ public sealed partial class NvGeForce
         if (inW && gbOk && (!_clipZ || (a.Z >= _clipZ0 && b.Z >= _clipZ0 && c.Z >= _clipZ0))) { RTriIn(inst, a, b, c); return; }
         // homogeneous clipping (screen x, y, z times w are linear in clip space): w >= eps, and for clip-space programs the D3D near
         // plane (depth >= the viewport's z translate); varyings linear in clip space
+        int mark = _rs.ClipN;
+        try { RTriClip(inst, a, b, c, gbOk); } finally { _rs.ClipN = mark; }
+    }
+
+    private void RTriClip(uint inst, RVert a, RVert b, RVert c, bool gbOk)
+    {
+        const float Gb = 8192;
         const float eps = 1e-5f;
         static float W(RVert v) => v.Iw == 0 ? -1 : 1 / v.Iw;
-        var poly = new List<RVert> { a, b, c };
+        var poly = _rs.PolyA; poly.Clear(); poly.Add(a); poly.Add(b); poly.Add(c);
+        var outp = _rs.PolyB;
         for (int plane = 0; plane < 6; plane++)
         {
             if (plane == 1 && !_clipZ) continue;
             if (plane >= 2 && gbOk) break;
             float D(RVert v) { float w = W(v); return plane switch { 0 => w - eps, 1 => (v.Z - _clipZ0) * w, 2 => (v.X + Gb) * w, 3 => (Gb - v.X) * w, 4 => (v.Y + Gb) * w, _ => (Gb - v.Y) * w }; }
-            var outp = new List<RVert>();
+            outp.Clear();
             for (int i = 0; i < poly.Count; i++)
             {
                 RVert p = poly[i], q = poly[(i + 1) % poly.Count];
@@ -915,7 +953,7 @@ public sealed partial class NvGeForce
                 {
                     float t = dp / (dp - dq);
                     float wp = W(p), wq = W(q);
-                    var r = new RVert();
+                    var r = ClipVert();
                     float cxp = p.X * wp, cyp = p.Y * wp, czp = p.Z * wp, cxq = q.X * wq, cyq = q.Y * wq, czq = q.Z * wq;
                     float w = wp + (wq - wp) * t;
                     if (w <= 0) w = eps;
@@ -924,7 +962,7 @@ public sealed partial class NvGeForce
                     outp.Add(r);
                 }
             }
-            poly = outp;
+            (poly, outp) = (outp, poly);
             if (poly.Count < 3) { _dc[1]++; return; }
         }
         for (int i = 1; i + 1 < poly.Count; i++) RTriIn(inst, poly[0], poly[i], poly[i + 1]);
@@ -936,30 +974,61 @@ public sealed partial class NvGeForce
     /// (3DMark2000/2001 SE) reaches its score many times faster; the 2D/GDI score screens still draw. Pictures of 3D scenes are blank.</summary>
     internal static readonly bool NoRaster = Environment.GetEnvironmentVariable("X86_NVNORASTER") == "1";
 
+    private void RtSnap(uint inst)
+    {
+        ref var s = ref _rs.Rt;
+        _rs.RtValid = true; _rs.RtInst = inst;
+        uint rtf = G(inst, 0x208), pitches = G(inst, 0x20c);
+        s.Rtf = rtf; s.Cfmt = (int)(rtf & 0x1f); s.Cbpp = s.Cfmt == 3 ? 2 : s.Cfmt == 9 ? 1 : 4;
+        s.Z16 = ((rtf >> 5) & 7) == 1;
+        uint cdma = G(inst, 0x194 | 0x8000), zdma = G(inst, 0x198 | 0x8000);
+        s.Cbase = (cdma != 0 ? DmaAddr(cdma, G(inst, 0x210)).addr : G(inst, 0x210)) & VramMask;
+        s.Zbase = (zdma != 0 ? DmaAddr(zdma, G(inst, 0x214)).addr : G(inst, 0x214)) & VramMask;
+        s.Cpitch = (int)(pitches & 0xffff); s.Zpitch = (int)(pitches >> 16);
+        uint hz = G(inst, 0x200), vt = G(inst, 0x204);
+        s.Rx0 = (int)(hz & 0xffff); s.Rw = (int)(hz >> 16); s.Ry0 = (int)(vt & 0xffff); s.Rh = (int)(vt >> 16);
+        s.Sh = G(inst, 0x8c0); s.Sv = G(inst, 0x8c4);
+        s.Zt = G(inst, 0xa74) != 0; s.Zw = G(inst, 0xa70) != 0;
+        s.Zf = G(inst, 0xa6c);
+        if (ZEqLoose && s.Zf == 0x202) s.Zf = 0x203;
+        s.At = G(inst, 0x304) != 0; s.Af = G(inst, 0x308); s.Aref = (G(inst, 0x30c) & 0xff) / 255f;
+        s.Blend = G(inst, 0x310) != 0;
+        s.Bs = G(inst, 0x314); s.Bd = G(inst, 0x318); s.Beq = G(inst, 0x320); s.Bcol = G(inst, 0x31c);
+        uint cmask = G(inst, 0x324);
+        if (cmask == 0 && !_rankineMaskSeen) cmask = 0x01010101;
+        s.Keep = ((cmask & 0xff) == 0 ? 0xffu : 0) | ((cmask & 0xff00) == 0 ? 0xff00u : 0) | ((cmask & 0xff0000) == 0 ? 0xff0000u : 0) | ((cmask & 0xff000000) == 0 ? 0xff000000u : 0);
+        // VP on, FP off (ENGINE 0x106: CPU test 2): the combiners read the units directly, projective (experiment X86_NVRC=1: register
+        // combiners when ENGINE bit 0 is clear - the 45.23 driver draws with the FP then too, so off by default)
+        s.UseRc = RcOn ? (G(inst, 0x1e94) & 1) == 0 : !RcOffNoFp && (G(inst, 0x1e94) & 3) == 2;
+        s.Cull = G(inst, 0x183c); s.CullFace = G(inst, 0x1830); s.FrontWind = G(inst, 0x1834);
+        s.St2 = G(inst, 0x348) != 0;
+        for (int k = 0; k < 8; k++) { _rs.StF[k] = G(inst, 0x328 + k * 4); _rs.StB[k] = G(inst, 0x348 + k * 4); }
+        for (int u = 0; u < 16; u++) { _rtex[u] = RTexUnit(inst, u); _rcube[u] = (G(inst, 0x1a04 + u * 32) & 4) != 0; TexResolve(ref _rtex[u], true); }
+    }
+
     private void RTriIn(uint inst, RVert a, RVert b, RVert c)
     {
         float area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
         if (area == 0 || float.IsNaN(area)) { _dc[2]++; return; }
-        if (G(inst, 0x183c) != 0 && !_noCullR)
+        // the draw's state (G() cannot change during a draw; retaken after a triangle that could write into PRAMIN)
+        if (!_rs.RtValid || _rs.RtInst != inst) RtSnap(inst);
+        ref readonly var s = ref _rs.Rt;
+        if (s.Cull != 0 && !_noCullR)
         {
             bool ccw = area < 0;                                       // (y grows downward on the screen)
-            bool front = G(inst, 0x1834) == 0x900 ? !ccw : ccw;
-            uint cf = G(inst, 0x1830);
+            bool front = s.FrontWind == 0x900 ? !ccw : ccw;
+            uint cf = s.CullFace;
             if (cf == 0x408 || (cf == 0x405 && !front) || (cf == 0x404 && front)) { _dc[3]++; return; }
         }
         RankineTris++;
         if (NoRaster) return;
         // the target
-        uint rtf = G(inst, 0x208), pitches = G(inst, 0x20c);
-        int cfmt = (int)(rtf & 0x1f), cbpp = cfmt == 3 ? 2 : cfmt == 9 ? 1 : 4;
-        bool z16 = ((rtf >> 5) & 7) == 1;
-        uint cdma = G(inst, 0x194 | 0x8000), zdma = G(inst, 0x198 | 0x8000);
-        uint cbase = (cdma != 0 ? DmaAddr(cdma, G(inst, 0x210)).addr : G(inst, 0x210)) & VramMask;
-        uint zbase = (zdma != 0 ? DmaAddr(zdma, G(inst, 0x214)).addr : G(inst, 0x214)) & VramMask;
-        int cpitch = (int)(pitches & 0xffff), zpitch = (int)(pitches >> 16);
-        uint hz = G(inst, 0x200), vt = G(inst, 0x204);
-        int rx0 = (int)(hz & 0xffff), rw = (int)(hz >> 16), ry0 = (int)(vt & 0xffff), rh = (int)(vt >> 16);
-        uint sh = G(inst, 0x8c0), sv = G(inst, 0x8c4);
+        int cfmt = s.Cfmt, cbpp = s.Cbpp;
+        bool z16 = s.Z16;
+        uint cbase = s.Cbase, zbase = s.Zbase;
+        int cpitch = s.Cpitch, zpitch = s.Zpitch;
+        int rx0 = s.Rx0, rw = s.Rw, ry0 = s.Ry0, rh = s.Rh;
+        uint sh = s.Sh, sv = s.Sv;
         int cx0 = Math.Max(rx0, (int)(sh & 0xffff)), cx1 = Math.Min(rx0 + rw, (int)(sh & 0xffff) + (int)(sh >> 16));
         int cy0 = Math.Max(ry0, (int)(sv & 0xffff)), cy1 = Math.Min(ry0 + rh, (int)(sv & 0xffff) + (int)(sv >> 16));
         if (sh == 0 && sv == 0) { cx0 = rx0; cx1 = rx0 + rw; cy0 = ry0; cy1 = ry0 + rh; }
@@ -967,26 +1036,37 @@ public sealed partial class NvGeForce
         int y0 = Math.Max(cy0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)))), y1 = Math.Min(cy1 - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
         if (x1 < x0 || y1 < y0 || (long)(x1 - x0 + 1) * (y1 - y0 + 1) > 4 << 20) { _dc[4]++; return; }
         // state
-        bool zt = G(inst, 0xa74) != 0, zw = G(inst, 0xa70) != 0;
-        uint zf = G(inst, 0xa6c);
-        if (ZEqLoose && zf == 0x202) zf = 0x203;
-        bool at = G(inst, 0x304) != 0; uint af = G(inst, 0x308); float aref = (G(inst, 0x30c) & 0xff) / 255f;
-        bool blend = G(inst, 0x310) != 0;
-        uint bs = G(inst, 0x314), bd = G(inst, 0x318), beq = G(inst, 0x320), bcol = G(inst, 0x31c);
-        uint cmask = G(inst, 0x324);
-        if (cmask == 0 && !_rankineMaskSeen) cmask = 0x01010101;
-        uint keep = ((cmask & 0xff) == 0 ? 0xffu : 0) | ((cmask & 0xff00) == 0 ? 0xff00u : 0) | ((cmask & 0xff0000) == 0 ? 0xff0000u : 0) | ((cmask & 0xff000000) == 0 ? 0xff000000u : 0);
+        bool zt = s.Zt, zw = s.Zw;
+        uint zf = s.Zf;
+        bool at = s.At; uint af = s.Af; float aref = s.Aref;
+        bool blend = s.Blend;
+        uint bs = s.Bs, bd = s.Bd, beq = s.Beq, bcol = s.Bcol;
+        uint keep = s.Keep;
         float zmax = z16 ? 65535f : 16777215f;
-        for (int u = 0; u < 16; u++) { _rtex[u] = RTexUnit(inst, u); _rcube[u] = (G(inst, 0x1a04 + u * 32) & 4) != 0; }
+        int zbpp = z16 ? 2 : 4;
+        // the texture DMA objects stay resolved unless this triangle's writes can reach PRAMIN: then per-texel lookups, and a new snapshot next time
+        if (WritesReachRamin(cbase, cpitch, cbpp, zbase, zpitch, zbpp, x1, y1))
+        {
+            for (int u = 0; u < 16; u++) { _rtex[u].Fast = false; _rtex[u].PalFast = false; }
+            _rs.RtValid = false;
+        }
         if (TexDumpDir != null) for (int u = 0; u < 4; u++) if (_rtex[u].Ok) DumpTex(_rtex[u]);
         // stencil (Z24S8 only: the low byte of the zeta word); two-sided when STENCIL_ENABLE(1) is set
-        bool frontFace = (area < 0) == (G(inst, 0x1834) != 0x900);
-        int sb = (!frontFace && G(inst, 0x348) != 0) ? 0x348 : 0x328;
-        bool st = !z16 && zpitch > 0 && G(inst, sb) != 0 && !NoStencil;
-        uint sWm = G(inst, sb + 4) & 0xff, sFn = G(inst, sb + 8), sRef = G(inst, sb + 12) & 0xff, sMsk = G(inst, sb + 16) & 0xff;
-        uint sOpF = G(inst, sb + 20), sOpZf = G(inst, sb + 24), sOpZp = G(inst, sb + 28);
-        bool useRc = RcOn ? (G(inst, 0x1e94) & 1) == 0 : !RcOffNoFp && (G(inst, 0x1e94) & 3) == 2;   // VP on, FP off (ENGINE 0x106: CPU test 2): the combiners read the units directly, projective   // (experiment X86_NVRC=1: register combiners when ENGINE bit 0 is clear - the 45.23 driver
-                                                            //  draws with the FP then too, so off by default)
+        bool frontFace = (area < 0) == (s.FrontWind != 0x900);
+        uint[] sk = (!frontFace && s.St2) ? _rs.StB : _rs.StF;
+        bool st = !z16 && zpitch > 0 && sk[0] != 0 && !NoStencil;
+        uint sWm = sk[1] & 0xff, sFn = sk[2], sRef = sk[3] & 0xff, sMsk = sk[4] & 0xff;
+        uint sOpF = sk[5], sOpZf = sk[6], sOpZp = sk[7];
+        bool useRc = s.UseRc;
+        bool zTest = zt && zpitch > 0, zWrite = zt && zw && zpitch > 0;
+        float aX = a.X, aY = a.Y, bX = b.X, bY = b.Y, cX = c.X, cY = c.Y, aZ = a.Z, bZ = b.Z, cZ = c.Z, aW = a.Iw, bW = b.Iw, cW = c.Iw;
+        float[] av = a.Var, bv = b.Var, cv = c.Var;
+        byte[] ram = _v.Ram;
+        uint vmask = VramMask; long vlast = VramBytes - 4;
+        // the interpolated inputs anything reads: the FP's own (useRc: none), the combiners' COL0 / COL1 / FOGC, and TC0-3 when the
+        // combiners sample the units themselves; every one when diagnostics are on
+        bool rcRuns = useRc || FpRcEnv != "0";
+        int finMask = OpLog != null ? 0xffe : ((useRc ? 0 : _fpFinMask) | (rcRuns ? 0b1110 : 0) | (rcRuns && (useRc || (_fpPacks && PackNative)) ? 0xf0 : 0)) & 0xffe;
         float inv = 1 / area;
         for (int y = y0; y <= y1; y++)
         {
@@ -994,69 +1074,87 @@ public sealed partial class NvGeForce
             for (int x = x0; x <= x1; x++)
             {
                 float px = x + 0.5f;
-                float w0 = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) * inv;
-                float w1 = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) * inv;
+                float w0 = ((bX - px) * (cY - py) - (cX - px) * (bY - py)) * inv;
+                float w1 = ((cX - px) * (aY - py) - (aX - px) * (cY - py)) * inv;
                 float w2 = 1 - w0 - w1;
                 if (w0 < 0 || w1 < 0 || w2 < 0) continue;
-                float z = a.Z * w0 + b.Z * w1 + c.Z * w2;
-                uint za = (uint)(zbase + y * zpitch + x * (z16 ? 2 : 4)) & VramMask;
+                float z = aZ * w0 + bZ * w1 + cZ * w2;
+                uint za = (uint)(zbase + y * zpitch + x * zbpp) & vmask;
                 uint zi = (uint)Math.Clamp(z * zmax, 0, zmax);   // (z from the program is 0..1: D3D depth)
-                uint sOld = st ? (uint)_v.Ram[za] : 0u;
+                uint sOld = st ? (uint)ram[za] : 0u;
                 if (st && !Cmp(sFn, sRef & sMsk, sOld & sMsk)) { _dc[5]++; StencilOp(za, sOld, sOpF, sRef, sWm); continue; }
-                if (zt && zpitch > 0)
+                if (zTest)
                 {
-                    uint zold = z16 ? (uint)(_v.Ram[za] | _v.Ram[(za + 1) & VramMask] << 8) : (za <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)za) >> 8 : 0);
+                    uint zold = z16 ? (uint)(ram[za] | ram[(za + 1) & vmask] << 8) : (za <= vlast ? BitConverter.ToUInt32(ram, (int)za) >> 8 : 0);
                     if (!Cmp(zf, zi, zold)) { _dc[6]++; if (st) StencilOp(za, sOld, sOpZf, sRef, sWm); continue; }
                 }
                 if (st) StencilOp(za, sOld, sOpZp, sRef, sWm);
                 // varyings, perspective correct
-                float q0 = w0 * a.Iw, q1 = w1 * b.Iw, q2 = w2 * c.Iw, qs = 1 / (q0 + q1 + q2);
+                float q0 = w0 * aW, q1 = w1 * bW, q2 = w2 * cW, qs = 1 / (q0 + q1 + q2);
                 if (!float.IsFinite(qs)) { _dc[9]++; continue; }
                 q0 *= qs; q1 *= qs; q2 *= qs;
-                _fin[0] = px; _fin[1] = py; _fin[2] = z; _fin[3] = a.Iw * w0 + b.Iw * w1 + c.Iw * w2;
-                Lerp(1, 3, a, b, c, q0, q1, q2); Lerp(2, 4, a, b, c, q0, q1, q2); Lerp(3, 5, a, b, c, q0, q1, q2);
-                for (int t = 0; t < 8; t++) Lerp(4 + t, 8 + t, a, b, c, q0, q1, q2);
+                _fin[0] = px; _fin[1] = py; _fin[2] = z; _fin[3] = aW * w0 + bW * w1 + cW * w2;
+                LerpAll(av, bv, cv, q0, q1, q2, finMask);
                 if (_pixDiag < 12 && OpLog != null && ((x ^ y) & 127) == 0) { _pixDiag++; OpLog($"rankine px {x},{y} tc0 ({_fin[16]:F3},{_fin[17]:F3},{_fin[18]:F3},{_fin[19]:F3}) col0 ({_fin[4]:F2},{_fin[5]:F2},{_fin[6]:F2}) verts tc ({a.Var[32]:F2},{a.Var[33]:F2}) ({b.Var[32]:F2},{b.Var[33]:F2}) ({c.Var[32]:F2},{c.Var[33]:F2})"); }
                 if (useRc)
                 {
                     RunRc(inst, false);
-                    if (_pkDiag < 40 && OpLog != null && DiagFp != 0 && G(inst, 0x8e4) == DiagFp && ((x ^ y) & 31) == 0)
-                    {
-                        _pkDiag++;
-                        OpLog($"rankine rcn {x},{y} tc1 ({_fin[20]:F3},{_fin[21]:F3},{_fin[22]:F3},{_fin[23]:F3}) tex1 {RTexInfo(inst, 1).Split(' ')[1]} col0 ({_fin[4]:F2},{_fin[5]:F2},{_fin[6]:F2}) -> ({_fr[0]:F2},{_fr[1]:F2},{_fr[2]:F2},{_fr[3]:F2}){_rcTrace}");
-                    }
+                    if (_pkDiag < 40 && OpLog != null && DiagFp != 0 && G(inst, 0x8e4) == DiagFp && ((x ^ y) & 31) == 0) RcnDiag(inst, x, y);
                 }
                 else
                 {
                     if (!RunFp(inst, x, y)) { _dc[7]++; continue; }
                     if (FpRcEnv != "0") RunRc(inst, !(_fpPacks && PackNative));   // (ENGINE bit 0 clear - loading-screen 2D draws, CPU test 2: FP output as is)
-                    if (_pkDiag < 40 && OpLog != null && (DiagFp != 0 ? G(inst, 0x8e4) == DiagFp : _fpPacks) && ((x ^ y) & 31) == 0)
-                    {
-                        _pkDiag++;
-                        if (_pkDiag == 1) OpLog($"rankine rcregs {string.Join(" ", Enumerable.Range(0, 72).Select(i => G(inst, 0x8e0 + i * 4).ToString("X")))}");
-                        OpLog($"rankine pk {x},{y} fp {G(inst, 0x8e4):X} H0 ({_fh[0]:F2},{_fh[1]:F2},{_fh[2]:F2},{_fh[3]:F2}) H1 ({_fh[4]:F2},{_fh[5]:F2},{_fh[6]:F2}) H2 ({_fh[8]:F2},{_fh[9]:F2},{_fh[10]:F2}) H3 ({_fh[12]:F2},{_fh[13]:F2},{_fh[14]:F2}) tc1 ({_fin[20]:F3},{_fin[21]:F3},{_fin[22]:F3},{_fin[23]:F3}) c58 ({F32(_vpConst[232]):G4},{F32(_vpConst[233]):G4},{F32(_vpConst[234]):G4}) tc4 ({_fin[32]:F2},{_fin[33]:F2},{_fin[34]:F2}) tc5 ({_fin[36]:F2},{_fin[37]:F2},{_fin[38]:F2}) pk {string.Join(" ", Enumerable.Range(0, 8).Select(i => $"[{_pk[i * 4]:F2},{_pk[i * 4 + 1]:F2},{_pk[i * 4 + 2]:F2},{_pk[i * 4 + 3]:F2}]"))} col0 ({_fin[4]:F2},{_fin[5]:F2},{_fin[6]:F2},{_fin[7]:F2}) -> ({_fr[0]:F2},{_fr[1]:F2},{_fr[2]:F2},{_fr[3]:F2}){_rcTrace}");
-                    }   // the NV30 pipe: the FP's H0-H3 feed the register combiners as "textures" 0-3
+                    // the NV30 pipe: the FP's H0-H3 feed the register combiners as "textures" 0-3
+                    if (_pkDiag < 40 && OpLog != null && (DiagFp != 0 ? G(inst, 0x8e4) == DiagFp : _fpPacks) && ((x ^ y) & 31) == 0) PkDiag(inst, x, y);
                 }
                 var o = _fpHalfOut ? _fh : _fr;
                 float cr = Math.Clamp(o[0], 0, 1), cg = Math.Clamp(o[1], 0, 1), cb = Math.Clamp(o[2], 0, 1), ca = Math.Clamp(o[3], 0, 1);
                 if (at && !Cmp(af, (uint)(ca * 255 + 0.5f), (uint)(aref * 255 + 0.5f))) { _dc[8]++; continue; }
                 uint ca8 = (uint)(ca * 255 + 0.5f) << 24 | (uint)(cr * 255 + 0.5f) << 16 | (uint)(cg * 255 + 0.5f) << 8 | (uint)(cb * 255 + 0.5f);
-                uint caddr = (uint)(cbase + y * cpitch + x * cbpp) & VramMask;
-                uint dst = cbpp == 4 ? (caddr <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)caddr) : 0)
-                         : cbpp == 2 ? C565((uint)(_v.Ram[caddr] | _v.Ram[(caddr + 1) & VramMask] << 8)) : _v.Ram[caddr] * 0x010101u;
+                uint caddr = (uint)(cbase + y * cpitch + x * cbpp) & vmask;
+                uint dst = cbpp == 4 ? (caddr <= vlast ? BitConverter.ToUInt32(ram, (int)caddr) : 0)
+                         : cbpp == 2 ? C565((uint)(ram[caddr] | ram[(caddr + 1) & vmask] << 8)) : ram[caddr] * 0x010101u;
                 uint outc = blend ? Blend(ca8, dst, bs, bd, beq, bcol) : ca8;
                 outc = (outc & ~keep) | (dst & keep);
-                if (cbpp == 4 && caddr <= VramBytes - 4) BitConverter.TryWriteBytes(_v.Ram.AsSpan((int)caddr), cfmt == 5 ? outc | 0xff000000 : outc);
-                else if (cbpp == 2) { uint p = ((outc >> 8) & 0xf800) | ((outc >> 5) & 0x07e0) | ((outc >> 3) & 0x1f); _v.Ram[caddr] = (byte)p; _v.Ram[(caddr + 1) & VramMask] = (byte)(p >> 8); }
-                else if (cbpp == 1) _v.Ram[caddr] = (byte)outc;
-                if (zt && zw && zpitch > 0)
+                if (cbpp == 4 && caddr <= vlast) BitConverter.TryWriteBytes(ram.AsSpan((int)caddr), cfmt == 5 ? outc | 0xff000000 : outc);
+                else if (cbpp == 2) { uint p = ((outc >> 8) & 0xf800) | ((outc >> 5) & 0x07e0) | ((outc >> 3) & 0x1f); ram[caddr] = (byte)p; ram[(caddr + 1) & vmask] = (byte)(p >> 8); }
+                else if (cbpp == 1) ram[caddr] = (byte)outc;
+                if (zWrite)
                 {
-                    if (z16) { _v.Ram[za] = (byte)zi; _v.Ram[(za + 1) & VramMask] = (byte)(zi >> 8); }
-                    else if (za <= VramBytes - 4) BitConverter.TryWriteBytes(_v.Ram.AsSpan((int)za), zi << 8 | (BitConverter.ToUInt32(_v.Ram, (int)za) & 0xff));
+                    if (z16) { ram[za] = (byte)zi; ram[(za + 1) & vmask] = (byte)(zi >> 8); }
+                    else if (za <= vlast) BitConverter.TryWriteBytes(ram.AsSpan((int)za), zi << 8 | (BitConverter.ToUInt32(ram, (int)za) & 0xff));
                 }
                 RankinePixels++;
             }
         }
+    }
+
+    /// <summary>_fin[1..11] (COL0, COL1, FOGC, TC0-7) = the vertices' outputs 3, 4, 5, 8-15 at the perspective weights q0..q2, for the
+    /// inputs in mask (bit n = _fin vec4 n; the others keep stale values nobody reads).</summary>
+    private void LerpAll(float[] av, float[] bv, float[] cv, float q0, float q1, float q2, int mask)
+    {
+        if (av.Length < 64 || bv.Length < 64 || cv.Length < 64 || _fin.Length < 48) throw new IndexOutOfRangeException();
+        ref float f = ref MemoryMarshal.GetArrayDataReference(_fin);
+        ref float ra = ref MemoryMarshal.GetArrayDataReference(av), rb = ref MemoryMarshal.GetArrayDataReference(bv), rc = ref MemoryMarshal.GetArrayDataReference(cv);
+        for (int m = mask & 0xffe; m != 0; m &= m - 1)
+        {
+            int s = BitOperations.TrailingZeroCount(m), d = s * 4, o = (s <= 3 ? s + 2 : s + 4) * 4;
+            for (int k = 0; k < 4; k++) Unsafe.Add(ref f, d + k) = Unsafe.Add(ref ra, o + k) * q0 + Unsafe.Add(ref rb, o + k) * q1 + Unsafe.Add(ref rc, o + k) * q2;
+        }
+    }
+
+    private void RcnDiag(uint inst, int x, int y)
+    {
+        _pkDiag++;
+        OpLog!($"rankine rcn {x},{y} tc1 ({_fin[20]:F3},{_fin[21]:F3},{_fin[22]:F3},{_fin[23]:F3}) tex1 {RTexInfo(inst, 1).Split(' ')[1]} col0 ({_fin[4]:F2},{_fin[5]:F2},{_fin[6]:F2}) -> ({_fr[0]:F2},{_fr[1]:F2},{_fr[2]:F2},{_fr[3]:F2}){_rcTrace}");
+    }
+
+    private void PkDiag(uint inst, int x, int y)
+    {
+        _pkDiag++;
+        if (_pkDiag == 1) OpLog!($"rankine rcregs {string.Join(" ", Enumerable.Range(0, 72).Select(i => G(inst, 0x8e0 + i * 4).ToString("X")))}");
+        OpLog!($"rankine pk {x},{y} fp {G(inst, 0x8e4):X} H0 ({_fh[0]:F2},{_fh[1]:F2},{_fh[2]:F2},{_fh[3]:F2}) H1 ({_fh[4]:F2},{_fh[5]:F2},{_fh[6]:F2}) H2 ({_fh[8]:F2},{_fh[9]:F2},{_fh[10]:F2}) H3 ({_fh[12]:F2},{_fh[13]:F2},{_fh[14]:F2}) tc1 ({_fin[20]:F3},{_fin[21]:F3},{_fin[22]:F3},{_fin[23]:F3}) c58 ({F32(_vpConst[232]):G4},{F32(_vpConst[233]):G4},{F32(_vpConst[234]):G4}) tc4 ({_fin[32]:F2},{_fin[33]:F2},{_fin[34]:F2}) tc5 ({_fin[36]:F2},{_fin[37]:F2},{_fin[38]:F2}) pk {string.Join(" ", Enumerable.Range(0, 8).Select(i => $"[{_pk[i * 4]:F2},{_pk[i * 4 + 1]:F2},{_pk[i * 4 + 2]:F2},{_pk[i * 4 + 3]:F2}]"))} col0 ({_fin[4]:F2},{_fin[5]:F2},{_fin[6]:F2},{_fin[7]:F2}) -> ({_fr[0]:F2},{_fr[1]:F2},{_fr[2]:F2},{_fr[3]:F2}){_rcTrace}");
     }
     private bool _rankineMaskSeen;
     private int _pixDiag;
@@ -1186,12 +1284,6 @@ public sealed partial class NvGeForce
             0x8507 => (old + 1) & 0xff, 0x8508 => (old - 1) & 0xff, _ => old,
         };
         _v.Ram[za] = (byte)((old & ~wm) | (n & wm));
-    }
-
-    private void Lerp(int fin, int vo, RVert a, RVert b, RVert c, float q0, float q1, float q2)
-    {
-        int o = vo * 4, d = fin * 4;
-        for (int k = 0; k < 4; k++) _fin[d + k] = a.Var[o + k] * q0 + b.Var[o + k] * q1 + c.Var[o + k] * q2;
     }
 
     private static bool Cmp(uint func, uint v, uint r) => func switch

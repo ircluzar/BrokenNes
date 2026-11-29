@@ -120,7 +120,7 @@ public sealed partial class NvGeForce
         // the ICD loads the composite (projection x modelview x viewport scale) at 0x500, ROW-major (translation in 0x50C / 0x51C / 0x52C);
         // VIEWPORT_TRANSLATE (0x6E8) is in the chip's window space, biased by -2048 (the clip rectangles carry the +0x800); Z comes out in
         // depth-buffer units (0x6F0 = half the range)
-        float[] m = Mat(inst, 0x500);
+        float[] m = MatInto(inst, 0x500, _rs.CMat);
         float cx = m[0] * x + m[1] * y + m[2] * z + m[3] * w, cy = m[4] * x + m[5] * y + m[6] * z + m[7] * w,
               cz = m[8] * x + m[9] * y + m[10] * z + m[11] * w, cw = m[12] * x + m[13] * y + m[14] * z + m[15] * w;
         v.EyeZ = cw;   // (clip w = eye distance for a perspective projection: the fog source)
@@ -252,9 +252,8 @@ public sealed partial class NvGeForce
         if (sep) { v.SR = Math.Clamp(sr, 0, 1); v.SG = Math.Clamp(sg, 0, 1); v.SB = Math.Clamp(sb, 0, 1); }
     }
 
-    private float[] Mat(uint inst, int b)
+    private float[] MatInto(uint inst, int b, float[] m)
     {
-        var m = new float[16];
         bool any = false;
         for (int i = 0; i < 16; i++) { uint u = G(inst, b + i * 4); m[i] = F(u); any |= u != 0; }
         if (!any) { m[0] = m[5] = m[10] = m[15] = 1; }
@@ -280,7 +279,12 @@ public sealed partial class NvGeForce
         }
     }
 
-    private struct Tex { public uint Base; public bool Vram, Ok, Rect, Lin, Mip; public int Fmt, W, H, Pitch, WrapS, WrapT, MinF, MagF, Levels; public float Bias; public uint Dma, Pal, PalDma; }
+    private struct Tex
+    {
+        public uint Base; public bool Vram, Ok, Rect, Lin, Mip; public int Fmt, W, H, Pitch, WrapS, WrapT, MinF, MagF, Levels; public float Bias; public uint Dma, Pal, PalDma;
+        public int Bpp;                                   // TexBpp(Fmt)
+        public bool Fast, PalFast; public uint Addr, PalAddr;   // TexResolve: the texture / palette as VRAM addresses (linear VRAM DMA objects)
+    }
 
     /// <summary>A line as a quad of LINE_WIDTH (1/8 pixel units, at least 1 pixel) across its minor axis, half a pixel longer at each end.</summary>
     private void Line(uint inst, in CVert a, in CVert b)
@@ -331,6 +335,7 @@ public sealed partial class NvGeForce
         t.Levels = 1;
         if (t.Mip) { int m = Math.Max(t.W, t.H); while (m > 1) { m >>= 1; t.Levels++; } }
         t.Ok = t.W > 0 && t.H > 0 && t.Dma != 0;
+        t.Bpp = TexBpp(t.Fmt);
         return t;
     }
 
@@ -354,6 +359,11 @@ public sealed partial class NvGeForce
 
     private uint TexRead(in Tex t, uint off, int n)
     {
+        if (t.Fast)
+        {
+            uint fa = (t.Addr + off) & VramMask;
+            return n == 1 ? _v.Ram[fa] : n == 2 ? (uint)(_v.Ram[fa] | _v.Ram[(fa + 1) & VramMask] << 8) : fa <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)fa) : 0;
+        }
         var (vr, a) = DmaAddr(t.Dma, t.Base + off);
         if (vr) { a &= VramMask; return n == 1 ? _v.Ram[a] : n == 2 ? (uint)(_v.Ram[a] | _v.Ram[(a + 1) & (VramMask)] << 8) : a <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)a) : 0; }
         uint wv = SysRead32?.Invoke(a & ~3u) ?? 0;
@@ -366,6 +376,7 @@ public sealed partial class NvGeForce
 
     private uint PalRead(in Tex t, uint i)
     {
+        if (t.PalFast) { uint fa = (t.PalAddr + i * 4) & VramMask; return fa <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)fa) : 0; }
         var (vr, a) = DmaAddr(t.PalDma, t.Pal + i * 4);
         if (vr) { a &= VramMask; return a <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)a) : 0; }
         return SysRead32?.Invoke(a & ~3u) ?? 0;
@@ -418,8 +429,8 @@ public sealed partial class NvGeForce
     {
         x = Wrap(x, lw, t.WrapS); y = Wrap(y, lh, t.WrapT);
         if (IsDxt(t.Fmt)) return DxtTexel(t, lvOff, lw, x, y);
-        int bpp = TexBpp(t.Fmt);
-        uint off = lvOff + (t.Rect ? (uint)(y * t.Pitch + x * bpp) : Swz(x, y, lw, lh) * (uint)bpp);
+        int bpp = t.Bpp != 0 ? t.Bpp : TexBpp(t.Fmt);
+        uint off = lvOff + (t.Rect ? (uint)(y * t.Pitch + x * bpp) : (SwzTables(lw, lh, out var sx, out var sy) ? sx[x] | sy[y] : Swz(x, y, lw, lh)) * (uint)bpp);
         uint raw = TexRead(t, off, bpp);
         switch (t.Fmt)
         {
@@ -443,7 +454,7 @@ public sealed partial class NvGeForce
         {
             case 2: { int p = c & (2 * n - 1); if (c < 0) p = ((c % (2 * n)) + 2 * n) % (2 * n); return p < n ? p : 2 * n - 1 - p; }
             case 3: case 4: case 5: return Math.Clamp(c, 0, n - 1);
-            default: return ((c % n) + n) % n;
+            default: return (n & (n - 1)) == 0 && n > 0 ? c & (n - 1) : ((c % n) + n) % n;
         }
     }
 
@@ -534,6 +545,10 @@ public sealed partial class NvGeForce
         int minY = Math.Max(cy0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)))), maxY = Math.Min(cy1 - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
         if (minX > maxX || minY > maxY) return;
         var t0 = TexUnit(inst, 0); var t1 = TexUnit(inst, 1);
+        {   // the texture fast path, unless this triangle can write into PRAMIN (the DMA objects) while it draws
+            bool fast = !WritesReachRamin(cbase, cpitch, cbpp, zbase, zpitch, z16 ? 2 : 4, maxX, maxY);
+            TexResolve(ref t0, fast); TexResolve(ref t1, fast);
+        }
         if (Triangles3D < TriLogN && OpLog != null)
         {
             string Td(in Tex t) { if (!t.Ok) return "off"; var (vr, ad) = DmaAddr(t.Dma, t.Base); return $"fmt {t.Fmt} pal {t.Pal:X} {t.W}x{t.H} dma {t.Dma:X} {(vr ? "vram" : "sys")} {ad:X} texel0 {Texel(t, 0, 0):X8} texel(5,5) {Texel(t, 5, 5):X8} raw0-7 {TexRead(t, 0, 4):X8}{TexRead(t, 4, 4):X8} pal0-3 {(t.Fmt == 0xb ? $"{PalRead(t, 0):X8},{PalRead(t, 1):X8},{PalRead(t, 2):X8},{PalRead(t, 3):X8} pdma {t.PalDma:X} raw250 {G(inst, 0x250):X} 254 {G(inst, 0x254):X} dmaA {G(inst, 0x184 | 0x8000):X} dmaB {G(inst, 0x188 | 0x8000):X} B@pal {DmaRead32Any(G(inst, 0x188 | 0x8000), t.Pal + 8):X8} Baddr {DmaAddr(G(inst, 0x188 | 0x8000), t.Pal).Item2:X} Aaddr {DmaAddr(t.PalDma, t.Pal).Item2:X}" : "")}"; }

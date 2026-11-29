@@ -69,6 +69,17 @@ public sealed partial class NvGeForce
         return (target == 0 || target == 1, a);
     }
 
+    /// <summary>A linear DMA object: DmaAddr(inst, off) == (vram, adj + off) for every offset (the rasterizers' texture fast path).</summary>
+    private bool DmaLinear(uint inst, out bool vram, out uint adj)
+    {
+        uint w0 = Ramin32(inst);
+        int target = (int)(w0 >> 16) & 3;
+        vram = target == 0 || target == 1;
+        if ((w0 & 0x2000) == 0) { adj = 0; return false; }
+        adj = (Ramin32(inst + 8) & ~0xfffu) + (w0 >> 20);
+        return true;
+    }
+
     public uint DmaRead32(uint inst, uint off) { var (vr, a) = DmaAddr(inst, off); return vr ? Vram32(a) : SysRead32?.Invoke(a) ?? 0; }
     public void DmaWrite32(uint inst, uint off, uint v) { var (vr, a) = DmaAddr(inst, off); if (vr) VramW32(a, v); else SysWrite32?.Invoke(a, v); }
 
