@@ -302,17 +302,22 @@ def cmd_ab(args):
                              "instr_per_frame": sm[0].get("instr_per_frame")}
     if "A" in med and "B" in med:
         sp = med["A"] / med["B"]; res["speedup_b_over_a"] = round(sp, 4)
-        log(f"B vs A: {sp:.3f}x ({(1 - med['B'] / med['A']) * 100:+.1f}% less time per frame)")
+        log(f"B vs A: {sp:.3f}x speed (B takes {(med['B'] / med['A'] - 1) * 100:+.1f}% time per frame)")
     # exactness: every run against A1 (A reps against each other = determinism; B against A = the change)
     ref = recs["A"][0]["frame_hashes"]; ex = {}
     for side in ("A", "B"):
         for r in recs[side]:
             d = first_diff(ref, r["frame_hashes"])
-            ex[r["label"]] = {"differing_frames": len(d), "first": d[0] if d else None, "of": min(len(ref), len(r["frame_hashes"]))}
+            n = len(r["frame_hashes"])
+            if n != len(ref) and not d:   # a short (crashed / stopped) run is not "identical"
+                d = [min(n, len(ref))]
+            ex[r["label"]] = {"differing_frames": len(d), "first": d[0] if d else None, "of": min(len(ref), n),
+                              "frames": n, "frames_a1": len(ref)}
     res["exactness_vs_A1"] = ex
     for k, v in ex.items():
         if k != "A1":
-            log(f"frames vs A1: {k}: {'identical' if v['differing_frames'] == 0 else '%d of %d differ, first %s' % (v['differing_frames'], v['of'], v['first'])}")
+            log(f"frames vs A1: {k}: {'identical' if v['differing_frames'] == 0 else '%d of %d differ, first %s' % (v['differing_frames'], v['of'], v['first'])}"
+                + ("" if v["frames"] == v["frames_a1"] else f" (frame count {v['frames']} vs A1 {v['frames_a1']})"))
     bd = ex.get("B1", {}).get("differing_frames")
     if bd:
         log(f"x86bench: B's pictures differ from A's: list them with\n  python -I tools/x86bench/x86bench.py diff {os.path.join(out, 'a1')} {os.path.join(out, 'b1')}")
@@ -364,6 +369,8 @@ def cmd_diff(args):
            "differing": len(d), "first": d[0] if d else None, "frames": []}
     if not d:
         log(f"x86bench: all {res['frames_compared']} frames identical" + ("" if len(ha) == len(hb) else f" (A has {len(ha)}, B {len(hb)})"))
+        if len(ha) != len(hb):
+            log("x86bench: the frame counts differ, so the runs are not identical")
     else:
         pick = d if args.max_shots <= 0 or len(d) <= args.max_shots else d[:args.max_shots]
         log(f"x86bench: {len(d)} of {res['frames_compared']} frames differ (first {d[0]}); pictures for {len(pick)}")
@@ -379,12 +386,14 @@ def cmd_diff(args):
             else:
                 df = ImageChops.difference(ia, ib)
                 mx = max(hi for lo, hi in df.getextrema())
-                mask = df.convert("L").point(lambda v: 255 if v else 0)
-                changed = mask.histogram()[255]
+                # per-pixel max channel delta (not luma: convert("L") rounds a 1-step change in R or B to 0)
+                r_, g_, b_ = df.split()
+                dmax = ImageChops.lighter(ImageChops.lighter(r_, g_), b_)
+                changed = sum(dmax.histogram()[1:])
                 # the diff picture: unchanged pixels as a dim copy of A, changed ones bright red (scaled by delta)
                 base = Image.eval(ia.convert("L"), lambda v: v // 4).convert("RGB")
                 red = Image.new("RGB", ia.size, (255, 0, 0))
-                amp = Image.eval(df.convert("L"), lambda v: 0 if v == 0 else min(255, 96 + v * 16))
+                amp = Image.eval(dmax, lambda v: 0 if v == 0 else min(255, 96 + v * 16))
                 vis = Image.composite(red, base, amp)
                 dp = os.path.join(out, f"diff_f{f:05d}.png"); vis.save(dp)
                 item.update({"pixels_changed": changed, "pixels_total": ia.size[0] * ia.size[1], "max_delta": mx, "diff_png": dp})
@@ -403,7 +412,7 @@ def cmd_diff(args):
             for r in res["frames"]:
                 fh.write(f"| {r['frame']} | {r['pixels_changed']} | {r['max_delta']} | {os.path.basename(r.get('diff_png') or '-')} |\n")
     log(f"x86bench: {out}")
-    return 0 if not d else 3
+    return 0 if not d and len(ha) == len(hb) else 3
 
 
 def main(argv=None):

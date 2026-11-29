@@ -94,7 +94,7 @@ python -I tools/x86bench/x86bench.py diff RUNDIR_A RUNDIR_B [--max-shots 50] [--
 
 For each non-identical frame, `diff` lists:
 
-- pixels changed (of the total);
+- pixels changed (of the total): a pixel counts when any channel differs, even by 1;
 - max channel delta;
 - `a_shots\fNNNNN.png` and `b_shots\fNNNNN.png`;
 - `diff_fNNNNN.png`: changed pixels in red, scaled by the delta, over a dimmed copy of A.
@@ -106,7 +106,7 @@ means the run is not deterministic.
 Exit codes:
 
 - `run`: 0 when Workshop exited 0;
-- `diff`: 0 when all frames are identical, 3 when some differ.
+- `diff`: 0 when all frames are identical, 3 when some differ or the runs have different frame counts. `ab` also flags a run with a different frame count from A1 (a crashed or stopped run is not "identical").
 
 Options for every run: `--no-lock` (the caller already holds a slot), `--timeout SECONDS`, `--env NAME=V`, `--arg=X`.
 
