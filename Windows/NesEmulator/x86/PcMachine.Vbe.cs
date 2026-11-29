@@ -8,7 +8,7 @@ using System.Text;
 namespace NesEmulator.X86;
 
 /// <summary>The video card on the board.</summary>
-public enum PcVideo { Vga, S3Trio64, GeForce256, VBoxVga, GeForceFx5200, GeForce4Mx, S3Virge }   // (append only: the numbers are stored; FX = 4 as in the FX states)
+public enum PcVideo { Vga, S3Trio64, GeForce256, VBoxVga, GeForceFx5200, RetiredGeForce4Mx, S3Virge }   // (append only: the numbers are stored; FX = 4 as in the FX states; 5 was the GeForce4 MX, retired 2026-11-28: the FX 5200 replaces it)
 
 public sealed partial class PcMachine
 {

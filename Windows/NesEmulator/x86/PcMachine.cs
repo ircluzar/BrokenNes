@@ -97,7 +97,8 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     {
         Video = video;
         config.Validate();
-        if (video is PcVideo.GeForce256 or PcVideo.GeForce4Mx or PcVideo.GeForceFx5200 && config.Bus != PcBus.Pci430TX) throw new ArgumentException("the GeForce needs the PCI board");
+        if (video == PcVideo.RetiredGeForce4Mx) throw new ArgumentException("the GeForce4 MX card was retired (2026-11-28): use the GeForce FX 5200 (win98-p166-fx5200) or the GeForce 256 (win98-p166-geforce)");
+        if (video is PcVideo.GeForce256 or PcVideo.GeForceFx5200 && config.Bus != PcBus.Pci430TX) throw new ArgumentException("the GeForce needs the PCI board");
         Config = config with { MemoryMB = Math.Max(1, memBytes >> 20) };
         MemKb = memBytes / 1024;
         Cpu = cpu == null || cpu.Legacy ? new I386(config.CpuGen, memBytes, this) : new I386(cpu, memBytes, this);
@@ -110,7 +111,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Pit = new Pit8254(() => PitNow, () => Pic.Pulse(0));
         Kbc = new Kbc8042(Pic, config.Bus == PcBus.Pci430TX && Environment.GetEnvironmentVariable("X86_NOMOUSE") == null);   // (X86_NOMOUSE: a diagnostic)   // the Windows 98 board has the PS/2 mouse
         Cmos = new Cmos(() => PitNow, MemKb);
-        Vga = new Vga(() => PitNow, video == PcVideo.S3Trio64, video switch { PcVideo.GeForce256 => NvChip.NV10, PcVideo.GeForce4Mx => NvChip.NV17, PcVideo.GeForceFx5200 => NvChip.NV34, _ => null }, video == PcVideo.VBoxVga, config.VramMB * 1024 * 1024, video == PcVideo.S3Virge);
+        Vga = new Vga(() => PitNow, video == PcVideo.S3Trio64, video switch { PcVideo.GeForce256 => NvChip.NV10, PcVideo.GeForceFx5200 => NvChip.NV34, _ => null }, video == PcVideo.VBoxVga, config.VramMB * 1024 * 1024, video == PcVideo.S3Virge);
         S3 = Vga.S3;
         Nv = Vga.Nv;
         _vramNs = Cpu.Model.Legacy ? 0 : S3 != null || Nv != null ? 150 : Cpu.Model.Gen <= 3 ? 650 : 450;

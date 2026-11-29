@@ -17,13 +17,13 @@ using System.IO;
 namespace NesEmulator.X86;
 
 /// <summary>The NVIDIA chips we build.</summary>
-public enum NvChip { NV10, NV17, NV34 }
+public enum NvChip { NV10 = 0, NV34 = 2 }   // (1 was the GeForce4 MX NV17, retired 2026-11-28)
 
 public sealed partial class NvGeForce : IPciMmio
 {
     public const ushort Vendor = 0x10de, Device = 0x0101;
     public const string Id = "NV10";
-    /// <summary>Video memory: 32 MB on the NV10/NV17, 128 MB on the FX 5200 (NV34).</summary>
+    /// <summary>Video memory: 32 MB on the NV10, 128 MB on the FX 5200 (NV34).</summary>
     public readonly int VramBytes;
     public readonly uint VramMask;
     public static int VramFor(NvChip c) => c == NvChip.NV34 ? 128 * 1024 * 1024 : 32 * 1024 * 1024;
@@ -54,16 +54,15 @@ public sealed partial class NvGeForce : IPciMmio
     /// <summary>Diagnostics: every BAR0 access (offset, value, size, write) when set (the driver bring-up log).</summary>
     public Action<uint, uint, int, bool>? Log;
 
-    /// <summary>The chip this card is: the GeForce 256 DDR (NV10), the GeForce4 MX 440 (NV17: same Celsius 3D, class 0x99, a second CRTC)
+    /// <summary>The chip this card is: the GeForce 256 DDR (NV10)
     /// or the GeForce FX 5200 (NV34: Rankine 3D, DX9 vertex/fragment programs, 128 MB).</summary>
     public readonly NvChip Chip;
-    public bool Nv17 => Chip == NvChip.NV17;
     public bool Nv34 => Chip == NvChip.NV34;
-    public ushort DeviceId => Chip switch { NvChip.NV17 => 0x0171, NvChip.NV34 => 0x0322, _ => Device };
-    public uint BootId => Chip switch { NvChip.NV17 => 0x017200a2u, NvChip.NV34 => 0x034200a1u, _ => Boot0 };
-    public byte Revision => Chip switch { NvChip.NV17 => 0xa2, NvChip.NV34 => 0xa1, _ => 0x10 };
+    public ushort DeviceId => Chip switch { NvChip.NV34 => 0x0322, _ => Device };
+    public uint BootId => Chip switch { NvChip.NV34 => 0x034200a1u, _ => Boot0 };
+    public byte Revision => Chip switch { NvChip.NV34 => 0xa1, _ => 0x10 };
     public string CardId => Chip.ToString();
-    public string CardName => Chip switch { NvChip.NV17 => "GeForce4 MX 440", NvChip.NV34 => "GeForce FX 5200", _ => "GeForce 256 DDR" };
+    public string CardName => Chip switch { NvChip.NV34 => "GeForce FX 5200", _ => "GeForce 256 DDR" };
 
     public NvGeForce(Vga v, NvChip chip = NvChip.NV10) { _v = v; Chip = chip; VramBytes = VramFor(chip); VramMask = (uint)VramBytes - 1; Aperture = new Bar1(this); Reset(); }
 
@@ -245,7 +244,7 @@ public sealed partial class NvGeForce : IPciMmio
     // a VGA mirror: the port at the address (3B0-3DF)
     private static int MirrorPort(uint off, uint blk) => off - blk is >= 0x3b0 and <= 0x3df ? (int)(off - blk) : -1;
 
-    // ---- head 1 (NV17+): its own CRTC at PRMCIO 0x603000 (3D4 index / 3D5 data); the lock (CR1F) is shared with head 0 ----
+    // ---- head 1 (NV34): its own CRTC at PRMCIO 0x603000 (3D4 index / 3D5 data); the lock (CR1F) is shared with head 0 ----
     private readonly byte[] _cr2 = new byte[256];
     private byte _cr2Idx;
     private bool TwoHeads => Chip != NvChip.NV10;
@@ -417,7 +416,7 @@ public sealed partial class NvGeForce : IPciMmio
         w.Write(_reg.Count);
         foreach (var (k, v) in _reg) { w.Write(k); w.Write(v); }
         SaveFifo(w);
-        if (TwoHeads) { w.Write(_cr2Idx); w.Write(_cr2); }   // (NV17/NV34 states only: the NV10 format is unchanged)
+        if (TwoHeads) { w.Write(_cr2Idx); w.Write(_cr2); }   // (NV34 states only: the NV10 format is unchanged)
         if (Nv34) { w.Write(0x4e563334); SaveRankine(w); }   // "NV34": the Rankine VP memory
     }
 

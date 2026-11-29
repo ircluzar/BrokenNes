@@ -77,7 +77,7 @@ public sealed partial class NvGeForce
     private int ActiveChid => (int)(Reg(0x003204) & 0x1f);
     private bool DmaMode(int chid) => (Reg(0x002504) & (1u << chid)) != 0;
     private uint RamfcBase => (Reg(0x002214) & 0x1fe) << 8;   // RAMFC (one context per channel)
-    /// <summary>RAMFC entry size: 32 bytes on the NV10, 64 on NV17-NV3x (the driver sets bit 16 of 0x2214 then: semaphore + subroutine state).</summary>
+    /// <summary>RAMFC entry size: 32 bytes on the NV10, 64 on the NV34 (the driver sets bit 16 of 0x2214 then: semaphore + subroutine state).</summary>
     private uint RamfcStride => TwoHeads && (Reg(0x002214) & 0x10000) != 0 ? 64u : 32u;
 
     private uint UserRead(uint a)
