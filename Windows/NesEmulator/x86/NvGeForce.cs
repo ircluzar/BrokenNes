@@ -43,7 +43,7 @@ public sealed partial class NvGeForce : IPciMmio
     public readonly IPciMmio Aperture;
 
     // registers that keep what was written (sorted: a deterministic savestate)
-    private readonly SortedDictionary<uint, uint> _reg = new();
+    private readonly RegStore _reg = new();
     public bool Unlocked;
     public long Frame;                 // frames since power on (PTIMER, vblank)
     private long _timerReads;          // PTIMER reads in this frame (time moves forward on every read, deterministically)
@@ -239,7 +239,7 @@ public sealed partial class NvGeForce : IPciMmio
 
     // ================= BAR0 =================
 
-    private uint Reg(uint a) => _reg.TryGetValue(a, out var v) ? v : 0;
+    private uint Reg(uint a) => _reg.Get(a);
 
     // a VGA mirror: the port at the address (3B0-3DF)
     private static int MirrorPort(uint off, uint blk) => off - blk is >= 0x3b0 and <= 0x3df ? (int)(off - blk) : -1;
@@ -300,6 +300,14 @@ public sealed partial class NvGeForce : IPciMmio
     }
 
     public void MmioWrite(uint off, uint v, int size)
+    {
+        if (PcMachine.TimeProbe) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); MmioWriteBody(off, v, size); int k = off >= 0x800000 ? 0 : 1; WTicks[k] += System.Diagnostics.Stopwatch.GetTimestamp() - t0; WCount[k]++; return; }
+        MmioWriteBody(off, v, size);
+    }
+    /// <summary>X86_TIMEPROBE: BAR0 writes (0 USER: the channels' PUT / PIO methods, 1 the other registers): counts and wall ticks.</summary>
+    public readonly long[] WCount = new long[2], WTicks = new long[2];
+
+    private void MmioWriteBody(uint off, uint v, int size)
     {
         MmioWrites++;
         Log?.Invoke(off, v, size, true);
@@ -414,7 +422,7 @@ public sealed partial class NvGeForce : IPciMmio
         w.Write(PcrtcIntr); w.Write(PcrtcIntrEn); w.Write(PcrtcStart); w.Write(PmcIntrEn); w.Write(PmcEnable);
         w.Write(Bank); w.Write(VbeMode);
         w.Write(_reg.Count);
-        foreach (var (k, v) in _reg) { w.Write(k); w.Write(v); }
+        foreach (var (k, v) in _reg.Entries()) { w.Write(k); w.Write(v); }
         SaveFifo(w);
         if (TwoHeads) { w.Write(_cr2Idx); w.Write(_cr2); }   // (NV34 states only: the NV10 format is unchanged)
         if (Nv34) { w.Write(0x4e563334); SaveRankine(w); }   // "NV34": the Rankine VP memory

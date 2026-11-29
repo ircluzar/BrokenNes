@@ -26,7 +26,7 @@ public sealed partial class NvGeForce
         switch (mthd)
         {
             case 0x1808:
-                if (data != 0) { _rPrim = (int)data; _inline.Clear(); _elems.Clear(); _imm.Clear(); }
+                if (data != 0) { _rPrim = (int)data; _inline.Clear(); _elems.Clear(); _immN = 0; if (_imm.Count > 1 << 16) _imm.RemoveRange(1 << 16, _imm.Count - (1 << 16)); }
                 else { RankineFlush(inst); _rPrim = 0; }
                 return true;
             case 0x1818: _inline.Add(data); return true;
@@ -125,12 +125,20 @@ public sealed partial class NvGeForce
     }
 
     /// <summary>The attributes (16 x vec4) of each vertex of the open BEGIN_END.</summary>
-    private readonly List<float[]> _imm = new();                       // immediate-mode vertices of the open BEGIN_END
-    private void ImmEmit() { if (_rPrim != 0 && _imm.Count < 1 << 20) _imm.Add((float[])_attrCur.Clone()); }
+    // immediate-mode vertices of the open BEGIN_END: the first _immN arrays of a pool that is kept across BEGIN_ENDs (no allocation per vertex;
+    // the arrays are only read, inside RankineFlush, before the next BEGIN overwrites them)
+    private readonly List<float[]> _imm = new();
+    private int _immN;
+    private void ImmEmit()
+    {
+        if (_rPrim == 0 || _immN >= 1 << 20) return;
+        if (_immN == _imm.Count) _imm.Add(new float[64]);
+        _attrCur.AsSpan().CopyTo(_imm[_immN++]);
+    }
 
     private List<float[]> RankineVertices(uint inst)
     {
-        if (_imm.Count > 0) return new List<float[]>(_imm);
+        if (_immN > 0) return _imm.GetRange(0, _immN);
         var res = new List<float[]>();
         var fmt = new (int type, int size, int stride)[16];
         int perVtx = 0;

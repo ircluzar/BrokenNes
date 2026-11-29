@@ -130,8 +130,16 @@ public sealed partial class NvGeForce
     {
         if (_inPusher) return;
         if ((Reg(0x003204) & 0x100) == 0 || (Reg(0x003220) & 1) == 0 || (Reg(0x003200) & 1) == 0) return;   // not DMA mode / pusher off / push access off
+        if (PcMachine.TimeProbe) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), a0 = GC.GetAllocatedBytesForCurrentThread(); _inPusher = true; try { RunPusherBody(); } finally { _inPusher = false; } PusherTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PusherAlloc += GC.GetAllocatedBytesForCurrentThread() - a0; PusherRuns++; return; }
         _inPusher = true;
-        try
+        try { RunPusherBody(); }
+        finally { _inPusher = false; }
+    }
+    /// <summary>X86_TIMEPROBE: wall ticks inside the pusher and its runs.</summary>
+    public long PusherTicks, PusherRuns, PusherAlloc;
+
+    private void RunPusherBody()
+    {
         {
             uint inst = (Reg(0x00322c) & 0xffff) << 4;
             uint get = Reg(0x003244), put = Reg(0x003240);
@@ -156,7 +164,6 @@ public sealed partial class NvGeForce
             }
             _reg[0x003244] = get;
         }
-        finally { _inPusher = false; }
     }
 
     // ================= method dispatch =================
@@ -197,10 +204,12 @@ public sealed partial class NvGeForce
         }
         if (mthd == 0x50) { _reg[0x003248] = data; return; }                    // REF_CNT
         if (mthd < 0x100) { MethodLog?.Invoke(chid, subc, -1, mthd, data); return; }
-        if (_subcEng[Sc(subc)] == 0) { MethodLog?.Invoke(chid, subc, -2, mthd, data); SoftwareMethod(subc, mthd, data); return; }
-        int cls = ClassOf(subc);
+        int sc = Sc(subc);
+        if (_subcEng[sc] == 0) { MethodLog?.Invoke(chid, subc, -2, mthd, data); SoftwareMethod(subc, mthd, data); return; }
+        uint obj = _subcObj[sc];
+        int cls = (int)(Ramin32(obj) & 0xfff);   // ClassOf(subc)
         MethodLog?.Invoke(chid, subc, cls, mthd, data);
-        Graph(subc, _subcObj[Sc(subc)], Alias(cls), mthd, data);
+        Graph(subc, obj, Alias(cls), mthd, data);
     }
 
     /// <summary>A method for a software object: into CACHE1 (METHOD/DATA at 3800h + 8 x entry), PFIFO CACHE_ERROR raised; the pusher
