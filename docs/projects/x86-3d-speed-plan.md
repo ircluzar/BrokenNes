@@ -76,3 +76,6 @@ through the gametest runner on a fleet PC.
 - **Frame hashes:** on q2_demostart.bin (and the GeForce 256 state), with GPU timing off. They must be identical, or any near-exact difference is listed.
 - **Timing:** interleaved A/B, 120 frames, on a heavylock slot.
 - **Battery:** the x86 gate/battery must still pass.
+
+## Decision 2026-11-29 (GPU timing bus)
+User: "Add AGP, make it default". The GPU timing gets an AGP 4x/8x profile, the default for the FX 5200 and the GeForce 256; PCI stays as an option. See docs/projects/x86-gpu-timing.md risk R4 / step S10 (AGP moves into the main steps).
