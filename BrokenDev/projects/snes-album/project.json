@@ -69,22 +69,13 @@
             300,
             700
           ],
-          "memory": [
-            {
-              "symbol": "al_playing",
-              "size": 1,
-              "is": 1,
-              "what": "Down then A started track 2"
-            },
-            {
-              "symbol": "al_state",
-              "size": 1,
-              "is": 1,
-              "what": "playing"
-            }
-          ]
+          "audio": {
+            "fromFrame": 60,
+            "minPeak": 0.05,
+            "minNonSilentFrames": 500
+          }
         },
-        "why": "the list draws, track 1 plays at power-on, the pad reaches and plays track 2"
+        "why": "the list draws, track 1 plays at power-on, the pad reaches and plays track 2 (the screen changes, the music never stops). BrokenDev's expect.memory reads the NES and the Game Boy only; the player's state (al_playing, al_state, ...) is checked from work RAM by tests/run-tests.ps1"
       }
     ]
   },
