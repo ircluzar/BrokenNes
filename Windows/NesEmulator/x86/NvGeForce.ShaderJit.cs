@@ -38,30 +38,46 @@ public sealed partial class NvGeForce
     private sealed class FpJit { public FpFn Fn = null!; public bool HalfOut; }
 
     // ---------------- the cache ----------------
-    private sealed class WordsCmp : IEqualityComparer<uint[]>
+    private sealed class WordsCmp : IEqualityComparer<uint[]>, IAlternateEqualityComparer<ReadOnlySpan<uint>, uint[]>
     {
         public static readonly WordsCmp I = new();
         public bool Equals(uint[]? a, uint[]? b) => a!.AsSpan().SequenceEqual(b);
-        public int GetHashCode(uint[] a) { uint h = 2166136261; foreach (uint w in a) h = (h ^ w) * 16777619; return (int)h; }
+        public int GetHashCode(uint[] a) => Hash(a);
+        public bool Equals(ReadOnlySpan<uint> a, uint[] b) => a.SequenceEqual(b);
+        public int GetHashCode(ReadOnlySpan<uint> a) => Hash(a);
+        public uint[] Create(ReadOnlySpan<uint> a) => a.ToArray();
+        private static int Hash(ReadOnlySpan<uint> a) { uint h = 2166136261; foreach (uint w in a) h = (h ^ w) * 16777619; return (int)h; }
     }
-    private static readonly Dictionary<uint[], object> JitCache = new(WordsCmp.I);
+    private static readonly Dictionary<uint[], object> JitCache = new(WordsCmp.I);   // (all instances, under JitLock)
     private static readonly object JitLock = new();
+    private static readonly object JitFailed = new();
+    // the per-instance front of the cache: an allocation-free span lookup per draw / snapshot, no lock (per raster context for s07)
+    private readonly Dictionary<uint[], object> _jitFront = new(WordsCmp.I);
 
-    private static object? JitLookup(uint[] key, int n, Func<object?> compile)
+    /// <summary>The compiled form for key (a program's or a combiner setup's words), compiled by compile(this, key) on a miss; null
+    /// when it cannot be compiled (then interpreted).</summary>
+    private object? JitGet(ReadOnlySpan<uint> key, Func<NvGeForce, uint[], object?> compile)
     {
-        var k = key.AsSpan(0, n).ToArray();
-        lock (JitLock) { if (JitCache.TryGetValue(k, out var f)) return f; }
+        var front = _jitFront.GetAlternateLookup<ReadOnlySpan<uint>>();
+        if (front.TryGetValue(key, out var hit)) return hit == JitFailed ? null : hit;
+        var k = key.ToArray();
         object? made;
-        try { made = compile(); }
-        catch (Exception e) { Console.Error.WriteLine($"[nvjit] compile failed, interpreting: {e.GetType().Name}: {e.Message}"); made = null; }
-        if (made == null) return null;
-        lock (JitLock)
+        lock (JitLock) JitCache.TryGetValue(k, out made);
+        if (made == null)
         {
-            if (JitCache.Count >= 4096) JitCache.Clear();
-            JitCache[k] = made; ShaderJitCompiles++;
+            try { made = compile(this, k); }
+            catch (Exception e) { Console.Error.WriteLine($"[nvjit] compile failed, interpreting: {e.GetType().Name}: {e.Message}"); made = null; }
+            made ??= JitFailed;
+            lock (JitLock)
+            {
+                if (JitCache.Count >= 4096) JitCache.Clear();
+                JitCache[k] = made; ShaderJitCompiles++;
+            }
+            if (ShaderJitLog) Console.Error.WriteLine($"[nvjit] compiled {(k[0] >> 16 == 0x5243 ? "combiners" : "fragment program")} #{ShaderJitCompiles}{(made == JitFailed ? " (failed)" : "")}: {string.Join(" ", Array.ConvertAll(k, x => x.ToString("X")))}");
         }
-        if (ShaderJitLog) Console.Error.WriteLine($"[nvjit] compiled {(k[0] >> 16 == 0x5243 ? "combiners" : "fragment program")} #{ShaderJitCompiles}: {string.Join(" ", Array.ConvertAll(k, x => x.ToString("X")))}");
-        return made;
+        if (_jitFront.Count >= 4096) _jitFront.Clear();
+        _jitFront[k] = made;
+        return made == JitFailed ? null : made;
     }
 
     // ---------------- the expression graph ----------------
@@ -220,24 +236,18 @@ public sealed partial class NvGeForce
     // before the final combiner (Rankine), 3 = registers 0/6/7/13/14/15 zero and 12 = (0, 0, 0, reg 8 alpha) at entry
     private readonly uint[] _rcKeyBuf = new uint[3 + 32 + 2];
 
-    private RcFn? RcLookup(int n, uint flags, uint[] inA, uint[] inC, uint[] outA, uint[] outC, uint f0, uint f1)
+    private Delegate? RcLookup(int n, uint flags, uint[] inA, uint[] inC, uint[] outA, uint[] outC, uint f0, uint f1)
     {
         var key = _rcKeyBuf; int q = 0;
         key[q++] = 0x52430000; key[q++] = flags; key[q++] = (uint)n;
         for (int s = 0; s < n; s++) { key[q++] = inA[s]; key[q++] = inC[s]; key[q++] = outA[s]; key[q++] = outC[s]; }
         key[q++] = f0; key[q++] = f1;
-        uint[] a = (uint[])inA.Clone(), c = (uint[])inC.Clone(), oa = (uint[])outA.Clone(), oc = (uint[])outC.Clone();
-        return (Delegate?)JitLookup(key, q, () => RcCompile(n, flags, a, c, oa, oc, f0, f1)) as RcFn;
-    }
-
-    private RcFpFn? RcFpLookup(int n, uint flags, uint[] inA, uint[] inC, uint[] outA, uint[] outC, uint f0, uint f1)
-    {
-        var key = _rcKeyBuf; int q = 0;
-        key[q++] = 0x52430000; key[q++] = flags; key[q++] = (uint)n;
-        for (int s = 0; s < n; s++) { key[q++] = inA[s]; key[q++] = inC[s]; key[q++] = outA[s]; key[q++] = outC[s]; }
-        key[q++] = f0; key[q++] = f1;
-        uint[] a = (uint[])inA.Clone(), c = (uint[])inC.Clone(), oa = (uint[])outA.Clone(), oc = (uint[])outC.Clone();
-        return (Delegate?)JitLookup(key, q, () => RcCompile(n, flags, a, c, oa, oc, f0, f1)) as RcFpFn;
+        return (Delegate?)JitGet(key.AsSpan(0, q), static (_, k) =>
+        {
+            int n = (int)k[2]; var a = new uint[n]; var c = new uint[n]; var oa = new uint[n]; var oc = new uint[n];
+            for (int s = 0; s < n; s++) { a[s] = k[3 + s * 4]; c[s] = k[4 + s * 4]; oa[s] = k[5 + s * 4]; oc[s] = k[6 + s * 4]; }
+            return RcCompile(n, k[1], a, c, oa, oc, k[3 + n * 4], k[4 + n * 4]);
+        });
     }
 
     /// <summary>Compiles stages 0..n-1 plus the final combiner exactly as RcStagesRef / CbStagesRef run them on a prepared register file.
@@ -377,7 +387,7 @@ public sealed partial class NvGeForce
         uint en = _rcsEn;
         int n = Math.Clamp((int)(en & 15), 1, 8);
         uint flags = ((en & RcStageMask0) != 0 ? 1u : 0) | ((en & RcStageMask1) != 0 ? 2u : 0) | 4u | (zeroKnown ? 8u : 0);
-        var fn = RcLookup(n, flags, _rcsInA, _rcsInC, _rcsOutA, _rcsOutC, _rcsF0, _rcsF1);
+        var fn = RcLookup(n, flags, _rcsInA, _rcsInC, _rcsOutA, _rcsOutC, _rcsF0, _rcsF1) as RcFn;
         if (zeroKnown) { _rcsFnZ = fn; _rcsFnZt = true; } else { _rcsFnN = fn; _rcsFnNt = true; }
         return fn;
     }
@@ -391,7 +401,7 @@ public sealed partial class NvGeForce
         uint en = _rcsEn;
         int n = Math.Clamp((int)(en & 15), 1, 8);
         uint flags = ((en & RcStageMask0) != 0 ? 1u : 0) | ((en & RcStageMask1) != 0 ? 2u : 0) | 4u | 8u | 16u | (_rcsFog ? 32u : 0) | (halfOut ? 64u : 0);
-        _rcsFnF[h] = RcFpLookup(n, flags, _rcsInA, _rcsInC, _rcsOutA, _rcsOutC, _rcsF0, _rcsF1);
+        _rcsFnF[h] = RcLookup(n, flags, _rcsInA, _rcsInC, _rcsOutA, _rcsOutC, _rcsF0, _rcsF1) as RcFpFn;
         _rcsFnFt[h] = true;
         return _rcsFnF[h];
     }
@@ -406,7 +416,7 @@ public sealed partial class NvGeForce
     {
         if (!ShaderJitOn || OpLog != null) return null;
         if (_cbsFnT) return _cbsFn;
-        _cbsFn = RcLookup(2, 8u, _cbsInA, _cbsInC, _cbsOutA, _cbsOutC, _cbsF0, _cbsF1);
+        _cbsFn = RcLookup(2, 8u, _cbsInA, _cbsInC, _cbsOutA, _cbsOutC, _cbsF0, _cbsF1) as RcFn;
         _cbsFnT = true;
         return _cbsFn;
     }
@@ -450,8 +460,7 @@ public sealed partial class NvGeForce
         var key = _fpKeyBuf; int q = 0;
         key[q++] = 0x46500000u | (uint)nf;
         for (int i = 0; i < nf; i++) { ref var f = ref fp[i]; key[q++] = f.W0; key[q++] = f.W1; key[q++] = f.W2; key[q++] = f.W3; }
-        var prog = (FpInsn[])fp.Clone();
-        _fpJit = (FpJit?)JitLookup(key, q, () => FpCompile(prog));
+        _fpJit = (FpJit?)JitGet(key.AsSpan(0, q), static (self, _) => FpCompile(self._fp));
     }
 
     private static readonly MethodInfo MiJTex = typeof(NvGeForce).GetMethod(nameof(JTex), BindingFlags.Instance | BindingFlags.NonPublic)!;
