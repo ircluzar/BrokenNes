@@ -95,9 +95,25 @@ internal static class X86BootCli
         // --mac: the card's PROM address (a cold boot reads it; a loaded state keeps the address saved in it)
         if (Arg(args, "--mac") is string macs && m.Nic != null) { m.Nic.Mac = PcMac.Parse(macs); m.Nic.Reset(); }
         var sw = Stopwatch.StartNew();
+        // --heartbeat SEC: a line every SEC seconds of wall time from a timer thread, whatever the emulator does: frames run so far,
+        // the step running, heap. Frames still advancing = slow; the same frame count line after line = hung inside a frame (gametest report)
+
+        if (Arg(args, "--heartbeat") is string hbs && int.TryParse(hbs, out int hbSec) && hbSec > 0)
+        {
+            long hbLast = 0;
+            _heartbeat = new System.Threading.Timer(_ =>
+            {
+                long fr = System.Threading.Interlocked.Read(ref _framesRun);
+                Console.WriteLine($"x86boot: heartbeat {sw.Elapsed.TotalSeconds:F0} s: frames {fr} (+{fr - hbLast}), step {System.Threading.Volatile.Read(ref _curStep)}, heap {GC.GetTotalMemory(false) >> 20} MB");
+                hbLast = fr;
+            }, null, hbSec * 1000, hbSec * 1000);
+        }
+        // --wallsec SEC: a wall-clock limit for the steps: the running step ends early, no more keys are typed and the run finishes normally
+        // (so --shot and --savestate are still written: a 90-minute run that hits its limit keeps its state)
+        if (Arg(args, "--wallsec") is string wls && int.TryParse(wls, out int wlSec) && wlSec > 0) { _wallSw = sw; _wallSec = wlSec; }
         m.PowerOn();
         // --loadstate: carry on from a --savestate of the same machine (its disks come from the state; the CD stays the one given)
-        if (Arg(args, "--loadstate") is string ls) { var lsw = System.Diagnostics.Stopwatch.StartNew(); var lsb = File.ReadAllBytes(ls); double lsr = lsw.Elapsed.TotalMilliseconds; m.LoadState(lsb); Console.WriteLine($"x86boot: loadstate {lsb.Length / 1024 / 1024} MB: read {lsr:F0} ms + load {lsw.Elapsed.TotalMilliseconds - lsr:F0} ms"); if (_allocs != null) lock (_allocs.ByType) _allocs.ByType.Clear();   /* (count the run, not the load) */ if (args.Contains("--cdchanged")) m.Ata?.Secondary.MediaChanged(0); if (Arg(args, "--floppy") is string lf) m.Floppy[0] = new DiskImage(File.ReadAllBytes(lf), true); }   // (a floppy inserted into a loaded state)   // --cdchanged: the disc was swapped since the state was saved (UNIT ATTENTION)
+        if (Arg(args, "--loadstate") is string ls) { var lsw = System.Diagnostics.Stopwatch.StartNew(); var lsb = File.ReadAllBytes(ls); double lsr = lsw.Elapsed.TotalMilliseconds; m.LoadState(lsb); Console.WriteLine($"x86boot: loadstate {lsb.Length / 1024 / 1024} MB: read {lsr:F0} ms + load {lsw.Elapsed.TotalMilliseconds - lsr:F0} ms"); lsb = null!; ReleaseStateGarbage(); if (_allocs != null) lock (_allocs.ByType) _allocs.ByType.Clear();   /* (count the run, not the load) */ if (args.Contains("--cdchanged")) m.Ata?.Secondary.MediaChanged(0); if (Arg(args, "--floppy") is string lf) m.Floppy[0] = new DiskImage(File.ReadAllBytes(lf), true); }   // (a floppy inserted into a loaded state)   // --cdchanged: the disc was swapped since the state was saved (UNIT ATTENTION)
         // --net: plug the network card into the built-in NAT (DHCP, DNS, the HTTPS bridge); off by default
         PcNat? nat = null;
         if (Arg(args, "--niclog") is string nl && m.Nic != null)
@@ -294,6 +310,7 @@ internal static class X86BootCli
         if (Arg(args, "--stepsfile") is string stepsFile) steps.AddRange(File.ReadAllLines(stepsFile).Where(l => l.Contains("=>")));
         foreach (var st in steps)
         {
+            System.Threading.Volatile.Write(ref _curStep, si);
             int i = st.IndexOf("=>"); string u = st[..i], keys = st[(i + 2)..].Replace("\\n", "\n").Replace("\\e", "\x1b").Replace("\\t", "\t")
                 .Replace("\\u", "\x01").Replace("\\d", "\x02").Replace("\\l", "\x03").Replace("\\r", "\x04").Replace("\\w", "\x05");
             // "@N=>KEYS": graphics screens have no text to match, so wait N frames then type
@@ -326,6 +343,7 @@ internal static class X86BootCli
             Console.WriteLine($"x86boot: step {si} \"{u}\" {(ok ? "found" : "NOT found")} after {ns} frames (total {n}, {sw.Elapsed.TotalSeconds:F0} s, heap {GC.GetTotalMemory(false) >> 20} MB){(m.Stopped != null ? ", STOPPED: " + m.Stopped : "")}");
             if (shot != null) X86Shots.SavePng(m.Vga, Path.ChangeExtension(shot, null) + $"_step{si}.png");
             si++;
+            if (WallUp) { Console.WriteLine($"x86boot: wall-clock limit ({_wallSec} s) reached in step {si - 1} at frame {n}: the steps stop here"); break; }
             if (unless)
             {
                 if (ok) continue;
@@ -569,7 +587,7 @@ internal static class X86BootCli
         if (_mp4 != null) { _mp4.Finish(); Console.WriteLine($"x86boot: mp4 {Arg(args, "--mp4")}: {_mp4.Frames} frames, {_mp4.Seconds:F1} s, {new FileInfo(Arg(args, "--mp4")!).Length >> 20} MB"); _mp4 = null; }
         if (Arg(args, "--wav") is string wavp) WriteWav(wavp);
         if (Arg(args, "--cdwav") is string cdwp) WriteWav(cdwp, _cdWav!.ToArray());
-        if (Arg(args, "--savestate") is string ss) File.WriteAllBytes(ss, m.SaveState());
+        if (Arg(args, "--savestate") is string ss) m.SaveStateToFile(ss);   // streamed to the file: no in-memory copy of a 1 GB state
         if (excKeep > 0)
         {
             Console.WriteLine("exceptions: " + string.Join(" ", Enumerable.Range(0, 32).Where(i => excCount[i] > 0).Select(i => $"#{i}={excCount[i]}")));
@@ -595,6 +613,17 @@ internal static class X86BootCli
     /// <summary>Wall-clock time of every frame run (X86-02 speed climb: the worst 1% matters, not only the average); printed at the end.</summary>
     private static readonly List<double> _frameMs = new();
     private static readonly System.Diagnostics.Stopwatch _frameSw = new();
+    /// <summary>After a state load: the file's bytes and the undo copy (each the size of the state, 1 GB for a Win98 install) are large-object
+    /// garbage that stays committed until a rare gen-2 GC; one compacting collection gives it back right away (no effect on the machine).</summary>
+    private static void ReleaseStateGarbage()
+    {
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+    }
+    private static Stopwatch? _wallSw; private static int _wallSec;
+    private static bool WallUp => _wallSw != null && _wallSw.Elapsed.TotalSeconds >= _wallSec;
+    private static long _framesRun; private static int _curStep;   // (read by the --heartbeat timer thread)
+    private static System.Threading.Timer? _heartbeat;   // (a static: an unreferenced Timer can be collected)
     public static string FrameTimeReport()
     {
         if (_frameMs.Count == 0) return "frametimes: none";
@@ -667,6 +696,7 @@ internal static class X86BootCli
     {
         _frameSw.Restart();
         bool r = m.RunFrame();
+        System.Threading.Interlocked.Increment(ref _framesRun);
         if (_partner != null && m != _partner) _partner.RunFrame();
         if (_capEvery > 0 && ++_capFrame % _capEvery == 0) CaptureTick(m);
         _frameMs.Add(_frameSw.Elapsed.TotalMilliseconds);
@@ -719,6 +749,7 @@ internal static class X86BootCli
         int n = 0;
         for (; n < frames; n++)
         {
+            if (WallUp) break;
             if (!Frame(m)) break;
             if (until != null && n % 10 == 0 && (Screen(m).Contains(until) || (!screenOnly && m.Teletype.ToString().Contains(until)))) break;
         }
@@ -765,9 +796,9 @@ internal static class X86BootCli
                 string tok = text[(ci + 1)..ce].ToLowerInvariant(); ci = ce;
                 if (tok.StartsWith("m:")) { var mv = tok[2..].Split(','); m.Kbc.MouseInput(int.Parse(mv[0]), int.Parse(mv[1]), mv.Length > 2 ? int.Parse(mv[2]) : 0); Frame(m); Frame(m); continue; }   // {m:dx,dy[,buttons]}: the PS/2 mouse
                 if (tok.StartsWith("click:")) { var mv = tok[6..].Split(','); m.Kbc.MouseInput(int.Parse(mv[0]), int.Parse(mv[1]), 0); Frame(m); Frame(m); m.Kbc.MouseInput(0, 0, 1); Frame(m); Frame(m); m.Kbc.MouseInput(0, 0, 0); Frame(m); Frame(m); continue; }   // {click:dx,dy}: move then left click
-                if (tok.StartsWith("save:")) { string svp = text.Substring(ci - tok.Length + 5, tok.Length - 5); X86Library.GuardWrite(svp, "save a state to"); File.WriteAllBytes(svp, m.SaveState()); _wavMark = _wav?.Length ?? 0; continue; }   // {save:PATH}: a savestate right here (the run goes on; --wav also writes the sound from here on as FILE.after.wav)
+                if (tok.StartsWith("save:")) { string svp = text.Substring(ci - tok.Length + 5, tok.Length - 5); X86Library.GuardWrite(svp, "save a state to"); var svw = Stopwatch.StartNew(); long svl = m.SaveStateToFile(svp); Console.WriteLine($"x86boot: {{save}} {svp}: {svl >> 20} MB in {svw.Elapsed.TotalMilliseconds:F0} ms (heap {GC.GetTotalMemory(false) >> 20} MB)"); _wavMark = _wav?.Length ?? 0; continue; }   // {save:PATH}: a savestate right here (the run goes on; --wav also writes the sound from here on as FILE.after.wav)
                 if (tok.StartsWith("cd:")) { var cd = CdImage.Open(X86Library.Resolve(text.Substring(ci - tok.Length + 3, tok.Length - 3))); m.Cd = cd; if (m.Ata != null) { m.Ata.Secondary.Cd[0] = cd; m.Ata.Secondary.MediaChanged(0); } continue; }   // {cd:PATH}: change the disc (the drive reports the media change)
-                if (tok.StartsWith("load:")) { var lw = System.Diagnostics.Stopwatch.StartNew(); m.LoadState(File.ReadAllBytes(X86Library.Resolve(text.Substring(ci - tok.Length + 5, tok.Length - 5)))); Console.WriteLine($"x86boot: {{load}} (warm, same process) {lw.Elapsed.TotalMilliseconds:F0} ms"); continue; }   // {load:PATH}: load a savestate right here, in this process (the run goes on from it)
+                if (tok.StartsWith("load:")) { var lw = System.Diagnostics.Stopwatch.StartNew(); m.LoadState(File.ReadAllBytes(X86Library.Resolve(text.Substring(ci - tok.Length + 5, tok.Length - 5)))); Console.WriteLine($"x86boot: {{load}} (warm, same process) {lw.Elapsed.TotalMilliseconds:F0} ms"); ReleaseStateGarbage(); continue; }   // {load:PATH}: load a savestate right here, in this process (the run goes on from it)
                 if (tok.StartsWith("until:")) { var ua = tok[6..].Split(','); var uc = ua[0].Split(">="); uint uad = Convert.ToUInt32(uc[0], 16); long uv = long.Parse(uc[1]); int umax = ua.Length > 1 ? int.Parse(ua[1]) : 100000, uw = 0; while (uw < umax && LinDword(m, uad) is long cur && (cur < 0 || cur < uv)) { Frame(m); uw++; } Console.WriteLine($"x86boot: {{until}} {uad:X8}>={uv} after {uw} frames (value {LinDword(m, uad)})"); continue; }   // {until:HEXLIN>=N[,MAX]}: run frames until the guest dword (current page tables) reaches N (scripted bots: wait for minerals)
                 if (tok.StartsWith("peek:")) { foreach (var pa in tok[5..].Split(',')) { uint pad = Convert.ToUInt32(pa, 16); Console.WriteLine($"x86boot: peek {pad:X8} = {LinDword(m, pad)}"); } continue; }   // {peek:HEXLIN[,HEXLIN...]}: print guest dwords
                 if (tok.StartsWith("wait:")) { int wn = int.Parse(tok[5..]); for (int q = 0; q < wn; q++) Frame(m); continue; }

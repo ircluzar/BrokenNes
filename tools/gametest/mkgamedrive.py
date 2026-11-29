@@ -34,6 +34,8 @@ def scan(src):
         base = 'GAME' + ('' if rel == '.' else '/' + rel)
         dirs.append((root, base))
         for f in fs:
+            if rel == '.' and f.upper() == 'STEPS.TXT':
+                continue                         # the runner's input (gametest.py), not part of the game: the drive stays the same
             p = os.path.join(root, f)
             sz = os.path.getsize(p)
             if sz > MAX_FILE:

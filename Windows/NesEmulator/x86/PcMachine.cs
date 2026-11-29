@@ -559,9 +559,57 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
 
     public byte[] SaveState()
     {
-        var ms = new MemoryStream();
+        // sized from the last state: a growing MemoryStream of a 1 GB Win98 install state was a doubling chain of large-object
+        // garbage (~2 GB) plus the final copy, kept committed until a rare gen-2 GC (+2.8 GB of heap per {save:}, 2026-11-29)
+        var ms = new MemoryStream(StateCapacityHint());
         SaveState(ms);
-        return ms.ToArray();
+        _lastStateBytes = ms.Length;
+        return ms.Length == ms.Capacity ? ms.GetBuffer() : ms.ToArray();
+    }
+
+    /// <summary>The state written straight to a file (no copy of it in memory: the same bytes as <see cref="SaveState()"/>).
+    /// Written to PATH.tmp and then moved over PATH, so a run killed mid-write keeps the previous state of that name.</summary>
+    public long SaveStateToFile(string path)
+    {
+        string tmp = path + ".tmp";
+        long len;
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 20))
+        {
+            SaveState(fs);
+            len = fs.Length;
+        }
+        File.Move(tmp, path, overwrite: true);
+        _lastStateBytes = len;
+        return len;
+    }
+
+    private long _lastStateBytes;
+    private int StateCapacityHint()
+    {
+        long guess = _lastStateBytes > 0 ? _lastStateBytes + (_lastStateBytes >> 4) + (1 << 20) : Cpu.MemSize + (16L << 20);
+        return (int)Math.Min(guess, Array.MaxLength);
+    }
+
+    /// <summary>A length-prefixed block (int length, then the bytes <paramref name="save"/> writes). On a seekable stream it is written in
+    /// place and the length patched afterwards (no MemoryStream + ToArray copy of e.g. the GeForce's video memory); the bytes are the same.</summary>
+    private static void WriteBlock(BinaryWriter w, Action<BinaryWriter> save)
+    {
+        var s = w.BaseStream;
+        if (s.CanSeek)
+        {
+            w.Flush();
+            long at = s.Position;
+            w.Write(0);
+            save(w);
+            w.Flush();
+            long end = s.Position, len = end - at - 4;
+            if (len > int.MaxValue) throw new InvalidDataException("a save state block over 2 GB");
+            s.Position = at; w.Write((int)len); w.Flush(); s.Position = end;
+            return;
+        }
+        var ms = new MemoryStream();
+        using (var bw = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true)) save(bw);
+        w.Write((int)ms.Length); w.Write(ms.GetBuffer(), 0, (int)ms.Length);
     }
 
     /// <summary>The state written to <paramref name="stream"/> (left open): the same bytes as <see cref="SaveState()"/> (the bug capture's state a second reuses one buffer).</summary>
@@ -600,38 +648,14 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
             Pic.Save(w); Pit.Save(w); Kbc.Save(w); Cmos.Save(w); Vga.Save(w); Opl.Save(w); Opl.SaveEngine(w);
             Dma.Save(w);
             w.Write(Card?.Id ?? "");
-            if (Card != null)
-            {
-                var cs = new MemoryStream();
-                using (var cw = new BinaryWriter(cs)) Card.Save(cw);
-                var blob = cs.ToArray();
-                w.Write(blob.Length); w.Write(blob);
-            }
+            if (Card != null) WriteBlock(w, Card.Save);
             // the disks are copy-on-write: their diffs go in the "DSKD" block at the end (base hash + changed sectors), never the whole image here
             for (int i = 0; i < 4; i++) w.Write(false);
             // the VGA harvest picture chip's own state (its stale screen, caches), after everything else: a stock-VGA state is byte for byte what it was
-            if (Vga.Picture != null)
-            {
-                var ps = new MemoryStream();
-                using (var pw = new BinaryWriter(ps)) Vga.Picture.Save(pw);
-                var blob = ps.ToArray();
-                w.Write(0x50434956); w.Write(Vga.Picture.Id); w.Write(blob.Length); w.Write(blob);   // "VICP"
-            }
+            if (Vga.Picture != null) { w.Write(0x50434956); w.Write(Vga.Picture.Id); WriteBlock(w, Vga.Picture.Save); }   // "VICP"
             // the S3's own registers, after everything else (its video memory is the VGA's, saved above): a plain-VGA state is unchanged
-            if (Nv != null)
-            {
-                var ss = new MemoryStream();
-                using (var sw = new BinaryWriter(ss)) Nv.Save(sw);
-                var blob = ss.ToArray();
-                w.Write(0x41475653); w.Write(Nv.CardId); w.Write(blob.Length); w.Write(blob);   // "SVGA"
-            }
-            if (S3 != null)
-            {
-                var ss = new MemoryStream();
-                using (var sw = new BinaryWriter(ss)) S3.Save(sw);
-                var blob = ss.ToArray();
-                w.Write(0x41475653); w.Write(S3.CardId); w.Write(blob.Length); w.Write(blob);   // "SVGA"
-            }
+            if (Nv != null) { w.Write(0x41475653); w.Write(Nv.CardId); WriteBlock(w, Nv.Save); }   // "SVGA"
+            if (S3 != null) { w.Write(0x41475653); w.Write(S3.CardId); WriteBlock(w, S3.Save); }   // "SVGA"
             // the machine config and its new devices, last: a classic machine's state is byte for byte what it was
             if (ConfigInState)
             {
@@ -665,14 +689,16 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     public void LoadState(byte[] s)
     {
         if (S3 == null && Nv == null) { LoadStateCore(s); return; }       // the plain VGA: exactly as before
-        var um = new MemoryStream(); SaveState(um, undo: true); var undo = um.ToArray();
+        // the undo copy sized from the incoming state (no doubling chain) and read from its own buffer (no ToArray copy)
+        var um = new MemoryStream((int)Math.Min((long)s.Length + (s.Length >> 4) + (16 << 20), Array.MaxLength)); SaveState(um, undo: true);
         try { LoadStateCore(s); }
-        catch { LoadStateCore(undo); throw; }
+        catch { LoadStateCore(um.GetBuffer(), (int)um.Length); throw; }
     }
 
-    private void LoadStateCore(byte[] s)
+    private void LoadStateCore(byte[] s) => LoadStateCore(s, s.Length);
+    private void LoadStateCore(byte[] s, int length)
     {
-        using var r = new BinaryReader(new MemoryStream(s));
+        using var r = new BinaryReader(new MemoryStream(s, 0, length, writable: false));
         if (r.ReadInt32() != 0x33384350) throw new InvalidDataException("not an x86 console state");
         int version = r.ReadInt32();
         if (version is not (1 or 2 or 3 or 4 or 5)) throw new InvalidDataException($"x86 console state version {version} is not known");

@@ -7,6 +7,8 @@
     python -I gametest.py report RUNDIR                      (re)write RUNDIR\\report.md + contact.png
 
 Work dir: C:\\BrokenNes-work\\gametest (inbox\\<NAME>\\ = the game + START.BAT, runs\\<NAME>_<stamp>\\, results\\<NAME>_<stamp>.md).
+STEPS.txt in the game folder (optional): more step lines ("@FRAMES=>KEYS", e.g. a held left click "@600=>{m:0,0,1}{wait:70}{m:0,0,0}"),
+run after the two early shots; kept off the game drive.
 Every disk is copy-on-write: the library and the game folder are only read.
 """
 import argparse, ctypes, ctypes.wintypes as wt, json, os, re, shutil, subprocess, sys, threading, time
@@ -17,8 +19,8 @@ import mkgamedrive  # noqa: E402
 import report  # noqa: E402
 
 WORK = r'C:\BrokenNes-work\gametest'
-EXE = os.environ.get('GAMETEST_EXE', r'C:\BrokenNes-work\x86fleet\pub\gt1\BrokenNes.Workshop.exe')
-FLEET_BIN = os.environ.get('GAMETEST_BIN', 'gt1')
+EXE = os.environ.get('GAMETEST_EXE', r'C:\BrokenNes-work\x86fleet\pub\gt2\BrokenNes.Workshop.exe')   # gt2: --heartbeat, --wallsec, lean {save:}
+FLEET_BIN = os.environ.get('GAMETEST_BIN', 'gt2')
 LIB_BASE = r'C:\BrokenNes-work\library\disks\x86\win98_dx90c_fx5200_45.23_2gb__93010cb2.img'  # Win98 + DX9.0c + 45.23, 2000 MB
 BASE_FILE = WORK + r'\base\win98_fx5200_2gb_gametest.img'  # LIB_BASE with Welcome/Tips/Channel Bar off (mkbase.py), only read
 BASE_LOCAL = BASE_FILE
@@ -47,9 +49,10 @@ def stamp():
 
 
 # ---------------------------------------------------------------- steps
-def make_steps(save_dir, monitor_frames, every, cp_every):
+def make_steps(save_dir, monitor_frames, every, cp_every, extra=()):
     """(step lines, meta). save_dir uses forward slashes: the step parser turns \\r \\d \\n ... into keys, {save:} paths included.
-    Each step costs N + 35 frames, and its PNG (_step<i>.png) is taken BEFORE its keys."""
+    Each step costs N + 35 frames, and its PNG (_step<i>.png) is taken BEFORE its keys.
+    extra: the game's own STEPS.txt lines, run after the two early shots (about 225 frames after START.BAT), before the regular shots."""
     save_dir = save_dir.replace('\\', '/')
     st, meta = [], {'phase': {}}
     def add(line, phase):
@@ -64,6 +67,10 @@ def make_steps(save_dir, monitor_frames, every, cp_every):
     # two early shots (95 and 190 frames after Enter): a 3D game on the FX rasteriser can run at ~0.4% real time
     # (Quake II GL 640x480: 95 frames = 6 min on the dev PC), so the first 600-frame shot could take most of an hour
     add('@60=>', 'game'); add('@60=>', 'game')
+    if extra:
+        meta['steps_txt'] = [len(st), len(st) + len(extra)]
+    for line in extra:
+        add(line, 'STEPS.txt')
     k, gap, per_cp = 0, max(1, every - 35), max(1, cp_every // every)
     while k * every < monitor_frames:
         k += 1
@@ -72,8 +79,34 @@ def make_steps(save_dir, monitor_frames, every, cp_every):
     return st, meta
 
 
-def base_args(c_disk, d_disk):
-    return ['--x86boot'] + MACHINE + ['--hdd', c_disk, '--hdd2', d_disk, '--frames', '1', '--frametimes', '--stepframes', '20000']
+def base_args(c_disk, d_disk, wall_min):
+    # --heartbeat 60: a line a minute (frames so far) tells a slow run from a hung one; --wallsec: the run stops itself at the limit
+    # and still writes end.bin + g.png (the hard kill only comes after a grace period)
+    return ['--x86boot'] + MACHINE + ['--hdd', c_disk, '--hdd2', d_disk, '--frames', '1', '--frametimes', '--stepframes', '20000',
+            '--heartbeat', '60', '--wallsec', str(wall_min * 60)]
+
+
+STEP_LINE = re.compile(r'^(@\d+|#[0-9A-Fa-f]{6}@\d+,\d+(/\d+)?)[?!]?=>')
+
+
+def read_steps_txt(src):
+    """The optional STEPS.txt of a game folder: runner step lines ("@FRAMES=>KEYS", "#RRGGBB@X,Y/N=>KEYS"); blank lines and lines
+    starting with ";" or "# " are comments. Returns (lines, errors)."""
+    name = next((f for f in os.listdir(src) if f.upper() == 'STEPS.TXT'), None)
+    if not name:
+        return [], []
+    lines, errs = [], []
+    for k, l in enumerate(open(os.path.join(src, name), encoding='latin1').read().splitlines(), 1):
+        t = l.strip()
+        if not t or t.startswith(';') or t.startswith('# ') or t == '#':
+            continue
+        if not STEP_LINE.match(t):
+            errs.append(f'STEPS.txt line {k}: not a step ("@FRAMES=>KEYS"): {t[:60]}')
+        elif re.search(r'\{(save|load|typefile|cd):', t, re.I):
+            errs.append(f'STEPS.txt line {k}: {{save:}} {{load:}} {{cd:}} {{typefile:}} are not allowed in STEPS.txt: {t[:60]}')
+        else:
+            lines.append(t)
+    return lines, errs
 
 
 # ---------------------------------------------------------------- host memory (peak working set of the emulator)
@@ -139,20 +172,26 @@ def prepare(name):
         if os.path.exists(os.path.join(src, n)):
             shutil.copy(os.path.join(src, n), os.path.join(rd, 'NOTE.txt')); break
     shutil.copy(os.path.join(src, next(f for f in os.listdir(src) if f.upper() == 'START.BAT')), os.path.join(rd, 'START.BAT'))
+    extra, errs = read_steps_txt(src)
+    if errs:
+        raise SystemExit('gametest: ' + '\n  '.join(errs))
+    if extra:
+        open(os.path.join(rd, 'STEPS.txt'), 'w').write('\n'.join(extra) + '\n')
+        print(f'gametest: STEPS.txt: {len(extra)} steps after START.BAT')
     warn = start_warnings(src)
     for w in warn:
         print('gametest: WARNING:', w)
     open(os.path.join(rd, 'WARN.txt'), 'w').write('\n'.join(warn))
     p256, n, total = mkgamedrive.build(src, os.path.join(rd, 'game.n98d'))
     print(f'gametest: drive {n} files {total / 1e6:.0f} MB {p256}')
-    return rd
+    return rd, extra
 
 
 def cmd_run(a):
-    rd = prepare(a.name)
-    steps, meta = make_steps(rd, a.frames, a.every, a.cp)
+    rd, extra = prepare(a.name)
+    steps, meta = make_steps(rd, a.frames, a.every, a.cp, extra)
     open(os.path.join(rd, 'go.steps'), 'w').write('\n'.join(steps) + '\n')
-    args = base_args(BASE_LOCAL, os.path.join(rd, 'game.n98d')) + ['--stepsfile', os.path.join(rd, 'go.steps'),
+    args = base_args(BASE_LOCAL, os.path.join(rd, 'game.n98d'), a.wall) + ['--stepsfile', os.path.join(rd, 'go.steps'),
                                                                     '--shot', os.path.join(rd, 'g.png'), '--savestate', os.path.join(rd, 'end.bin')]
     meta.update(name=a.name, where='this PC', args=args, started=time.strftime('%Y-%m-%d %H:%M'), exe=EXE)
     json.dump(meta, open(os.path.join(rd, 'meta.json'), 'w'), indent=1)
@@ -167,7 +206,7 @@ def cmd_run(a):
             p = subprocess.Popen([EXE] + args, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=rd)
             stop = threading.Event(); th = threading.Thread(target=mem_watch, args=(p, os.path.join(rd, 'mem.csv'), stop)); th.start()
             try:
-                rc = p.wait(timeout=a.wall * 60)
+                rc = p.wait(timeout=a.wall * 60 + 900)   # it stops itself at --wallsec; the kill is for a hang inside a frame
             except subprocess.TimeoutExpired:
                 p.kill(); rc = 124
             stop.set(); th.join()
@@ -213,11 +252,11 @@ def cmd_fleet(a):
     inv = json.load(open(r'C:\BrokenNes-work\fleet\x86_inventory.json'))
     if f'bin/{FLEET_BIN}.zip' not in inv.get(pc, {}).get('verified', []):
         raise SystemExit(f'gametest: {pc} has no verified bin/{FLEET_BIN}.zip: run x86sync.py --bin {FLEET_BIN}=... --pcs {pc} first')
-    rd = prepare(a.name)
+    rd, extra = prepare(a.name)
     job = re.sub(r'[^A-Za-z0-9_]', '', f'gt_{a.name}')[:14] + time.strftime('%H%M')
     sid = 'x86a' + re.sub(r'[^A-Za-z0-9]', '', job)[:20] + '_r0'
     rdir = FLEET_GAMES + '\\' + job                       # this job's inputs on the PC
-    steps, meta = make_steps(f'C:/brokennes/x86/runs/{sid}', a.frames, a.every, a.cp)
+    steps, meta = make_steps(f'C:/brokennes/x86/runs/{sid}', a.frames, a.every, a.cp, extra)
     open(os.path.join(rd, 'go.steps'), 'w').write('\n'.join(steps) + '\n')
     if not remote_has(fleet, box, FLEET_BASE, os.path.getsize(BASE_FILE)):
         print('gametest: putting the 2 GB base disk on', pc)
@@ -229,7 +268,7 @@ def cmd_fleet(a):
     stage = os.path.join(rd, 'put'); os.makedirs(stage)
     shutil.copy(os.path.join(rd, 'game.n98d'), stage); shutil.copy(os.path.join(rd, 'go.steps'), stage)
     jobs.put(stage, rdir, [pc])
-    args = base_args(FLEET_BASE, rdir + r'\game.n98d') + ['--stepsfile', rdir + r'\go.steps', '--shot', r'{O}\g.png',
+    args = base_args(FLEET_BASE, rdir + r'\game.n98d', a.wall) + ['--stepsfile', rdir + r'\go.steps', '--shot', r'{O}\g.png',
                                                            '--savestate', r'{O}\end.bin']
     meta.update(name=a.name, where=pc, job=job, sid=sid, args=args, started=time.strftime('%Y-%m-%d %H:%M'), bin=FLEET_BIN)
     json.dump(meta, open(os.path.join(rd, 'meta.json'), 'w'), indent=1)
@@ -258,8 +297,10 @@ def cmd_list(a):
         if os.path.isdir(p):
             sz = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(p) for f in fs)
             hits = drm_hits(p)
+            ex, errs = read_steps_txt(p)
             print(f'{n:24} {sz / 1e6:8.0f} MB  ' + ('skipped: DRM removed' if hits else 'START.BAT ok' if any(
-                f.upper() == 'START.BAT' for f in os.listdir(p)) else 'NO START.BAT'))
+                f.upper() == 'START.BAT' for f in os.listdir(p)) else 'NO START.BAT')
+                  + (f', STEPS.txt: {len(ex)} steps' if ex else '') + (f', STEPS.txt ERRORS: {errs[0]}' if errs else ''))
 
 
 def main():
