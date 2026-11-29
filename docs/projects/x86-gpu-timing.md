@@ -30,6 +30,11 @@ and will move.
   - A Workshop microbench reproduces the measured fill and triangle rates (Table B of the research).
   - Game runs check GPU-bound frame-rate ratios: Quake II now, and Quake III / 3DMark2001 if the user approves them.
 - **Size:** 10 steps for one agent (S1-S10). S1-S9 are needed; S10 is optional.
+- **Review 2026-11-29** (design critique, no code): added the channel scheduler (H9), PIO ordering (H1), live
+  `busy` (H5), PTIMER monotonic/TIME-write/ALARM rules (H7), the system-memory fetch term (section 1), honest
+  forward-compatibility wording (section 4), and R11-R16. The v1 fill fit was checked against its sources: the
+  numbers are quoted correctly, but the GF256 multi-texture rate does not fit (11% low) and the FX multi-texture
+  decomposition rests on an unproven "2 textures per pixel" reading (2.3, R16).
 
 ## 1. What is modelled
 
@@ -41,6 +46,7 @@ and will move.
 | Triangle setup | clocks per triangle that reaches setup, and a smaller cost per culled or clipped-away triangle | `RTri` (Rankine.Pipe.cs:877), Celsius `Tri` (Celsius.cs:501) |
 | Fragment core | covered fragments x clocks per fragment (textures, combiner stages, FP instructions) / pipes | covered-fragment count from the integer setup (see 1.1) |
 | Memory | colour write, blend read, Z read/write, texel fetch, in bytes, against effective bandwidth | per-draw state: colour/Z format, masks, blend, Z func, texture formats and filters |
+| System-memory fetch (review 2026-11-29) | vertex-array bytes (Rankine VTXBUF, Celsius arrays), texels, palettes and FP programs whose DMA object targets PCI/AGP memory: bytes / `bus_Bpc`, as a fifth term inside the draw's `max()` | `DmaRead32Any` in Rankine.Pipe.cs:55/177/551, `DmaAddr(t.Dma, ...)` at Rankine.Pipe.cs:810, Celsius `TexRead`/`PalRead` via `SysRead32` (Celsius.cs:357-371). Vertex fetch counts bytes per vertex fetched, from the array strides, once per index (no post-T&L cache, see R14) |
 | Clears | width x height x (colour bytes + Z bytes), write-only, at full bandwidth | `RankineClear` (Rankine.cs:100), Celsius clear |
 | 2D | bytes read + bytes written; system-memory sides at bus rate | `M2mf` (Graph.cs:215), `Gdi` (252), `SolidRect` (302), `SwzUpload` (315), `Sifm` (362), `Blit` (430), `Ifc` / `Index` |
 | Flip / vblank | optional: FLIP_WAIT and semaphores hold the pusher until vblank (S10) | Rankine.cs:49-56, Fifo.cs:199 |
@@ -107,8 +113,12 @@ bytes per covered fragment =
 - The driver turns fixed function into a vertex program, so the length we see is the real length.
 - Check: a 1-light program of about 18 instructions gives 9 clocks, 27.8 Mvert/s. A program of about 90
   instructions (8 lights) gives 45 clocks, 5.6 Mvert/s.
-- Measured 3DMark2001 polygon rates: 22-33 and 3.8-4.9 MTri/s [4][5]. S7 replaces these guessed lengths with the
-  lengths the driver really uploads.
+- Measured 3DMark2001 polygon rates: 22.3-33.1 and 3.8-4.9 MTri/s [4][5] (64-bit board 27.4 / 3.7). S7 replaces
+  these guessed lengths with the lengths the driver really uploads.
+- **Review 2026-11-29:** the 8-light guess (5.6 Mvert/s) is *above* the whole measured range: hitting 4.9 needs at
+  least 51 clocks (about 102 instructions), 3.8 needs 66. Do not read the guess as a match. The comparison also
+  assumes one transformed vertex per triangle (long strips); if the 3DMark high-polygon test is indexed with reuse,
+  the real card transforms fewer vertices than it draws triangles and our per-vertex cost would be too high (R14).
 
 **NV10 vertex:** `vtx_clk = 6 + 7 * lights + 2 * texgen_units`, or 4 for pass-through (pre-transformed) vertices.
 - This gives 13 clocks with 1 light (9.2 Mvert/s) and 62 clocks with 8 lights (1.9 Mvert/s).
@@ -143,20 +153,40 @@ How the fill constants were fitted. All figures are 32-bit colour, 32-bit Z and 
 - **GeForce 256 DDR:**
   - Single texture: measured 252 Mpix/s [5]. 4.8 GB/s x 0.84 / 252 M = 16.0 B/pixel = 4 colour + 8 Z
     (kz = 1) + 4 texel (Kt = 1).
-  - Multi-texture: 452 Mtex/s = 226 Mpix/s [5]. This sits at the loopback core cap (120 MHz x 4 / 2 = 240), so it
-    is core-bound, as the model says.
+  - Multi-texture: 452 Mtex/s = 226 Mpix/s [5]. This sits near the loopback core cap (120 MHz x 4 / 2 = 240).
+  - **Review 2026-11-29: the v1 model does not say core-bound here.** With kz = 1 and Kt = 1 a 2-texture pixel moves
+    4 + 8 + 2 x 4 = 20 B, so M = 20 / 33.6 = 0.595 clk/px beats F = 0.5 clk/px: memory-bound at 4.032 GB/s / 20 B =
+    202 Mpix/s = 403 Mtex/s, 11% under the measured 452 and outside C1's 10% band. No (kz, Kt) pair fits both GF256
+    figures with kz <= 1 (solving gives Kt = 0.46, kz = 1.27). Either the second texel is cheaper (texture cache /
+    shared texture: lower Kt for units after the first) or the fill test does not do the Z traffic we assume (see
+    "what the fill test draws" below). S7 must settle it; do not ship v1 with this gap.
 - **FX 5200:** the same fill test gives about 9 B/pixel effective on three different boards.
   - 128-bit 250/400: 596 Mpix/s [5]. Model: 6.4 x 0.84 / 9.0 = 597.
   - PCI 250/300: 471.7 [4]. Model: 4.8 x 0.84 / 9.0 = 448.
   - 64-bit 250/333: 254 [5]. Model: 2.66 x 0.84 / 9.0 = 248.
   - Multi-texture on the PCI board: 718.6 Mtex/s = 359 Mpix/s [4], 11.2 B/pixel, so the second texture adds 2.2 B.
   - Solving gives `Kt` = 0.55 and `kz` = 0.35.
+  - **Review 2026-11-29: the PCI board's bus width is not in source [4]** (it gives only "250/150(300)", 6 ns
+    memory). The 4.8 GB/s figure assumes 128-bit; many FX 5200 PCI boards are 64-bit (2.4 GB/s, which would need
+    under 5 B/pixel and break the fit). The 128-bit reading is consistent with the other two boards, but it is an
+    assumption.
+  - **Review 2026-11-29: "Mtex/s = 2 x Mpix/s" is not safe for the FX.** Reviewers describe the 3DMark2001
+    multi-texture test as 64 texture layers spread so that each pass carries as many layers as the card can apply
+    in one pass. The GeForce 256 does 2 per pass; the FX exposes more (4 or 8 fixed-function stages), so its 718.6
+    Mtex/s may be 180 or 90 Mpix-passes/s, not 359. With 4 per pass the v1 constants predict the core cap,
+    1000 Mtex/s, 39% above the measurement. So `Kt` (and through it `kz`) is not determined by these numbers. S7
+    must first read the caps the guest driver reports (MaxSimultaneousTextures) and mirror the test.
+  - **What the fill test draws** (unknown, check in S7 before fitting): 64 full-screen layers; whether they are
+    alpha-blended (adds a colour read per pixel), whether Z test/write are on, and the texture format and size.
+    The C1 table rows below say "32-bit, Z on" as an assumption, not a fact from the sources.
 - **Why the FX moves less than 12 B per pixel.** The FX has no colour or Z compression [1], so the most likely
   reason is that its early Z culling rejects hidden layers in the fill test. That is a guess.
   - `kz` is the least certain constant in the table.
   - Game calibration (C3) decides it.
-  - The hw-museum FX multi-texture figures (297 / 279, lower than single-texture) are left out. They look like
-    swapped columns.
+  - The hw-museum FX multi-texture figures (297 / 279, lower than single-texture) are left out, unexplained.
+    Swapped columns do not explain them (a 297 Mpix/s single-texture rate for the 128-bit board would be below the
+    300 MT/s PCI board's 471.7). Note 297 x 2 = 594, about the single-texture figure, which would fit a Mpix/s
+    column at 2 textures; the page's own unit labels are inconsistent.
 - **The 64-bit FX profile** should come out at 0.45-0.52x the 128-bit board when GPU-bound. Measured Quake III
   ratios are 0.52 / 0.52 / 0.49 [8]. In the model the ratio is the bandwidth ratio, 8.94 / 21.5 = 0.42, plus the
   vertex work it shares. C2 checks this.
@@ -193,6 +223,12 @@ All of this runs only when timing is on. Off keeps today's synchronous path unch
 - With timing on, the `RunPusher()` calls at Fifo.cs:106 and NvGeForce.cs:377/384 set `_kick` instead.
 - The PIO path (Fifo.cs:110) stays immediate, because PIO has no queue to defer. It still charges its cost, so later
   DMA work starts later.
+  - **Review 2026-11-29: ordering hole.** With a deferred pusher, a PIO method can now run *before* DMA work that was
+    queued earlier (on the same or another channel); on the real card both go through CACHE1 in order. A PIO write
+    while any channel has GET != PUT must first drain (run `Advance`-style execution of the queued work at the
+    current boundary time, charging its cost) or be queued behind it. The S3 agent logs whether the 45.23 / Win98
+    driver uses PIO at all after init; if it does not, drain-then-execute is enough.
+  - The RunPusher at NvGeForce.cs:377 (the ISR clearing CACHE_ERROR after a software method) also becomes a kick.
 
 **H2. `Nv.Advance(nowNs)` at batch boundaries.**
 - Called from `RunBatch` next to `Card?.Advance()` (PcMachine.cs:475-476), and from `IdleFor` (PcMachine.cs:517).
@@ -210,6 +246,10 @@ busy = (GET != PUT) || gpuClk > nowClk
 
 - A method is never split. A big draw runs at once and its cost pushes the next method later. Results therefore
   appear one draw early, which is harmless: work after the draw waits for the cost.
+  - (Review 2026-11-29) "Early" is also visible outside the command stream: a vsync `Render` and CPU reads through
+    BAR1 can see a big clear, blit or draw finished up to its own cost ahead of the real card (at most a few ms).
+    Drivers that lock surfaces wait for idle first, so only front-buffer rendering and tearing look different.
+    Accepted, listed as R15.
 - The start time of an idle GPU is the previous boundary, not the exact PUT store: the CPU's `Cycle` is stale inside
   compiled blocks. This adds at most one batch (1024 instructions, about 1.2 µs on the P3 866) of latency, the same
   rule IRQ delivery already follows.
@@ -230,6 +270,10 @@ busy = (GET != PUT) || gpuClk > nowClk
 - DMA_PUSH 0x3220 bit 8 (328) already follows GET/PUT.
 - PGRAPH STATUS 0x400700 (337) reports busy while `busy`.
 - USER DMA GET (+0x44) returns the stored GET, as it does today.
+- **Review 2026-11-29: `busy` must be evaluated at read time**, as `(any channel GET != PUT) || gpuClk > lastClk`,
+  not taken from a flag computed at the last boundary. All three values are deterministic mid-block (they only
+  change at boundaries or at the guest's own MMIO stores). A flag set at the boundary would read idle right after a
+  PUT store in the same batch, and a DDraw Lock right after a blit would then read VRAM before the blit ran.
 
 **H6. HLT sleep is capped at the next GPU event.**
 - In `RunBatchCpu` (PcMachine.cs:496-499), `sleepInstr` is capped so the CPU wakes at the boundary where
@@ -241,6 +285,15 @@ busy = (GET != PUT) || gpuClk > nowClk
 - With timing on, it becomes `lastBoundaryNs` + 1 ns per read since that boundary. It stays monotonic and
   deterministic, and it does not read `Clock` mid-block.
 - Notifier and query timestamps (`TimeNs(0)`) use the same source.
+- **Review 2026-11-29, also in H7:**
+  - Keep it monotonic: return `max(last returned + 1, lastBoundaryNs + reads)`. With 1024-instruction batches a
+    poll loop cannot outrun the boundary today, but a faster CPU preset or a smaller `X86_BATCH` could.
+  - The TIME_0/TIME_1 writes (NvGeForce.cs:360-366, they rebase `TimeBase` from `TimeNs(_timerReads)`) use the
+    same source, or a driver that sets PTIMER gets a jump.
+  - ALARM_0 (9420h -> PTIMER_INTR) is checked only in `TickFrame` today. With timing on, check it at every boundary
+    in `Advance`, or the alarm interrupt lags PTIMER by up to a frame.
+  - `_timerReads` is reset at each boundary instead of each frame. GTIM stores `lastBoundaryNs` so a host-side
+    read between a load and the next boundary gives the same value.
 - This keeps driver timeouts measured with PTIMER close to the GPU's real progress (risk R2).
 - Off keeps today's PTIMER.
 
@@ -249,6 +302,25 @@ busy = (GET != PUT) || gpuClk > nowClk
 - With timing on they would hold the pusher with `Stalled`-style logic until `Nv.TickFrame` (NvGeForce.cs:220)
   releases them at vblank.
 - Do this only if a game is seen to need it, because it changes frame pacing a lot.
+
+**H9 (review 2026-11-29). Channels: a scheduler is needed, and the decoder state must travel with the channel.**
+- Today a PUT store to a channel that is not active calls `SwitchTo` at once (Fifo.cs:102-106), and `RunPusher`
+  only ever runs the active channel. That is safe only because the synchronous pusher always leaves GET == PUT.
+- With a deferred pusher, a PUT store on channel B while channel A still has queued work would switch A out with
+  GET != PUT, and nothing would ever resume A until its own next PUT store. The Win98 drivers use several channels
+  (DDraw, D3D, GL, the RM), so this would strand work or reorder it.
+- With timing on:
+  - a PUT store to an inactive channel only writes that channel's RAMFC PUT (no switch);
+  - `Advance` runs the active channel until it is empty (or stalled), then switches to the next channel with
+    RAMFC PUT != GET, in a fixed order (lowest chid after the current one, round robin). Optional later: a
+    timeslice in GPU clocks, as PFIFO has; never a host-time slice;
+  - a switch costs a fixed number of clocks (starting value 50) to save and load RAMFC.
+- `SwitchTo` calls `ResetDecode()`. With `Advance` stopping between words, a switch can now happen in the middle of
+  a method header's data count. The decoder state (`_dmaCount`, `_dmaMethod`, `_dmaSubc`, `_dmaNonInc`; DMA_STATE
+  0x3228 on the real card) must be saved into that channel's RAMFC entry and restored, not reset. Simplest rule:
+  switch only at a method-header boundary (`_dmaCount == 0`), which is also what a timeslice would do.
+- `busy`, CACHE1 status and RUNOUT_STATUS look at every channel, not only the active one.
+- Off keeps today's immediate switch, line for line.
 
 **Why not run the pusher at PUT time with `Clock`?** A compiled block keeps `Cycle` in a local and stores it only on
 exit (I386.Jit.cs:599-602), and the JIT is asynchronous (I386.Jit.cs:834-851). Reading `Clock` in an MMIO handler
@@ -275,7 +347,8 @@ batch size, which it already has to.
   - NV10: after the FIFO, graph and Celsius data.
   - NV34: after `"NV34"` + Rankine + `"ATR1"`.
   - Contents: `"GTIM"`, int version 1, int cost table, int profile (0 = FX 128-bit, 1 = FX 64-bit, 2 = GF256 DDR),
-    int scale_q8, long `gpuClk`, long `lastClk`, byte `_kick`, byte busy, int notify-pending.
+    int scale_q8, long `gpuClk`, long `lastClk`, long `lastBoundaryNs` (H7), byte `_kick`, byte busy,
+    int notify-pending. The per-channel decoder state (H9) lives in RAMFC, which is in VRAM and already saved.
   - It also carries the in-flight state that the synchronous path never needed to save: Rankine `_rPrim`,
     `_inline`, `_elems`, `_imm` (Rankine.Pipe.cs:14-17, 128), Celsius `_cVerts` / `_cCur` (Celsius.cs:761-770
     clears them today), `_notifyPend` (Graph.cs:60) and `_queryBase` (Rankine.cs:19).
@@ -285,6 +358,13 @@ batch size, which it already has to.
 - **Forward compatibility.** The tail goes inside the NV blob, not as a new top-level block, so builds from before
   this change skip it under their `Position < Length` checks. A new top-level block would hit "unknown block"
   (PcMachine.cs:755).
+  - (Review 2026-11-29, checked in the code: the blob is its own MemoryStream, PcMachine.cs:621-627 / 214, so the
+    length checks are per blob and the skip is real.)
+  - Skipping is *loading*, not *replaying*: an old build that loads an on-state runs it with timing off, any queued
+    work (GET != PUT) waits until the guest's next PUT store, and the in-flight BEGIN_END / Celsius vertices in the
+    tail are lost. Say so in the desktop's load message; never promise exact replay of on-states in older builds.
+  - The new loader looks for `"GTIM"` only after everything an older state can hold (the NV34 `"NV34"` read at
+    NvGeForce.cs:436 consumes 4 bytes whatever they are, so GTIM must come after it, never instead of it).
 - **Desktop.** A machine-settings checkbox, "Real GPU speed", on for new machines. Changing it means a cold boot, like
   changing the card. After a state load the checkbox shows the state's value: "off (from saved state)".
 
@@ -309,7 +389,7 @@ All on the dev PC through heavylock (max 3 slots), or on the fleet for long runs
 | Test | FX 128-bit target | FX 64-bit | GF256 DDR | Source |
 |---|---|---|---|---|
 | fill, 32-bit, Z on, 1 tex | 596 Mpix/s | 254 | 252 | [5] |
-| fill, 2 tex | about 718 Mtex/s on a 4.8 GB/s board (scale to 6.4) | - | 452 Mtex/s | [4][5] |
+| fill, multi-texture (as many layers per pass as the card's caps; see 2.3) | about 718 Mtex/s on the PCI board (bus width assumed 128-bit) | - | 452 Mtex/s | [4][5] |
 | 16-bit colour + Z, 1 tex | below the 1000 core cap | - | close to the 480 core cap | [2] |
 | polys, 1 light | 22-33 MTri/s | 27.4 | 8.8 | [4][5] |
 | polys, 8 lights | 3.8-4.9 MTri/s | 3.7 | 1.8 | [4][5] |
@@ -323,7 +403,9 @@ GPU-only frame time (1 s / GPU busy per frame):
 - FX 64 / FX 128 should be 0.45-0.52 [8].
 - FX 128 / GF256 DDR should be about 2.4 at 1024x768 [8].
 
-**C3. Game runs, Quake II timedemo (demo1).** Run it on:
+**C3. Game runs, Quake II timedemo (demo1).** First log where Quake II's pushbuffer and vertex data live (VRAM or
+PCI memory) and its words per frame: if they are in PCI memory, R4's bus limit (about 2.5 M vertices/s) can make
+640x480 bus-bound, and the "within 10% of off" expectation below does not hold. Run it on:
 - `WIN98-P3-866 --video fx5200 --mem 256`;
 - the same with `--gpuprofile fx64`;
 - `--video geforce` with the P3 866 CPU.
@@ -344,7 +426,9 @@ Expected:
 (see the licence rule in the user's notes). The agent stops at the licence screen.
 - **Quake III Arena demo, demo001:**
   - FX 128-bit 1024x768: 185 fps; 800x600: 288 fps (modern CPU, GPU-bound) [8].
-  - GF256 DDR 1024x768x32: 66-76 fps (PIII 500-550) [13][14]; about 120 at 800x600 [8].
+  - GF256 DDR 1024x768x32: 66.1 fps (PIII 500) [13]; 75.8 fps with the E5700 3.9 GHz [8] (the 76 figure is [8],
+    not a PIII 550); 119.8 at 800x600 [8]. (Checked against the sources 2026-11-29; [8] gives no demo or colour
+    depth in its text.)
   - On the P3 866, compare only the GPU-bound high-resolution figures. Accept ±15%.
 - **3DMark2001 SE fill and polygon tests:** compare directly with C1 inside the guest [4][5].
 - **UT2003 / UT2004 demo flyby:** FX PCI 250/300 gives 105.8 fps at 800x600 and 76.3 at 1024x768 (P4 2.4) [4].
@@ -388,6 +472,12 @@ Expected:
 | R8 | Deferred flips show a stale frame one vsync longer | That is real-card behaviour. Check the gametest shots after S9. |
 | R9 | Interaction with the P2 threaded raster: costs must be charged before the worker threads finish | Costs come from setup counts at submit time (1.1), never from raster results. The P2 join points are unchanged. |
 | R10 | A game that only worked because the GPU was instant (a race in the game or driver) | Toggle off per machine. Log it as a finding for the user. |
+| R11 (review) | Multi-channel work stranded or reordered by the immediate `SwitchTo` on a PUT store (H9) | H9 scheduler + decoder state in RAMFC; S3 test with two channels queued at once (DDraw blit + D3D draw). |
+| R12 (review) | Driver paths the synchronous model never exercised now run: pushbuffer ring wrap (jump back, wait for GET to pass), "FIFO full" waits, GET/REF reads of inactive channels from RAMFC | S3 runs a pushbuffer-filling stress (many draws per frame at 1024x768x32 on the GF256 profile) and logs every wrap and wait. |
+| R13 (review) | Cold-boot runs are not states: gametest, fleet jobs and input-script replays take the switch from the preset or `X86_NVTIMING`, so the same script gives different results on boxes with different env, and results from before and after S9 are not comparable | Every cold-boot result record (gametest JSON, fleet job, golden manifest) writes GpuTiming, profile, table and scale; the battery refuses a golden whose record lacks them. |
+| R14 (review) | No post-transform vertex cache: indexed meshes cost every index, the real cards reuse recent vertices | Fine for Quake II (immediate mode). If C1's polygon test or D3D games are indexed, add a small FIFO vertex cache model (exact, index-driven) as a v2 table item. |
+| R15 (review) | Methods run whole at their start time, so scanout and BAR1 reads can see a big method's result early (H2) | Accepted; only front-buffer rendering shows it. |
+| R16 (review) | v1 fill constants do not fit their own sources (GF256 multi-texture 11% low; FX multi-texture textures-per-pass unknown, see 2.3) | S7 first reproduces the 3DMark2001 test structure (layers per pass from the guest driver's caps, blend and Z state as the test sets them), then refits; C4's in-guest 3DMark2001 run is the real check. |
 
 ## 9. Implementation steps (one agent, in order)
 
@@ -398,13 +488,13 @@ says. Start only after the P1 raster steps that touch Pipe.cs, Graph.cs and Cels
 |---|---|---|---|
 | S1 | Switch plumbing: `GpuTiming` property, preset field, ctor parameter, `--gputiming`, `X86_NVTIMING`; empty `GTIM` tail (version, table, profile, scale). Default still OFF in this step. | Off: all goldens and hashes byte-identical; an old state loads off; on/off round trip through save/load and undo. | S |
 | S2 | Save the in-flight state (Rankine BEGIN_END, Celsius verts, `_notifyPend`, `_queryBase`) in the GTIM tail only. | Mid-BEGIN_END save/load with timing on replays identical hashes. | S |
-| S3 | Deferred pusher: `_kick`, `Nv.Advance` in `RunBatch` / `IdleFor`, H5 status registers, cost = P only. | Games boot and run Q2 with timing on; JIT parity; battery. | M |
+| S3 | Deferred pusher: `_kick`, `Nv.Advance` in `RunBatch` / `IdleFor`, H5 status registers (live `busy`), H9 channel scheduler + decoder state in RAMFC, PIO drain (H1), cost = P only. | Games boot and run Q2 with timing on; two channels queued at once; ring-wrap stress (R12); JIT parity; battery. | M |
 | S4 | Exact cost counts: covered fragments from setup spans, vertex/tri counts, VP/FP lengths, bytes per method, for Rankine, Celsius and 2D. | Unit test: counts identical for 1 vs N threads, `X86_NVNORASTER`, exact vs near-exact. | M |
-| S5 | `GpuCostTable.V1` for the three profiles, `--gpuprofile`, charging at Fifo.cs:147/110, HLT cap (H6). | Q2 runs on all profiles; `X86_NVTIMING_LOG` works. | M |
-| S6 | PTIMER and timestamps from the boundary ns with timing on (H7). | Off unchanged; on: Win98 boot, DDraw, D3D and GL smoke tests. | S |
+| S5 | `GpuCostTable.V1` for the three profiles, `--gpuprofile`, charging at Fifo.cs:147/110, system-memory fetch term (section 1), HLT cap (H6). | Q2 runs on all profiles; `X86_NVTIMING_LOG` works and shows where Q2's pushbuffer and vertices live. | M |
+| S6 | PTIMER and timestamps from the boundary ns with timing on (H7: monotonic clamp, TIME writes, ALARM at boundaries). | Off unchanged; on: Win98 boot, DDraw, D3D and GL smoke tests. | S |
 | S7 | `--nvbench` microbench + VP-length capture; tune v1 to C1. | C1 within 10%. | M |
 | S8 | Game calibration C2/C3 on the fleet (gametest + bench kit), tune v1. Ask the user about C4 downloads, one question at a time. | C2 ratios, C3 orderings. | M |
-| S9 | Default ON for new machines (presets, desktop, gametest); re-pin or explicitly turn off cold-boot goldens; battery covers on and off. Freeze v1. | Full battery, desktop exe rebuilt, the report lists every re-pinned golden. | S |
+| S9 | Default ON for new machines (presets, desktop, gametest); re-pin or explicitly turn off cold-boot goldens; cold-boot result records carry the switch (R13); battery covers on and off. Freeze v1. | Full battery, desktop exe rebuilt, the report lists every re-pinned golden. | S |
 | S10 (optional) | FLIP_WAIT / semaphores (H8), poll fast-forward (R3), AGP profile (R4), each only if measurements or the user ask for it. | Per item. | M each |
 
 ## Sources
@@ -426,6 +516,7 @@ says. Start only after the P1 raster steps that touch Pipe.cs, Graph.cs and Cels
 15. https://dosdays.co.uk/topics/retro_review_nvidia_geforce256_pt3.php (GF256 3DMark99/2000, UT)
 16. http://www.dansdata.com/ltgf2.htm (Quake II crusher, GF256 vs GF2 GTS; from a search snippet)
 17. https://hw-museum.cz/article/12/the-ultimate-gpu-benchmark--2000---2002-/26 (relative performance)
+18. https://www.tomshardware.com/reviews/xabre-rattling,496-15.html ; https://www.tomshardware.com/reviews/attack-blind-spot,482-24.html (3DMark2001 multi-texture fill: 64 layers, as many per pass as the card can; seen only as search summaries 2026-11-29)
 
 The research could not reach archive.org, the AnandTech articles, the Tom's Hardware charts or Vogons from the
 tools, and found no period Quake II timedemo figure for either card. A real-card Quake II timedemo would be the best
