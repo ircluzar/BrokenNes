@@ -52,6 +52,7 @@ internal static class X87JitDiff
         D("d3.5", 3.5); D("d1e10", 1e10); D("d0.1", 0.1); D("d0.5", 0.5); D("dm1", -1); D("d32767.5", 32767.5); D("dm32768.5", -32768.5);
         D("d2p31", 2147483648.0); D("d2p63", 9.2233720368547758e18); D("dthird", 1.0 / 3); D("dninf", double.NegativeInfinity); D("d1e-310", 1e-310);
         Q("q_big", 0x7fffffffffffffff); Q("q_min", 0x8000000000000000); Q("q_odd", 0x0020000000000001);
+        F("i_odd", 16777217); F("i_big", 0x7fffffc1);
         H("h_min", 0x8000); H("h_7", 7);
         uint[] cws = new uint[16];
         for (int rc = 0; rc < 4; rc++) for (int pc = 0; pc < 4; pc++) cws[rc * 4 + pc] = H($"cw{rc}{pc}", (ushort)(0x3f | pc << 8 | rc << 10));
@@ -144,7 +145,7 @@ internal static class X87JitDiff
         a.Init();
         a.M(7, 5, data["q_big"]); a.M(7, 7, a.Out(8)); a.M(7, 5, data["q_min"]); a.M(7, 7, a.Out(8)); a.M(7, 5, data["q_odd"]); a.M(7, 7, a.Out(8)); a.Sw();
         a.M(7, 0, data["h_min"]); a.M(6, 1, data["h_min"]); a.M(2, 0, data["q_big"]); a.M(6, 4, data["h_7"]); a.M(6, 7, data["h_7"]); a.M(2, 2, data["h_7"]);
-        a.Sw(); a.M(2, 3, data["h_7"]); a.Sw(); a.M(6, 2, data["h_min"]); a.Sw(); a.M(5, 3, a.Out(8));
+        a.Sw(); a.R(1, 5, 6); a.M(2, 0, data["i_odd"]); a.M(2, 1, data["i_odd"]); a.M(5, 3, a.Out(8)); a.R(1, 5, 0); a.M(2, 6, data["i_odd"]); a.M(5, 3, a.Out(8)); a.M(2, 3, data["h_7"]); a.Sw(); a.M(6, 2, data["h_min"]); a.Sw(); a.M(5, 3, a.Out(8));
         // 7. register forms, P6 FCMOV / FCOMI, transcendentals, constants
         a.Init();
         for (int c = 0; c < 7; c++) { a.R(1, 5, c); a.M(5, 3, a.Out(8)); }

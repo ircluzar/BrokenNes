@@ -90,7 +90,7 @@ public sealed partial class I386
             case 0 << 3 | 0: case 0 << 3 | 1: case 0 << 3 | 2: case 0 << 3 | 3: case 0 << 3 | 4: case 0 << 3 | 5: case 0 << 3 | 6: case 0 << 3 | 7:
                 FxArith(reg, BitConverter.Int32BitsToSingle((int)U32(pa))); return true;
             case 2 << 3 | 0: case 2 << 3 | 1: case 2 << 3 | 2: case 2 << 3 | 3: case 2 << 3 | 4: case 2 << 3 | 5: case 2 << 3 | 6: case 2 << 3 | 7:
-                FxArith(reg, (int)U32(pa)); return true;
+                FxArith(reg, (float)(int)U32(pa)); return true;   // (as FpuMem: its "esc == 0 ? float : int" makes the m32int a float, 24 bits)
             case 4 << 3 | 0: case 4 << 3 | 1: case 4 << 3 | 2: case 4 << 3 | 3: case 4 << 3 | 4: case 4 << 3 | 5: case 4 << 3 | 6: case 4 << 3 | 7:
                 FxArith(reg, BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true;
             case 6 << 3 | 0: case 6 << 3 | 1: case 6 << 3 | 2: case 6 << 3 | 3: case 6 << 3 | 4: case 6 << 3 | 5: case 6 << 3 | 6: case 6 << 3 | 7:
