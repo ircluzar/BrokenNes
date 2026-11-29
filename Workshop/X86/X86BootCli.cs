@@ -70,6 +70,8 @@ internal static class X86BootCli
         try { args = LibraryArgs(args); }
         catch (Exception e) when (e is FileNotFoundException or UnauthorizedAccessException or IOException or System.Text.Json.JsonException) { Console.WriteLine("x86boot: " + e.Message); return 1; }
         if (args.Contains("--allocs")) _allocs = new AllocListener();
+        if (Arg(args, "--framelog") is string flp) { _frameLog = new StreamWriter(flp) { AutoFlush = false }; _frameLog.WriteLine("# frame ms instr hash w h"); }   // --framelog FILE (tools/x86bench): one line per frame: wall ms, guest instructions, FNV-1a of the picture; written after the frame's timing
+        if (Arg(args, "--frameshots") is string fsd) { _frameShots = fsd; Directory.CreateDirectory(fsd); if (Arg(args, "--frameshotlist") is string fsl) _frameShotList = fsl.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToHashSet(); }   // --frameshots DIR [--frameshotlist 3,17]: a PNG of those frames (all without a list) as fNNNNN.png, after the frame's timing
         if (Environment.GetEnvironmentVariable("X86_GCLAT") != "0") System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
         var cfg = Arg(args, "--machine") is string mp ? PcConfig.Preset(mp) : PcConfig.Default;
         if (Arg(args, "--mem") is string mem) cfg = cfg with { MemoryMB = int.Parse(mem) };
@@ -577,6 +579,7 @@ internal static class X86BootCli
         Console.WriteLine("---- screen ----");
         Console.WriteLine(Screen(m).TrimEnd());
         Console.WriteLine("----------------");
+        if (_frameLog != null) { using var pr = Process.GetCurrentProcess(); _frameLog.WriteLine($"# end frames {_flIdx} peak_ws_mb {pr.PeakWorkingSet64 >> 20} private_mb {pr.PrivateMemorySize64 >> 20} gc_heap_mb {GC.GetGCMemoryInfo().HeapSizeBytes >> 20} allocated_mb {GC.GetTotalAllocatedBytes() >> 20} gc012 {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}"); _frameLog.Dispose(); _frameLog = null; }
         if (shot != null) X86Shots.SavePng(m.Vga, shot);
         if (_partner != null)
         {
@@ -638,6 +641,17 @@ internal static class X86BootCli
         var a = _frameMs.Skip(w0).Take(w1 - w0).ToArray(); Array.Sort(a);
         double sum = a.Sum();
         return $"framewin {w0}-{w1}: mean {sum / a.Length:F2} ms, p50 {a[a.Length / 2]:F2}, p99 {a[Math.Min(a.Length - 1, (int)(.99 * a.Length))]:F2}, over 50 ms {a.Count(v => v > 50)}, over 100 ms {a.Count(v => v > 100)}, total {sum / 1000:F2} s";
+    }
+    /// <summary>--framelog / --frameshots (tools/x86bench): per-frame record, kept out of the frame's timed span.</summary>
+    private static StreamWriter? _frameLog; private static string? _frameShots; private static HashSet<int>? _frameShotList; private static int _flIdx; private static long _flCycle = -1;
+    private static void FrameRecord(PcMachine m)
+    {
+        var v = m.Vga; int px = Math.Min(v.Frame.Length, v.Width * v.Height);
+        ulong h = 14695981039346656037UL; var f = v.Frame; for (int i = 0; i < px; i++) { h ^= (uint)f[i]; h *= 1099511628211UL; }
+        long cyc = m.Cpu.Cycle, d = _flCycle < 0 ? 0 : cyc - _flCycle; _flCycle = cyc;
+        _frameLog?.WriteLine($"{_flIdx} {_frameMs[^1]:F3} {d} {h:X16} {v.Width} {v.Height}");
+        if (_frameShots != null && (_frameShotList == null || _frameShotList.Contains(_flIdx))) X86Shots.SavePng(v, Path.Combine(_frameShots, $"f{_flIdx:D5}.png"));
+        _flIdx++;
     }
     private static PcMachine? _partner; private static PcLanHub? _pairHub; private static PcNat? _pairNat;
     // --bugcapture N: the desktop's bug capture as a soak sees it: every N frames the machine's state is copied between frames (timed with
@@ -701,6 +715,7 @@ internal static class X86BootCli
         if (_capEvery > 0 && ++_capFrame % _capEvery == 0) CaptureTick(m);
         _frameMs.Add(_frameSw.Elapsed.TotalMilliseconds);
         if (SlowMs > 0) SlowFrame(m, _frameMs[^1]);
+        if (_frameLog != null || _frameShots != null) FrameRecord(m);
         if (_cdWav != null && m.Ata != null)
         {
             long now = (long)((Int128)m.PitNow * 44100 / Pit8254.Freq);
@@ -905,7 +920,7 @@ internal static class X86BootCli
     /// memory, the library file is only read); --loadstate lib:&lt;id&gt; without --cd mounts the CD the catalogue names for that state; a state's disks
     /// are found by their hash in the catalogue when no --hdd gives them. Every output argument is refused when it points inside the library.</summary>
     private static readonly string[] LibInputs = { "--hdd", "--hdd2", "--cd", "--floppy", "--loadstate", "--pair", "--pair-hdd" };
-    private static readonly string[] LibOutputs = { "--save", "--save2", "--savestate", "--pair-save", "--shot", "--pair-shot", "--wav", "--cdwav", "--mp4", "--niclog" };
+    private static readonly string[] LibOutputs = { "--save", "--save2", "--savestate", "--pair-save", "--shot", "--pair-shot", "--wav", "--cdwav", "--mp4", "--niclog", "--framelog", "--frameshots" };
     private static string[] LibraryArgs(string[] args)
     {
         X86Library.Install();

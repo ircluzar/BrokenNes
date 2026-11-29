@@ -1,0 +1,152 @@
+# x86bench: speed + exactness bench for the x86 console
+
+Part of the x86 3D speed plan (docs/projects/x86-3d-speed-plan.md, phase P0). It generalises the q2perf kit
+(C:\BrokenNes-work\q2perf) into one tool. Each run loads a savestate with `Workshop --x86boot --loadstate`, runs N frames
+and records:
+
+- host ms per guest frame: mean, p50, p99, min, max, % of real time (70 Hz frames);
+- guest instructions per frame;
+- peak working set, private bytes, GC heap, allocated MB, GC counts;
+- an FNV-1a hash of every frame's picture.
+
+`ab` interleaves two builds. `diff` lists every non-identical frame with both pictures and a diff picture.
+The plan's accuracy rule says every near-exact difference must be listed with a picture diff, and `diff` produces that list.
+
+Run it with `python -I` from the repo root. `diff` needs Pillow.
+
+## Workshop flags it uses (added with this tool, off by default)
+
+| Flag | What it does |
+|---|---|
+| `--framelog FILE` | One line per frame: `index ms instr hash w h`. The last line is `# end frames N peak_ws_mb .. private_mb .. gc_heap_mb .. allocated_mb .. gc012 a/b/c`. The hash and the write happen after the frame's timed span. |
+| `--frameshots DIR [--frameshotlist 3,17,40]` | Saves `fNNNNN.png` for the listed frames (every frame if there is no list), also after the timed span. |
+
+Frame indices count every frame the run executes after `--loadstate`, starting at 0.
+A build without these flags makes `run` stop with an error.
+
+## Builds
+
+Wherever the commands below take a build, give one of:
+
+- a `BrokenNes.Workshop.exe` path;
+- a folder holding that exe;
+- a repo checkout. The tool builds it with `dotnet build -c Release` into
+  `C:\BrokenNes-work\x86bench\bin\<dirname>_<commit>`, adding `_dirty<hash>` when there are uncommitted changes under
+  Workshop/Windows/Core. A build already made for that commit is reused.
+
+```
+python -I tools/x86bench/x86bench.py build C:\BrokenNes-work\wt\my-branch      # prints the exe
+```
+
+## Presets
+
+```
+python -I tools/x86bench/x86bench.py presets
+```
+
+| Preset | Machine | State | What it shows |
+|---|---|---|---|
+| `q2` | WIN98-P3-866, `--video fx5200`, `--mem 256`, SB16, X86_NONIC=1, C: = q2_win98_fx5200_2gb.img, D: = q2_game.n98d | states\q2_demostart.bin | Quake II 3.05 GL, demo1 timedemo, 640x480. The state is frame 12746 of q2perf's mkstateb.sh (Enter on START.BAT + 30 frames). The timedemo draws from about +5 to +145, so 120 frames are the bench window. |
+| `gf256` | WIN98-P166, `--video geforce` (GeForce 256 DDR, NVIDIA 5.32), SB16, C: = gf256_q2_c.img, CD = x86_cds\quake2.cue | states\gf256_q2_timedemo.bin | Quake II 3.05 GL demo1 timedemo on the GeForce 256, full screen. See "How the gf256 state was made". |
+
+The states and disks are copies in `C:\BrokenNes-work\x86bench\states\`, so other agents' work cannot change them.
+`SHA256SUMS.txt` there lists them. Keep the disks with their states: a state only replays exactly on the disk it was saved with.
+
+## Commands
+
+One run (claims a heavylock slot itself, waits if all 3 are taken, always releases it):
+
+```
+python -I tools/x86bench/x86bench.py run C:\BrokenNes-work\wt\my-branch --preset q2 --frames 120
+python -I tools/x86bench/x86bench.py run path\to\BrokenNes.Workshop.exe --preset gf256 --frames 120 --shots
+python -I tools/x86bench/x86bench.py run EXE --preset q2 --env X86_NVNORASTER=1 --label noraster
+python -I tools/x86bench/x86bench.py run EXE --state D:\my.bin --arg=--machine --arg=WIN98-P3-866 --arg=--video --arg=fx5200
+```
+
+The output goes to `C:\BrokenNes-work\x86bench\runs\run_<preset>_<time>\` unless `--out` names a folder:
+
+- `run.json`: the summary, a summary without the first 10 frames, memory, and the per-frame ms, instr and hash lists;
+- `run.log`: the Workshop output;
+- `framelog.txt`;
+- `end.png`;
+- `shots\` (only with `--shots`).
+
+A/B interleaved (A,B,A,B,... on one slot, default 3 reps):
+
+```
+python -I tools/x86bench/x86bench.py ab C:\Users\philt\OneDrive\Documents\PROJECTS\BrokenNes C:\BrokenNes-work\wt\my-branch --preset q2 --frames 120 --reps 3
+```
+
+It prints:
+
+- each run's line;
+- a table: mean ms per rep, the median of the means, the median p50 and p99, % real time, peak MB;
+- B's speed against A;
+- an exactness check of every run against A1. A2/A3 against A1 shows whether the run is deterministic. B against A1 shows the change.
+
+It writes `ab.json`. When B's pictures differ, it prints the `diff` command to run.
+
+Picture diff of two runs:
+
+```
+python -I tools/x86bench/x86bench.py diff RUNDIR_A RUNDIR_B [--max-shots 50] [--out DIR]
+```
+
+For each non-identical frame, `diff` lists:
+
+- pixels changed (of the total);
+- max channel delta;
+- `a_shots\fNNNNN.png` and `b_shots\fNNNNN.png`;
+- `diff_fNNNNN.png`: changed pixels in red, scaled by the delta, over a dimmed copy of A.
+
+It also writes `diff.json` and `diff.md`, a table ready for a report. When the runs have no `--shots`, `diff` re-runs each one with
+`--frameshots` for just those frames, on a heavylock slot. It warns if a re-run's hashes do not match the original, because that
+means the run is not deterministic.
+
+Exit codes:
+
+- `run`: 0 when Workshop exited 0;
+- `diff`: 0 when all frames are identical, 3 when some differ.
+
+Options for every run: `--no-lock` (the caller already holds a slot), `--timeout SECONDS`, `--env NAME=V`, `--arg=X`.
+
+## Rules
+
+- Heavy runs only on a heavylock slot. The tool claims one itself. Never run two benches on one slot.
+- Short interleaved A/B runs go on the dev PC. Long game runs go to the fleet, never PEARL.
+- Timing is only comparable inside one `ab` (same slot, interleaved). Other agents' load moves absolute numbers.
+- Frame hashes must be identical. Any near-exact difference is listed with `diff` and reported.
+
+## How the gf256 state was made (2026-11-29)
+
+The kit started from `C:\BrokenNes-work\geforce\st_q2game2.bin`, the GeForce 256 checker's Quake II in-game state. That checker
+was clean on 72b65c5f and is still clean on main 8a464a73. Its disk is `geforce\disks\q2.img`, copied here as `gf256_q2_c.img`.
+Quake II's data is on the CD (quake2.cue); C:\QUAKE2 holds the exe. The older `st_q2game.bin` was not used because its textures
+show as noise on current builds.
+
+Typing `timedemo 1` / `demomap demo1.dm2` into the in-game console leaves the console half down over the whole demo, so
+Quake II was quit and started again from Run... These steps went through `--stepsfile`. Write the cddir in capitals: the
+step parser turns `\d`, `\l`, `\u`, `\r`, `\w`, `\n`, `\t` and `\e` into control keys.
+
+```
+@5=>`
+@5=>quit\n
+@700=>
+@5=>{win+r}
+@100=>{end}{shift+home}{del}
+@10=>C:\QUAKE2\QUAKE2.EXE +set vid_ref gl +set cddir D:\INSTALL\DATA +set timedemo 1 +demomap demo1.dm2
+@10=>{enter}
+@120=>   (x5)
+@120=>{save:...\mkgf\gf_pre.bin}
+```
+
+1. `gf_pre.bin` is still loading models.
+2. Running it for 136 more frames and saving with `--savestate` gives `gf256_q2_timedemo.bin`.
+3. From that state, the demo draws 3D from about +5 frames. The picture changes every 3-4 guest frames (the timedemo runs at about
+   20 fps of guest time).
+4. Rendered frames take about 300 ms on the dev PC. The frames in between are the CPU side only. The whole timedemo lasts about
+   2,400 frames, and on this machine it reports "969 frames, 35.0 seconds: 19.7 fps".
+
+The files are in `C:\BrokenNes-work\x86bench\mkgf\` (td6.steps, t6.log, t6_step*.png, mk7.log). On that 2026-11-29 run, the frames
+right after a `{save:}` differed from a run without the save. This looks like a save-state side effect worth a look; loading
+was deterministic.
