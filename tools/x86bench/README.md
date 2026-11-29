@@ -147,9 +147,9 @@ step parser turns `\d`, `\l`, `\u`, `\r`, `\w`, `\n`, `\t` and `\e` into control
 4. Rendered frames take about 300 ms on the dev PC. The frames in between are the CPU side only. The whole timedemo lasts about
    2,400 frames, and on this machine it reports "969 frames, 35.0 seconds: 19.7 fps".
 
-The files are in `C:\BrokenNes-work\x86bench\mkgf\` (td6.steps, t6.log, t6_step*.png, mk7.log). On that 2026-11-29 run, the frames
-right after a `{save:}` differed from a run without the save. This looks like a save-state side effect worth a look; loading
-was deterministic.
+The files are in `C:\BrokenNes-work\x86bench\mkgf\` (td6.steps, t6.log, t6_step*.png, mk7.log). A save does not change the run: rechecked
+2026-11-29 (t5 vs t6 identical on all 2238 frames; more save/no-save and save+load runs in C:\BrokenNes-work\savedet and
+savedet2 also identical). The earlier "frames differed" note compared shots taken at different frames.
 
 ## Baseline (main 8a464a73 + this kit, dev PC, 2026-11-29, 120 frames, one run each)
 
