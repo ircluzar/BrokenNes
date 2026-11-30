@@ -1,0 +1,2 @@
+id	hashes	why
+bm64ae_f1	video=9799A4D31143038B audio=55275908619A7F55	Bomberman 64 Arcade Edition (J) [f1] (PAL), stale header CRC: bench boot 300 after PROBE_WARMUP=1500 (low-end, VI_SPEEDUP=1); equals the [f2] (PAL-CRC) and untagged dumps

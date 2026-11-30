@@ -47,10 +47,20 @@ namespace cor64.Session
         private readonly byte[] m_PowerOnState;
         private uint[] m_Frame = new uint[320 * 240];
 
+        /// <summary>[speed_cat6] COR64_SPDCAT6_CRCFIX: a stale header CRC is rewritten before boot, as an HLE boot would
+        /// skip the IPL3 check (see N64HeaderCrc). Returns the same array when the CRC is already right.</summary>
+        public static byte[] FixHeaderCrc(byte[] rom) => N64HeaderCrc.Fix(rom);
+
+        /// <summary>True when this session's ROM had its stale header CRC rewritten before boot.</summary>
+        public bool HeaderCrcFixed { get; }
+
         public N64Session(byte[] rom, N64SessionOptions options = null)
         {
             m_Options = options ?? new N64SessionOptions();
-            GameId = Sha1Hex(rom);
+            GameId = Sha1Hex(rom); // of the file as given: save names do not change with the fix
+            var bootRom = FixHeaderCrc(rom);
+            HeaderCrcFixed = !ReferenceEquals(bootRom, rom);
+            rom = bootRom;
             m_Cart = new Cartridge(new MemoryStream(rom, writable: false));
 
             var cpu = new Interpreter();

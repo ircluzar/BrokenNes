@@ -1,6 +1,7 @@
 #!/bin/bash
 # [UAT/n64] SM64 bit-exact gate for the N64 core (cer64plus climb/gate.sh, run from a BrokenNes checkout).
-# Checks: cold-boot hash, castle + title goldens (frames and audio), low-end castle video hash. KROM=1 adds the krom RSP suite.
+# Checks: cold-boot hash, castle + title goldens (frames and audio), low-end castle video hash, the stale header CRC fix
+# (crcfix_gate.sh). KROM=1 adds the krom RSP suite.
 # usage: UAT/n64/gate.sh ["env for all runs", e.g. COR64_X64=0]      BUILD=1 runs UAT/n64/build.sh first.
 # Prints "boot ok" ... and a final "GATE PASS" (exit 0) only when everything matches. Deterministic, so load does not matter
 # (but run one emulator at a time: see wait_free.sh). Output: $N64_WORK/gate/.
@@ -28,4 +29,6 @@ if [ "$KROM" = "1" ]; then
   grep -E " FAIL | NO-IMAGE" "$G/krom.txt" | grep -vi dmaalign && FAIL=1
   for t in $(cat "$N64_GOLD/krom_expected_pass.txt" | tr -d '\r'); do grep -q "^$t  *PASS" "$G/krom.txt" || { echo "krom: $t did not pass"; FAIL=1; }; done
 fi
+# [n64-crcfix] stale header CRC fix (Q069/M12): synthetic carts always, the real cart when the library has it
+"$N64_UAT/crcfix_gate.sh" > "$G/crcfix.txt" 2>&1 || FAIL=1; grep -aE "ok|SKIP|FAIL|MISMATCH|NOT" "$G/crcfix.txt" | sed 's/^/crcfix: /'
 [ $FAIL = 0 ] && echo "GATE PASS" || { echo "GATE FAIL"; exit 1; }

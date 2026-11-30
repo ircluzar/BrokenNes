@@ -48,7 +48,7 @@ Banjo-Tooie added the strangest RDP behaviour we met: the DPC_STATUS freeze bit,
 - Gauntlet Legends hides a checksum routine at the TLB-refill vector, so any refill we took by mistake was a certain hang. We were taking refills because our TLB VPN2 was 8 bits short and kseg2/kseg3 entries never matched (Q050, and Paper Mario's overlays Q051).
 - Traveller's Tales games map to physical 0x80000000 by mistake (Q052) and rely on the PI bus latch returning the word just written to cart space (Q090).
 - 64DD probes expect open-bus echoes of the address (Q091). JFG probes empty domain 2 (Q092).
-- Header CRC checks (Q069) and warm reset with RDRAM kept (Q070). The audit for this write-up found that the Q069 fix was lost in a later cor64 merge and never reached BrokenNes (M12).
+- Header CRC checks (Q069) and warm reset with RDRAM kept (Q070). The audit for this write-up found that the Q069 fix was lost in a later cor64 merge and never reached BrokenNes (M12); it was restored on 2026-11-29 with its own gate.
 
 What it taught us: the boot and bus "nothing is there" cases are part of compatibility. Open bus, latches and checksums have to be modelled, not stubbed to 0.
 
@@ -76,7 +76,7 @@ Two "RDP bugs" were the games themselves: Naboo's white sky is correct frustum c
 
 ## Our own mistakes
 
-These are kept separately in the ledger (M01-M12) because they first looked like N64 quirks: picking bad ROM dumps, .NET saturating float casts, host byte order in four places, a wrong PIF controller type, an IL argument not pushed, the JIT block cache inside savestates, a static clock counter, a parallel-rdp memory leak, two emulators sharing one GPU on the fleet, noisy speed A/Bs on the shared dev PC, a lane merge that silently dropped another lane's fix (M12), and above all the FASTER_VI shortcut.
+These are kept separately in the ledger (M01-M12) because they first looked like N64 quirks: picking bad ROM dumps, .NET saturating float casts, host byte order in four places, a wrong PIF controller type, an IL argument not pushed, the JIT block cache inside savestates, a static clock counter, a parallel-rdp memory leak, two emulators sharing one GPU on the fleet, noisy speed A/Bs on the shared dev PC, a lane merge that silently dropped another lane's fix (M12, since restored and gated), and above all the FASTER_VI shortcut.
 
 ## What still fails
 
@@ -89,7 +89,6 @@ These are kept separately in the ledger (M01-M12) because they first looked like
 - **Majora's Mask:** File 1 shows empty after reset, probably game behaviour, unverified (Q104).
 - **Racer:** speed and the LAZYBR divergence (Q059). **Public Domain carts:** code in DMEM not compiled (Q058).
 - **BattleTanx: Global Assault:** the lane notes disagree on whether Start on the title works; recheck (Q076).
-- **Stale header CRC carts (Bomberman 64 Arcade Edition):** the CRC rewrite (4a51e4c) was dropped by merge f76f935, so on BrokenNes they are expected to sit in IPL3 again (not re-measured); port it back and re-check (Q069, M12).
 - **Battlezone:** gameplay audio never checked (blocked at the Rumble Pak prompt; KNOWN_ISSUES #3). This is an open check, not a quirk.
 - **Fleet:** a rare rc=139 crash, about 1 in 350 runs (M09).
 

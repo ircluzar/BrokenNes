@@ -15,7 +15,8 @@ Drop-in for BrokenNes `UAT/n64/` (staged in cer64 `integration/brokennes/uat_n64
 ## Gates
 | script | what | pass line |
 |---|---|---|
-| `gate.sh ["ENV=1"]` (`KROM=1` adds krom, `BUILD=1` builds first) | SM64 boot hash, castle + title goldens, low-end castle | `GATE PASS` |
+| `gate.sh ["ENV=1"]` (`KROM=1` adds krom, `BUILD=1` builds first) | SM64 boot hash, castle + title goldens, low-end castle, stale header CRC fix | `GATE PASS` |
+| `crcfix_gate.sh` (`N64_CRC_ROM=` the Bomberman 64 AE [f1] dump, else the library archive) | `COR64_SPDCAT6_CRCFIX` present, default on, applied by N64Session, correct carts untouched (synthetic carts, no ROM); real cart golden `goldens/crcfix_expected.tsv` | `CRCFIX GATE PASS` |
 | `compat/tools/run_game.sh <id>` with `COMPAT_TWICE=1`, then `python -I compat/check_report.py <run dir> --twice` | one compat game, twice, determinism | `PASS` |
 | `ab30.sh` | cold-boot hashes of the 40 games.tsv games vs `goldens/ab30_expected.tsv` | `AB30 PASS 40/40` |
 | `catalog/run_one.sh "<archive>"` | one library smoke (map, not a gate) | `rc=0`, class by eye |

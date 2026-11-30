@@ -3,6 +3,7 @@
 //   SessionProbe <rom> golden <state> <frames> writes telemetry/framehash.txt + audio.wav (golden.sh format; set COR64_FRAMEHASH_EVERY=10)
 //   SessionProbe <rom> bench <state> <frames>  wall time for N frames through RunFrame
 //   SessionProbe <rom> compat <script.txt> <outdir>  scripted compatibility run -> outdir/report.json (Compat.cs, compat/README.md)
+//   SessionProbe - crcfix | crcfix-dump <dir>     stale header CRC fix gate (CrcFixGate.cs); SessionProbe <rom> crccheck: would it be fixed?
 // Env: COR64_RDP=software|parallel as for RunN64.
 using System;
 using System.Diagnostics;
@@ -97,9 +98,13 @@ static class Program
         if (args.Length < 2) { Console.WriteLine("usage: SessionProbe <rom> check [state] | golden <state> <frames> | bench <state> <frames>"); return 2; }
         string rom = args[0], mode = args[1];
         if (mode == "compat") return CompatMode.Run(args); // compat harness (Compat.cs); writes only under its outdir
+        if (mode == "crcfix") return CrcFixGate.Run();            // [n64-crcfix] stale header CRC fix gate (no ROM: SessionProbe - crcfix)
+        if (mode == "crcfix-dump") return CrcFixGate.Dump(args[2]);
+        if (mode == "crccheck") return CrcFixGate.CheckRom(rom);  // no emulation: would this ROM's header CRC be rewritten?
         Directory.CreateDirectory("telemetry");
         using var s = Open(rom);
         Console.WriteLine($"title='{s.Title}' id={s.GameId} fps={s.FramesPerSecond} {s.Description}");
+        if (s.HeaderCrcFixed) Console.WriteLine("CRCFIX header CRC was stale: rewritten before boot (COR64_SPDCAT6_CRCFIX)");
 
         if (mode == "cpumicro") {
             s.LoadState(File.ReadAllBytes(args[2]));
