@@ -44,9 +44,9 @@ public sealed class PcSession : IConsoleSession
         if (!preset.IsClassic) model = preset.Cpu;
         if (seat != null && model is { Gen: 6 } && seat.EffectiveP2Cpi != model.Cpi) model = model with { Cpi = seat.EffectiveP2Cpi };   // the game's own P2 cost
         _model = model != null && !model.Legacy ? model : null;
-        // BROKENNES_X86_MEMMB: the guest memory in MB (1..128) instead of the preset's (a state saved by the Workshop with --mem must match)
+        // BROKENNES_X86_MEMMB: the guest memory in MB (1..256) instead of the preset's (a state saved by the Workshop with --mem must match)
         var pcfg = preset.Config;
-        if (Environment.GetEnvironmentVariable("BROKENNES_X86_MEMMB") is { Length: > 0 } mm && int.TryParse(mm, out int mmb) && mmb is >= 1 and <= 128) pcfg = pcfg with { MemoryMB = mmb };
+        if (Environment.GetEnvironmentVariable("BROKENNES_X86_MEMMB") is { Length: > 0 } mm && int.TryParse(mm, out int mmb) && mmb is >= 1 and <= 256) pcfg = pcfg with { MemoryMB = mmb };
         _m = preset.IsClassic ? new PcMachine(PcMachine.DefaultMemory, _model) : new PcMachine(pcfg, _model, preset.Video);
         // the network card's cable: the built-in NAT (DHCP, DNS, the HTTPS bridge) only when asked for (BROKENNES_X86_NET=1); unplugged by default
         if (_m.Nic != null && Environment.GetEnvironmentVariable("BROKENNES_X86_NET") == "1") _m.Nic.Link = _nat = new PcNat();
