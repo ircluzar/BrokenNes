@@ -70,10 +70,27 @@ internal static unsafe class AlbumFlp
         Set("gain.mode", 0); Set("gain.curve", g >> 5); Set("gain.rate", g & 31);
         Set("vol.l", 127); Set("vol.r", 127);
         Set("tune.cents", (int)Math.Round(1200 * Math.Log2(pz.RootPitch / 4096.0)));
-        Set("mix.echo", 0); Set("mix.noise", 0); Set("mix.pmod", 0);
+        // "echo" (2026-11-30, the album's MT-32 reverb): the ROM's S-DSP echo as the ROM sets it (EDL, ESA, EFB, FIR, the EVOL registers the driver wrote), every zone voice
+        // sending to it; without it the preset is dry, as before
+        bool echo = j.TryGetProperty("echo", out var ej) && ej.ValueKind == JsonValueKind.Object;
+        Set("mix.echo", echo ? 1 : 0); Set("mix.noise", 0); Set("mix.pmod", 0);
         Set("loop.addr", pz.Loop);
         var regs = new byte[SpcSnapshot.DspSize];
         regs[0x5D] = (byte)dir; regs[0x0C] = 127; regs[0x1C] = 127; regs[0x6C] = 0x20;          // DIR, master volume, FLG: echo writes off (the album's ROM: echo off, master volume 127)
+        if (echo)
+        {
+            int edl = ej.GetProperty("edl").GetInt32(), esa = ej.GetProperty("esa").GetInt32();
+            var fir = ej.GetProperty("fir").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+            var evol = ej.GetProperty("evol").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+            if (edl is < 1 or > 15 || esa is < 0 or > 255 || esa * 256 + edl * 2048 > 0x10000 || fir.Length != 8 || evol.Length != 2) { Console.Error.WriteLine("echo: edl 1-15, esa a page, fir 8 taps, evol [l, r]"); return 1; }
+            foreach (var z in zs.Zones)
+                if (z.Origin < esa * 256 + edl * 2048 && esa * 256 < z.Origin + Math.Max(z.Brr.Length, z == pz ? mainBrr.Length : 0)) { Console.Error.WriteLine($"echo: the buffer ${esa * 256:X4}+{edl * 2048} overlaps zone {z.KeyLo}-{z.KeyHi}'s sample"); return 1; }
+            regs[0x7D] = (byte)edl; regs[0x6D] = (byte)esa; regs[0x0D] = (byte)(sbyte)ej.GetProperty("efb").GetInt32();
+            for (int t = 0; t < 8; t++) regs[0x0F + 16 * t] = (byte)(sbyte)fir[t];
+            regs[0x2C] = (byte)(sbyte)evol[0]; regs[0x3C] = (byte)(sbyte)evol[1];
+            regs[0x4D] = 0xFF;                                                                    // every voice of the instance sends (the plugin keys its zone voices on any DSP voice)
+            regs[0x6C] = 0x00;                                                                    // FLG: echo writes on
+        }
         var packed = InstrumentCodec.Pack(inst);
         var history = new InstrumentHistory(inst).Serialize();
         var tags = j.TryGetProperty("tags", out var tg) ? tg.EnumerateArray().Select(t => t.GetString()!).ToArray() : ["snes", "sample"];

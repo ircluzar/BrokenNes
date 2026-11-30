@@ -302,7 +302,7 @@ internal sealed class SnesSampler
         var z = zoneVoices[voice];
         if (z.Z == null) zoneActive++;
         z.Z = zone; z.N = 0; z.Held = true; z.Acc = 0; z.Tick = ZoneMutant == 3 ? tickSamples * 2 : tickSamples;
-        SetFlags(voice, false, false);
+        SetFlags(voice, false, ZoneEcho(zone));
         int r = voice * 16;
         dsp.Write(r, (byte)Math.Clamp(volL, -128, 127));
         dsp.Write(r + 1, (byte)Math.Clamp(volR, -128, 127));
@@ -316,6 +316,16 @@ internal sealed class SnesSampler
         koff &= (byte)~(1 << voice);
         dsp.Write(KoffReg, koff);
         pendingKon |= (byte)(1 << voice);
+    }
+
+    /// <summary>The echo flag of a zone's voice: the preset's echo as its DSP context sets it (EON non-zero: the zone voices send to the preset's echo, as an album
+    /// ROM's MT-32 voices do), unless the zone's sample carries an edited mix. A zoned preset made before 2026-11-30 has EON 0 in its context: no echo, as before.</summary>
+    private bool ZoneEcho(Presets.SnesZone zone)
+    {
+        var ov = snap.Overlay;
+        int oi = ov?.IndexOf(zone.Srcn) ?? -1;
+        if (oi >= 0 && (ov!.At(oi).Flags & Instruments.SnesOverlay.HasMix) != 0) return (ov.At(oi).Mix & Instruments.SnesOverlay.MixEcho) != 0;
+        return defaultEon != 0;
     }
 
     /// <summary>A held zone note's new pitch register and voice volume.</summary>
