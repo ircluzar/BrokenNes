@@ -362,10 +362,10 @@ public sealed partial class NvGeForce
 
     // per-draw slots
     private RcFn? _rcsFnZ, _rcsFnN; private bool _rcsFnZt, _rcsFnNt;   // (t: looked up for this snapshot)
-    private readonly float[] _rcsK = new float[76];
+    private float[] _rcsK = new float[76];
     private readonly RcFpFn?[] _rcsFnF = new RcFpFn?[2]; private readonly bool[] _rcsFnFt = new bool[2];   // (by FP output H0 / R0)
     private RcFn? _cbsFn; private bool _cbsFnT;
-    private readonly float[] _cbsK = new float[72];
+    private float[] _cbsK = new float[72];
     private readonly float[] _cbOut = new float[4], _rcDiffO = new float[4];
     private readonly Vec4[] _rcRegD = new Vec4[16], _cbRegD = new Vec4[16];
 

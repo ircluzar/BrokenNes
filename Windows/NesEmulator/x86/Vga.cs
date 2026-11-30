@@ -179,7 +179,7 @@ public sealed class Vga
     public void MemWrite(uint addr, byte val8)
     {
         if (S3 != null && S3.MemWrite(addr, val8)) return;
-        if (Nv != null && Nv.MemWrite(addr, val8)) return;
+        if (Nv != null) { if (Nv.MemWrite(addr, val8)) return; if (Nv.RasterBusy) Nv.RasterJoin("vgamem"); }
         if ((Msr & 2) == 0) return;
         Picture?.NoteWrite(addr, val8);
         if (!MapAddr(ref addr)) return;
@@ -250,7 +250,7 @@ public sealed class Vga
     public byte MemRead(uint addr)
     {
         if (S3 != null && S3.MemRead(addr, out byte sv)) return sv;
-        if (Nv != null && Nv.MemRead(addr, out byte nvv)) return nvv;
+        if (Nv != null) { if (Nv.MemRead(addr, out byte nvv)) return nvv; if (Nv.RasterBusy) Nv.RasterJoin("vgamem"); }
         if ((Msr & 2) == 0) return 0xff;
         Picture?.NoteRead(addr);
         if (!MapAddr(ref addr)) return 0xff;
@@ -313,6 +313,7 @@ public sealed class Vga
 
     public void LoadFont()
     {
+        RamSync();
         for (int i = 0; i < 256; i++)
             for (int j = 0; j < 32; j++)
                 Ram[i * 32 * 4 + j * 4 + 2] = j < 16 ? VgaFont.Font16[i * 16 + j] : (byte)0;
@@ -393,8 +394,12 @@ public sealed class Vga
     /// <summary>The S3 GUI (enhanced) picture was shown since the last real-mode text mode set: video memory 0+ holds its pixels, not text.</summary>
     public bool GuiSinceText;
 
+    /// <summary>Waits for the GeForce's raster workers (NvGeForce.RasterMt.cs) before code outside the card reads or writes <see cref="Ram"/>.</summary>
+    public void RamSync() { if (Nv != null && Nv.RasterBusy) Nv.RasterJoin("vga"); }
+
     public void Render()
     {
+        Nv?.RasterJoin("frame");   // (scanout, the frame hash and every reader of Ram between frames see the finished picture)
         RenderSerial++;
         FrameCount++;
         if (S3 != null && (S3.DispiOn || S3.Enhanced && (Gr[6] & 1) != 0)) { S3.Render(); GuiSinceText = true; return; }
@@ -615,12 +620,14 @@ public sealed class Vga
 
     public void Save(BinaryWriter w)
     {
+        Nv?.RasterJoin("state");
         w.Write(Ram); w.Write(Sr); w.Write(Gr); w.Write(Cr); w.Write(Ar); w.Write(Palette); w.Write(_dacCache);
         w.Write(new[] { Msr, SrIndex, GrIndex, CrIndex, ArIndex, ArFlipFlop, DacMask, DacState, DacReadIndex, DacWriteIndex, DacSub, Fcr, St00 });
         w.Write(_latch); w.Write(FrameCount);
     }
     public void Load(BinaryReader r)
     {
+        Nv?.RasterJoin("state");
         r.Read(Ram, 0, Ram.Length); r.Read(Sr, 0, 8); r.Read(Gr, 0, 16); r.Read(Cr, 0, 256); r.Read(Ar, 0, 21); r.Read(Palette, 0, 768); r.Read(_dacCache, 0, 3);
         var b = r.ReadBytes(13);
         Msr = b[0]; SrIndex = b[1]; GrIndex = b[2]; CrIndex = b[3]; ArIndex = b[4]; ArFlipFlop = b[5]; DacMask = b[6]; DacState = b[7];

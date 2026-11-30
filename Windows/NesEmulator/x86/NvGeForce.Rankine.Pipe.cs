@@ -456,7 +456,7 @@ public sealed partial class NvGeForce
     private static readonly bool ScreenVp = Environment.GetEnvironmentVariable("X86_NVSCREENVP") == "1";   // old behaviour: VP positions always screen space
     private static readonly bool DrawTrace = Environment.GetEnvironmentVariable("X86_NVDRAWTRACE") == "1";
     private long _dtLastPix;
-    private readonly bool[] _passTc = new bool[4];
+    private bool[] _passTc = new bool[4];
     private static readonly bool NoPassTc = Environment.GetEnvironmentVariable("X86_NVNOPASSTC") == "1";
     private readonly long[] _dc = new long[10];   // draw-trace reject counters: tri, clipAll, area, cull, bbox, st, z, fp, at, w
     private static readonly int[] DtProbe = ParseProbe(Environment.GetEnvironmentVariable("X86_NVPROBE"));   // X86_NVPROBE=x,y (default 320,240)
@@ -551,6 +551,7 @@ public sealed partial class NvGeForce
             case 4: for (int i = 0; i + 1 < n; i++) RLine(inst, vs[i], vs[i + 1]); break;                               // LINE_STRIP
             default: break;
         }
+        _mt?.PublishOpen();
         if (DrawTrace && OpLog != null)
         {   // X86_NVDRAWTRACE=1: every draw in order, with the pixels it wrote and the colour at the screen centre after it
             uint cdma = G(inst, 0x194 | 0x8000);
@@ -600,6 +601,7 @@ public sealed partial class NvGeForce
         _fpFetchOnly = _fpPacks && !Array.Exists(_fp, f => ((f.W0 >> 24) & 0x3f) is 0x13 or 0x24 or 0x27 or 0x29 or 0x2f)
                        && Array.FindAll(_fp, f => ((f.W0 >> 24) & 0x3f) == 0x2e && ((f.W0 >> 17) & 15) >= 4).Length > 0;   // (fetches from units 4+: GT4 terrain; GT3's stay on 0-3)
         FpJitLoad();
+        if (RasterWorkers > 0) _fpUndef = FpReadsUndefined(_fp);
         if (RankinePrims < 3 && OpLog != null)
         {
             uint o2 = p & ~3u; var sb = new System.Text.StringBuilder();
@@ -829,9 +831,9 @@ public sealed partial class NvGeForce
         return t;
     }
 
-    private readonly Tex[] _rtex = new Tex[16];
+    private Tex[] _rtex = new Tex[16];   // (not readonly: a raster context points it at its batch, NvGeForce.RasterMt.cs)
 
-    private readonly bool[] _rcube = new bool[16];
+    private bool[] _rcube = new bool[16];
 
     // diagnostics: X86_NVTEXDUMP=DIR writes each texture the rasterizer samples (once per base/format/size) as a BMP, through Texel()
     private static readonly string? TexDumpDir = Environment.GetEnvironmentVariable("X86_NVTEXDUMP");
@@ -990,7 +992,7 @@ public sealed partial class NvGeForce
     private void RtSnap(uint inst)
     {
         ref var s = ref _rs.Rt;
-        _rs.RtValid = true; _rs.RtInst = inst;
+        _rs.RtValid = true; _rs.RtInst = inst; _rtEpoch++;
         uint rtf = G(inst, 0x208), pitches = G(inst, 0x20c);
         s.Rtf = rtf; s.Cfmt = (int)(rtf & 0x1f); s.Cbpp = s.Cfmt == 3 ? 2 : s.Cfmt == 9 ? 1 : 4;
         s.Z16 = ((rtf >> 5) & 7) == 1;
@@ -1036,7 +1038,7 @@ public sealed partial class NvGeForce
         RankineTris++;
         if (NoRaster) return;
         // the target
-        int cfmt = s.Cfmt, cbpp = s.Cbpp;
+        int cbpp = s.Cbpp;
         bool z16 = s.Z16;
         uint cbase = s.Cbase, zbase = s.Zbase;
         int cpitch = s.Cpitch, zpitch = s.Zpitch;
@@ -1048,17 +1050,10 @@ public sealed partial class NvGeForce
         int x0 = Math.Max(cx0, (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)))), x1 = Math.Min(cx1 - 1, (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))));
         int y0 = Math.Max(cy0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)))), y1 = Math.Min(cy1 - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
         if (x1 < x0 || y1 < y0 || (long)(x1 - x0 + 1) * (y1 - y0 + 1) > 4 << 20) { _dc[4]++; return; }
-        // state
-        bool zt = s.Zt, zw = s.Zw;
-        uint zf = s.Zf;
-        bool at = s.At; uint af = s.Af; float aref = s.Aref;
-        bool blend = s.Blend;
-        uint bs = s.Bs, bd = s.Bd, beq = s.Beq, bcol = s.Bcol;
-        uint keep = s.Keep;
-        float zmax = z16 ? 65535f : 16777215f;
         int zbpp = z16 ? 2 : 4;
         // the texture DMA objects stay resolved unless this triangle's writes can reach PRAMIN: then per-texel lookups, and a new snapshot next time
-        if (WritesReachRamin(cbase, cpitch, cbpp, zbase, zpitch, zbpp, x1, y1))
+        bool ramin = WritesReachRamin(cbase, cpitch, cbpp, zbase, zpitch, zbpp, x1, y1);
+        if (ramin)
         {
             for (int u = 0; u < 16; u++) { _rtex[u].Fast = false; _rtex[u].PalFast = false; }
             _rs.RtValid = false;
@@ -1067,21 +1062,50 @@ public sealed partial class NvGeForce
         // stencil (Z24S8 only: the low byte of the zeta word); two-sided when STENCIL_ENABLE(1) is set
         bool frontFace = (area < 0) == (s.FrontWind != 0x900);
         uint[] sk = (!frontFace && s.St2) ? _rs.StB : _rs.StF;
-        bool st = !z16 && zpitch > 0 && sk[0] != 0 && !NoStencil;
-        uint sWm = sk[1] & 0xff, sFn = sk[2], sRef = sk[3] & 0xff, sMsk = sk[4] & 0xff;
-        uint sOpF = sk[5], sOpZf = sk[6], sOpZp = sk[7];
+        var q = new RSet { X0 = x0, X1 = x1, Y0 = y0, Y1 = y1 };
+        q.St = !z16 && zpitch > 0 && sk[0] != 0 && !NoStencil;
+        q.SWm = sk[1] & 0xff; q.SFn = sk[2]; q.SRef = sk[3] & 0xff; q.SMsk = sk[4] & 0xff;
+        q.SOpF = sk[5]; q.SOpZf = sk[6]; q.SOpZp = sk[7];
+        bool useRc = s.UseRc;
+        // the interpolated inputs anything reads: the FP's own (useRc: none), the combiners' COL0 / COL1 / FOGC, and TC0-3 when the
+        // combiners sample the units themselves; every one when diagnostics are on
+        bool rcRuns = useRc || FpRcEnv != "0";
+        q.FinMask = OpLog != null ? 0xffe : ((useRc ? 0 : _fpFinMask) | (rcRuns ? 0b1110 : 0) | (rcRuns && (useRc || (_fpPacks && PackNative)) ? 0xf0 : 0)) & 0xffe;
+        q.Inv = 1 / area;
+        if (Mt is { } mt) { MtRankineTri(mt, inst, a, b, c, ref q, ramin); return; }
+        RPix(inst, a, b, c, ref q, y0, y1);
+    }
+
+    /// <summary>The pixels of a set-up Rankine triangle in rows ya..yb (the draw state in _rs.Rt and the per-draw fields; called by the
+    /// producer for the whole bbox, or by a raster worker for its bands).</summary>
+    private void RPix(uint inst, RVert a, RVert b, RVert c, ref RSet q, int ya, int yb)
+    {
+        ref readonly var s = ref _rs.Rt;
+        int cfmt = s.Cfmt, cbpp = s.Cbpp;
+        bool z16 = s.Z16;
+        uint cbase = s.Cbase, zbase = s.Zbase;
+        int cpitch = s.Cpitch, zpitch = s.Zpitch;
+        int x0 = q.X0, x1 = q.X1;
+        bool zt = s.Zt, zw = s.Zw;
+        uint zf = s.Zf;
+        bool at = s.At; uint af = s.Af; float aref = s.Aref;
+        bool blend = s.Blend;
+        uint bs = s.Bs, bd = s.Bd, beq = s.Beq, bcol = s.Bcol;
+        uint keep = s.Keep;
+        float zmax = z16 ? 65535f : 16777215f;
+        int zbpp = z16 ? 2 : 4;
+        bool st = q.St;
+        uint sWm = q.SWm, sFn = q.SFn, sRef = q.SRef, sMsk = q.SMsk;
+        uint sOpF = q.SOpF, sOpZf = q.SOpZf, sOpZp = q.SOpZp;
         bool useRc = s.UseRc;
         bool zTest = zt && zpitch > 0, zWrite = zt && zw && zpitch > 0;
         float aX = a.X, aY = a.Y, bX = b.X, bY = b.Y, cX = c.X, cY = c.Y, aZ = a.Z, bZ = b.Z, cZ = c.Z, aW = a.Iw, bW = b.Iw, cW = c.Iw;
         float[] av = a.Var, bv = b.Var, cv = c.Var;
         byte[] ram = _v.Ram;
         uint vmask = VramMask; long vlast = VramBytes - 4;
-        // the interpolated inputs anything reads: the FP's own (useRc: none), the combiners' COL0 / COL1 / FOGC, and TC0-3 when the
-        // combiners sample the units themselves; every one when diagnostics are on
-        bool rcRuns = useRc || FpRcEnv != "0";
-        int finMask = OpLog != null ? 0xffe : ((useRc ? 0 : _fpFinMask) | (rcRuns ? 0b1110 : 0) | (rcRuns && (useRc || (_fpPacks && PackNative)) ? 0xf0 : 0)) & 0xffe;
-        float inv = 1 / area;
-        for (int y = y0; y <= y1; y++)
+        int finMask = q.FinMask;
+        float inv = q.Inv;
+        for (int y = ya; y <= yb; y++)
         {
             float py = y + 0.5f;
             for (int x = x0; x <= x1; x++)
@@ -1190,8 +1214,8 @@ public sealed partial class NvGeForce
     // retaken whenever any method has been written since (_gVer) or another object draws: the pixel loop reads fields, not G()
     private uint _rcsInst; private long _rcsVer = -1;
     private uint _rcsEn, _rcsFogc, _rcsF0, _rcsF1; private bool _rcsFog; private Vec4 _rcsC0, _rcsC1;
-    private readonly uint[] _rcsInA = new uint[8], _rcsInC = new uint[8], _rcsOutA = new uint[8], _rcsOutC = new uint[8];
-    private readonly Vec4[] _rcsK0 = new Vec4[8], _rcsK1 = new Vec4[8];
+    private uint[] _rcsInA = new uint[8], _rcsInC = new uint[8], _rcsOutA = new uint[8], _rcsOutC = new uint[8];
+    private Vec4[] _rcsK0 = new Vec4[8], _rcsK1 = new Vec4[8];
 
     private void RcSnap(uint inst)
     {

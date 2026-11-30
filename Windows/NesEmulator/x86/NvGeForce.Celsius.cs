@@ -277,6 +277,7 @@ public sealed partial class NvGeForce
             case 8: for (int i = 0; i + 3 < n; i += 4) { ClipTri(inst, v[i], v[i + 1], v[i + 2]); ClipTri(inst, v[i], v[i + 2], v[i + 3]); } break;
             case 9: for (int i = 0; i + 3 < n; i += 2) { ClipTri(inst, v[i], v[i + 1], v[i + 3]); ClipTri(inst, v[i], v[i + 3], v[i + 2]); } break;
         }
+        _mt?.PublishOpen();
     }
 
     private struct Tex
@@ -545,8 +546,9 @@ public sealed partial class NvGeForce
         int minY = Math.Max(cy0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)))), maxY = Math.Min(cy1 - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
         if (minX > maxX || minY > maxY) return;
         var t0 = TexUnit(inst, 0); var t1 = TexUnit(inst, 1);
+        bool ramin = WritesReachRamin(cbase, cpitch, cbpp, zbase, zpitch, z16 ? 2 : 4, maxX, maxY);
         {   // the texture fast path, unless this triangle can write into PRAMIN (the DMA objects) while it draws
-            bool fast = !WritesReachRamin(cbase, cpitch, cbpp, zbase, zpitch, z16 ? 2 : 4, maxX, maxY);
+            bool fast = !ramin;
             TexResolve(ref t0, fast); TexResolve(ref t1, fast);
         }
         if (Triangles3D < TriLogN && OpLog != null)
@@ -565,8 +567,42 @@ public sealed partial class NvGeForce
         float fk0 = F(G(inst, 0x680)), fk1 = F(G(inst, 0x684)), fk2 = F(G(inst, 0x688));
         var fogC = new Vec4((fcol & 0xff) / 255f, ((fcol >> 8) & 0xff) / 255f, ((fcol >> 16) & 0xff) / 255f, 1);
         if (fog && !_fogLogged) { _fogLogged = true; OpLog?.Invoke($"fog mode {fogMode:X} src {fogSrc} k {fk0} {fk1} {fk2} col {fcol:X8} vfog {a.Fog} {b.Fog} eyez {a.EyeZ} specA {a.SA}"); }
-        float inv = 1 / area;
-        for (int y = minY; y <= maxY; y++)
+        var q = new CSet
+        {
+            A = a, B = b, C = c, MinX = minX, MaxX = maxX, MinY = minY, MaxY = maxY,
+            Cbase = cbase, Zbase = zbase, Cpitch = cpitch, Zpitch = zpitch, Cfmt = cfmt, Cbpp = cbpp, Z16 = z16, ZTest = zTest, ZWrite = zWrite, ZFunc = zFunc,
+            STest = sTest, SRef = sRef, SMask = sMask, SWMask = sWMask, SFunc = sFunc, SFail = sFail, SZFail = sZFail, SZPass = sZPass,
+            T0 = t0, T1 = t1, Lod0 = lod0, Lod1 = lod1, Flat = flat, ATest = aTest, AFunc = aFunc, ARef = aRef, Blend = blend, Cmask = cmask,
+            Fog = fog, FogMode = fogMode, FogSrc = fogSrc, Fk0 = fk0, Fk1 = fk1, Fk2 = fk2, FogC = fogC, Inv = 1 / area,
+        };
+        if (Mt is { } mt) { MtCelsiusTri(mt, inst, ref q, ramin); return; }
+        CPix(inst, ref q, minY, maxY);
+    }
+
+    /// <summary>The set-up Celsius triangle (every value the pixel loop reads; the combiner / blend state is the CbSnap fields).</summary>
+    private struct CSet
+    {
+        public CVert A, B, C;
+        public int MinX, MaxX, MinY, MaxY;
+        public uint Cbase, Zbase; public int Cpitch, Zpitch, Cfmt, Cbpp; public bool Z16, ZTest, ZWrite; public int ZFunc;
+        public bool STest; public int SRef, SMask, SWMask, SFunc; public uint SFail, SZFail, SZPass;
+        public Tex T0, T1; public bool Lod0, Lod1, Flat, ATest; public int AFunc, ARef; public bool Blend; public uint Cmask;
+        public bool Fog; public uint FogMode, FogSrc; public float Fk0, Fk1, Fk2; public Vec4 FogC; public float Inv;
+    }
+
+    /// <summary>The pixels of a set-up Celsius triangle in rows ya..yb (the producer: the whole bbox; a raster worker: its bands).</summary>
+    private void CPix(uint inst, ref CSet q, int ya, int yb)
+    {
+        ref readonly CVert a = ref q.A, b = ref q.B, c = ref q.C;
+        int minX = q.MinX, maxX = q.MaxX;
+        uint cbase = q.Cbase, zbase = q.Zbase; int cpitch = q.Cpitch, zpitch = q.Zpitch, cfmt = q.Cfmt, cbpp = q.Cbpp;
+        bool z16 = q.Z16, zTest = q.ZTest, zWrite = q.ZWrite; int zFunc = q.ZFunc;
+        bool sTest = q.STest; int sRef = q.SRef, sMask = q.SMask, sWMask = q.SWMask, sFunc = q.SFunc; uint sFail = q.SFail, sZFail = q.SZFail, sZPass = q.SZPass;
+        ref readonly Tex t0 = ref q.T0, t1 = ref q.T1;
+        bool lod0 = q.Lod0, lod1 = q.Lod1, flat = q.Flat, aTest = q.ATest; int aFunc = q.AFunc, aRef = q.ARef; bool blend = q.Blend; uint cmask = q.Cmask;
+        bool fog = q.Fog; uint fogMode = q.FogMode, fogSrc = q.FogSrc; float fk0 = q.Fk0, fk1 = q.Fk1, fk2 = q.Fk2; var fogC = q.FogC;
+        float inv = q.Inv;
+        for (int y = ya; y <= yb; y++)
         {
             float py = y + 0.5f;
             for (int x = minX; x <= maxX; x++)
@@ -677,7 +713,7 @@ public sealed partial class NvGeForce
     // (_gVer) or another object draws: the pixel loop reads fields, not G()
     private uint _cbsInst; private long _cbsVer = -1;
     private Vec4 _cbsC0, _cbsC1, _cbsBc; private uint _cbsF0, _cbsF1, _cbsSf, _cbsDf, _cbsEq;
-    private readonly uint[] _cbsInA = new uint[2], _cbsInC = new uint[2], _cbsOutA = new uint[2], _cbsOutC = new uint[2];
+    private uint[] _cbsInA = new uint[2], _cbsInC = new uint[2], _cbsOutA = new uint[2], _cbsOutC = new uint[2];
 
     private void CbSnap(uint inst)
     {

@@ -436,8 +436,8 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         long guard = 0;
         while (Vga.FrameIndex(PitNow) < target)
         {
-            if (!RunBatch()) return false;
-            if (Cpu.Debug is { Stop: true }) return true;   // the debugger stopped mid-frame (I386.Debug.cs): the frame carries on at the next call
+            if (!RunBatch()) { Nv?.RasterJoin("stop"); return false; }
+            if (Cpu.Debug is { Stop: true }) { Nv?.RasterJoin("debug"); return true; }   // the debugger stopped mid-frame (I386.Debug.cs): the frame carries on at the next call
             Vga.Picture?.Poll();
             if (++guard > 100_000_000) { Stopped = "frame never ended"; return false; }
         }
@@ -455,7 +455,8 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     public bool RunClock(long instr)
     {
         long end = Clock + instr;
-        while (Clock < end && Stopped == null) if (!RunBatch()) return false;
+        while (Clock < end && Stopped == null) if (!RunBatch()) { Nv?.RasterJoin("clock"); return false; }
+        Nv?.RasterJoin("clock");
         return Stopped == null;
     }
 
@@ -639,6 +640,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     /// <summary><paramref name="undo"/>: a copy only this process loads back (LoadState's undo): the disks named by object, not by hash (no wait for a hash).</summary>
     private void SaveState(Stream stream, bool undo)
     {
+        Nv?.RasterJoin("state");
         using (var w = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
         {
             w.Write(0x33384350); // "PC83"
@@ -698,6 +700,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     private void LoadStateCore(byte[] s) => LoadStateCore(s, s.Length);
     private void LoadStateCore(byte[] s, int length)
     {
+        Nv?.RasterJoin("state");
         using var r = new BinaryReader(new MemoryStream(s, 0, length, writable: false));
         if (r.ReadInt32() != 0x33384350) throw new InvalidDataException("not an x86 console state");
         int version = r.ReadInt32();
