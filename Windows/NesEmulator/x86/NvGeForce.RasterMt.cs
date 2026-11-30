@@ -434,7 +434,7 @@ public sealed partial class NvGeForce
             for (int k = 0; k < 3; k++)
             {
                 uint w = k == 0 ? f.W1 : k == 1 ? f.W2 : f.W3;
-                if ((w & 3) != 0) continue;
+                if ((w & 3) is 1 or 2) continue;   // (input / constant; types 0 and 3 read a register, as in FpSrc and the compiled Src)
                 int idx = (int)(w >> 2) & 63; var d = (w & 0x100) != 0 ? dh : dr;
                 for (int c = 0; c < 4; c++) if (!d[idx * 4 + ((int)(w >> (9 + 2 * c)) & 3)]) return true;
             }

@@ -438,7 +438,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         {
             if (!RunBatch()) { Nv?.RasterJoin("stop"); return false; }
             if (Cpu.Debug is { Stop: true }) { Nv?.RasterJoin("debug"); return true; }   // the debugger stopped mid-frame (I386.Debug.cs): the frame carries on at the next call
-            Vga.Picture?.Poll();
+            if (Vga.Picture is { } pic) { if (Nv is { Enhanced: false, RasterBusy: true }) Nv.RasterJoin("picture"); pic.Poll(); }   // (a VGA picture chip draws from Vga.Ram mid-frame: the GeForce raster workers first, unless the GeForce shows the picture)
             if (++guard > 100_000_000) { Stopped = "frame never ended"; return false; }
         }
         _lastFrame = target;
