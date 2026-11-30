@@ -66,9 +66,17 @@ public static class FlpSong
     private static int I32(byte[] b, int o) => BitConverter.ToInt32(b, o);
     private static int U16(byte[] b, int o) => b[o] | b[o + 1] << 8;
     private static string Latin1(byte[] b, int o, int n) { var c = new char[n]; for (int i = 0; i < n; i++) c[i] = (char)b[o + i]; return new string(c); }
+    /// <summary>FL before 11.5 writes its text 8-bit (the SNES album's FL 10.0.9 projects patched to BrokenNes2); FL 11.5 and later UTF-16. Set from event 199 while reading.</summary>
+    [ThreadStatic] private static bool ansiText;
+    public static bool PreUnicodeFl(string version)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(version ?? "", @"^(\d+)\.(\d+)");
+        return m.Success && (int.Parse(m.Groups[1].Value) < 11 || (int.Parse(m.Groups[1].Value) == 11 && int.Parse(m.Groups[2].Value) < 5));
+    }
     private static string Utf16(byte[]? d)
     {
         if (d == null) return "";
+        if (ansiText) return Latin1(d, 0, d.Length).TrimEnd('\0');
         var c = new char[d.Length / 2];
         for (int k = 0; k < c.Length; k++) c[k] = (char)(d[2 * k] | d[2 * k + 1] << 8);
         return new string(c).TrimEnd('\0');
@@ -78,6 +86,7 @@ public static class FlpSong
     /// <summary>Reads a project. Throws <see cref="FormatException"/> with the reason when it is not an FL project.</summary>
     public static FlpSongModel Read(byte[] b)
     {
+        ansiText = false;
         if (b.Length < 14 || Latin1(b, 0, 4) != "FLhd") throw new FormatException("not an FL Studio project (no FLhd header)");
         int hlen = (int)U32(b, 4), ppq = U16(b, 12);
         int p = 8 + hlen;
@@ -239,7 +248,7 @@ public static class FlpSong
         rest = 0;
         if (s == null || s.Length < 12 || Latin1(s, 0, 4) != "BFNP") return null;
         int version = I32(s, 4), count = I32(s, 8);
-        if (count < 0 || count > 64 || 12 + 4 * count > s.Length) return null;
+        if (count < 0 || count > 4096 || 12 + 4 * count > s.Length) return null;     // (the plugin accepts up to 4096: since the automation slots a current DLL writes 78)
         var st = new FlpBn2 { Version = version, Params = new int[count] };
         for (int i = 0; i < count; i++) st.Params[i] = I32(s, 12 + 4 * i);
         int o = 12 + 4 * count, placeChannel = -1;

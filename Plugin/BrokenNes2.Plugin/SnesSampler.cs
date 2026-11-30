@@ -32,6 +32,19 @@ internal sealed class SnesSampler
     private readonly Macro[] macros = Enumerable.Range(0, 8).Select(_ => new Macro()).ToArray();
     private int macroActive;
 
+    // a voice playing a zone of a zoned preset (NOTE version 6, Presets/PresetZones.cs): SNESMOD's software envelope, one GAIN write per driver tick, held at the sustain node while the key is down
+    private sealed class ZoneVoice
+    {
+        public Presets.SnesZone? Z;
+        public int N, LastGain, RelN;
+        public bool Held;
+        public double Acc, Tick, RelScale;
+    }
+    /// <summary>Deliberate bugs for FruityHost zones-test (0 = the real code): 1 the release starts from full level, 2 the sustain node is not held, 3 the driver tick is twice as long.</summary>
+    internal static int ZoneMutant;
+    private readonly ZoneVoice[] zoneVoices = Enumerable.Range(0, 8).Select(_ => new ZoneVoice()).ToArray();
+    private int zoneActive;
+
     public SnesSampler(SpcSnapshot snapshot, int hostRate, int maxBlock = 4096)
     {
         snap = snapshot;
@@ -103,6 +116,7 @@ internal sealed class SnesSampler
     private void NoteOnCore(int voice, int srcn, int pitch, int volL, int volR, bool tuned)
     {
         EndMacro(voice);
+        EndZone(voice);
         var ov = snap.Overlay;
         if (ov != null)
         {
@@ -168,6 +182,7 @@ internal sealed class SnesSampler
     public void NoteOff(int voice)
     {
         EndMacro(voice);
+        EndZone(voice);
         koff |= (byte)(1 << voice);
         dsp.Write(KoffReg, koff);
         pendingKon &= (byte)~(1 << voice);
@@ -212,6 +227,7 @@ internal sealed class SnesSampler
     /// <paramref name="level"/> (0 to 127, FL's velocity) applied on top. The recipe's loudest moment is as loud as a plain instrument at the same level.</summary>
     public void NoteOnRecipe(int voice, SpcRecipe recipe, int pitch, int level)
     {
+        EndZone(voice);
         var m = macros[voice];
         if (m.R == null) macroActive++;
         m.R = recipe; m.Next = 0; m.Age = 0; m.BasePitch = pitch; m.Cents = 0; m.Level = level;
@@ -268,6 +284,125 @@ internal sealed class SnesSampler
         }
     }
 
+    // ---- zones: a voice that plays like a SNESMOD instrument ----
+
+    private void EndZone(int voice)
+    {
+        var z = zoneVoices[voice];
+        if (z.Z == null) return;
+        z.Z = null;
+        zoneActive--;
+    }
+
+    /// <summary>Starts a voice on a zone: its sample, GAIN mode with the envelope's first value, <paramref name="pitch"/> (the register) and the voice volume; then one GAIN write per driver tick
+    /// (<paramref name="tickSamples"/> S-DSP samples).</summary>
+    public void NoteOnZone(int voice, Presets.SnesZone zone, int pitch, int volL, int volR, double tickSamples)
+    {
+        EndMacro(voice);
+        var z = zoneVoices[voice];
+        if (z.Z == null) zoneActive++;
+        z.Z = zone; z.N = 0; z.Held = true; z.Acc = 0; z.Tick = ZoneMutant == 3 ? tickSamples * 2 : tickSamples;
+        SetFlags(voice, false, false);
+        int r = voice * 16;
+        dsp.Write(r, (byte)Math.Clamp(volL, -128, 127));
+        dsp.Write(r + 1, (byte)Math.Clamp(volR, -128, 127));
+        dsp.Write(r + 2, (byte)(pitch & 0xFF));
+        dsp.Write(r + 3, (byte)((pitch >> 8) & 0x3F));
+        dsp.Write(r + 4, (byte)zone.Srcn);
+        dsp.Write(r + 5, 0);                                        // ADSR1 bit 7 clear: the GAIN register drives the envelope, as SNESMOD does
+        dsp.Write(r + 6, 0);
+        z.LastGain = zone.GainAt(0);
+        dsp.Write(r + 7, (byte)z.LastGain);
+        koff &= (byte)~(1 << voice);
+        dsp.Write(KoffReg, koff);
+        pendingKon |= (byte)(1 << voice);
+    }
+
+    /// <summary>A held zone note's new pitch register and voice volume.</summary>
+    public void UpdateZone(int voice, int pitch, int volL, int volR)
+    {
+        if (zoneVoices[voice].Z == null) return;
+        int r = voice * 16;
+        dsp.Write(r, (byte)Math.Clamp(volL, -128, 127));
+        dsp.Write(r + 1, (byte)Math.Clamp(volR, -128, 127));
+        dsp.Write(r + 2, (byte)(pitch & 0xFF));
+        dsp.Write(r + 3, (byte)((pitch >> 8) & 0x3F));
+    }
+
+    /// <summary>The key of a zone note went up: from the level the note has now, the level falls along the envelope's release (the nodes after the sustain node, scaled to the level at the
+    /// note-off: as mt32it's note-length variants bake it, and as an SF2 / MT-32 voice releases), and the voice ends when the release has ended at 0. An envelope without a sustain node goes on
+    /// as it is; one that has ended above 0 is keyed off at once.</summary>
+    public void ReleaseZone(int voice)
+    {
+        var z = zoneVoices[voice];
+        var zone = z.Z;
+        if (zone == null || !z.Held) return;
+        z.Held = false;
+        if (zone.RelX.Length > 0)
+        {
+            z.RelN = 0;
+            z.RelScale = ZoneMutant == 1 ? 1.0 : zone.Env(z.N) / 64.0;
+            if (z.RelScale <= 0) NoteOff(voice);
+            return;
+        }
+        if (zone.Sus >= 0)
+        {
+            double atSus = zone.EnvY[zone.Sus];
+            z.RelN = 0;
+            z.RelScale = atSus > 0 ? zone.Env(z.N) / atSus : 0;
+            if (z.RelScale <= 0 || zone.Sus == zone.EnvX.Length - 1) { NoteOff(voice); return; }
+            return;
+        }
+        if (z.N >= zone.LastTick && zone.EnvY[^1] != 0) NoteOff(voice);
+    }
+
+    /// <summary>Whether a voice still plays a zone note (held or in its release).</summary>
+    public bool ZoneActive(int voice) => zoneVoices[voice].Z != null;
+
+    /// <summary>The GAIN register a zone voice wrote last (tests).</summary>
+    internal int ZoneGain(int voice) => zoneVoices[voice].LastGain;
+
+    private void TickZones()
+    {
+        if (zoneActive == 0) return;
+        for (int v = 0; v < 8; v++)
+        {
+            var z = zoneVoices[v];
+            var zone = z.Z;
+            if (zone == null) continue;
+            z.Acc += 1;
+            if (z.Acc < z.Tick) continue;
+            z.Acc -= z.Tick;
+            if (!z.Held && zone.RelX.Length > 0)
+            {
+                int rn = ++z.RelN;
+                int gr = Presets.SnesZones.Gain(zone.Vol, z.RelScale * zone.Rel(rn));
+                if (gr != z.LastGain) { z.LastGain = gr; dsp.Write(v * 16 + 7, (byte)gr); }
+                if (rn >= zone.RelX[^1]) { if (zone.RelY[^1] == 0) { EndZone(v); koff |= (byte)(1 << v); dsp.Write(KoffReg, koff); } else NoteOff(v); }
+                continue;
+            }
+            if (!z.Held && zone.Sus >= 0)
+            {
+                // the release: the nodes after the sustain node, scaled to the level at the note-off
+                int rn = ++z.RelN, xs = zone.EnvX[zone.Sus];
+                int gr = Presets.SnesZones.Gain(zone.Vol, z.RelScale * zone.Env(xs + rn));
+                if (gr != z.LastGain) { z.LastGain = gr; dsp.Write(v * 16 + 7, (byte)gr); }
+                if (xs + rn >= zone.LastTick) { if (zone.EnvY[^1] == 0) { EndZone(v); koff |= (byte)(1 << v); dsp.Write(KoffReg, koff); } else NoteOff(v); }
+                continue;
+            }
+            int n = z.N + 1;
+            if (z.Held && zone.Sus >= 0 && n > zone.EnvX[zone.Sus] && ZoneMutant != 2) n = zone.EnvX[zone.Sus];
+            z.N = n;
+            int g = zone.GainAt(n);
+            if (g != z.LastGain) { z.LastGain = g; dsp.Write(v * 16 + 7, (byte)g); }
+            if (n >= zone.LastTick && (!z.Held || zone.Sus < 0))
+            {
+                if (zone.EnvY[^1] == 0) { EndZone(v); koff |= (byte)(1 << v); dsp.Write(KoffReg, koff); }      // the envelope ended at 0: the voice is free (silent already)
+                else if (!z.Held) NoteOff(v);
+            }
+        }
+    }
+
     /// <summary>Makes the key-ons of this block take effect (the DSP keeps one pending key-on register).</summary>
     public void FlushKon()
     {
@@ -278,7 +413,7 @@ internal sealed class SnesSampler
     public void Render(Span<float> dest, int frames)
     {
         FlushKon();
-        while (left.Available < frames) { TickMacros(); dsp.RunSample(); SamplesRun++; }
+        while (left.Available < frames) { TickMacros(); TickZones(); dsp.RunSample(); SamplesRun++; }
         left.Read(tmpL.AsSpan(0, frames));
         right.Read(tmpR.AsSpan(0, frames));
         for (int i = 0; i < frames; i++) { dest[i * 2] = tmpL[i]; dest[i * 2 + 1] = tmpR[i]; }

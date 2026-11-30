@@ -7,6 +7,7 @@
 //   track    <audio.wav> <fromMs> <toMs> [--ref 440] [--window 40] [--hop 10]    print the pitch track (Hz and cents from --ref)
 //   regtrace <plugin.dll> <fixture.json> <channel 0-3> [--fromMs a --toMs b]      print every change of a channel's period register (dev aid)
 //   state    <plugin.dll> <out.bin> [--channel 1-5]                                               write the plugin's default saved-state blob (for the FL project generator)
+//   zoned-preset / bn2-states / fl-play                                           the SNES album's FL projects (AlbumFlp.cs)
 //   list                                                                          list built-in fixtures
 // Exit code 0 = everything passed (warnings allowed), 1 = a check failed, 2 = bad usage.
 using System.Text;
@@ -164,6 +165,12 @@ switch (args[0])
         mixer.Run(plugin, scenario);
         return 0;
     }
+
+    case "zoned-preset": return AlbumFlp.ZonedPreset(args[1], args[2]);          // zoned-preset <spec.json> <out.bn2preset>: a SNES preset with key zones (AlbumFlp.cs)
+    case "bn2-states": return AlbumFlp.States(args[1], args[2], args[3]);          // bn2-states <dll> <spec.json> <out dir>: a song's instance states, one host session (AlbumFlp.cs)
+    case "zones-test": return AlbumFlp.ZonesTest();                                   // zones-test: the zoned-preset engine and its deliberate bugs, no DLL (AlbumFlp.cs)
+    case "state-check": return AlbumFlp.StateCheck(args[1], args[2], args[3..]);   // state-check <dll> <order> <state>...: states into fresh instances in an order, saved again (AlbumFlp.cs)
+    case "fl-play": return AlbumFlp.Play(args[1], args[2], args[3], Opt(args, "--solo"), int.Parse(Opt(args, "--rate") ?? "32000"), Opt(args, "--dsplog"));   // fl-play <dll> <song.json> <out.wav> (AlbumFlp.cs)
 
     case "state":
     {

@@ -166,6 +166,7 @@ public sealed unsafe partial class Bn2Plugin : FruityPluginBase
         wmsFor = null;
         wmsVoicesOf = null;
         Array.Clear(dspUsed);
+        Array.Clear(zoneTail);
         Array.Clear(slotUsed);
         Array.Clear(wmsUsed);
         foreach (var v in voices) { v.Dsp = -1; v.Slot = -1; v.Instr = -1; v.Silenced = false; v.Recipe = null; }
@@ -477,6 +478,7 @@ public sealed unsafe partial class Bn2Plugin : FruityPluginBase
     /// over for a ninth), with pitch and volume re-read from FL's live values like in Direct mode, so slides and bends work.</summary>
     private void UpdateSamplerVoices(SnesSampler s, int forcedInstrument = -1, int offset = 0)
     {
+        if (forcedInstrument >= 0 && preset?.Play.Zones is { } zones && Get(P.Recipe) == 0 && expression == null) { UpdateZoneVoices(s, zones); return; }    // a zoned preset (NOTE version 6): Bn2Plugin.Presets.cs
         var ex = expression;
         int param = forcedInstrument >= 0 ? forcedInstrument : Get(P.Instrument);       // (a preset plays its own sample; Runaway plays the one the Instrument parameter names)
         int instrument = samplerFor?.Resolve(param) ?? param;

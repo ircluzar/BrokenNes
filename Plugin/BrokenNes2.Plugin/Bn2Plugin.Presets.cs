@@ -101,6 +101,70 @@ public sealed unsafe partial class Bn2Plugin
 
     // ---- playing (audio thread) ----
 
+    // P1 (zoned presets): the S-DSP voices still playing a zone note's release after FL finished the note (the voice is busy until its envelope ends)
+    private readonly bool[] zoneTail = new bool[8];
+
+    /// <summary>The control-rate step of a zoned SNES preset (NOTE version 6): each FL note picks its zone by key once, at its start; the zone's sample at the zone's pitch, SNESMOD's envelope run by the
+    /// sampler (held at the sustain node, the release after FL's note-off, which keeps the S-DSP voice until the envelope ends); the voice volume = the preset's at full velocity x the velocity curve.
+    /// Mono: the newest held note wins (an older one is released as it starts and stays silent). A ninth note takes a voice in its release first, then the oldest note's.</summary>
+    private void UpdateZoneVoices(SnesSampler s, Presets.SnesZones zs)
+    {
+        for (int d = 0; d < 8; d++)
+            if (zoneTail[d] && !s.ZoneActive(d)) { zoneTail[d] = false; dspUsed[d] = false; }
+        if (zs.Mono)
+        {
+            Voice? newest = null;
+            for (int i = voices.Count - 1; i >= 0; i--)
+            {
+                var v = voices[i];
+                if (v.Finished || v.Released || v.Silenced) continue;
+                if (newest == null) { newest = v; continue; }
+                if (v.Dsp >= 0) { s.ReleaseZone(v.Dsp); zoneTail[v.Dsp] = true; v.Dsp = -1; }
+                v.Silenced = true;
+            }
+        }
+        foreach (var v in voices)
+        {
+            if (v.Finished) continue;
+            if (v.Released)
+            {
+                if (v.Dsp >= 0) { s.ReleaseZone(v.Dsp); zoneTail[v.Dsp] = true; v.Dsp = -1; }
+                Finish(v);
+                continue;
+            }
+            if (v.Silenced) continue;
+            ref var fl = ref v.Params->FinalLevels;
+            if (fl.Pitch < v.PitchMin) v.PitchMin = fl.Pitch;
+            if (fl.Pitch > v.PitchMax) v.PitchMax = fl.Pitch;
+            double cents = FlCents(fl.Pitch);
+            double lv = zs.Level(fl.Vol);
+            int volL = (int)Math.Round(zs.VolL * lv), volR = (int)Math.Round(zs.VolR * lv);
+            if (v.Dsp < 0)
+            {
+                int zi = zs.Pick(60 + (int)Math.Round(cents / 100.0));
+                int dv = Array.IndexOf(dspUsed, false);
+                if (dv < 0) dv = Array.IndexOf(zoneTail, true);
+                if (dv < 0)
+                {
+                    foreach (var other in voices) if (other != v && other.Dsp >= 0) { dv = other.Dsp; other.Dsp = -1; other.Silenced = true; break; }   // the oldest note gives way
+                    if (dv < 0) continue;
+                }
+                zoneTail[dv] = false;
+                dspUsed[dv] = true;
+                v.Dsp = dv;
+                v.Instr = zi;
+                replayProbe?.Mark(v.Handle, dv);
+                var z = zs.Zones[zi];
+                s.NoteOnZone(dv, z, SnesSampler.PitchFor(cents, z.RootPitch), volL, volR, zs.TickSamples);
+            }
+            else
+            {
+                var z = zs.Zones[Math.Clamp(v.Instr, 0, zs.Zones.Length - 1)];
+                s.UpdateZone(v.Dsp, SnesSampler.PitchFor(cents, z.RootPitch), volL, volR);
+            }
+        }
+    }
+
     private void RenderPreset(float* dest, int length, float gl, float gr)
     {
         var lp = preset;

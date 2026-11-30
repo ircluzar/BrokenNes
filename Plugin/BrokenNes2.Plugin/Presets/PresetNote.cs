@@ -22,6 +22,20 @@ public static class PresetNote
     /// <summary>Version 5 (2026-11-12): a note captured from a SNES, Master System / Game Gear or Genesis channel (CapturedNote format 2: a longer key-on block, more channels, levels to 255).
     /// A separate version so that a plugin made before it keeps the block untouched and plays the plain instrument (version 4's reader would call the wider note damaged).</summary>
     public const int CapturedWide = 5;
+    /// <summary>Version 6 (2026-11-29, P1 "zoned presets"): a SNES preset that plays like a SNESMOD instrument: key zones (a sample each), the driver's software envelope with its release after the note-off,
+    /// a velocity curve and a mono switch (<see cref="SnesZones"/>, Presets/PresetZones.cs). A plugin made before it plays the instrument's own sample.</summary>
+    public const int SnesZoned = 6;
+
+    /// <summary>Puts <paramref name="zones"/> in a SNES preset's block as version 6.</summary>
+    public static void AttachZones(PresetData d, SnesZones zones)
+    {
+        if (d.Console != ConsoleId.Snes) return;
+        d.NoteVersion = SnesZoned;
+        d.NoteBehaviour = zones.Write();
+    }
+
+    /// <summary>The zones a SNES preset carries (version 6), or null.</summary>
+    public static SnesZones? ZonesOf(PresetData d) => d.NoteVersion == SnesZoned && d.Console == ConsoleId.Snes ? SnesZones.Read(d.NoteBehaviour, out _) : null;
 
     public static void AttachCaptured(PresetData d, BrokenNes2.Extract.CapturedNote n)
     {
@@ -87,8 +101,13 @@ public static class PresetNote
             if (d.Kind == InstrumentKind.NesDmc) return "damaged (a NES track's note behaviour on a DMC instrument)";
         }
         if ((d.NoteVersion == Captured || d.NoteVersion == CapturedWide) && CapturedOf(d) == null) return "damaged (the captured envelope)";
+        if (d.NoteVersion == SnesZoned)
+        {
+            if (d.Console != ConsoleId.Snes) return "damaged (SNES key zones in a preset of another console)";
+            if (SnesZones.Read(d.NoteBehaviour, out string? why) == null) return $"damaged (the key zones: {why})";
+        }
         return null;
     }
 
-    public static string Describe(PresetData d) => d.NoteVersion == 0 ? "" : SnesList(d) is { } l ? $"{l.Length} game voice{(l.Length == 1 ? "" : "s")}" : IsNesTrack(d) ? "a recorded track (volume from the notes)" : CapturedOf(d) is { } cn ? $"the game's envelope ({cn.Frames} frames)" : "note behaviour this version cannot play";
+    public static string Describe(PresetData d) => d.NoteVersion == 0 ? "" : SnesList(d) is { } l ? $"{l.Length} game voice{(l.Length == 1 ? "" : "s")}" : IsNesTrack(d) ? "a recorded track (volume from the notes)" : CapturedOf(d) is { } cn ? $"the game's envelope ({cn.Frames} frames)" : ZonesOf(d) is { } zn ? $"{zn.Zones.Length} key zone{(zn.Zones.Length == 1 ? "" : "s")}, the driver's envelopes{(zn.Mono ? ", one note at a time" : "")}" : "note behaviour this version cannot play";
 }

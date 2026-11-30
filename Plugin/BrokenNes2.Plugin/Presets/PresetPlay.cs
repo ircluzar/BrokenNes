@@ -162,6 +162,8 @@ public sealed class PresetPlayable
     public string? CannotPlay;
     /// <summary>The note captured from a game (instrument extraction, PresetNote version 4): the NES player plays its life frame by frame, the Game Boy player its pitch and its end.</summary>
     public BrokenNes2.Extract.CapturedNote? Captured;
+    /// <summary>SNES, NOTE version 6: the key zones (their samples are in <see cref="Snes"/>'s audio RAM), null for a plain preset.</summary>
+    public SnesZones? Zones;
 
     private const int MaxDacSounds = DacAnalyzer.MaxSounds;
 
@@ -173,6 +175,11 @@ public sealed class PresetPlayable
         string? cp = PresetContext.Check(d.Console, d.Context);
         if (cp != null) { problem = "its context is " + cp; return null; }
         var p = new PresetPlayable { Console = inst.Console, Kind = inst.Kind, Index = inst.Index, Instrument = inst };
+        if (d.NoteVersion == PresetNote.SnesZoned && inst.Console == ConsoleId.Snes)
+        {
+            p.Zones = SnesZones.Read(d.NoteBehaviour, out string? zw);
+            if (p.Zones == null) { problem = "its key zones are " + zw; return null; }
+        }
         problem = inst.Console switch
         {
             ConsoleId.Snes => BuildSnes(p, inst, d.Context),
@@ -208,6 +215,7 @@ public sealed class PresetPlayable
         Array.Copy(sample, 0, aram, origin, sample.Length);
         int loop = inst.Get("loop.addr");
         aram[entry] = (byte)origin; aram[entry + 1] = (byte)(origin >> 8); aram[entry + 2] = (byte)loop; aram[entry + 3] = (byte)(loop >> 8);
+        if (p.Zones?.Place(aram, dir, slot, origin, sample.Length) is { } zoneProblem) return "its key zones do not fit: " + zoneProblem;
         var dsp = (byte[])dspRegs.Clone();
         for (int v = 0; v < 8; v++) for (int r = 0; r < 10; r++) dsp[v * 16 + r] = 0;       // the game's voices: volume, pitch, source, envelope, level readbacks. The sampler writes them all at every key-on; no game voice is playing here
         dsp[0x4C] = 0; dsp[0x7C] = 0;                                                       // key-on, end flags

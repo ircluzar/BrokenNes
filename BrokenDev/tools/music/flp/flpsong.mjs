@@ -111,7 +111,7 @@ export const CONSOLES = ['NES', 'GB', 'SNES', 'SMS', 'MD'];
 export function parseBn2State(state) {
   if (!state || state.length < 12 || state.toString('latin1', 0, 4) !== 'BFNP') return null;
   const version = state.readInt32LE(4), count = state.readInt32LE(8);
-  if (count < 0 || count > 64 || 12 + 4 * count > state.length) return null;
+  if (count < 0 || count > 4096 || 12 + 4 * count > state.length) return null;   // (the plugin accepts up to 4096: since the automation slots a current DLL writes 78)
   const params = {}, values = [];
   for (let i = 0; i < count; i++) { const v = state.readInt32LE(12 + 4 * i); params[PARAMS[i] ?? `p${i}`] = v; values.push(v); }
   let o = 12 + 4 * count, romPath = '', placeEmu = 0, placeChannel = -1, romPathBytes = null;
@@ -137,7 +137,10 @@ const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 2
 function crc32(b) { let c = 0xFFFFFFFF; for (const x of b) c = CRC_TABLE[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
 
 // text as FL stored it: UTF-16 code units (lone surrogates kept), trailing NULs dropped; latin1 the same way
-function u16text(d) { if (!d) return ''; let s = ''; for (let k = 0; k + 1 < d.length; k += 2) s += String.fromCharCode(d[k] | d[k + 1] << 8); return s.replace(/\0+$/, ''); }
+// FL before 11.5 writes its text 8-bit (the SNES album's FL 10.0.9 projects, patched to BrokenNes2 by SNES_Album_dev tools/flp/make_bn2_flp.py); FL 11.5 and later UTF-16
+let ansiText = false;
+export function preUnicodeFl(version) { const m = /^(\d+)\.(\d+)/.exec(version || ''); return !!m && (+m[1] < 11 || (+m[1] === 11 && +m[2] < 5)); }
+function u16text(d) { if (!d) return ''; if (ansiText) return d.toString('latin1').replace(/\0+$/, ''); let s = ''; for (let k = 0; k + 1 < d.length; k += 2) s += String.fromCharCode(d[k] | d[k + 1] << 8); return s.replace(/\0+$/, ''); }
 
 // PRS1 (Plugin/BrokenNes2.Plugin/Presets/PresetSection.cs): u8 version, u8 flags, u16 -, u32 file length, the .bn2preset file, u32 CRC-32. The file (Presets/PresetFile.cs):
 // "BN2P" u16 version u16 flags u32 N, N bytes UTF-8 JSON header, u16 blob count, blobs (tag u32 length bytes), u32 CRC.
@@ -208,6 +211,7 @@ function timeline(proj, caveats) {
 export function songFromFlp(buf) {
   const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
   const proj = parseFlp(b);
+  ansiText = preUnicodeFl(proj.version);
   const caveats = [...proj.warnings];
   const tl = timeline(proj, caveats);
   const instruments = [];
