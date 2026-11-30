@@ -400,12 +400,7 @@ public sealed partial class NvGeForce
             uint src = G(inst, 0x8c8), mode = G(inst, 0x8cc);
             float k0 = F32(G(inst, 0x8d0)), k1 = F32(G(inst, 0x8d4)), k2 = F32(G(inst, 0x8d8));
             float fc = src == 0 ? vin[20] : MathF.Abs(cw);
-            float ff = mode switch
-            {
-                0x2601 or 0x804 => k0 + k1 * fc + k2 * fc * fc - 1,                       // LINEAR, LINEAR_ABS (Kelvin enums: 0x802 EXP_ABS, 0x803 EXP2_ABS)
-                0x0801 or 0x0803 => MathF.Exp(-MathF.Pow(k1 / -0.21f * fc, 2)),
-                _ => MathF.Exp(k1 / 0.09f * MathF.Abs(fc)),
-            };
+            float ff = FogEq(mode, k0, k1, k2, fc);
             vout[20] = Math.Clamp(ff, 0, 1);
             if (!_ffFogLogged && OpLog != null) { _ffFogLogged = true; OpLog($"rankine fffog src {src:X} mode {mode:X} k {k0} {k1} {k2} fc {fc} -> {vout[20]}"); }
         }
@@ -439,6 +434,13 @@ public sealed partial class NvGeForce
         }
         return (du, dv);
     }
+    private static float FogEq(uint mode, float k0, float k1, float k2, float fc) => mode switch
+    {
+        0x2601 or 0x804 => k0 + k1 * fc + k2 * fc * fc - 1,                       // LINEAR, LINEAR_ABS (Kelvin enums: 0x802 EXP_ABS, 0x803 EXP2_ABS)
+        0x0801 or 0x0803 => MathF.Exp(-MathF.Pow(k1 / -0.21f * fc, 2)),
+        _ => MathF.Exp(k1 / 0.09f * MathF.Abs(fc)),
+    };
+    private static readonly bool VpRawFog = Environment.GetEnvironmentVariable("X86_NVVPRAWFOG") == "1";   // old: a vertex program's FOGC used as the factor as is
     private static readonly bool FfNoFog = Environment.GetEnvironmentVariable("X86_NVFFNOFOG") == "1";   // old: no fixed-function fog factor
 
     private float[] RMat(uint inst, int b) => RMatInto(inst, b, new float[16]);
@@ -484,7 +486,20 @@ public sealed partial class NvGeForce
         var vout = _rs.Vout;
         for (int i = 0; i < nv; i++)
         {
-            if ((G(inst, 0x1e94) & 2) != 0) RunVp(inst, vin[i], vout); else FixedFunction(inst, vin[i], vout);
+            if ((G(inst, 0x1e94) & 2) != 0)
+            {
+                RunVp(inst, vin[i], vout);
+                if (G(inst, 0x36c) != 0 && !VpRawFog)
+                {   // the fog unit sits after the vertex program too: the program's FOGC.x is the fog coordinate, and the hardware still
+                    // applies FOG_MODE / FOG_EQUATION to it (the D3D9 driver sets LINEAR_ABS, k = 2, -1: factor = 1 - |oFog|; Far Cry's
+                    // water writes no oFog, so it stays unfogged instead of turning into the fog colour)
+                    uint mode = G(inst, 0x8cc);
+                    float k0 = F32(G(inst, 0x8d0)), k1 = F32(G(inst, 0x8d4)), k2 = F32(G(inst, 0x8d8));
+                    float fc = mode == 0x804 ? MathF.Abs(vout[20]) : vout[20];
+                    vout[20] = Math.Clamp(FogEq(mode, k0, k1, k2, fc), 0, 1);
+                }
+            }
+            else FixedFunction(inst, vin[i], vout);
             var v = vs[i];
             Array.Copy(vout, v.Var, 64);
             // Kelvin-style: the program's position is already in screen space (x, y in pixels, z in depth units); w is the clip w,
@@ -518,7 +533,7 @@ public sealed partial class NvGeForce
                 sb.Append(" ->");
                 for (int oi = 0; oi < 16; oi++) if (o0.Var[oi * 4] != 0 || o0.Var[oi * 4 + 1] != 0 || o0.Var[oi * 4 + 2] != 0) sb.Append($" o{oi}=({o0.Var[oi * 4]:G4},{o0.Var[oi * 4 + 1]:G4},{o0.Var[oi * 4 + 2]:G4},{o0.Var[oi * 4 + 3]:G4})");
                 if ((eng & 2) == 0) OpLog($"rankine ffmat mv {string.Join(",", RMat(inst, 0x480).Select(v => v.ToString("G4")))} pj {string.Join(",", RMat(inst, 0x680).Select(v => v.ToString("G4")))} vp {F32(G(inst, 0xa30))},{F32(G(inst, 0xa34))},{F32(G(inst, 0xa38))} / {F32(G(inst, 0xa20))},{F32(G(inst, 0xa24))},{F32(G(inst, 0xa28))}");
-                OpLog($"rankine draw eng {eng:X} rc {G(inst, 0x8fc):X}/{G(inst, 0x900):X}/{G(inst, 0x904):X}/{G(inst, 0x910):X}/{G(inst, 0x914):X} s1 {G(inst, 0x920):X}/{G(inst, 0x924):X}/{G(inst, 0x930):X}/{G(inst, 0x934):X} fin {G(inst, 0x8f4):X}/{G(inst, 0x8f8):X} fpc {G(inst, 0x1d60):X} vp {vps} fp {fpa:X} prim {_rPrim} n {nv} zt {G(inst, 0xa74)} zf {G(inst, 0xa6c):X} blend {G(inst, 0x310)} {G(inst, 0x314):X}/{G(inst, 0x318):X} at {G(inst, 0x304)} cull {G(inst, 0x183c)} tex0 {RTexInfo(inst, 0)} tex1 {RTexInfo(inst, 1)} tex2 {RTexInfo(inst, 2)} cube2 {(G(inst, 0x1a44) & 4) != 0} tex3 {RTexInfo(inst, 3)}{sb}");
+                OpLog($"rankine draw eng {eng:X} rc {G(inst, 0x8fc):X}/{G(inst, 0x900):X}/{G(inst, 0x904):X}/{G(inst, 0x910):X}/{G(inst, 0x914):X} s1 {G(inst, 0x920):X}/{G(inst, 0x924):X}/{G(inst, 0x930):X}/{G(inst, 0x934):X} fin {G(inst, 0x8f4):X}/{G(inst, 0x8f8):X} kc {G(inst, 0x8ec):X}/{G(inst, 0x8f0):X} k0 {G(inst, 0x908):X}/{G(inst, 0x90c):X} k1 {G(inst, 0x928):X}/{G(inst, 0x92c):X} fog {G(inst, 0x36c)} {G(inst, 0x370):X} fsrc {G(inst, 0x8c8):X} fmode {G(inst, 0x8cc):X} fk {F32(G(inst, 0x8d0))},{F32(G(inst, 0x8d4))},{F32(G(inst, 0x8d8))} fpc {G(inst, 0x1d60):X} vp {vps} fp {fpa:X} prim {_rPrim} n {nv} zt {G(inst, 0xa74)} zf {G(inst, 0xa6c):X} blend {G(inst, 0x310)} {G(inst, 0x314):X}/{G(inst, 0x318):X} at {G(inst, 0x304)} cull {G(inst, 0x183c)} tex0 {RTexInfo(inst, 0)} tex1 {RTexInfo(inst, 1)} tex2 {RTexInfo(inst, 2)} cube2 {(G(inst, 0x1a44) & 4) != 0} tex3 {RTexInfo(inst, 3)}{sb}");
             }
         }
         if (RankinePrims < 4 && OpLog != null)
@@ -1202,8 +1217,8 @@ public sealed partial class NvGeForce
     /// <summary>The register combiner path (ENGINE without the FP bit; envytools nv30-40_3d RC_*): textures 0-3 sampled at their
     /// (projected) coordinates, up to 8 general stages (RC_IN/OUT at 0x900 + 32 n, per-stage constants when RC_ENABLE says so), then
     /// the final combiner (0x8F4 / 0x8F8). Same register encoding as Celsius / Kelvin. Result in R0.</summary>
-    private static readonly uint RcStageMask0 = Convert.ToUInt32(Environment.GetEnvironmentVariable("X86_NVRCSTAGE0") ?? "1000F000", 16);
-    private static readonly uint RcStageMask1 = Convert.ToUInt32(Environment.GetEnvironmentVariable("X86_NVRCSTAGE1") ?? "100F0000", 16);
+    private static readonly uint RcStageMask0 = Convert.ToUInt32(Environment.GetEnvironmentVariable("X86_NVRCSTAGE0") ?? "1100F000", 16);   // (bit 24: the D3D9 fixed-function passes (Far Cry) set it with no 12-19 bits and leave the global
+    private static readonly uint RcStageMask1 = Convert.ToUInt32(Environment.GetEnvironmentVariable("X86_NVRCSTAGE1") ?? "110F0000", 16);   //  constants 0x8EC/0x8F0 at 0, TFACTOR only in the per-stage ones: the sky drew black without it)
     private static readonly bool Sp0Zero = Environment.GetEnvironmentVariable("X86_NVSP0ZERO") != "0";   // (spare0 alpha starts at 0 for the FP-fed combiners: GT2 lights)
     private static readonly bool FpRcUns = Environment.GetEnvironmentVariable("X86_NVFPRCUNS") == "1";
     private static readonly uint DiagFp = Convert.ToUInt32(Environment.GetEnvironmentVariable("X86_NVDIAGFP") ?? "0", 16);
