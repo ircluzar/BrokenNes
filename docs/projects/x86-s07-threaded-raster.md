@@ -374,3 +374,73 @@ the no-silent-fallbacks rule. There is no automatic switch to synchronous mode.
 3. **s07c** bands, N workers, the auto cap, `Solo` / `BarrierBefore`, the R1 static check (tests 2-6).
 4. **s07d** phase B 2D range syncs, the clear batch, and tuning: band height, batching small draws, varyings-only copies
    (test 8).
+
+## 4. As built (s07, branch x86-s07-mt)
+
+Code: `Windows/NesEmulator/x86/NvGeForce.RasterMt.cs` (pool, batches, footprints, the R1 check, the sync API), plus the splits of
+`RTriIn` (setup + `RPix`), Celsius `Tri` (setup + `CPix`) and `RankineClear` (setup + `ClearPix`), and the sync points listed below.
+`X86_NVTHREADS=1` makes no pool: every draw takes the same setup and calls `RPix` / `CPix` / `ClearPix` over the whole bbox, which is
+main's loop body unchanged.
+
+### Deviations from sections 1-3
+
+- **Raster contexts are NvGeForce instances, not a new `NvRaster` class.** A private constructor makes a second `NvGeForce` that
+  shares only the `Vga` (video memory); no `Reset`, no graphics state (its G() reads nothing), no `OpLog`, no `SysRead32`. The pixel
+  methods, the JIT delegates (`FpFn(NvGeForce self, ...)`, `JTex` / `JBump` / `JPack`) and the per-pixel scratch are used as they are.
+  A worker takes a batch's draw state by pointing its fields at the batch's arrays (`_rtex`, `_rcube`, `_passTc`, `_rcs*`, `_cbs*`,
+  `_rs.FpConst`, `_fp`: these lost `readonly`), so no pixel code moved and R2 is covered the other way round: a missed G() read on a
+  worker reads zeros and breaks the hash tests instead of racing.
+- **Barrier / Solo are producer joins.** A batch that conflicts with in-flight work (its texture reads hit in-flight writes, its writes
+  hit in-flight reads, or its writes overlap in-flight writes with another base / pitch) waits for a full join before it is published.
+  A triangle that cannot go to the bands (aliasing, wrap, pitch narrower than the row, feedback into its own textures, a non-fast
+  texture, an R1 program, `X86_NVJOINSTRESS`) is drawn on the producer after a full join (the serial schedule).
+- **VramSync waits for everything** (a full join) when the range overlaps; the in-flight footprint is kept per layout (writes) and as
+  a sorted interval set (reads), and is dropped as soon as every worker has caught up.
+- **Writes into the top MB (PRAMIN zone).** The GeForce 256 Quake II state keeps its Z buffer at 31 MB (= RaminBase), so every
+  triangle there was `WritesReachRamin`. Such triangles still go to the bands when their colour / zeta writes miss every DMA object
+  word the draw reads (texture, palette, colour and zeta objects: `DepDma`); their textures stay on the fast path (identical texels, the
+  objects do not change) and the RtSnap stays valid. While any in-flight write reaches the top MB (`RaminHot`), producer PRAMIN reads
+  (`Ramin32`, the BAR0 PRAMIN window) also sync.
+- **Clears are batches** (kind 2, same band rule over the clear rect), with a join + the old loop as the fallback.
+- **2D is phase A only**: any method of a working 2D class (0x39, 0x4A/4B, 0x5F/9F, 0x61/65/21, 0x60/64, 0x7B, 0x77/89/63, 0x5E/1E)
+  joins while batches are in flight. On Quake II this is the GDI class (0x4A) a few times a frame.
+- **The frame end joins** (`Vga.Render`): scanout, the frame hash and every tool that reads `Vga.Ram` between frames see the finished
+  picture. Joins also at `RunClock` / a stopped or debugger-stopped frame, BIOS INT 10h, VBE mode set clears, `Vga.LoadFont`, VGA
+  planar accesses, `Vga.Save` / `Load`, `PcMachine.SaveState` / `LoadStateCore`, `NvGeForce.Reset`, `PcSession.TextScreen`.
+  Range syncs: BAR1 reads / writes, the A0000 bank window, PRAMIN writes (BAR0 window, `RaminW32`), `Vram32` / `VramW32`,
+  `DmaRead8` / `DmaWrite8` (push buffers, vertices, indices, FP words, fences, notifiers, reports). Occlusion queries (QUERY_GET type 1,
+  0x17C8) join, then the pixel counts of the workers are folded into `RankinePixels` / `Pixels3D` (exact after any join).
+- **Batching**: one batch per draw (Rankine flush, Celsius DrawPrim, clear), split at 1024 triangles; a ring of 4096 batches. Sleeping
+  workers are woken only when about 8192 bbox pixels are queued, at the end of a pusher run, or when the producer waits.
+- **Thread count**: no process-wide cap; workers end after 2 s idle and restart on demand.
+- **R1 check** (`FpReadsUndefined`, at LoadFp when threads are on): a program that reads an R / H component that is neither cleared
+  per pixel nor written earlier (unconditionally) draws on the producer.
+
+### Knobs
+
+`X86_NVTHREADS` (auto = clamp(ProcessorCount - 2, 1, 4); 1 = synchronous; N; d1), `X86_NVJOINSTRESS=permille[:seed]` (random joins
+at sync points and publishes, random synchronous triangles / clears, random worker pauses), `X86_NVBAND=shift`, `X86_NVBATCHCAP=n`,
+`X86_NVRING=n`, `X86_NVWAKEPIX=n`, `X86_NVRASTORDER=reverse`, `X86_NVSYNCLOG=1` (batches, synchronous triangles and joins / wait time
+by reason, printed at exit).
+- **2D fills**: GDI (0x4A/4B) SRCCOPY rectangles are batches too (kind 3, bands over the rows); other ROPs and the mono / text
+  methods range-sync on the destination surface instead of the class join.
+
+### Results (dev PC, 12 logical CPUs, auto = 4 workers; 2026-11-29)
+
+Exactness (frame hashes vs main 1a5d9255, every one identical): q2 120 frames and gf256 200 frames with 1, d1, 2, 3, 4, auto,
+3 + reverse band order + 4-row bands, and stress (`X86_NVJOINSTRESS=40:7`, 1-row bands, a 3-batch ring, 3-triangle batches);
+q2_ingame and GeForce 256 st_q2game2 (60 frames) and 3DMark03 GT4 (st_gt4r) / GT2 (st_gt2r) on m03.img (30 frames) with 1, d1, 3, 4,
+reverse and stress, plus `X86_NVFPDIFF=1` with 4 workers on GT2 and GT4. Save states after 30 q2 frames: byte-identical to main with
+1, 4 and auto (402,974,341 bytes). StarCraft (1500 frames) and AoE (600 frames, not on the GeForce): identical, same speed.
+The x86 checks (--x86test, --x86video, --x86cards, --x86engines, --x86pci, --x86session I386, --x86bugrt) pass.
+
+Speed, x86bench `ab` (interleaved, 120 frames, median of the rep means):
+
+| Preset | main | threads 1 | threads 2 | auto (4) |
+|---|---|---|---|---|
+| q2 (FX 5200) | 755 ms | 762 ms (main 799 in that ab) | 375 ms (main 794), 2.12x | 244 ms, **3.09x** |
+| gf256 (GeForce 256) | 62.0 ms | 60.3 ms (main 58.3: +3.4%) | 42.3 ms (main 64.7), 1.53x | 38.7 ms, **1.60x** |
+
+After s07 the producer (guest CPU + pusher + vertex side) is the limit on q2: it waits ~14% of the time for the frame-end join;
+the workers spend ~17-26% spinning idle. Hot spots now: producer I386.Exec1 26%, x86blk 7%, RunPusherBody 4%, FixedFunction 2%;
+workers RPix 32-36%, Texel 14-16%, the compiled FP 8-11%, RunRc 7%, Blend 7%.

@@ -172,6 +172,7 @@ public sealed partial class PcMachine
         NvW32(0x600800, 0);
         nv.Bank = 0; NvCr(0x1d, 0);
         if (v.Bpp == 8) Vga.LoadDefaultDac256();
+        Vga.RamSync();
         if (!noClear) Array.Clear(Vga.Ram, 0, Math.Min(Vga.Ram.Length, v.W * BytesPP(v.Bpp) * v.H));
         nv.VbeMode = v.Number;
         PhysW8(0x449, 0x62);

@@ -24,7 +24,7 @@ public sealed partial class NvGeForce
         public readonly Stack<int> VpStack = new();                      // RunVp call stack
         public readonly FpInsn[] FpBuf = new FpInsn[512];                // LoadFp
         public readonly FpInsn[]?[] FpByLen = new FpInsn[]?[513];        // LoadFp: the program array, one per length
-        public readonly float[] FpConst = new float[512 * 4];          // LoadFp: the program's inline constants for the compiled form (per raster context)
+        public float[] FpConst = new float[512 * 4];            // LoadFp: the program's inline constants for the compiled form (per raster context)
         // ---- raster path (one per raster thread) ----
         public readonly List<RVert> ClipPool = new(); public int ClipN;  // RTri: vertices made by clipping / points / lines (reset per flush)
         public List<RVert> PolyA = new(), PolyB = new();                 // RTri: the clip polygon, double-buffered
@@ -106,7 +106,7 @@ public sealed partial class NvGeForce
             x = new uint[w]; y = new uint[h];
             for (int i = 0; i < w; i++) x[i] = Swz(i, 0, w, h);
             for (int i = 0; i < h; i++) y[i] = Swz(0, i, w, h);
-            SwzTabY[k] = y; SwzTabX[k] = x;
+            System.Threading.Volatile.Write(ref SwzTabY[k], y); System.Threading.Volatile.Write(ref SwzTabX[k], x);   // (raster workers share the tables)
         }
         tx = x; ty = y;
         return true;

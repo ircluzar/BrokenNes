@@ -68,6 +68,7 @@ public sealed partial class NvGeForce : IPciMmio
 
     public void Reset()
     {
+        _mt?.Join("reset");
         _reg.Clear();
         ResetFifo();
         Unlocked = false; Frame = 0; _timerReads = 0;
@@ -195,6 +196,7 @@ public sealed partial class NvGeForce : IPciMmio
         uint off = addr - 0xa0000;
         if (off >= 0x10000) return true;
         uint a = (uint)(Bank << 16) + off;
+        VSync(a, a + 1, true, "bank");
         if (a < VramBytes) _v.Ram[a] = v;
         return true;
     }
@@ -206,6 +208,7 @@ public sealed partial class NvGeForce : IPciMmio
         uint off = addr - 0xa0000;
         if (off >= 0x10000) return true;
         uint a = (uint)(Bank << 16) + off;
+        VSync(a, a + 1, false, "bank");
         if (a < VramBytes) v = _v.Ram[a];
         return true;
     }
@@ -260,7 +263,7 @@ public sealed partial class NvGeForce : IPciMmio
     {
         if (TwoHeads && off is 0x6033d4 or 0x6033b4) return _cr2Idx;
         if (TwoHeads && off is 0x6033d5 or 0x6033b5) return Cr2Read(_cr2Idx);
-        if (off >= 0x700000 && off < 0x800000) return _v.Ram[RaminVram(off - 0x700000)];
+        if (off >= 0x700000 && off < 0x800000) { int ra = RaminVram(off - 0x700000); VSync(ra, ra + 1, false, "ramin-r"); return _v.Ram[ra]; }
         if (off >= 0x300000 && off < 0x310000) return RomByte?.Invoke((int)(off - 0x300000)) ?? 0xff;
         int p;
         if (off is >= 0x0c0000 and < 0x0c0400 && (p = MirrorPort(off, 0x0c0000)) >= 0) return _v.In(p);
@@ -274,7 +277,7 @@ public sealed partial class NvGeForce : IPciMmio
     {
         if (TwoHeads && off is 0x6033d4 or 0x6033b4) { _cr2Idx = v; return; }
         if (TwoHeads && off is 0x6033d5 or 0x6033b5) { if (_cr2Idx == 0x1f) CrWrite(0x1f, v); else if (Unlocked) _cr2[_cr2Idx] = v; return; }
-        if (off >= 0x700000 && off < 0x800000) { _v.Ram[RaminVram(off - 0x700000)] = v; return; }
+        if (off >= 0x700000 && off < 0x800000) { int ra = RaminVram(off - 0x700000); VSync(ra, ra + 1, true, "ramin"); _v.Ram[ra] = v; return; }
         if (off >= 0x300000 && off < 0x310000) return;
         int p;
         if (off is >= 0x0c0000 and < 0x0c0400 && (p = MirrorPort(off, 0x0c0000)) >= 0) { _v.Out(p, v); return; }
@@ -401,6 +404,7 @@ public sealed partial class NvGeForce : IPciMmio
         public uint MmioRead(uint off, int size)
         {
             var ram = _n._v.Ram; int o = (int)(off & (_n.VramMask));
+            _n.VSync(o, o + size, false, "bar1");
             if (size == 4 && o <= _n.VramBytes - 4) return BitConverter.ToUInt32(ram, o);
             uint v = 0; for (int i = 0; i < size; i++) v |= (uint)ram[(o + i) & (_n.VramMask)] << (8 * i);
             return v;
@@ -408,6 +412,7 @@ public sealed partial class NvGeForce : IPciMmio
         public void MmioWrite(uint off, uint v, int size)
         {
             var ram = _n._v.Ram; int o = (int)(off & (_n.VramMask));
+            _n.VSync(o, o + size, true, "bar1");
             if (size == 4 && o <= _n.VramBytes - 4) { BitConverter.TryWriteBytes(ram.AsSpan(o), v); return; }
             for (int i = 0; i < size; i++) ram[(o + i) & (_n.VramMask)] = (byte)(v >> (8 * i));
         }

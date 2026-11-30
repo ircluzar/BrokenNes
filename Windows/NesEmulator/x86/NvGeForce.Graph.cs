@@ -149,6 +149,7 @@ public sealed partial class NvGeForce
             return;
         }
         if (mthd == 0x100) return;
+        if (_mt is { Busy: true } && cls is 0x39 or 0x5f or 0x9f or 0x61 or 0x65 or 0x21 or 0x60 or 0x64 or 0x7b or 0x77 or 0x89 or 0x63 or 0x5e or 0x1e) _mt.Join(MtSyncLog ? $"2d-{cls:X}-{mthd:X}" : "2d");   // (the 2D engine reads / writes video memory directly; GDI 0x4A/4B: SurfSync at its drawing methods)
         switch (cls)
         {
             case 0x39: if (mthd == 0x328) { M2mf(inst); WriteNotify(subc, inst, 1); } break;
@@ -276,6 +277,20 @@ public sealed partial class NvGeForce
         int n = xe - xs, bpp = d.Bpp;
         if (rop == 0xcc && bpp is 1 or 2 or 4)
         {
+            if (_mt is { Busy: true } mt && MtFill(mt, inst, d, xs, xe, ys, ye, col)) return;   // (queued behind the in-flight draws)
+            SurfSync(d, ys, ye);
+            FillRows(d, xs, xe, ys, ye, col);
+            return;
+        }
+        SurfSync(d, ys, ye);
+        for (int yy = ys; yy < ye; yy++) for (int xx = xs; xx < xe; xx++) Draw(inst, d, xx, yy, col, rop, clip);
+    }
+
+    /// <summary>FillRect's SRCCOPY rows ys..ye-1 (the producer: all of them; a raster worker: its bands).</summary>
+    private void FillRows(in Surf d, int xs, int xe, int ys, int ye, uint col)
+    {
+        int n = xe - xs, bpp = d.Bpp;
+        {
             // SRCCOPY writes col to every pixel and reads nothing, so a row whose bytes do not wrap the VRAM mask or run past
             // the end is one span fill with the same bytes Put() writes; other rows go through Put() pixel by pixel.
             var r = _v.Ram;
@@ -291,9 +306,7 @@ public sealed partial class NvGeForce
                 }
                 else for (int xx = xs; xx < xe; xx++) Put(d, xx, yy, col);
             }
-            return;
         }
-        for (int yy = ys; yy < ye; yy++) for (int xx = xs; xx < xe; xx++) Draw(inst, d, xx, yy, col, rop, clip);
     }
 
     // ================= 0x39 memory to memory =================
@@ -320,7 +333,7 @@ public sealed partial class NvGeForce
     {
         if (inst == 0) return 0;
         var (vr, a) = DmaAddr(inst, off);
-        if (vr) return _v.Ram[a & (VramMask)];
+        if (vr) { VSync(a & VramMask, (a & VramMask) + 1, false, "dmaread8"); return _v.Ram[a & (VramMask)]; }
         uint w = SysRead32?.Invoke(a & ~3u) ?? 0; return (byte)(w >> (int)((a & 3) * 8));
     }
 
@@ -328,7 +341,7 @@ public sealed partial class NvGeForce
     {
         if (inst == 0) return;
         var (vr, a) = DmaAddr(inst, off);
-        if (vr) { _v.Ram[a & (VramMask)] = b; return; }
+        if (vr) { VSync(a & VramMask, (a & VramMask) + 1, true, "dmawrite8"); _v.Ram[a & (VramMask)] = b; return; }
         uint w = SysRead32?.Invoke(a & ~3u) ?? 0; int sh = (int)(a & 3) * 8;
         SysWrite32?.Invoke(a & ~3u, (w & ~(0xffu << sh)) | ((uint)b << sh));
     }
@@ -361,7 +374,18 @@ public sealed partial class NvGeForce
             return;
         }
         if (mthd == 0x7fc) _ifcPix = 0;
-        if (mthd is >= 0x800 and < 0xa00) MonoC(inst, d, rop, data);
+        if (mthd is >= 0x800 and < 0xa00) { SurfSync(d, 0, 0x8000); MonoC(inst, d, rop, data); }
+    }
+
+    /// <summary>The raster workers (NvGeForce.RasterMt.cs) before a 2D operation reads / writes rows [y0, y1) of a surface (a row = Pitch
+    /// bytes from Base + y * Pitch; the whole surface when the rows are not known).</summary>
+    private void SurfSync(in Surf d, int y0, int y1)
+    {
+        if (_mt is not { Busy: true }) return;
+        y0 = Math.Max(0, y0); y1 = Math.Max(y0 + 1, y1);
+        long lo = d.Base + (long)y0 * d.Pitch, hi = d.Base + (long)y1 * d.Pitch + 0x8000L * Math.Max(1, d.Bpp);   // (x is clipped but not to the pitch: up to 0x7FFF pixels into the row)
+        if (hi > VramBytes || d.Pitch <= 0) { lo = 0; hi = VramBytes; }
+        VSync(lo, hi, true, "gdi");
     }
 
     private static (int x0, int y0, int x1, int y1) Isect((int x0, int y0, int x1, int y1) c, uint tl, uint br) =>

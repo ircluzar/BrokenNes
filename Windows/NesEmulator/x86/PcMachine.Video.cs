@@ -253,6 +253,7 @@ public sealed partial class PcMachine
 
     private void Int10Core()
     {
+        Vga.RamSync();   // (the BIOS video services read / write video memory)
         Cpu.Mem[Rom + Int10Table] = 0; Cpu.Mem[Rom + Int10Table + 1] = 0;
         int page = (int)BH;
         switch (AH)

@@ -428,7 +428,7 @@ public sealed class PcSession : IConsoleSession
     }
     public string TextScreen()
     {
-        var v = _m.Vga; int cols = Math.Clamp(v.Cr[1] + 1, 40, 132), start = v.Cr[0x0d] | (v.Cr[0x0c] << 8);
+        var v = _m.Vga; v.RamSync(); int cols = Math.Clamp(v.Cr[1] + 1, 40, 132), start = v.Cr[0x0d] | (v.Cr[0x0c] << 8);
         var sb = new System.Text.StringBuilder();
         for (int i = 0; i < cols * 25; i++) { byte ch = v.Ram[((start + i) & 0xffff) * 4]; sb.Append(ch >= 32 && ch < 127 ? (char)ch : ' '); if (i % cols == cols - 1) sb.Append((char)10); }
         return sb.ToString();

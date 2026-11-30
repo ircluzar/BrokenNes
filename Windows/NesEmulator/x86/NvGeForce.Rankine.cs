@@ -66,13 +66,14 @@ public sealed partial class NvGeForce
             {
                 uint qd = G(inst, 0x1a8 | 0x8000);
                 if (qd == 0) return;
+                if (data >> 24 == 1) _mt?.Join("query");   // (the pixel count of every draw before it)
                 uint off = data & 0xffffff; long ns = TimeNs(0);
                 DmaWrite32(qd, off, (uint)ns); DmaWrite32(qd, off + 4, (uint)(ns >> 32));
                 DmaWrite32(qd, off + 8, (uint)(data >> 24 == 1 ? Math.Min(RankinePixels - _queryBase, uint.MaxValue) : 0));
                 DmaWrite32(qd, off + 12, 0);
                 return;
             }
-            case 0x17c8: _queryBase = RankinePixels; return;                           // (query counter reset)
+            case 0x17c8: _mt?.Join("query"); _queryBase = RankinePixels; return;                           // (query counter reset)
             // the viewport is VP constant memory too (as Kelvin's XFCTX VPSCL / VPOFF): SCALE -> c118, TRANSLATE -> c119; the driver's
             // programs compute screen-space positions with them (oPos = v0 * c118 + c119 for pre-transformed D3D vertices)
             case >= 0xa20 and < 0xa30: _vpConst[119 * 4 + ((mthd - 0xa20) >> 2)] = data; return;
@@ -104,18 +105,44 @@ public sealed partial class NvGeForce
         if (w <= 0 || h <= 0 || (long)w * h > 4 << 20) return;
         int cfmt = (int)(rtf & 0x1f), zfmt = (int)(rtf >> 5) & 7;
         OpLog?.Invoke($"rankine clear {what:X} rect {x0},{y0} {w}x{h} fmt {rtf:X} col {G(inst, 0x210):X} z {G(inst, 0x214):X} pitch {pitches:X} value {G(inst, 0x1d90):X8}/{G(inst, 0x1d8c):X8}");
+        var c = new ClrRec { What = what, X0 = x0, Y0 = y0, W = w, H = h };
         if ((what & 0xf0) != 0)
         {
             int bpp = cfmt == 3 ? 2 : cfmt == 9 ? 1 : 4;
             uint dma = G(inst, 0x194 | 0x8000), off = G(inst, 0x210);
-            uint b = (dma != 0 ? DmaAddr(dma, off).addr : off) & VramMask;
-            int pitch = (int)(pitches & 0xffff);
-            uint c = G(inst, 0x1d90);
-            uint v = bpp == 2 ? ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x1f) : bpp == 1 ? c & 0xff : c;
+            c.B = (dma != 0 ? DmaAddr(dma, off).addr : off) & VramMask;
+            c.Pitch = (int)(pitches & 0xffff); c.Bpp = bpp;
+            uint cv = G(inst, 0x1d90);
+            c.V = bpp == 2 ? ((cv >> 8) & 0xf800) | ((cv >> 5) & 0x07e0) | ((cv >> 3) & 0x1f) : bpp == 1 ? cv & 0xff : cv;
             uint mask = 0;   // which bytes of a 32-bit pixel the R/G/B/A bits keep
             if ((what & 0x10) != 0) mask |= 0x00ff0000; if ((what & 0x20) != 0) mask |= 0x0000ff00;
             if ((what & 0x40) != 0) mask |= 0x000000ff; if ((what & 0x80) != 0) mask |= 0xff000000;
-            for (int y = y0; y < y0 + h; y++)
+            c.Mask = mask;
+        }
+        if ((what & 3) != 0)
+        {
+            c.Z16 = zfmt == 1;
+            uint dma = G(inst, 0x198 | 0x8000), off = G(inst, 0x214);
+            c.Zb = (dma != 0 ? DmaAddr(dma, off).addr : off) & VramMask;
+            c.ZPitch = (int)(pitches >> 16);
+            c.Zv = G(inst, 0x1d8c);
+        }
+        if (Mt is { } mt && OpLog == null && MtClear(mt, inst, ref c)) return;
+        _mt?.Join("clear");
+        ClearPix(ref c, y0, y0 + h - 1);
+    }
+
+    /// <summary>CLEAR_BUFFERS set up: the colour and zeta fills.</summary>
+    private struct ClrRec { public uint What; public int X0, Y0, W, H, Bpp, Pitch, ZPitch; public uint B, V, Mask, Zb, Zv; public bool Z16; }
+
+    /// <summary>The clear's rows ya..yb (the producer: all of them; a raster worker: its bands): colour first, then zeta, as before.</summary>
+    private void ClearPix(ref ClrRec c, int ya, int yb)
+    {
+        uint what = c.What; int x0 = c.X0, w = c.W;
+        if ((what & 0xf0) != 0)
+        {
+            int bpp = c.Bpp, pitch = c.Pitch; uint b = c.B, v = c.V, mask = c.Mask;
+            for (int y = ya; y <= yb; y++)
                 for (int x = x0; x < x0 + w; x++)
                 {
                     uint a = (uint)(b + y * pitch + x * bpp) & VramMask;
@@ -130,12 +157,8 @@ public sealed partial class NvGeForce
         }
         if ((what & 3) != 0)
         {
-            bool z16 = zfmt == 1;
-            uint dma = G(inst, 0x198 | 0x8000), off = G(inst, 0x214);
-            uint b = (dma != 0 ? DmaAddr(dma, off).addr : off) & VramMask;
-            int pitch = (int)(pitches >> 16);
-            uint zv = G(inst, 0x1d8c);
-            for (int y = y0; y < y0 + h; y++)
+            bool z16 = c.Z16; uint b = c.Zb, zv = c.Zv; int pitch = c.ZPitch;
+            for (int y = ya; y <= yb; y++)
                 for (int x = x0; x < x0 + w; x++)
                 {
                     uint a = (uint)(b + y * pitch + x * (z16 ? 2 : 4)) & VramMask;

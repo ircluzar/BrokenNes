@@ -50,10 +50,10 @@ public sealed partial class NvGeForce
     private bool Stalled => (Reg(0x002100) & 1) != 0 || SwPending != 0;   // (CACHE1 GET/PUT are the driver's to move while it holds the channel)
 
     // a 32-bit word: the 4 bytes stay in order (only the word index is reversed)
-    public uint Ramin32(uint off) { int a = RaminVram(off & ~3u); return BitConverter.ToUInt32(_v.Ram, a); }
-    public void RaminW32(uint off, uint v) => BitConverter.TryWriteBytes(_v.Ram.AsSpan(RaminVram(off & ~3u)), v);
-    private uint Vram32(uint a) { a &= VramMask; return a <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)a) : 0; }
-    private void VramW32(uint a, uint v) { a &= VramMask; if (a <= VramBytes - 4) BitConverter.TryWriteBytes(_v.Ram.AsSpan((int)a), v); }
+    public uint Ramin32(uint off) { int a = RaminVram(off & ~3u); if (_mt is { RaminHot: true } p) p.Sync(a, a + 4, false, "ramin-r"); return BitConverter.ToUInt32(_v.Ram, a); }
+    public void RaminW32(uint off, uint v) { int a = RaminVram(off & ~3u); VSync(a, a + 4, true, "ramin"); BitConverter.TryWriteBytes(_v.Ram.AsSpan(a), v); }
+    private uint Vram32(uint a) { a &= VramMask; VSync(a, a + 4, false, "vram32"); return a <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)a) : 0; }
+    private void VramW32(uint a, uint v) { a &= VramMask; VSync(a, a + 4, true, "vramw32"); if (a <= VramBytes - 4) BitConverter.TryWriteBytes(_v.Ram.AsSpan((int)a), v); }
 
     // ================= DMA objects =================
 
@@ -145,6 +145,7 @@ public sealed partial class NvGeForce
         _inPusher = true;
         try { RunPusherBody(); }
         finally { _inPusher = false; }
+        RasterKick();
     }
     /// <summary>X86_TIMEPROBE: wall ticks inside the pusher and its runs.</summary>
     public long PusherTicks, PusherRuns, PusherAlloc;
