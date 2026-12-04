@@ -104,6 +104,25 @@ public sealed class PPU_GB
     }
 
     /// <summary>
+    /// Move the post-boot state forward by <paramref name="dots"/> dots of a running LCD, with no side effect outside the chip:
+    /// no interrupt request, no frame counted, no pixel kept. The board uses it to hand over at the line and dot where the
+    /// emulated model's boot ROM jumps to the cartridge (a Game Boy Color hands over in line 144, not at the end of line 153).
+    /// Call it last in a reset: the lines it passes run their OAM scan and drawing on the memory as it is then.
+    /// </summary>
+    public void AdvancePostBoot(int dots)
+    {
+        if (dots <= 0) return;
+        var ri = RequestInterrupt; var hb = HBlankStarted; var ls = LineStarted; var to = TickObserver; var bu = Butcher;
+        RequestInterrupt = null; HBlankStarted = null; LineStarted = null; TickObserver = null; Butcher = null;
+        long frames = FrameCount;
+        var keepFrame = (uint[])FrameBuffer.Clone(); var keepShade = (byte[])ShadeBuffer.Clone();
+        for (int i = 0; i < dots; i++) Tick(1);
+        keepFrame.CopyTo(FrameBuffer, 0); keepShade.CopyTo(ShadeBuffer, 0);
+        FrameCount = frames;
+        RequestInterrupt = ri; HBlankStarted = hb; LineStarted = ls; TickObserver = to; Butcher = bu;
+    }
+
+    /// <summary>
     /// VRAM as the DMG boot ROM leaves it: the cartridge header logo (48 bytes from $0104) expanded into tiles
     /// 1-24 (each bit doubled across, each row doubled down, low bitplane only), the (R) mark as tile 25, and the
     /// logo placed in the tile map at rows 8-9. Some software (and some test ROMs) draw with these tiles.

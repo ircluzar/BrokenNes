@@ -99,7 +99,10 @@ public sealed class BOARD_GB : IGbCpuBus
         Apu.ResetPostBoot();
         Array.Clear(wram); Array.Clear(hram);
         ie = 0; iflag = 0xE1; wramBank = 1; joypSelect = 0x00;
-        divCounter = Model == GbModel.Cgb ? (ushort)0x1EA0 : (ushort)0xABC8;
+        // DIV's 16-bit counter at the hand-over, in this board's frame (a read sees the counter after its own M-cycle, so the
+        // documented values are 4 lower here: DMG $ABCC -> $ABC8). Color with a Color cartridge: gambatte div/start_inc_1/_2
+        // (cgb04c) read 1E in M-cycle 24 and 1F in M-cycle 25.
+        divCounter = Model == GbModel.Dmg ? (ushort)0xABC8 : cgbGame ? (ushort)0x1E9C : (ushort)0x1EA0;
         tima = 0; tma = 0; tac = 0xF8; timaState = 0;
         sb = 0; sc = 0x7E; serialBits = 0; serialCounter = 0;
         dmaActive = false; dmaPendingCycles = 0; dmaIndex = 0; dmaSource = 0; dmaReg = 0xFF;
@@ -107,7 +110,15 @@ public sealed class BOARD_GB : IGbCpuBus
         key1 = 0; DoubleSpeed = false;
         CycleCount = 0; clockAccumulator = 0;
         SerialOut.Clear();
+        // Where the picture chip is at the hand-over. A monochrome Game Boy's boot ROM jumps to the cartridge 60 dots before
+        // line 0 (PPU_GB.ResetPostBoot). A Color's boot ROM jumps in line 144: with a Color cartridge at dot 164 (gambatte
+        // display_startstate, cgb04c: LY reads $90 in M-cycle 11, and STAT's mode 3 -> 0 edge of line 0 falls between
+        // M-cycles 1162 and 1163 for SCX 0, 2 and 3, between 1163 and 1164 for SCX 5: one dot position fits all of them).
+        if (Model == GbModel.Cgb && cgbGame) Ppu.AdvancePostBoot(CgbPostBootDots);
     }
+
+    /// <summary>Dots from the monochrome hand-over point (line 153, dot 396) to the Color one with a Color cartridge (line 144, dot 164).</summary>
+    private const int CgbPostBootDots = 60 + 144 * PPU_GB.DotsPerLine + 164;
 
     // =================================================================================== frame loop
     public long FrameCount => Ppu.FrameCount;
