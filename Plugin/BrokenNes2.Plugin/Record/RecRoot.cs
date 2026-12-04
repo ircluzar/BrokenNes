@@ -73,7 +73,10 @@ public static class RecRoot
     }
 
     /// <summary>The fundamental of a BRR sample at pitch $1000. <paramref name="loopOffset"/> is the loop point's offset in the sample's bytes (-1 none).</summary>
-    public static RootEstimate Estimate(byte[] brr, int loopOffset)
+    public static RootEstimate Estimate(byte[] brr, int loopOffset) => Estimate(brr, loopOffset, Clear);
+
+    /// <summary><see cref="Estimate(byte[], int)"/> with another clarity limit (<paramref name="clear"/>: the aperiodicity at the period must be under it). A rip relaxes it for a sample the game played as a melody.</summary>
+    public static RootEstimate Estimate(byte[] brr, int loopOffset, double clear)
     {
         int maxLag = (int)(Rate / MinHz) + 2;
         var pcm = Decode(brr, loopOffset, 16384, out bool loops);
@@ -116,7 +119,7 @@ public static class RecRoot
                 best = j; break;
             }
         string how = loops ? "the loop" : "the one-shot";
-        if (best < 0 || dn[best] >= Clear) return new RootEstimate(0, best < 0 ? 1 - gmin : 1 - dn[best], $"no clear pitch in {how} (aperiodicity {(best < 0 ? gmin : dn[best]):0.00})");
+        if (best < 0 || dn[best] >= clear) return new RootEstimate(0, best < 0 ? 1 - gmin : 1 - dn[best], $"no clear pitch in {how} (aperiodicity {(best < 0 ? gmin : dn[best]):0.00})");
         double refined = best;
         if (best > jMin && best < jMax)
         {

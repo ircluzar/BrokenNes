@@ -84,7 +84,7 @@ public sealed class SpcSnapshot
         return last >= 0 && last < AramSize && (Aram[last] & 3) == 3;
     }
 
-    private bool TryParse(int srcn, out int blocks, out bool loops)
+    private bool TryParse(int srcn, out int blocks, out bool loops, bool keyed = false)
     {
         blocks = 0; loops = false;
         int start = SampleStart(srcn);
@@ -93,7 +93,7 @@ public sealed class SpcSnapshot
         while (blocks < 4096 && a + 9 <= 0xFFC0)
         {
             byte h = Aram[a];
-            if ((h >> 4) > 12) return false;
+            if ((h >> 4) > 12 && !keyed) return false;      // (a shift of 13-15 is rare in a real sample and common in garbage; a sample the game KEYED is real: the S-DSP plays such blocks as 0 / -2048)
             blocks++;
             if ((h & 1) != 0)
             {
@@ -108,11 +108,11 @@ public sealed class SpcSnapshot
     }
 
     /// <summary>The sample in one directory slot when it is well-formed (the rule of <see cref="Instruments"/>), whether or not the list reaches it: the list stops at the first slot that is not a sample, but a game can key
-    /// a sample past such a gap (A Link to the Past). Null when the slot holds no well-formed sample. (SNES instrument management, 2026-12-03: a rip of a sample the game played.)</summary>
+    /// a sample past such a gap (A Link to the Past), or one with a block of shift 13-15, which the list's rule takes for garbage (Super Buster Bros.' most played sample). Null when the slot holds no well-formed sample. (SNES instrument management, 2026-12-03: a rip of a sample the game played.)</summary>
     public SampleInfo? SampleAt(int srcn)
     {
         foreach (var i in Instruments()) if (i.Slot == srcn) return i;
-        if (srcn is < 0 or > 255 || !TryParse(srcn, out int blocks, out bool loops)) return null;
+        if (srcn is < 0 or > 255 || !TryParse(srcn, out int blocks, out bool loops, keyed: true)) return null;
         bool sounding = false;
         for (int v = 0; v < 8; v++) if (Dsp[v * 16 + 4] == srcn && Dsp[v * 16 + 8] != 0) sounding = true;
         return new SampleInfo(srcn, SampleStart(srcn), SampleLoop(srcn), blocks, loops, sounding);

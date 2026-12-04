@@ -1,6 +1,7 @@
 // SNES instrument management (2026-12-03): `rip`, the end-to-end check of ripping an instrument from a real SNES game (docs/projects/snes-instrument-management.md section 7, tests 1, 2, 5).
 //
 //   rip <game.sfc|smc> --out <scratch library> [--frames 1800] [--top 3] [--srcn a,b] [--dll plugin.dll] [--json report.json]
+//   rip <game.sfc|smc> --survey   (every sample heard, and per voice the samples it played and their key ranges: looking for a key-split instrument)
 //
 // 1. The game runs headless (the shared SNES session, the default cores) with the S-DSP write log attached, as the plugin's game session does. At the end the sound memory is frozen (as Instrument Runaway) and the
 //    listening window's notes give each sample's key-on summary; the samples the game played most are RIPPED with the plugin's own code (Instruments/SnesRip.cs) into a scratch library (never a repo: game samples).
@@ -71,7 +72,7 @@ public sealed unsafe partial class SelfTest
 
     private const long ListenSamples = (long)(SpcRecipes.ListenWindowSeconds * 32000);
 
-    public sealed record RipNoteScore(double ExactCents, double KeyCents, double GameHz, double PresetKeyHz, double KeyNoteMidi, double EnvxError, double LevelError, double Spectral, double Waveform, bool SoftwareEnvelope, bool SoftwareVolume);
+    public sealed record RipNoteScore(double ExactCents, double KeyCents, double GameHz, double PresetKeyHz, double KeyNoteMidi, double EnvxError, double LevelError, double Spectral, double Waveform, bool SoftwareEnvelope, bool SoftwareVolume, double AttackError);
 
     public static int RipCli(string[] args, Func<string, string?> O)
     {
@@ -88,6 +89,32 @@ public sealed unsafe partial class SelfTest
         var uses = SnesRip.Summarise(notes);
         run.Snap.Uses = uses;
         Console.WriteLine($"listened: {stats}; samples heard: " + string.Join(", ", uses.Values.OrderByDescending(u => u.Notes).Select(u => $"#{u.Srcn} x{u.Notes}")));
+        if (args.Contains("--survey"))
+        {
+            // every sample heard: its root, the absolute range the game played it over, its envelope and the voices that played it (looking for a game instrument split over several samples by key)
+            foreach (var u in uses.Values.OrderBy(u => u.Srcn))
+            {
+                var f = SnesRip.Analyse(run.Snap, u.Srcn, u, out string? why);
+                var voices = string.Join("", notes.Where(n => n.Recipe.Srcn == u.Srcn && !n.Recipe.Held).Select(n => n.Voice).Distinct().OrderBy(v => v));
+                if (f == null)
+                {
+                    int st = run.Snap.SampleStart(u.Srcn), lp = run.Snap.SampleLoop(u.Srcn), a = st, k = 0;
+                    var hdr = new List<string>();
+                    while (k++ < 400 && a + 9 <= 0x10000) { byte h = run.Snap.Aram[a]; if (k <= 6 || (h & 1) != 0) hdr.Add($"{a:X4}:{h:X2}"); if ((h & 1) != 0) break; a += 9; }
+                    Console.WriteLine($"   #{u.Srcn} dir ${run.Snap.DirectoryBase:X4}: start ${st:X4} loop ${lp:X4} (loop-start {lp - st}, /9 rem {(lp - st) % 9}); blocks seen {k}; headers {string.Join(" ", hdr)}");
+                }
+                Console.WriteLine(f == null ? $"#{u.Srcn}: {why}" : $"#{u.Srcn,-3} {SnesRip.KindWord(f),-5} {(f.HasRoot ? BrokenNes2.Record.RecRoot.NoteName(f.RootMidi) : "-"),-14} played {(double.IsNaN(f.PlayedLo) ? "-" : $"{f.PlayedLo:0.0}..{f.PlayedHi:0.0}"),-12} env {f.Adsr1:X2}{f.Adsr2:X2}/{f.Gain:X2} notes {u.Notes,4} voices {voices} pitches {u.Pitches.Distinct().Count()}");
+            }
+            // per voice: the samples it played and the absolute range of each (a part that changes sample with the key = a key-zoned instrument)
+            var facts = uses.Keys.ToDictionary(k => k, k => SnesRip.Analyse(run.Snap, k, uses[k], out _));
+            for (int v = 0; v < 8; v++)
+            {
+                var per = notes.Where(n => n.Voice == v && !n.Recipe.Held && n.Recipe.Pitch > 0 && facts.GetValueOrDefault(n.Recipe.Srcn) is { HasRoot: true })
+                    .GroupBy(n => n.Recipe.Srcn).Select(g => (Srcn: g.Key, Keys: g.Select(n => facts[g.Key]!.RootMidi + 12 * Math.Log2(n.Recipe.Pitch / 4096.0)).ToList(), Env: g.Select(n => (n.Recipe.Adsr1 << 16) | (n.Recipe.Adsr2 << 8) | n.Recipe.Gain).GroupBy(e => e).OrderByDescending(e => e.Count()).First().Key)).OrderBy(x => x.Keys.Min()).ToList();
+                if (per.Count > 1) Console.WriteLine($"voice {v}: " + string.Join(" | ", per.Select(x => $"#{x.Srcn} {x.Keys.Min():0.0}..{x.Keys.Max():0.0} x{x.Keys.Count} env {x.Env:X6}")));
+            }
+            return 0;
+        }
         List<int> pick;
         if (O("--srcn") is { } list) pick = list.Split(',').Select(int.Parse).ToList();
         else
@@ -149,6 +176,7 @@ public sealed unsafe partial class SelfTest
             var note = notes.Where(n => n.Recipe.Srcn == srcn && !n.Recipe.Held && n.Recipe.Pitch > 0 && n.End - n.Start >= 3200)
                 .OrderBy(n => (n.Recipe.Adsr1, n.Recipe.Adsr2, n.Recipe.Gain) == (f.Adsr1, f.Adsr2, f.Gain) ? 0 : 1)           // (a note keyed with the envelope the preset took)
                 .ThenBy(n => (n.Recipe.Count(SpcEv.Pitch) > 0 ? 4 : 0) + (n.Recipe.Count(SpcEv.Gain) + n.Recipe.Count(SpcEv.Adsr1) + n.Recipe.Count(SpcEv.Adsr2) > 0 ? 2 : 0) + (n.Recipe.Count(SpcEv.VolL) + n.Recipe.Count(SpcEv.VolR) > 0 ? 1 : 0))
+                .ThenBy(n => n.Recipe.Eon && !QuietBefore(run, n) ? 1 : 0)              // (an echoed note right after the voice's previous one carries that one's echo in the game's solo: a lone note compares cleanly)
                 .ThenByDescending(n => Math.Min(n.End - n.Start, 48000)).FirstOrDefault();
             if (note == null) { entry["compare"] = "no note of 0.1 s or longer in the window to compare with"; t.Warn(false, $"#{srcn}: no game note long enough to compare"); rips.Add(entry); continue; }
             if (!muted.TryGetValue(note.Voice, out var solo))
@@ -179,9 +207,30 @@ public sealed unsafe partial class SelfTest
                     $"#{srcn}: the game's note measures {score.GameHz:0.0} Hz, the rip says it is {BrokenNes2.Record.RecRoot.NoteName((int)score.KeyNoteMidi)}");
             }
             else t.Expect(score.Waveform >= 0.9, $"#{srcn} (drum): played at the game's pitch the preset's waveform is not the game's (similarity {score.Waveform:0.000})");
-            if (!score.SoftwareEnvelope) t.Expect(score.EnvxError <= 0.05, $"#{srcn}: the preset's envelope (ENVX) differs from the game's note by {score.EnvxError:P1} on average");
+            if (!score.SoftwareEnvelope) t.Expect(score.EnvxError <= 0.05 && score.AttackError <= 0.05, $"#{srcn}: the preset's envelope (ENVX) differs from the game's note by {score.EnvxError:P1} on average, {score.AttackError:P1} over the first 0.1 s");
             else t.Warn(score.EnvxError <= 0.15, $"#{srcn}: the game changed this note's envelope while it sounded (software envelope); the preset's hardware envelope differs by {score.EnvxError:P1}");
-            if (!f.Drum && !bent) t.Expect(score.Spectral >= 0.97, $"#{srcn}: the preset's sound at the game's pitch is not the game's (spectral similarity {score.Spectral:0.000})");
+            // the balance: the preset's left / right weights are the game's most common for this sample (counted here from the notes, apart from the rip)
+            var bal = notes.Where(n => n.Recipe.Srcn == srcn && !n.Recipe.Held).Select(n => SnesRip.Balance(n.Recipe.VolL, n.Recipe.VolR)).Where(b => b != (0, 0))
+                .GroupBy(b => b).OrderByDescending(g => g.Count()).ThenBy(g => ((g.Key.L + 128) << 8) | (g.Key.R + 128)).Select(g => ((int L, int R)?)g.Key).FirstOrDefault();
+            var heardBal = bal ?? (127, 127);
+            t.Expect((inst.Get("vol.l"), inst.Get("vol.r")) == heardBal, $"#{srcn}: the preset's balance {inst.Get("vol.l")}/{inst.Get("vol.r")} is not the game's most common {heardBal.L}/{heardBal.R}");
+            entry["balance"] = $"{inst.Get("vol.l")}/{inst.Get("vol.r")}";
+            // echo: on when the game keyed most of this sample's notes with echo (counted here)
+            var keyed = notes.Where(n => n.Recipe.Srcn == srcn && !n.Recipe.Held).ToList();
+            bool heardEcho = keyed.Count(n => n.Recipe.Eon) * 2 > keyed.Count;
+            t.Expect((inst.Get("mix.echo") == 1) == heardEcho, $"#{srcn}: the preset's echo is {(inst.Get("mix.echo") == 1 ? "on" : "off")}, the game keyed {keyed.Count(n => n.Recipe.Eon)} of {keyed.Count} notes with echo");
+            // the spectrum is compared for information when the game's solo holds more than the note: the echo of the voice's previous notes (no lone note of this sample in the window), or the driver's own volume /
+            // envelope moves (a tremolo puts sidebands in the game's spectrum that a held preset note has not); the waveform, sample against sample at the game's pitch, must still be the game's
+            bool echoed = note.Recipe.Eon && !QuietBefore(run, note);
+            bool spectralInfo = echoed || score.SoftwareVolume || score.SoftwareEnvelope;
+            entry["game_note_echoed"] = echoed;
+            entry["spectral_for_information"] = spectralInfo;
+            if (!f.Drum && !bent && !spectralInfo) t.Expect(score.Spectral >= 0.97, $"#{srcn}: the preset's sound at the game's pitch is not the game's (spectral similarity {score.Spectral:0.000})");
+            else if (!f.Drum && !bent)
+            {
+                t.Warn(score.Spectral >= 0.97, $"#{srcn}: the game's note carries {(echoed ? "the echo of the voice's previous note" : "the driver's own volume / envelope moves")}: spectral similarity {score.Spectral:0.000} for information");
+                t.Expect(score.Spectral >= 0.97 || score.Waveform >= 0.95, $"#{srcn}: played at the game's pitch the preset is not the game's sound (spectral similarity {score.Spectral:0.000}, waveform {score.Waveform:0.000})");
+            }
 
             // deliberate bugs: each must fail what the real rip passes (or be said not to apply)
             var caught = new Dictionary<string, string>();
@@ -202,14 +251,17 @@ public sealed unsafe partial class SelfTest
                     _ => f.HasRoot && f.RootHow.Contains("game-notes") && Math.Abs(f.DriverCents) >= 10,
                 };
                 if (!applies) { caught[label] = "does not apply to this sample"; continue; }
-                var ms = CompareNote(run.Snap, mp, mf, note, solo, nextOn, out _);
+                var ms = CompareNote(run.Snap, mp, mf, note, solo, nextOn, out _, f.Drum ? null : score.KeyNoteMidi);     // (the FL key the game's note IS, from its sound: a mutant that lost the root is played at that key too)
                 // a bug the sample cannot show (the default envelope sounds like the game's, both hold at full level): said, not failed
-                if (mf.TuneCents == f.TuneCents && Math.Abs(ms.EnvxError - score.EnvxError) < 0.01 && Math.Abs(ms.LevelError - score.LevelError) < 0.01)
-                { caught[label] = $"makes no audible difference for this sample (envelope {mf.Adsr1:X2}{mf.Adsr2:X2}/{mf.Gain:X2} sounds like {f.Adsr1:X2}{f.Adsr2:X2}/{f.Gain:X2})"; continue; }
+                if (SameAtKey(play, mp, score.KeyNoteMidi, note)) { caught[label] = $"makes no difference for this sample: at FL key {BrokenNes2.Record.RecRoot.NoteName((int)score.KeyNoteMidi)} it renders the same samples as the real rip"; continue; }
+                if (Math.Abs(mf.TuneCents - f.TuneCents) <= 5 && Math.Abs(ms.EnvxError - score.EnvxError) < 0.01 && Math.Abs(ms.LevelError - score.LevelError) < 0.01)
+                { caught[label] = $"makes no audible difference for this sample (envelope {mf.Adsr1:X2}{mf.Adsr2:X2}/{mf.Gain:X2} sounds like {f.Adsr1:X2}{f.Adsr2:X2}/{f.Gain:X2}, tuning {mf.TuneCents - f.TuneCents:+0;-0;0} cents)"; continue; }
+                bool balBug = (mf.WeightL, mf.WeightR) != heardBal || mf.Echo != heardEcho;
+                bool attBug = !score.SoftwareEnvelope && ms.AttackError > Math.Max(0.05, score.AttackError + 0.03);
                 bool keyBug = !f.Drum && !double.IsNaN(score.GameHz) && (Math.Abs(ms.KeyCents) > 50 || Math.Abs(ms.KeyCents - score.KeyCents) > 8);
-                bool fails = keyBug || !f.Drum && !bent && (Math.Abs(ms.ExactCents) > 5 || ms.Spectral < 0.97)
+                bool fails = keyBug || balBug || attBug || !f.Drum && !bent && (Math.Abs(ms.ExactCents) > 5 || !spectralInfo && ms.Spectral < 0.97 || spectralInfo && ms.Spectral < 0.97 && ms.Waveform < 0.95)
                     || (!score.SoftwareEnvelope ? ms.EnvxError > Math.Max(0.05, score.EnvxError + 0.03) : ms.EnvxError > score.EnvxError + 0.05) || f.Drum && !bent && ms.Waveform < 0.9;
-                caught[label] = fails ? $"caught (key {ms.KeyCents:+0;-0} cents, envelope {ms.EnvxError:P0})" : $"NOT caught (key {ms.KeyCents:+0;-0} cents, envelope {ms.EnvxError:P0})";
+                caught[label] = fails ? $"caught (key {ms.KeyCents:+0;-0} cents, envelope {ms.EnvxError:P0}, attack {ms.AttackError:P0}{(balBug ? $", balance {mf.WeightL}/{mf.WeightR} echo {(mf.Echo ? "on" : "off")}" : "")})" : $"NOT caught (key {ms.KeyCents:+0;-0} cents, envelope {ms.EnvxError:P0})";
                 t.Expect(fails, $"#{srcn}: the deliberate bug '{label}' was not caught: key {ms.KeyCents:+0.0} cents, exact {ms.ExactCents:+0.0}, envelope {ms.EnvxError:P1} (real: {score.KeyCents:+0.0}, {score.EnvxError:P1})");
             }
             entry["deliberate_bugs"] = caught;
@@ -241,11 +293,44 @@ public sealed unsafe partial class SelfTest
         return t.Failures.Count == 0 ? 0 : 1;
     }
 
-    /// <summary>Plays the game's note on the preset (at the game's exact pitch, and at the nearest FL key) and compares it with the game's own playback of it (<paramref name="solo"/>: the run with only its voice heard).</summary>
-    private static RipNoteScore CompareNote(SpcSnapshot snap, PresetPlayable play, SnesRipFacts f, SpcRecipes.SpcNote note, SnesRun solo, long nextOn, out string detail)
+    /// <summary>True when two presets play FL key <paramref name="key"/> (the game note's length, then its release) to the same samples (within 1e-6): a deliberate bug that changes nothing audible.</summary>
+    private static bool SameAtKey(PresetPlayable a, PresetPlayable b, double key, SpcRecipes.SpcNote note)
     {
         int len = (int)Math.Min(note.End - note.Start, 64000);
+        var (x, _) = RenderPreset(a, (Math.Round(key) - 60) * 100.0, len, 3200, note.Recipe);
+        var (y, _) = RenderPreset(b, (Math.Round(key) - 60) * 100.0, len, 3200, note.Recipe);
+        for (int i = 0; i < x.Length; i++) if (Math.Abs(x[i] - y[i]) > 1e-6) return false;
+        return true;
+    }
+
+    /// <summary>True when the note's voice was silent (ENVX 0) for the 0.2 s before it in the run: an echoed note then carries no echo of the voice's previous notes.</summary>
+    private static bool QuietBefore(SnesRun run, SpcRecipes.SpcNote n)
+    {
+        var ev = run.Envx[n.Voice];
+        int a = (int)n.Start;
+        if (a < 6400 || a > ev.Length) return false;
+        for (int i = a - 6400; i < a; i++) if (ev[i] != 0) return false;
+        return true;
+    }
+
+    /// <summary>How long (S-DSP samples, at most 64000) the game's note really sounds: a driver that ends its notes with GAIN 0 (a software key-off, Cybernator's) leaves the voice keyed but silent until its
+    /// next key-on, and comparing that silence (or its echo) with a held preset note measures nothing; the note is cut where the game's ENVX falls back to 0 after the attack (when that leaves 0.1 s or more).</summary>
+    private static int SoundingLength(SnesRun solo, SpcRecipes.SpcNote note)
+    {
+        int len = (int)Math.Min(note.End - note.Start, 64000);
+        var ev = solo.Envx[note.Voice];
+        int a0 = (int)note.Start, i = 0;
+        while (i < len && i < 256 && a0 + i < ev.Length && ev[a0 + i] == 0) i++;          // (the key-on's few samples of delay)
+        while (i < len && a0 + i < ev.Length && ev[a0 + i] != 0) i++;
+        return i >= 3200 && i < len ? i : len;
+    }
+
+    /// <summary>Plays the game's note on the preset (at the game's exact pitch, and at the nearest FL key) and compares it with the game's own playback of it (<paramref name="solo"/>: the run with only its voice heard).</summary>
+    private static RipNoteScore CompareNote(SpcSnapshot snap, PresetPlayable play, SnesRipFacts f, SpcRecipes.SpcNote note, SnesRun solo, long nextOn, out string detail, double? forceKey = null)
+    {
+        int len = SoundingLength(solo, note);
         int tail = (int)Math.Clamp(Math.Min(6400, nextOn - note.Start - len - 16), 0, 6400);          // the release, up to the voice's next key-on
+        if (note.End - note.Start > 64000) tail = 0;                                                    // (a note longer than the 2 s compared is still held by the game there: no release to compare)
         int a = (int)note.Start, b = (int)Math.Min(solo.Pcm.Length, note.Start + len + tail);
         var game = solo.Pcm[a..b];
         var genv = solo.Envx[note.Voice][a..Math.Min(b, solo.Envx[note.Voice].Length)];
@@ -258,6 +343,7 @@ public sealed unsafe partial class SelfTest
         double gameHz = Yin(game, 32000, s0, s1);
         // the FL key of the note: from the game's own sound when it has a clear pitch (independent of the rip), else what the rip says the game played
         double keyNote = !f.Drum && !double.IsNaN(gameHz) ? 69 + 12 * Math.Log2(gameHz / 440) : f.HasRoot ? f.RootMidi + gameCents / 100.0 : 60 + gameCents / 100;
+        if (forceKey is double ak) keyNote = ak;
         int key = (int)Math.Round(keyNote);
         var (atKey, _) = RenderPreset(play, (key - 60) * 100.0, len, tail, note.Recipe);
         var (exCents, spec) = SpectralShift(game[s0..s1], ex[s0..Math.Min(s1, ex.Length)], 32000);
@@ -271,12 +357,17 @@ public sealed unsafe partial class SelfTest
         if (Environment.GetEnvironmentVariable("BN2_RIP_ENVDUMP") == "1")
             Console.WriteLine("   ENVX game/preset every 1600 samples: " + string.Join(" ", Enumerable.Range(0, n / 1600 + 1).Select(k => k * 1600).Where(i => i < n).Select(i => $"{genv[i]}/{exEnv[i]}")) + $"  first 40: {string.Join(",", genv.Take(40))} | {string.Join(",", exEnv.Take(40))}");
         err = n == 0 ? 1 : err / n / 127.0;
+        // the attack: the same over the note's first 0.1 s alone (an averaged 2 s note hides a 25 ms attack that is not the game's)
+        int na = Math.Min(n, 3200);
+        double att = 0;
+        for (int i = 0; i < na; i++) att += Math.Abs(genv[i] - exEnv[i]);
+        att = na == 0 ? 1 : att / na / 127.0;
         // the level shape (10 ms windows, each side normalised to its loudest)
         double lvl = LevelShapeError(game, ex, 320);
         bool swEnv = note.Recipe.Count(SpcEv.Gain) + note.Recipe.Count(SpcEv.Adsr1) + note.Recipe.Count(SpcEv.Adsr2) > 0, swVol = note.Recipe.Count(SpcEv.VolL) + note.Recipe.Count(SpcEv.VolR) > 0;
         detail = $"exact pitch {exCents:+0.0;-0.0} cents (spectral similarity {spec:0.000}, waveform {wave:0.000}); at FL key {BrokenNes2.Record.RecRoot.NoteName(key)} {keyCents:+0.0;-0.0} cents; game {gameHz:0.0} Hz, preset at that key {presetHz:0.0} Hz; "
             + $"envelope (ENVX) off by {err:P1}{(swEnv ? " (the driver rewrote it while the note sounded)" : "")}, level shape off by {lvl:P1}{(swVol ? " (the driver changed the volume while it sounded)" : "")}";
-        return new RipNoteScore(Math.Round(exCents, 2), Math.Round(keyCents, 2), Math.Round(gameHz, 2), Math.Round(presetHz, 2), key, Math.Round(err, 4), Math.Round(lvl, 4), Math.Round(spec, 4), Math.Round(wave, 4), swEnv, swVol);
+        return new RipNoteScore(Math.Round(exCents, 2), Math.Round(keyCents, 2), Math.Round(gameHz, 2), Math.Round(presetHz, 2), key, Math.Round(err, 4), Math.Round(lvl, 4), Math.Round(spec, 4), Math.Round(wave, 4), swEnv, swVol, Math.Round(att, 4));
     }
 
     /// <summary>The preset's note at FL cents <paramref name="cents"/> (from C5), held <paramref name="len"/> S-DSP samples then released for <paramref name="tail"/>: mono 32 kHz and voice 0's ENVX per sample.</summary>

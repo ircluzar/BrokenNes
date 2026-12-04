@@ -23,7 +23,9 @@ public sealed unsafe partial class SelfTest
             var play = PresetPlayable.Build(data, out _)!;
             int tune = play.Instrument.Get("tune.cents");
             double exactKey = 60 + (1200 * Math.Log2(note.Recipe.Pitch / 4096.0) - tune) / 100.0;
-            double seconds = Math.Min(note.End - note.Start, 64000) / 32000.0;
+            var solo = muted[note.Voice];
+            int len = SoundingLength(solo, note);
+            double seconds = len / 32000.0;
             float[] a1, a2;
             byte[] state;
             int start;
@@ -45,8 +47,6 @@ public sealed unsafe partial class SelfTest
                 var m2 = new Mixer { SampleRate = 32000 };
                 a2 = Mono(m2.Run(q, One(exactKey, 0, seconds, 0.9)));
             }
-            var solo = muted[note.Voice];
-            int len = (int)Math.Min(note.End - note.Start, 64000);
             var game = solo.Pcm[(int)note.Start..(int)Math.Min(solo.Pcm.Length, note.Start + len)];
             int s0 = Math.Max(800, len / 5), s1 = Math.Max(s0 + 2048, (int)(len * 0.9));
             var dllNote = a1.Length > start + s1 ? a1[(start + s0)..(start + s1)] : a1;
@@ -56,9 +56,10 @@ public sealed unsafe partial class SelfTest
             for (int i = 0; i < Math.Min(a1.Length, a2.Length); i++) diff = Math.Max(diff, Math.Abs(a1[i] - a2[i]));
             // the DLL must sound like the headless rip did against the same game note (a bent or drum note is compared for information there: the same here)
             var hs = r.GetValueOrDefault("compare") as RipNoteScore;
-            bool plain = r.GetValueOrDefault("game_note_bent") is false && r.GetValueOrDefault("drum") is false;
+            bool plain = r.GetValueOrDefault("game_note_bent") is false && r.GetValueOrDefault("drum") is false && r.GetValueOrDefault("spectral_for_information") is false;
             if (plain) t.Expect(Math.Abs(cents) <= 5 && sim >= 0.95, $"dll #{srcn}: reopened in a fresh instance, the game's note plays {cents:+0.0;-0.0} cents off (similarity {sim:0.000})");
-            if (hs != null) t.Expect(Math.Abs(cents - hs.ExactCents) <= 1 && Math.Abs(sim - hs.Spectral) <= 0.03, $"dll #{srcn}: reopened in a fresh instance it sounds unlike the headless rip ({cents:+0.0;-0.0} cents, similarity {sim:0.000}; headless {hs.ExactCents:+0.0;-0.0}, {hs.Spectral:0.000})");
+            bool bentNote = r.GetValueOrDefault("game_note_bent") is true;          // (against a bent game note the spectrum is information only: a few samples' start offset moves it; the cents still agree)
+            if (hs != null) t.Expect(Math.Abs(cents - hs.ExactCents) <= 1 && (bentNote || Math.Abs(sim - hs.Spectral) <= 0.03), $"dll #{srcn}: reopened in a fresh instance it sounds unlike the headless rip ({cents:+0.0;-0.0} cents, similarity {sim:0.000}; headless {hs.ExactCents:+0.0;-0.0}, {hs.Spectral:0.000})");
             t.Expect(a1.Length == a2.Length && diff < 1e-5, $"dll #{srcn}: the project reopened in another instance sounds different (max difference {diff:0.000000})");
             r["dll_reload"] = new Dictionary<string, object> { ["cents"] = Math.Round(cents, 2), ["similarity"] = Math.Round(sim, 4), ["level_shape_error"] = Math.Round(lvl, 4), ["project_reopen_max_diff"] = diff };
             Console.WriteLine($"   dll #{srcn}: fresh instance plays the game's note {cents:+0.0;-0.0} cents off (similarity {sim:0.000}, level shape {lvl:P1}); the project reopened elsewhere: max difference {diff:0.0000000}");

@@ -236,6 +236,21 @@ Built (the must-have path, rip -> save -> library -> reload elsewhere -> album b
 
 Not built yet (defaults kept, see section 9): the rip dialog with zones and kits, NOTE v7, GRC1/CAP1 (I2); extra library roots, drop-in, tag editor, audition at any key (I3); BRR passthrough and `"preset": "flp"` (A1); everything of F1 / A2. Capture's next-note root is unchanged.
 
+## 8c. Adversarial verification (2026-12-03, second agent)
+
+Three more games the first build never saw (Cybernator, Super Buster Bros., Ys IV; ROMs already on this PC), then SMW and A Link to the Past again with `--top 4`. Real rip bugs found and fixed:
+- **A melodic sample came out as a "drum" with no root** (Cybernator #0, a lead played over 4 octaves): its loop holds a sub-octave, so YIN's first dip (0.36) missed the 0.35 clarity limit. A sample the game played as a melody (3+ pitches over 3+ semitones, `SnesRip.Melodic`) now takes its period at clarity 0.5 (`RecRoot.Estimate(brr, loop, clear)`, root how `yin-weak`). FL's key now plays the game's note (-2.7 cents, was 22 semitones off).
+- **High samples a semitone flat** (SMW #2, a 12-sample period read as 12.85 by the half-sample lags): a looping sample's pitch is locked to the loop (`SnesRip.LoopLocked`: 32000 k / L for the k nearest YIN within 8 % whose harmonics hold 60 % of the loop's energy; root how `+loop`). SMW #2's FL key was +100 cents off, now right.
+- **The most played sample of Super Buster Bros. could not be ripped** ("no sample in slot 2"): it has blocks with shift 13-15, which the Runaway list takes for garbage. `SpcSnapshot.SampleAt` (the rip only) accepts them for a slot the game keyed; the S-DSP plays them as 0 / -2048, and so do the sampler and `bn2preset.py`.
+
+The `rip` check's own blind spots, fixed (each made a correct rip fail, or let a wrong one pass): notes a driver ends with GAIN 0 (Cybernator) are compared only while they sound; an echoed note right after its voice's previous one is avoided, and where none is lone the spectrum is information and the waveform (0.95) or spectrum (0.97) must match; notes longer than the 2 s compared get no release tail; a deliberate bug that renders the same samples at the game's key, or moves the tuning under 5 cents with an equivalent envelope, is "no difference", not a miss; a mutant that lost the root is played at the key the game's note measures (it was played at its own claim); new checks for the attack (first 0.1 s of ENVX), the balance and the echo against the game's notes counted in the check (they caught 'game notes ignored' where the long-note average hid a 25 ms attack). `--survey` lists every sample heard and, per voice, the samples and key ranges (looking for key-split instruments).
+
+Result: `rip` PASS on all five games with `--dll` (fresh instance, project reopened elsewhere bit-identical, the DLL's own rip = the headless one). No clean key-split instrument was found in 13 games' first 30 s (Ys IV's voices 2/3 split #2 / #3 at E5 with different envelopes is the nearest); each sample of it rips and plays its own range right, a zoned preset is still I2.
+
+Not changed, for the user: **a rip keeps the game's pan** (half the rips are panned: Ys IV #3 127/0, SMW #2 0/127, Zelda #17 12/127), so the instrument plays from one side in another project. The album's MT-32 parts play it centred.
+
+Album against FL (crstl MIDI ch 3 = FL rack 6, 48 notes, a ripped preset in a fresh PRE-SNES instance at Volume 1000 vs the ROM's capture): pitch within 1 cent on every note (Ys IV #6, SMW #1); level `"preset"` -1.0 to -1.3 dB under the FL instance, `"match"` (the default) follows the SF2 sound it replaces (-5.4 dB here).
+
 ---
 
 ## 9. Open questions for the user (one at a time)

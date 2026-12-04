@@ -51,7 +51,7 @@ public sealed class PresetData
     // ---- SNES instrument management (2026-12-03): optional header facts. A plugin made before them ignores them (and drops them when it rewrites the file); this one keeps them through a rename. ----
     /// <summary>The MIDI note (fractional) the instrument's sample sounds at pitch $1000 (NaN: not known). The preset's tuning is set so that FL's key <c>k</c> sounds note <c>k</c>: see <see cref="PresetRip"/>.</summary>
     public double RootMidi = double.NaN;
-    /// <summary>How the root was found: "yin" (the sample's own period), "yin+game-notes" (refined to the cents the game keyed its notes at), "user", "none" (a drum or noise: C5 = $1000 as before).</summary>
+    /// <summary>How the root was found: "yin" (the sample's own period), "yin-weak" (a period found only at a looser clarity, for a sample the game played as a melody), "yin+game-notes" / "yin-weak+game-notes" (refined to the cents the game keyed its notes at), "user", "none" (a drum or noise: C5 = $1000 as before).</summary>
     public string RootHow = "";
     public double RootConfidence;
     /// <summary>The user's own tags (the automatic ones stay in <see cref="Tags"/>); the library searches both.</summary>

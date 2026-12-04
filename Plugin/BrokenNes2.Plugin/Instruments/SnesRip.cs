@@ -134,6 +134,16 @@ public static class SnesRip
 
         // the root: the sample's period for the octave, the game's notes for the cents
         var yin = noise ? new RootEstimate(0, 0, "a noise instrument") : RecRoot.Estimate(brr, loopOff);
+        // a sample the game played as a melody (several notes across more than a few semitones) is an instrument even when its waveform's period is not clean (a sub-octave, a chorus in the loop: Cybernator's lead):
+        // the period is taken at a looser clarity, as the game's own sound measures (YIN on the game's output accepts up to 0.5), rather than leaving FL's keys unrelated to the notes
+        bool weak = false;
+        if (!noise && !yin.Found && Mutant != MutantIgnoresGame && Melodic(use))
+        {
+            var loose = RecRoot.Estimate(brr, loopOff, LooseClear);
+            if (loose.Found) { yin = loose; weak = true; }
+        }
+        bool locked = false;
+        if (yin.Found && loopOff >= 0 && LoopLocked(brr, loopOff, yin.Hz) is double lockedHz) { yin = new RootEstimate(lockedHz, yin.Clarity, yin.How + ", locked to the loop"); locked = true; }
         double rootMidi = double.NaN; string how = "none"; double conf = 0, dc = 0, conc = 0; int tune = 0;
         bool drum = noise || !yin.Found;
         if (yin.Found)
@@ -141,11 +151,11 @@ public static class SnesRip
             double m = yin.Midi;
             if (Mutant == MutantRootOctaveOff) m -= 12;
             tune = (int)Math.Round(100 * (60 - m));
-            how = "yin"; conf = yin.Clarity;
+            how = (weak ? "yin-weak" : "yin") + (locked ? "+loop" : ""); conf = yin.Clarity;
             if (heard && use!.Pitches.Count > 0)
             {
                 (dc, conc) = RecRoot.DriverOffset(use.Pitches, tune);
-                if (conc >= 0.8 && Math.Abs(dc) >= 1 && Mutant != MutantDriverCentsIgnored) { tune += (int)Math.Round(dc); how = "yin+game-notes"; }
+                if (conc >= 0.8 && Math.Abs(dc) >= 1 && Mutant != MutantDriverCentsIgnored) { tune += (int)Math.Round(dc); how = (weak ? "yin-weak" : "yin") + (locked ? "+loop" : "") + "+game-notes"; }
             }
             tune = Math.Clamp(tune, -SnesOverlay.MaxTuneCents, SnesOverlay.MaxTuneCents);
             rootMidi = 60 - tune / 100.0;
@@ -163,6 +173,53 @@ public static class SnesRip
         if (loopRaw < 0 || loopRaw % 9 != 0 || loopRaw >= brr.Length) loopRaw = -1;
         string ident = Identity(brr, loopRaw, a1, a2, g, tune);
         return new SnesRipFacts(srcn, start, info.Loop, loopOff, brr, yin, rootMidi, how, conf, tune, dc, conc, a1, a2, g, envSource, envUses, heard ? use!.Notes : 0, wl, wr, echo, noise, lo, hi, sha, ident, drum);
+    }
+
+    /// <summary>A looping sample repeats every L samples (its loop), so its pitch is 32000 k / L for a whole number of cycles k in the loop. YIN's half-sample lags blur a short period (a 12-sample
+    /// period read as 12.85 in Super Mario World's high bell: a semitone flat); the loop's own spectrum settles it: the k nearest YIN's period (within 8 %) whose harmonics (bins k, 2k, ...) hold most
+    /// of the loop's energy. Null when no such k (the estimate is kept).</summary>
+    public static double? LoopLocked(byte[] brr, int loopOffset, double yinHz)
+    {
+        int loopSamples = (brr.Length - loopOffset) / 9 * 16;
+        if (loopSamples < 16 || loopSamples > 4096 || yinHz <= 0) return null;
+        // the decoded loop, once settled (the decoder's filter history: the second pass round the loop)
+        var pcm = RecRoot.Decode(brr, loopOffset, brr.Length / 9 * 16 + 2 * loopSamples, out bool loops);
+        if (!loops || pcm.Length < 2 * loopSamples) return null;
+        int at = pcm.Length - loopSamples;
+        var e = new double[loopSamples / 2 + 1];
+        double total = 0;
+        for (int j = 1; j <= loopSamples / 2; j++)
+        {
+            double re = 0, im = 0;
+            for (int i = 0; i < loopSamples; i++) { double a = 2 * Math.PI * j * i / loopSamples; re += pcm[at + i] * Math.Cos(a); im -= pcm[at + i] * Math.Sin(a); }
+            e[j] = re * re + im * im; total += e[j];
+        }
+        if (total <= 0) return null;
+        double cycles = loopSamples * yinHz / 32000.0;
+        int k0 = (int)Math.Round(cycles);
+        foreach (int k in new[] { k0, k0 + 1, k0 - 1 })
+        {
+            if (k < 1 || k > loopSamples / 2) continue;
+            double hz = 32000.0 * k / loopSamples;
+            if (Math.Abs(hz / yinHz - 1) > 0.08) continue;
+            double on = 0;
+            for (int j = k; j <= loopSamples / 2; j += k) on += e[j];
+            if (on / total >= 0.6) return hz;
+        }
+        return null;
+    }
+
+    /// <summary>The clarity limit a melodic sample's period is accepted at when the strict one (<see cref="RecRoot.Clear"/>) finds none.</summary>
+    public const double LooseClear = 0.5;
+
+    /// <summary>The game played the sample as a melody: at least 3 different pitch registers spanning more than 3 semitones.</summary>
+    public static bool Melodic(SrcnUse? use)
+    {
+        if (use == null || use.Pitches.Count < 3) return false;
+        int lo = int.MaxValue, hi = 0, distinct = 0;
+        var seen = new HashSet<int>();
+        foreach (int p in use.Pitches) if (p > 0 && seen.Add(p)) { distinct++; lo = Math.Min(lo, p); hi = Math.Max(hi, p); }
+        return distinct >= 3 && 12 * Math.Log2((double)hi / lo) > 3;
     }
 
     /// <summary>Puts the rip's decisions into a SNES sample instrument (envelope, tuning, weights, echo, noise; pitch modulation off, as a song instrument has none).</summary>
