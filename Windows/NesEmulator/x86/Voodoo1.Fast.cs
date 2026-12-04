@@ -113,6 +113,9 @@ public sealed partial class Voodoo1
     {
         var k = new NativeSink { V = this };
         ref var t = ref k.T;
+        bool defer = Deferred;
+        if (defer) t = ref ReserveJob(va, vb, vc);
+        t.PixelsIn = t.PixelsOut = 0;
         t.Fb = _tgt; t.FbMask = _tgtMask; t.Dest = dest; t.DepthBase = _auxOffs; t.RowPixels = _rowPixels; t.YOrigin = YOrigin;
         uint am = Reg[RAlphaMode], fog = Reg[RFogMode];
         t.Fbz = fbz; t.Cp = cp; t.Am = am; t.Fog = fog; t.TMode = tmode;
@@ -138,7 +141,8 @@ public sealed partial class Voodoo1
         t.LodMin = tx.LodMin; t.LodMax = tx.LodMax; t.LodBias = tx.LodBias; t.LodMask = tx.LodMask; t.DetailMax = tx.DetailMax; t.DetailBias = tx.DetailBias;
         for (int i = 0; i < 9; i++) t.LodOffset[i] = tx.LodOffset[i];
         t.Tex = Tex; t.FogBlend = _fogBlend; t.FogDelta = _fogDelta;
-        Pixels += Raster3D.Triangle(va, vb, vc, ref k);
+        if (defer) { PublishJob(); return; }
+        _pixels += Raster3D.Triangle(va, vb, vc, ref k);
         Reg[RFbiPixelsIn] += t.PixelsIn;
         Reg[RFbiPixelsOut] += t.PixelsOut;
     }

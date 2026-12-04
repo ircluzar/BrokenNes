@@ -78,11 +78,11 @@ public sealed partial class Voodoo1
             {
                 int sel = (int)(tmode >> 5) & 1;
                 var dst = sel == 0 ? _ncc0 : _ncc1;
-                if ((_paletteDirty & (4 << sel)) != 0) { ComputeNcc(RNccTable + 12 * sel, dst); _paletteDirty &= ~(4 << sel); }
+                if ((_paletteDirty & (4 << sel)) != 0) { Sync(); ComputeNcc(RNccTable + 12 * sel, dst); _paletteDirty &= ~(4 << sel); }
                 lookup = dst;
             }
-            else if (fmt == 6) { if ((_paletteDirty & 2) != 0) { Array.Copy(_paletteA, _palALookup, 256); _paletteDirty &= ~2; } lookup = _palALookup; }
-            else { if ((_paletteDirty & 1) != 0) { Array.Copy(_palette, _palLookup, 256); _paletteDirty &= ~1; } lookup = _palLookup; }
+            else if (fmt == 6) { if ((_paletteDirty & 2) != 0) { Sync(); Array.Copy(_paletteA, _palALookup, 256); _paletteDirty &= ~2; } lookup = _palALookup; }
+            else { if ((_paletteDirty & 1) != 0) { Sync(); Array.Copy(_palette, _palLookup, 256); _paletteDirty &= ~1; } lookup = _palLookup; }
         }
         // a palette change alone does not move the LOD layout; the texture layout is recomputed on register changes
         var t = _tex;
@@ -458,6 +458,7 @@ public sealed partial class Voodoo1
 
     private void Fastfill()
     {
+        Sync();
         if (_sfb != null) FastfillShadow();
         uint fbz = Reg[RFbzMode];
         if ((fbz & (3 << 9)) == 0) return;
@@ -543,7 +544,7 @@ public sealed partial class Voodoo1
                          fbz, cp, texOn, sendConfig, tmode, s0, t0, w0, ds0dx, dt0dx, dw0dx, ds0dy, dt0dy, dw0dy, lodbase0, va, vb, vc);
             return;
         }
-        Pixels += Raster3D.Triangle(va, vb, vc, (y, startx, stopx) =>
+        _pixels += Raster3D.Triangle(va, vb, vc, (y, startx, stopx) =>
         {
             int scry = (fbz & (1 << 17)) != 0 ? yorigin - y : y;
             if ((fbz & 1) != 0)

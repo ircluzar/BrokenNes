@@ -69,6 +69,7 @@ public sealed partial class Voodoo1 : IPciMmio
 
     public void Reset()
     {
+        Sync();
         Array.Clear(Reg); Array.Clear(TReg); Array.Clear(Fb); Array.Clear(Tex); Array.Clear(_dac); Array.Clear(_fogBlend); Array.Clear(_fogDelta);
         Array.Clear(_palette); Array.Clear(_paletteA);
         _startW = _dwdx = _dwdy = _tS = _tT = _tW = _tdSdX = _tdTdX = _tdWdX = _tdSdY = _tdTdY = _tdWdY = 0;
@@ -100,6 +101,7 @@ public sealed partial class Voodoo1 : IPciMmio
     /// <summary>Draws the front buffer through the CLUT into <paramref name="vga"/>'s picture (when <see cref="Active"/>).</summary>
     public void RenderInto(Vga vga)
     {
+        Sync();
         if (_sfb != null) { RenderShadowInto(vga); return; }
         int w = Math.Max(8, Width), h = Math.Max(8, Height);
         vga.Ensure(w, h);
@@ -172,6 +174,7 @@ public sealed partial class Voodoo1 : IPciMmio
 
     private void RecomputeVideoMemory()
     {
+        Sync();
         uint cfg = (Reg[RFbiInit2] >> 4) & 1;
         _rowPixels = (int)((Reg[RFbiInit1] >> 4) & 0xf) * 64;
         int pages = (int)((Reg[RFbiInit2] >> 11) & 0x1ff);
@@ -295,7 +298,8 @@ public sealed partial class Voodoo1 : IPciMmio
         {
             KStatus => Status(),
             KVRetrace => VRetrace(),
-            KPassive or KFbiInit or KVideo or KStats => reg == RFbiInit2 && (InitEnable & 4) != 0 ? _dacRead : Reg[reg],
+            KStats => SyncedReg(reg),
+            KPassive or KFbiInit or KVideo => reg == RFbiInit2 && (InitEnable & 4) != 0 ? _dacRead : Reg[reg],
             _ => 0,
         };
         return r & e.Mask;
@@ -314,7 +318,10 @@ public sealed partial class Voodoo1 : IPciMmio
         return r;
     }
 
-    public long Triangles, Pixels;
+    public long Triangles;
+    private long _pixels;
+    /// <summary>Pixels scan-converted so far (waits for the raster worker).</summary>
+    public long Pixels { get { Sync(); return _pixels; } }
 
     private void RegWrite(uint dword, uint data)
     {
@@ -351,7 +358,7 @@ public sealed partial class Voodoo1 : IPciMmio
             case KFdWdX: { long d = FloatToInt64(data, 32); if (fbi) _dwdx = d; if (tmu) _tdWdX = d; break; }
             case KFdWdY: { long d = FloatToInt64(data, 32); if (fbi) _dwdy = d; if (tmu) _tdWdY = d; break; }
             case KTriangle: Triangle(); break;
-            case KNop: if ((data & 1) != 0) { for (int r = RFbiPixelsIn; r <= RFbiPixelsOut; r++) Reg[r] = 0; } break;
+            case KNop: if ((data & 1) != 0) { Sync(); for (int r = RFbiPixelsIn; r <= RFbiPixelsOut; r++) Reg[r] = 0; } break;
             case KFastfill: Fastfill(); break;
             case KSwap:
                 _vblankSwapPending = true;
@@ -359,7 +366,7 @@ public sealed partial class Voodoo1 : IPciMmio
                 if ((data & 1) == 0) SwapBuffers();
                 break;
             case KFogTable:
-                if (fbi) { int b = 2 * (reg - RFogTable); _fogDelta[b] = (byte)data; _fogBlend[b] = (byte)(data >> 8); _fogDelta[b + 1] = (byte)(data >> 16); _fogBlend[b + 1] = (byte)(data >> 24); }
+                if (fbi) { Sync(); int b = 2 * (reg - RFogTable); _fogDelta[b] = (byte)data; _fogBlend[b] = (byte)(data >> 8); _fogDelta[b + 1] = (byte)(data >> 16); _fogBlend[b + 1] = (byte)(data >> 24); }
                 break;
             case KFbiInit:
                 if (fbi && (InitEnable & 1) != 0)
@@ -433,6 +440,7 @@ public sealed partial class Voodoo1 : IPciMmio
 
     private uint LfbRead(uint dword)
     {
+        Sync();
         uint offset = dword << 1;
         int x = (int)(offset & 1023), y = (int)(offset >> 10) & 0x3ff;
         uint lfb = Reg[RLfbMode];
@@ -451,6 +459,7 @@ public sealed partial class Voodoo1 : IPciMmio
 
     private void LfbWrite(uint dword, uint data, uint memMask)
     {
+        Sync();
         uint lfb = Reg[RLfbMode];
         if ((lfb & (1 << 12)) != 0) { data = System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(data); memMask = System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(memMask); }
         if ((lfb & (1 << 11)) != 0) { data = data << 16 | data >> 16; memMask = memMask << 16 | memMask >> 16; }
@@ -567,6 +576,11 @@ public sealed partial class Voodoo1 : IPciMmio
         if (lod > 8) return;
         int offs = tt * ((_tex.WMask >> lod) + 1) + ts;
         int p = (int)((_tex.LodOffset[lod] + ((bpt * offs) & ~3)) & TexMask);
+        if (Pending) QueueTexStore(p, data); else StoreTex(p, data);
+    }
+
+    private void StoreTex(int p, uint data)
+    {
         Tex[p] = (byte)data; Tex[(p + 1) & TexMask] = (byte)(data >> 8); Tex[(p + 2) & TexMask] = (byte)(data >> 16); Tex[(p + 3) & TexMask] = (byte)(data >> 24);
     }
 
@@ -574,6 +588,7 @@ public sealed partial class Voodoo1 : IPciMmio
 
     public void Save(BinaryWriter w)
     {
+        Sync();
         w.Write(3);   // version
         foreach (var v in Reg) w.Write(v);
         foreach (var v in TReg) w.Write(v);
@@ -584,11 +599,12 @@ public sealed partial class Voodoo1 : IPciMmio
         foreach (var v in _palette) w.Write(v);
         foreach (var v in _paletteA) w.Write(v);
         w.Write(_front); w.Write(_back); w.Write(_swapsPending); w.Write(_vblankCount); w.Write(_vblankSwap); w.Write(_vblankSwapPending); w.Write(_lastFrame); w.Write(_readsSinceRetrace);
-        w.Write(Triangles); w.Write(Pixels);
+        w.Write(Triangles); w.Write(_pixels);
     }
 
     public void Load(BinaryReader r)
     {
+        Sync();
         int ver = r.ReadInt32(); if (ver is not (2 or 3)) throw new InvalidDataException("this x86 state's Voodoo block version is not known");
         for (int i = 0; i < 256; i++) Reg[i] = r.ReadUInt32();
         for (int i = 0; i < 256; i++) TReg[i] = r.ReadUInt32();
@@ -600,7 +616,7 @@ public sealed partial class Voodoo1 : IPciMmio
         for (int i = 0; i < 256; i++) _palette[i] = r.ReadUInt32();
         for (int i = 0; i < 256; i++) _paletteA[i] = r.ReadUInt32();
         _front = r.ReadInt32(); _back = r.ReadInt32(); _swapsPending = r.ReadInt32(); _vblankCount = r.ReadInt32(); _vblankSwap = r.ReadInt32(); _vblankSwapPending = r.ReadBoolean(); _lastFrame = r.ReadInt64(); _readsSinceRetrace = ver >= 3 ? r.ReadInt32() : 0;
-        Triangles = r.ReadInt64(); Pixels = r.ReadInt64();
+        Triangles = r.ReadInt64(); _pixels = r.ReadInt64();
         RecomputeVideoMemory();   // (rebuilds the Enhanced shadow from the loaded framebuffer: the shadow is never saved)
         _clutDirty = true; _texDirty = true; _paletteDirty = 0xf;
     }

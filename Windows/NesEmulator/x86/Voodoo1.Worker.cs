@@ -1,0 +1,143 @@
+// 3dfx Voodoo Graphics: the native triangle's pixels drawn on one ordered worker thread (x86 trickle-down plan, step B2, 2026-12-03).
+// The guest CPU writes the triangle command; Triangle() takes the NativeTri snapshot (Voodoo1.Fast.cs) and queues it instead of drawing it.
+// One worker draws the queue in order, so the framebuffer gets the same writes in the same order as the synchronous path.
+// Everything that reads or changes what a queued triangle uses waits for the queue first (Sync):
+//   the picture (RenderInto), LFB reads and writes, fastfill, palette / NCC lookup rebuilds, the fog table,
+//   the pixel counters (nopCMD clear, stats reads, the Pixels property), the memory layout (fbiInit1/2), Save / Load / Reset.
+// Texture memory writes do not wait: while triangles are queued, the word is queued behind them and stored in order by the worker.
+// Status polls, swaps and plain register writes do not wait: they do not touch the framebuffer or the snapshot's arrays.
+// The Enhanced card (a shadow pass per triangle) and the old closure path stay synchronous.
+// X86_VDOTHREADS=0 turns the worker off (draw on the CPU thread). Frames and states are identical either way.
+// The worker is its own background thread (not the thread pool: the JIT compiler's pool work could delay it by the pool's injection time).
+// It spins briefly when the queue runs dry, then parks; after 2 s with no triangles it exits, so an idle or dropped machine holds no thread.
+
+using System;
+using System.Threading;
+
+namespace NesEmulator.X86;
+
+public sealed partial class Voodoo1
+{
+    /// <summary>X86_VDOTHREADS: 0 = draw triangles on the CPU thread; anything else (default 1) = one ordered raster worker.</summary>
+    internal static readonly int RasterThreads = int.TryParse(Environment.GetEnvironmentVariable("X86_VDOTHREADS"), out int n) ? Math.Max(0, n) : 1;
+
+    private bool Deferred => RasterThreads > 0 && _sfb == null;
+
+    private struct Job { public NativeTri T; public Raster3D.Vertex A, B, C; public int TexP; public uint TexData; public bool TexStore; }
+    private const int QSize = 1024, QMask = QSize - 1;
+    private Job[]? _q;
+    private long _qHead, _qTail;   // produced / drawn (the worker owns _qTail, the CPU thread owns _qHead)
+    private int _wState;   // WNone: no thread, WRunning: drawing or spinning, WSleeping: parked on _wake
+    private const int WNone = 0, WRunning = 1, WSleeping = 2, IdleExitMs = 2000;
+    private readonly ManualResetEventSlim _wake = new(false);
+    private volatile Exception? _wErr;
+    private const int IdleSpins = 4000;   // ~100-200 us of spinning before the worker parks
+
+    /// <summary>A free queue slot for the next triangle (waits while the queue is full). Publish it with <see cref="PublishJob"/>.</summary>
+    private ref NativeTri ReserveJob(Raster3D.Vertex a, Raster3D.Vertex b, Raster3D.Vertex c)
+    {
+        ref var j = ref Reserve();
+        j.TexStore = false; j.A = a; j.B = b; j.C = c;
+        return ref j.T;
+    }
+
+    /// <summary>A texture memory word, stored in order behind the queued triangles (they may still read the old texels).</summary>
+    private void QueueTexStore(int p, uint data)
+    {
+        ref var j = ref Reserve();
+        j.TexStore = true; j.TexP = p; j.TexData = data;
+        PublishJob();
+    }
+
+    private ref Job Reserve()
+    {
+        _q ??= new Job[QSize];
+        long head = _qHead;
+        if (head - Volatile.Read(ref _qTail) >= QSize)
+        {
+            var sw = new SpinWait();
+            while (head - Volatile.Read(ref _qTail) >= QSize && _wErr == null) sw.SpinOnce(-1);
+            ThrowIfFailed();
+        }
+        return ref _q[head & QMask];
+    }
+
+    private void PublishJob()
+    {
+        Volatile.Write(ref _qHead, _qHead + 1);
+        // full fences: pair with the worker's Exchange(state, Sleeping) + head re-read, so a triangle is never left behind a sleeping worker
+        int st = Interlocked.CompareExchange(ref _wState, WRunning, WSleeping);
+        if (st == WSleeping) _wake.Set();
+        else if (st == WNone && Interlocked.CompareExchange(ref _wState, WRunning, WNone) == WNone)
+            new Thread(WorkerLoop) { IsBackground = true, Name = "Voodoo raster" }.Start();
+    }
+
+    private void WorkerLoop()
+    {
+        try
+        {
+            var q = _q!;
+            long tail = Volatile.Read(ref _qTail);
+            for (;;)
+            {
+                if (tail == Volatile.Read(ref _qHead))
+                {
+                    for (int i = 0; i < IdleSpins && tail == Volatile.Read(ref _qHead); i++) Thread.SpinWait(8);
+                    if (tail != Volatile.Read(ref _qHead)) continue;
+                    _wake.Reset();
+                    Interlocked.Exchange(ref _wState, WSleeping);
+                    if (tail != Volatile.Read(ref _qHead))
+                    {
+                        // work arrived: take the running state back (or the producer already did and set the event)
+                        Interlocked.CompareExchange(ref _wState, WRunning, WSleeping);
+                        continue;
+                    }
+                    if (_wake.Wait(IdleExitMs)) continue;   // the producer moved us to Running
+                    if (Interlocked.CompareExchange(ref _wState, WNone, WSleeping) == WSleeping) return;
+                    continue;   // woken right at the timeout
+                }
+                ref var j = ref q[tail & QMask];
+                if (j.TexStore) { StoreTex(j.TexP, j.TexData); Volatile.Write(ref _qTail, ++tail); continue; }
+                var k = new NativeSink { V = this, T = j.T };
+                _pixels += Raster3D.Triangle(j.A, j.B, j.C, ref k);
+                Reg[RFbiPixelsIn] += k.T.PixelsIn;
+                Reg[RFbiPixelsOut] += k.T.PixelsOut;
+                j.T = default;   // (drops the slot's array references)
+                Volatile.Write(ref _qTail, ++tail);   // release: the pixels and counters above are visible to whoever sees the new tail
+            }
+        }
+        catch (Exception ex)
+        {
+            _wErr = ex;
+            Interlocked.Exchange(ref _wState, WNone);
+        }
+    }
+
+    /// <summary>Waits until every queued triangle is drawn (no-op on the synchronous path). Rethrows a raster worker failure.</summary>
+    public void Sync([System.Runtime.CompilerServices.CallerMemberName] string who = "")
+    {
+        if (_q == null) return;
+        if (DiagSync) lock (SyncStats) { SyncStats.TryGetValue(who, out var c); c.calls++; if (Volatile.Read(ref _qTail) != _qHead) { c.waits++; c.pending += _qHead - Volatile.Read(ref _qTail); } SyncStats[who] = c; }
+        if (Volatile.Read(ref _qTail) != _qHead)
+        {
+            var sw = new SpinWait();
+            while (Volatile.Read(ref _qTail) != _qHead && _wErr == null) sw.SpinOnce(-1);
+        }
+        ThrowIfFailed();
+    }
+
+    private void ThrowIfFailed()
+    {
+        var e = _wErr;
+        if (e != null) throw new InvalidOperationException("Voodoo raster worker failed: " + e.Message, e);
+    }
+
+    private static readonly bool DiagSync = Environment.GetEnvironmentVariable("X86_VDOSYNCLOG") == "1";
+    private static readonly System.Collections.Generic.Dictionary<string, (long calls, long waits, long pending)> SyncStats = new();
+    private static readonly int DiagHook = Hook();
+    private static int Hook() { if (DiagSync) AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var kv in SyncStats) Console.Error.WriteLine($"vdosync {kv.Key}: calls {kv.Value.calls} waits {kv.Value.waits} pending {kv.Value.pending}"); }; return 0; }
+    /// <summary>True while triangles are queued (a texture store must then queue behind them).</summary>
+    private bool Pending => _q != null && Volatile.Read(ref _qTail) != _qHead;
+
+    private uint SyncedReg(int reg) { Sync(); return Reg[reg]; }
+}
