@@ -29,6 +29,16 @@ internal sealed class PresetAudition
         return why != null ? null : new PresetAudition(p, rate);
     }
 
+    /// <summary>SNES instrument management (2026-12-03): the audition at any FL key (cents from C5). SNES plays it through the preset's tuning (the key's own note) and its zones when it has them; the other consoles move middle C.</summary>
+    public static PresetAudition? CreateAt(PresetPlayable p, int rate, double keyCents, out string? why)
+    {
+        var a = Create(p, rate, out why);
+        if (a != null) a.keyCents = keyCents;
+        return a;
+    }
+
+    private double? keyCents;
+
     /// <summary>Layout B's Runaway tree: a game voice (a SNES <see cref="SpcRecipe"/> or a Sega <see cref="GenRecipe"/>) auditioned the way FL's notes play it, on its own engine over the frozen snapshot.</summary>
     public static PresetAudition? CreateRecipe(PresetPlayable p, int rate, object recipe, out string? why)
     {
@@ -64,15 +74,22 @@ internal sealed class PresetAudition
         started = true;
         if (snes != null && spcRecipe != null) snes.NoteOnRecipe(0, spcRecipe, SnesSampler.PitchFor(0, spcRecipe.Pitch), (int)Math.Round(127 * Velocity));
         else if (sega != null && genRecipe != null) sega.NoteOnRecipe(recipeSlot = genRecipe.IsFm ? 0 : play.Sega!.SlotBase(play.Sega.PsgInstrument + (genRecipe.Kind == GenRecipe.KindPsgNoise ? 1 : 0)), genRecipe, MiddleCHz, Velocity);
+        else if (snes != null && keyCents is { } kc && play.Zones is { } zs)
+        {
+            var z = zs.Zones[zs.Pick((int)Math.Round(60 + kc / 100))];
+            snes.NoteOnZone(0, z, Math.Clamp((int)Math.Round(z.RootPitch * Math.Pow(2, kc / 1200)), 1, 0x3FFF), zs.VolL, zs.VolR, zs.TickSamples);
+        }
+        else if (snes != null && keyCents is { } kc2) snes.NoteOnCents(0, instrument, kc2, (int)Math.Round(127 * Velocity), (int)Math.Round(127 * Velocity));
         else if (snes != null) snes.NoteOn(0, instrument, SnesSampler.PitchFor(0), (int)Math.Round(127 * Velocity), (int)Math.Round(127 * Velocity));
-        else if (sega != null) sega.NoteOn(first, instrument, MiddleCHz, Velocity);
-        else if (gb != null) gb.NoteOn(play.GbChannel, MiddleCHz, (int)Math.Round(15 * Velocity), -1, play.GbNoiseShort);
+        else if (sega != null) sega.NoteOn(first, instrument, MiddleCHz * Math.Pow(2, (keyCents ?? 0) / 1200), Velocity);
+        else if (gb != null) gb.NoteOn(play.GbChannel, MiddleCHz * Math.Pow(2, (keyCents ?? 0) / 1200), (int)Math.Round(15 * Velocity), -1, play.GbNoiseShort);
     }
 
     private void Release()
     {
         released = true;
-        if (snes != null) snes.NoteOff(0);
+        if (snes != null && snes.ZoneActive(0)) snes.ReleaseZone(0);
+        else if (snes != null) snes.NoteOff(0);
         else if (sega != null) sega.NoteOff(genRecipe != null ? recipeSlot : first);
         else if (gb != null) gb.NoteOff(play.GbChannel);
     }

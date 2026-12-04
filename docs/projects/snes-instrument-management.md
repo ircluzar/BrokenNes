@@ -14,6 +14,8 @@ Repositories: BrokenNes (plugin: `Plugin/BrokenNes2.Plugin`, headless host `Plug
 
 Ripped game samples are copyrighted: they live in the user's preset library and in the user's own FL projects and local ROM builds only. Never in git, never published, never in Releases. The album repo's git keeps a *reference* to a preset (library path + BRR SHA-1), not the preset.
 
+**Where the FL projects live (the user, 2026-12-03):** the FL projects are the "source code" of the user's compositions and are kept in the user's **personal archive**, never in git (they hold game rips). The album builder reads them from a **configurable folder** (a setting or an environment variable the user fills in); no default path is invented, and a build without the setting stops with a message saying what to set.
+
 ---
 
 ## 1. What exists today (survey 2026-12-03)
@@ -105,7 +107,9 @@ Name, folder (default: the game title), user tags (free text with the library's 
 - **Roots**: today one folder (`%APPDATA%\BrokenNes\Presets` or `BROKENNES_PRESETS_DIR`). Add a list of **extra read-only roots** in the plugin settings, so the album's `release\flp\presets` (and any other folder) shows in every project's Presets tab without copying. Loading from a read-only root copies the preset into the project (PRS1) as loading always did. Writes (rename, tags) only in the main root; a "copy into my library" action for the rest.
 - **Presets tab**: a tag editor (add/remove user tags, multi-select), rename (exists), folder move, favourite, **audition at any key** with the zone strip shown, a "duplicates" filter that lists 2.4 groups with "keep one, delete the rest" (deletion goes to the Windows recycle bin, never a hard delete), and sort by game / name / date / tag.
 - **Drag and drop in**: the plugin window accepts a dropped `.bn2preset` (`DragAcceptFiles` + `WM_DROPFILES` on the editor's HWND; FL lets a plugin window take file drops). Dropping loads it into this instance and offers to add it to the library. `DragOut.cs` already drags out.
-- **One-time cleanup** of the user's current 51 files: a "merge duplicates" run proposes the 19 distinct instruments with new names; the user confirms in the tab. Never automatic.
+- **One-time cleanup** of the user's current 51 files: a "merge duplicates" run proposes the 19 distinct instruments with new names; the user confirms in the tab. Never automatic. (Not built: the task for I3 was "no cleanup of the user's library"; the Dups filter shows the groups and the user deletes by hand.)
+- **Library** (user, 2026-12-03): The library stays in `%APPDATA%\BrokenNes\Presets` (user: "perfect, i was going to ask for appdata"); tests use `BROKENNES_PRESETS_DIR` on a scratch folder, never the real one.
+- **Export (the user's addition, 2026-12-03)**: a preset leaves the plugin as files the user can take anywhere: `<name>.bn2preset` (byte for byte), `<name>.wav` (the sample decoded exactly as the S-DSP decodes it, at its root key = its own rate, 32 kHz mono 16-bit, with a `smpl` chunk: root as unity note + pitch fraction, and the loop when it loops; no envelope) and `<name>.brr` (the raw BRR bytes) with `<name>.brr.json` (loop offset / block / sample, root, tuning, pitch at key 60, ADSR/GAIN bytes, fingerprint). A zoned preset adds a `.wav`/`.brr` pair per zone. **Export all...** writes them to a folder picked with the file dialog (the name picked is the base name; a taken name gets " (2)" for the whole set, nothing is overwritten); **Drag out** drags the four files out of the plugin window together (one shell data object). `Presets/PresetExport.cs`.
 
 ---
 
@@ -156,9 +160,13 @@ Flags a song instrument cannot have (noise, pitch modulation) are reported and d
 
 ## 6. The FL project as the source
 
-### 6.1 The question
+### 6.1 The question (answered 2026-12-03)
 
-Today the album is built from the user's **FL 10** projects (`source\incmprhnsbl\NN. name.flp`, MIDI Out to a MIDINES and an MT-32). The `_bn2.flp` projects are **derived** from the ROM. If the user reworks a song in FL 2026 (`<name>_bn2.flp` saved under a new name), the build must read that project, or the rework never reaches the ROM.
+**The user's answer:** "build from the fl 2026 project. i dont use fl10 anymore". So the **whole-song-from-FL-2026 mode is the default and the only mode built going forward**; the FL 10 path stays only to reproduce the ROMs already released (it is not extended). The "instruments only" mode below is dropped from the plan. The FL 2026 projects are read from the configurable personal-archive folder (see the top of this document), not from the album repo.
+
+The original question, kept for the record: today the album is built from the user's **FL 10** projects (`source\incmprhnsbl\NN. name.flp`, MIDI Out to a MIDINES and an MT-32). The `_bn2.flp` projects are **derived** from the ROM. If the user reworks a song in FL 2026 (`<name>_bn2.flp` saved under a new name), the build must read that project, or the rework never reaches the ROM.
+
+**The user's FL projects live outside git** (user, 2026-12-03): FL projects that use ripped game samples are the "source code" of the user's compositions and stay in the user's personal archive. The album builder reads them from a configurable folder outside the repo (album setting / environment variable / a per-album json key; no default path is invented: the build asks for it and fails clearly without it; tests use a scratch folder). Only the generated Colombo/MNES projects stay in `release\flp`.
 
 Two modes, chosen per track in its fragment (`"source": "flp10"` default, or `"source": { "flp": "<path to the user's FL 2026 project>" }`):
 
@@ -175,6 +183,20 @@ The shared reader `flpsong.mjs` (and its C# twin `FlpSong.cs`) already reads Bro
 4. **Channel volume / pan knobs (event 219) and volume / pan / pitch automation clips**: the FL 10 path turns them into CC 7 / CC 10 / pitch bend; the FL 2026 path does the same. The `_bn2` projects were generated with every volume knob at FL's default and the level inside the preset, so a knob the user moved is a real change, applied as CC 7.
 5. **Mapping channels to album parts**: the generated projects replaced MIDI Out channels, whose MIDI channel number was in the MIDI Out state and is now gone. So `make_bn2_flp.py` writes a sidecar `<name>_bn2.parts.json` (rack index, rack name, album part, MIDI channel), committed with the project's `.sha256`. The reader matches the user's project by rack name, then by index; a channel the user **added** becomes a new MT-32 part on a free channel (2-9; the build fails with a clear message when there is none); a channel the user **deleted** is a part with no notes. The plugin's "Channel" parameter is not used for this (it means the emulator channel, not the album part).
 6. **Voices**: FL plays every note; the ROM has 8 voices. The FL 2026 path runs the existing fence (`FlpFence.cs` rules for SNES: 8 voices, SNESMOD range) and the album's own dropped-note report, so the user learns what the ROM will drop.
+
+**Built in phase F1 (BrokenNes branch snes-instr-f1, 2026-12-03)**, in both twins (`flpsong.mjs`, `FlpSong.cs`; model version 2, byte-identical JSON):
+
+- the channel's events end at the playlist and the mixer (233, 235, 236): the Edison after the last channel no longer replaces its plugin and state (all 22 FL 10 sources and the 21 `_bn2` projects in FL 10 layout had it; three of them on an automation clip channel);
+- the playlist item size comes from the FL version (before 12: 32 bytes) and is checked on the items (same pattern base, track field <= 499): stn, tmpl, sphr, hs, brk now read every note. The old guess (the first of 88 / 60 / 32 that divides) also misread FL 11.0, 20.8 (32-byte items) and FL 24 (60) projects outside the album, for example the VRUN sources Boss2.flp (891 notes read, now 7511) and rise.flp (143, now 1501): game music built from such projects changes when it is rebuilt;
+- FL 10 text: tempo (event 66), channel names (192), the C# twin's 8-bit text (it never switched before: FL 10 names came out as UTF-16 garbage);
+- `tempo`: the tempo map `[tick, BPM x 1000]` from the project tempo and tempo automation clips (227 link 0x40000005, FL's 60..180 BPM range, ramps every 1/4 beat), same rules as flp2mid;
+- `layer` per channel, and a layer's notes placed on its children (FL plays them there);
+- `controls` per channel: the volume / pan knobs (219) as CC 7 / CC 10 at tick 0, volume / pan / pitch automation clips as CC 7 / CC 10 / pitch bend (every 1/16 beat);
+- `automation`: which clip channel moves what.
+
+Checks (FruityHost `flp-test`): `album-notes` (the 22 sources + 44 `_bn2` projects against flp2mid's map.json counts, tempo maps, and its MIDI note for note, CC 7 and bends on 97 MT-32 parts), `album-fl2026` (the user's drn save), `reader-automation` (a generated project: two tempo steps + a ramp, volume / pan / pitch clips, a layer, 15 / 30 / 55-item FL 10 playlists, an Edison after the last channel, and the JS twin alike); five deliberate reader bugs (`FlpReaderMutants`), each caught. The parts sidecar `<name>_bn2.parts.json` (point 5) is written by `make_bn2_flp.py --parts-only` for all 22 projects (album branch fl2026-parts).
+
+What the user's FL 2026 save `drn_bn2.flp` (FL 26.1.0.5530) gives: every note of the FL 10 source (2081 placed, the layer "TRTI+MT32 04" on TRI and MT32 04), except one: FL 2026 stored the pattern clip at tick 2448 as 6528 ticks (FL 10: 6144), so the PULSE 01 note at 8536 is no longer cut at 8592 and ends at 8593 (what FL 2026 plays). Tempo 56 BPM, 107 from tick 2448. MT-32 knobs 7648-7744 (59.8-60.5 %, CC 7 76-77), MIDINES 10000 (CC 7 99), pan centre. A readable preset on each of the 7 playing channels. FL 2026 events the reader does not interpret: see `album-fl2026`'s notes (mixer, arrangement tracks 238/43, channel display and sampler settings; none of them holds notes, tempo or levels as far as known). Not known: FL 2026's own tempo automation range setting (60..180 assumed, as in FL 10; drn's clips came from FL 10).
 
 `flp2mid.py` gets an FL 2026 mode that produces the same MIDI + config layout from the model's JSON (`flpsong-cli.mjs`), so mt32it and everything after it is shared by both modes.
 
@@ -252,10 +274,73 @@ Not changed, for the user: **a rip keeps the game's pan** (half the rips are pan
 Album against FL (crstl MIDI ch 3 = FL rack 6, 48 notes, a ripped preset in a fresh PRE-SNES instance at Volume 1000 vs the ROM's capture): pitch within 1 cent on every note (Ys IV #6, SMW #1); level `"preset"` -1.0 to -1.3 dB under the FL instance, `"match"` (the default) follows the SF2 sound it replaces (-5.4 dB here).
 
 ---
+## 8d. Build status: I1 + I3, plugin side (branch `snes-instr-i1`, 2026-12-03; merged into one implementation, see 8e)
+
+What is built (all paths under `Plugin/`):
+
+- **Format** (`Presets/PresetFile.cs`): `root`, `rip`, `userTags`, `library` (favourite, rating) in the header, written only when present, so an older preset's bytes do not change on a rewrite. **XMD1 mirror blob**: the same fields as their own JSON blob, because an older plugin rewrites the header on a rename (dropping unknown keys) but keeps unknown blobs byte for byte; a reader that finds no fields in the header takes them from XMD1. `GRC1` (game recipes) and `CAP1` (captured note) beside NOTE: a rip with zones moves NOTE v1 / v4-5 aside; GRC1 is written **only when NOTE is busy** with something else (zones), so a plain recipe preset stays NOTE v1 and old plugins still play its voices.
+- **Listen window** (`Game.cs`, `SpcSnapshot.ListenNotes`): the snapshot carries the last 20 s of per-note recipes from the existing SPC write log (no new hook). **Heard-slot listing** (`SpcSnapshot.Instruments`): slots past a directory gap that a DSP voice, a recipe or a listen note used are listed (A Link to the Past's samples 10 and 13 were missing).
+- **Rip planner** (`Presets/PresetRip.cs`): envelope = the most common in the window, else the voice holding it at the freeze, else the organ default said in words; root = YIN + the game notes' cents grid (concentration >= 0.8), octave fixed so the median played key sits in 24..108; no pitch = drum (tag `drum`, C5); a **software direct-GAIN ramp** becomes a one-zone NOTE v6 with 1 ms ticks (24 nodes max, release [64, 0] over 8 ticks); name = the tree's name, else `<game> <drum|bass|lead|pluck> <note>`. Tuning baked so FL key K sounds concert K.
+- **Rip dialog** (`Ui/InstrumentsPanel.cs`, ids 1500-1508): Send to Presets on a SNES sample opens it (title, name, root with source and **- oct / + oct**, envelope source, duplicate line, tags, folder, **Audition** at the root key, **Save**, **Save and load here**, Cancel). **Runaway tree "Save as preset"** (`Bn2Editor.Tree.cs`, id 1800): the picked SNES sample row goes to the Instruments view's rip dialog under the tree's name.
+- **Library** (`PresetLibrary.cs`, `Presets/PresetStore.cs`, `Ui/PresetsPanel.cs` ids 1700-1709): extra **read-only roots** (`BROKENNES_PRESETS_EXTRA`, `;`-separated, plus the remembered `PresetRoots` setting; the Folders button adds/removes one), never written (rename, delete, tags refused; **Copy in** copies a row into the library); **user tags** (Tags... edits them in the file; search covers them); **audition at any key** (< key >, FL names, C5 = 60; zones play through their zone); **Dups** filter (same samples = SampleKey of BRR fingerprints; same sound = SoundKey; same + variant listed, the kept one first); **drop-in** (`Ui/DropIn.cs`: `DragAcceptFiles` + `WM_DROPFILES`; a dropped `.bn2preset` loads here and lands in the library once); **Export all...** and **Drag out** (above).
+- **Dedup definition**: "19 distinct instruments" in the user's 51-file library = 13 SNES distinct (sample + sound) + 6 Wario's Woods presets, which are NES (counted one each).
+- **Not built (left for I2)**: the zone suggester and the key strip (3.2), kits, NOTE v7 (hardware envelope per zone), the "merge duplicates" cleanup pass, favourite/rating UI, folder move, sort options.
+
+Findings: no game on this PC ramps GAIN in software in the first 60 s (SMW) / 150 s (ALttP) (`FruityHost rip-scan`), so test 3 uses a made-up driver log checked against a real `DSP_SFC`'s ENVX. There is no Wario's Woods SNES ROM on the PC.
+
+Tests (headless, scratch libraries only; the user's `%APPDATA%` library is never touched):
+
+| # | Where | Result | Deliberate bug caught |
+|---|---|---|---|
+| 1 root | `FruityHost rip-test` (SMW, ALttP) | every played sample within 50 cents of concert at its key | 20 octave off, 21 tuning not baked |
+| 2 envelope | `rip-test` | 12 samples judged, 7 not held at the freeze | 19 window ignored |
+| 3 ramp | `rip-test` (made-up log vs real DSP ENVX) | worst 1.6 % over 1 s | 22 ramp dropped |
+| 5 format | `rip-test` format (XMD1, old-plugin rename simulated) + `selftest --only instr-compat` on the **11-30 DLL** (sha256 c149435c...) and on this build: 7 new-format presets (2 made-up incl. a v6 ramp zone, 5 real rips from `BROKENNES_INSTR_RIPS`) load, hold the same bytes, play, and survive project save -> load -> save byte for byte | PASS on both DLLs | 27 extras dropped; 28 format number bumped (the old DLL refuses: "made by a newer BrokenNes2") |
+| 6 dedup | `rip-test` dedup on a **copy** of the user's 51 files | 19 distinct, 16 sample sets, 8 groups (25 same, 10 variants) | 23 byte identity |
+| 7 drop + roots | `selftest --only instr` | read-only root listed + protected, drop loads + kept once, text file refused, Dups, Tags..., Export all (4 files, smpl chunk), Drag out carries 4 files, tree Save as preset -> rip dialog -> + oct -> Save | 26 drop ignored, 24 read-only writable, UI 1<<28 no rip dialog |
+| export | `rip-test` export | .wav smpl unity/loop = the preset's | 25 loop dropped |
+
+Regression on this build: `selftest` presets, imodel-ui, ui, ui-proof, layout, editor, inject, extract, runaway-snes, record: all pass except the two known on main too (presets' "SNES tuning is not set on the engine" mutant missed; record's SMW replay not run, no ROM at X:). `preset-test`: same one missed mutant as main.
+
+**Merge note:** resolved in 8e (branch `snes-instr-combined`): one implementation. Where 8d and 8e differ (the listen window is 30 s, not 20 s; the octave ceiling is key 120, not 108), 8e is current.
+
+## 8e. Build status: ONE implementation (branch `snes-instr-combined`, 2026-12-03)
+
+Main's first build (8b/8c: `Instruments/SnesRip.cs`, `FruityHost rip`, verified against the game's real output) and the I1 + I3 build (8d) are now one code path per job. Which side won, and why:
+
+| Job | Winner | Why |
+|---|---|---|
+| Rip planner (root, envelope, tuning) | main's `SnesRip.Analyse`, with I1's extras folded in | verified note by note against the game's real output on 5 games. Added from I1: the short-loop harmonic snap (after main's `LoopLocked`), the driver offset only with >= 3 distinct pitches, the octave rule, the user's root (dialog - oct / + oct), the software GAIN ramp (one-zone NOTE v6). `PresetRip.Plan` is now a thin adapter over it. |
+| Listen window | main's (30 s, `SpcRecipes.ListenWindowSeconds`) | one window: `SpcSnapshot.ListenNotes`; `Uses` is derived from it, else from the game voices after a reopen (main). |
+| Preset building | I1's `PresetRip.Apply` | it keeps the user's edits (fields into the clean instrument, user ops replayed). Main's `MakePreset` builds a template and then calls the same Apply. |
+| Duplicates | I1's `PresetPrint` (SampleKey + SoundKey) | covers zones and every field; checked on the user's 51 files (19 distinct). Main's Identity is removed; `PresetStore.Twin` / `Variants` use the same keys. The direct rip (hook 1200) refuses a twin; the dialog warns and lets the user save. |
+| Header format | the union | `root` {midi, hz, how, confidence}, `rip` {game, romSha1, frame, srcn[], aram[] ints, brrSha1[], driver, listenSeconds, notes, envelope, playedLo/Hi}. `brrSha1` = the plain SHA-1 of the BRR bytes (main's), because the album pins that. The reader also takes both first builds' shapes (aram "$hex", listenFrames, a drum root with no midi). |
+| Sample listing | I1's heard-slot listing + main's `SampleAt` on `TryParseHeard` | ALttP's directory gaps (I1) and shift 13-15 samples (main) both list. |
+| Rip UI | I1's dialog | the Runaway tree's Save as preset (1800) now also takes a game voice's row (main's feature) and opens the dialog. |
+| Send to Presets / Add | I1's | keeps the name the user typed. |
+
+One change made during the merge: the octave rule's ceiling moved from key 108 to 120. With 108, Super Mario World's high bell (sample 2, really played around key 108) was moved down an octave and `FruityHost rip --dll` failed (+1200 cents at key 108). Now it lands at 0.0 cents.
+
+Tests on this branch (scratch folders only):
+
+| Check | Result | Deliberate bugs |
+|---|---|---|
+| `FruityHost rip <rom> --dll` on Cybernator, Super Buster Bros., Ys IV, SMW, ALttP | all 5 PASS (22 instruments, 10 warnings for information: software envelopes, driver bends, echo) | per sample: octave off and tuning not baked caught on every pitched sample; game notes ignored caught where audible |
+| `rip-test` (copy of the user's 51 presets) | root, envelope, ramp, format, export, readonly-root, dedup all PASS | 19, 20, 21, 22, 23, 24, 25, 27, 29 caught |
+| `rip-scan` (Cybernator) | runs | - |
+| `selftest --only instr-compat` with `BROKENNES_INSTR_LIBS` = copies of the user's 51 + the album's 158 presets | PASS on the 11-30 DLL and on this build; the per-file reports (checksum + played-sample hash) of the two DLLs are identical for all 209 files | 28 format number bumped |
+| `selftest` instr, runaway-snes, imodel-ui, editor, ui, ui-proof, layout | PASS | instr: no rip dialog, drop ignored, read-only writable caught |
+| `selftest` presets / `preset-test` | the one missed mutant known on main too ("SNES tuning is not set on the engine") | - |
+| Desktop + Workshop build | 0 errors | - |
+
+Left: I2 (zone suggester, key strip, kits, NOTE v7), the "merge duplicates" pass, and the open questions in 9.
+
+Independent check of the merge (2026-12-03, scratch only): the tests above re-run with the same results; old 11-30 DLL loads rips of 4 more games; 17 rips exported and checked by a separate BRR decoder (.wav = the S-DSP decode, smpl loop and root, .brr SHA-1 = the album reader's); export -> import twice -> one copy. New games with `rip --dll`: Out to Lunch and Knights of the Round PASS; Lemmings 2 (one-shot hits: the sample's period is not the note the game plays, a 14-semitone miss on #2) and Radical Rex (#5: the key check's spectral cents disagree with its own Hz reading; #20 drum waveform) fail the same way on main. Fixed: `SnesInstruments` keeps `ListenSeconds` through an edit; `rip` says NOT RUN (exit 2) when the game keyed no sample (Dragon Quest 5 at 1800 and 5400 frames). Gaps: the octave rule never fires on any tested game (switching it off passes every check); a hardware-curve GAIN ramp (Out to Lunch) is not measured, so those rips keep the first GAIN value (31-61 % envelope difference, said as warnings).
 
 ## 9. Open questions for the user (one at a time)
 
 1. **Edit loop**: after you rework a song in FL 2026, should the ROM be built from that FL 2026 project (notes, tempo, levels and instruments), or do you keep writing notes in the FL 10 projects and use FL 2026 only to choose instruments? (The design supports both per track; the answer sets what is built first.)
+   **Answered 2026-12-03:** "build from the fl 2026 project. i dont use fl10 anymore". The ROM is built from the user's FL 2026 project (notes, tempo, levels, instruments). The FL 10 projects are only the historical starting point; "whole song from FL 2026" (6.1) is the main path, "instruments only" a side mode.
 2. **Zones**: when a game plays one instrument over several samples, should the rip build the zoned preset by itself (you can still drag the splits), or should you pick the samples and key ranges by hand every time?
 3. **First rip targets**: which games do you want to rip from first? On this PC: Super Mario World, A Link to the Past, Wario's Woods.
 4. **Album instruments**: should a ripped preset replace an instrument for one track only, or become an album-wide instrument (every track using that MT-32 program gets it)?

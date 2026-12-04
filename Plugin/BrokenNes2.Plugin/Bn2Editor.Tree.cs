@@ -2,8 +2,8 @@
 //   a group header (Samples / Drums / Game voices / Sound effects, with its count and the duplicates folded into it) folds and unfolds the group;
 //   an instrument row: a play button (auditions it once over this instance's output), its waveform, its name (the user's, else the default), "x N" when duplicates were folded;
 //   clicking a row picks it for this channel (as the Instrument dropdown does); "Rename" types a new name for the picked row (Enter keeps it, Esc gives up), saved in the project.
-//   "Save as preset" (SNES, 2026-12-03): rips the picked sample (a game voice: its sample) into the preset library with the game's envelope and a musical root (PresetLibrary.Rip, Instruments/SnesRip.cs), named as the row.
-// Control ids 2250 (Rename), 2251 (Save as preset), 2260 + visible row (the row), 2280 + visible row (its play button); editor test hooks 895 - 899.
+// Control ids 2250 (Rename), 2260 + visible row (the row), 2280 + visible row (its play button), 1800 "Save as preset" (SNES instrument management, 2026-12-03: the picked
+// SNES sample goes to the Instruments view's rip dialog under its tree name); editor test hooks 895 - 899.
 using BrokenNes.Fruity;
 using BrokenNes2.Ui;
 
@@ -11,7 +11,7 @@ namespace BrokenNes2;
 
 public sealed unsafe partial class Bn2Editor
 {
-    public const int IdTreeRename = 2250, IdTreeSave = 2251, IdTreeRow = 2260, IdTreePlay = 2280;
+    public const int IdTreeRename = 2250, IdTreeRow = 2260, IdTreePlay = 2280, IdTreeSaveAs = 1800;
     private const int TreeRows = 20, TreeRowH = 22;
 
     private List<TreeItem> treeItems = [];
@@ -25,16 +25,7 @@ public sealed unsafe partial class Bn2Editor
     private string treeText = "";
 
     private bool TreeTyping => treeTyping;
-    private static bool IsTreeId(int id) => id == IdTreeRename || id == IdTreeSave || id is >= IdTreeRow and < IdTreePlay + TreeRows;
-
-    /// <summary>The SNES sample the picked row stands for (a game voice: the sample it keys), -1 when the row is not one (no row, another console).</summary>
-    private int TreeSaveSrcn(Emulator emu)
-    {
-        if (!emu.SamplerMode || emu.Snapshot == null || treeSelected < 0 || treeSelected >= treeItems.Count) return -1;
-        var it = treeItems[treeSelected];
-        if (it.Value >= RecipeValue) return it.Recipe is SpcRecipe r ? r.Srcn : -1;
-        return it.Value;
-    }
+    private static bool IsTreeId(int id) => id == IdTreeRename || id == IdTreeSaveAs || id is >= IdTreeRow and < IdTreePlay + TreeRows;
 
     private string TreeNameOr(Emulator? emu, string key, string fallback) => emu?.RunawayName(key) ?? fallback;
 
@@ -126,11 +117,11 @@ public sealed unsafe partial class Bn2Editor
         // Rename, and what the last action said
         int by = y + visible * TreeRowH + 4;
         Button(dc, IdTreeRename, treeTyping ? "Keep name" : "Rename", R(x, by, 84, 24), primary: treeTyping, enabled: treeSelected >= 0);
-        bool canSave = !treeTyping && TreeSaveSrcn(emu) >= 0;
+        bool snesRows = emu.SamplerMode && emu.Snapshot != null;
         int sayX = x + 90;
-        if (emu.SamplerMode) { Button(dc, IdTreeSave, "Save as preset", R(x + 90, by, 112, 24), primary: false, enabled: canSave); sayX = x + 208; }
-        string say = treeTyping ? "type, Enter keeps, Esc gives up" : treeMessage.Length > 0 ? treeMessage : treeSelected < 0 ? (emu.SamplerMode ? "pick a row to rename it or save it as a preset" : "pick a row to rename it") : "";
-        Txt(dc, say, R(sayX, by, w - (sayX - x), 24), Win32.DT_LEFT | Mid | Win32.DT_END_ELLIPSIS, treeTyping ? Warn : treeMessageOk ? Faint : Warn, fontSmall);
+        if (snesRows) { Button(dc, IdTreeSaveAs, "Save as preset", R(x + 90, by, 112, 24), primary: false, enabled: TreeRipRow(emu) >= 0); sayX = x + 208; }
+        string say = treeTyping ? "type, Enter keeps, Esc gives up" : treeMessage.Length > 0 ? treeMessage : treeSelected < 0 ? (snesRows ? "pick a row" : "pick a row to rename it") : "";
+        Txt(dc, say, R(sayX, by, x + w - sayX, 24), Win32.DT_LEFT | Mid | Win32.DT_END_ELLIPSIS, treeTyping ? Warn : treeMessageOk ? Faint : Warn, fontSmall);
         return true;
     }
 
@@ -174,10 +165,33 @@ public sealed unsafe partial class Bn2Editor
 
     private int thumbsDrawn;
 
+    /// <summary>The Instruments list row of the sample the picked tree row stands for (a sample row: its slot; a game voice: the sample it keys), else -1. The list is the snapshot's instruments in slot order.</summary>
+    private int TreeRipRow(Emulator emu)
+    {
+        if (treeSelected < 0 || treeSelected >= treeItems.Count || !emu.SamplerMode || emu.Snapshot is not { } snap) return -1;
+        var it = treeItems[treeSelected];
+        int srcn = it.Value >= RecipeValue ? it.Recipe is SpcRecipe r ? r.Srcn : -1 : it.Value;
+        if (srcn < 0) return -1;
+        int k = 0;
+        foreach (var i in snap.Instruments()) { if (i.Slot == srcn) return k; k++; }
+        return -1;
+    }
+
     private void TreeClick(int id)
     {
         var emu = plugin.Emulator;
         if (emu == null) return;
+        if (id == IdTreeSaveAs)
+        {
+            if (treeTyping) TreeRenameEnd(commit: true);
+            int row = TreeRipRow(emu);
+            if (row < 0) { treeMessage = "Pick a sample row first: Save as preset keeps the picked SNES sample"; treeMessageOk = false; return; }
+            var picked = treeItems[treeSelected];
+            SetView(1);                                  // (first: a change of view lets go of what the Instruments view was asking)
+            Inst().RequestRip(row, picked.Value < RecipeValue ? emu.RunawayName(picked.Key) ?? "" : "");     // (a game voice's name is the voice's, not the sample's)
+            treeMessage = ""; treeMessageOk = true;
+            return;
+        }
         if (id == IdTreeRename)
         {
             if (treeTyping) { TreeRenameEnd(commit: true); return; }
@@ -185,15 +199,6 @@ public sealed unsafe partial class Bn2Editor
             treeTyping = true;
             treeText = emu.RunawayName(treeItems[treeSelected].Key) ?? treeItems[treeSelected].Name;
             UiNative.SetFocus(Hwnd);                     // (typed characters reach this window: WM_CHAR -> UiChar -> TreeChar)
-            return;
-        }
-        if (id == IdTreeSave)
-        {
-            int srcn = TreeSaveSrcn(emu);
-            if (srcn < 0) { treeMessage = "Pick a SNES sample (or a game voice) first: Save as preset rips the row picked last"; treeMessageOk = false; return; }
-            var it0 = treeItems[treeSelected];
-            var res = PresetLibrary.Instance.Rip(emu, srcn, it0.Value < RecipeValue ? emu.RunawayName(it0.Key) : null, out _);
-            treeMessage = res.Message; treeMessageOk = res.Ok;
             return;
         }
         int r = id >= IdTreePlay ? id - IdTreePlay : id - IdTreeRow;
