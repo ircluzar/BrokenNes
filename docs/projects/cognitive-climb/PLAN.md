@@ -128,4 +128,24 @@ The questions and the user's answers are recorded in `climb/questions` and in th
 
 ## Answers
 
-(filled in during the interview)
+1. **ROMs (2026-12-04):** "X and T are back, and yes, you should make a small repo of roms on this pc so we dont have to depend on X and T too hard. we are still coming back from the disaster recovery and i will need to move the nas to another room later this week so avoid depending too much on it".
+   - Local store: `C:/BrokenNes-work/romstore` (hash-indexed, never in git). Copy from X:/T: once, gently (one file at a time), only what tests and climbs need. After that, nothing in the workline reads the NAS.
+
+2. **Timing on the fleet (2026-12-04):** "yes, run timing tests on the fleet. for work that isnt timing sensitive, you may redline the fleet boxes".
+   - Timed A/B: both builds interleaved on one exclusively leased PC, never compared across PCs. This replaces the "timed A/Bs stay on the dev PC" line in `C:/BrokenNes-work/fleet/RUN_1203.md`.
+   - Shared (non-timed) PCs may be loaded to full capacity. PEARL stays excluded.
+3. **Dispatcher (2026-12-04):** asked "OK to run this dispatcher?" (session-started script, lease file, agents never pick a PC, keeper stays disabled); answer: "yes".
+4. **Portfolio (2026-12-04):** "yes, start with these 12" (the 12 climbs in the Portfolio section, 3 waves, rig first; the bench waits).
+5. **Merging (2026-12-04):** asked "(a) verified bit-exact speed changes merge into local main without asking, never pushed; (b) accuracy fixes may re-record reference pictures when a test ROM or reference emulator proves the new one, each listed on the page; I recommend yes to both. OK?"; answer: "yes".
+   - Still ask first: a speed change that is not bit-exact; no test ROM or reference can prove the picture; a default the user sees or hears changes; old save states would stop loading.
+
+## ROM store (built 2026-12-04)
+
+- `C:/BrokenNes-work/romstore`: 234 files, 181 MB (210 copied from the NAS one at a time, 24 SMS files unpacked locally); 51 more files (895 MB, mostly N64 keepers) are indexed in place. Nothing referenced is lost. `index.json` (sha256), `missing.json`, `README.txt`, `REMAP.md`.
+- Tests still point at X:/T:. The remap proposal is in `REMAP.md`: one lookup in `Resolve-RomPath` (UAT/run-suite.ps1) covers all 14 case manifests; Workshop needs env variables plus one helper. This is RIG-GATE's first step.
+- Two lines of `UAT/determinism-roms.txt` are stale (files moved on T:); `C:/BrokenNes-work/sega_roms` and `sega_roster` no longer exist, so SMS cases skip until remapped.
+- Whole libraries were not copied: the seven 8/16-bit libraries total about 3.8 GB, N64 4.93 GB.
+- Library mirror (2026-12-04): asked "OK to copy those seven libraries to C: now?" (NES, SNES U, GB, GBC, SMS, GG, Genesis; about 3.8 GB; not N64); answer: "yes, copy those seven libraries". Target `C:/BrokenNes-work/romstore/lib/<console>`.
+  - Done 2026-12-04 (61 minutes, one file at a time, 0 read errors): 5,134 files, 3.84 GB. nes 758, snes 764, gb 622, gbc 1,035, sms 342, gg 665, md 948. Every file matches its listed size.
+  - Index: `lib_index.json` (sha256 from the local copy), separate from `index.json`. Resume or redo: `python C:/BrokenNes-work/romstore/_build/libcopy.py`.
+  - Still on the NAS only: Nintendo 64, the other Super Nintendo sub-folders, the other X:/EMULATION libraries.
