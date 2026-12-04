@@ -50,6 +50,8 @@ internal static class UiIds
     public const int Strength = 1180, Randomise = 1181, NudgeDown = 1182, NudgeUp = 1183, LockAll = 1184, UnlockAll = 1185,
         Undo = 1187, Redo = 1188, SendToPresets = 1189, Push = 1190, Remove = 1191;
     public const int SendName = 1194, SendOk = 1195, SendCancel = 1196;       // the name field that "Send to Presets" opens (round 6, presets)
+    // SNES instrument management (2026-12-03): the rip dialog "Send to Presets" opens for a SNES sample (its back stops clicks reaching what is under it)
+    public const int RipBack = 1500, RipTags = 1501, RipFolder = 1502, RipOctDown = 1503, RipOctUp = 1504, RipAudition = 1505, RipSave = 1506, RipSaveLoad = 1507, RipCancel = 1508;
     public const int FieldBase = 1200;            // + visible row 0..11 * FieldStride + part
     public const int FieldStride = 8;
     public const int PartControl = 0, PartMinus = 1, PartPlus = 2, PartLock = 3, PartSelect = 4;
@@ -64,6 +66,8 @@ internal static class UiIds
     public const int Load = 1670, Rename = 1671, Delete = 1672, Export = 1673, Import = 1674, Audition = 1675;
     public const int RenameInput = 1680, RenameOk = 1681, RenameCancel = 1682;
     public const int CaptureNote = 1683;          // instrument extraction: "Capture next note" (ROM mode only)
+    // SNES instrument management (2026-12-03), the library's second row: tags, export of the three files, drag out, audition at a key, duplicates, folders
+    public const int TagsEdit = 1700, TagsInput = 1701, TagsOk = 1702, ExportAll = 1703, DragFiles = 1704, KeyDown = 1705, KeyUp = 1706, CopyIn = 1707, Folders = 1708, DupFilter = 1709;
 }
 
 /// <summary>Deliberate faults the self-test switches on (hook 499) to prove each of its checks can fail. All zero in normal use: every one is a single
@@ -101,6 +105,7 @@ internal static class UiMutate
     public const int TreeKindsWrong = 1 << 25;       // every sample of the Runaway tree is filed under Samples (no Drums / Sound effects)
     public const int RenameNotSaved = 1 << 26;       // a renamed instrument's name is left out of the project
     public const int AuditionSilent = 1 << 27;       // a row's play button plays nothing
+    public const int RipDialogOff = 1 << 28;         // "Send to Presets" on a SNES sample opens the plain name field, not the rip dialog (SNES instrument management)
 
     public static bool Has(int bit) => (Mask & bit) != 0;
 }

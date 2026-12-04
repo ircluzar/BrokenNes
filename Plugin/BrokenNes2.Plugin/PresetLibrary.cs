@@ -45,7 +45,7 @@ internal sealed class PresetLibrary : IPresetLibrary, IPresetCapture, IPresetRip
         {
             var paths = ExtraRootPaths();
             string key = string.Join(";", paths);
-            if (key != extrasKey) { extras.Clear(); foreach (var pth in paths) extras.Add(new PresetStore(pth, readOnly: true)); extrasKey = key; folderChanges++; }
+            if (key != extrasKey) { extras.Clear(); foreach (var pth in paths) { var ps = new PresetStore(pth, readOnly: true); ps.Refresh(force: true); extras.Add(ps); } extrasKey = key; folderChanges++; }
             return extras;
         }
     }
@@ -90,7 +90,7 @@ internal sealed class PresetLibrary : IPresetLibrary, IPresetCapture, IPresetRip
     }
 
     /// <summary>Looks at the folder again now; returns how many presets (files) it lists.</summary>
-    public int Rescan() { Store.Refresh(force: true); return Store.Entries.Count; }
+    public int Rescan() { Store.Refresh(force: true); foreach (var x in Extras) x.Refresh(force: true); return Store.Entries.Count; }
 
     private bool InLibrary(LoadedPreset lp)
     {

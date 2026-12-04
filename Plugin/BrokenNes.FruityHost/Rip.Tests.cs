@@ -196,14 +196,13 @@ internal static partial class RipChecks
 
     // ---- test 3: a software GAIN ramp (synthetic: no game on this PC ramps GAIN in the windows scanned) ----
 
-    private static R Ramp()
+    /// <summary>The made-up ramp game (voice 0 keyed in GAIN mode at direct $7F, a software fade to $14 over one second, held, key-off at 1.6 s) and its rip: a one-zone v6 preset.</summary>
+    internal static (PresetData? D, RipPlan? Plan, string? Why, SpcSnapshot Snap, byte[] Regs, List<(long T, byte Reg, byte Val)> Writes, int Srcn) RampRip()
     {
-        var r = new R();
         var snap = ImodelData.SnesWithSamples();
         var info = snap.Instruments().FirstOrDefault(i => i.Loops);
-        if (info.Blocks == 0) { r.Fail.Add("the made-up sound memory has no looping sample"); return r; }
+        if (info.Blocks == 0) return (null, null, "the made-up sound memory has no looping sample", snap, [], [], -1);
         int srcn = info.Slot;
-        // the "game": voice 0 keyed in GAIN mode at direct $7F, then a software fade to $14 over one second (a write every 512 samples), held, key-off at 1.6 s
         var writes = new List<(long T, byte Reg, byte Val)> { (100, 0x00, 0x60), (100, 0x01, 0x60), (100, 0x02, 0x00), (100, 0x03, 0x10), (100, 0x04, (byte)srcn), (100, 0x05, 0x00), (100, 0x07, 0x7F), (1000, 0x4C, 0x01) };
         for (int k = 1; k <= 62; k++) writes.Add((1000 + k * 512, 0x07, (byte)Math.Round(127 - (127 - 20) * k / 62.0)));
         long koff = 1000 + (long)(1.6 * 32000);
@@ -218,6 +217,13 @@ internal static partial class RipChecks
         var notes = SpcRecipes.Notes(log, end, (long)(20 * 32000), now, out _, out _);
         var g = new GameAt("Made-up ramp game.sfc", new string('0', 40), 0, new SpcSnapshot((byte[])snap.Aram.Clone(), regs), notes);
         var d = Rip(g, srcn, out var plan, out string? why);
+        return (d, plan, why, snap, regs, writes, srcn);
+    }
+
+    private static R Ramp()
+    {
+        var r = new R();
+        var (d, plan, why, snap, regs, writes, srcn) = RampRip();
         if (d == null) { r.Fail.Add("no rip: " + why); return r; }
         r.Note.Add(plan!.RampNote.Length > 0 ? plan.RampNote : "(no ramp found)");
 

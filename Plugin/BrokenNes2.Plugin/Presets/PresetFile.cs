@@ -143,7 +143,7 @@ public static class PresetFile
         int p = 0;
         void U16(int v) { o[p++] = (byte)v; o[p++] = (byte)(v >> 8); }
         void U32(uint v) { o[p++] = (byte)v; o[p++] = (byte)(v >> 8); o[p++] = (byte)(v >> 16); o[p++] = (byte)(v >> 24); }
-        U32(Magic); U16(FormatVersion); U16(0); U32((uint)header.Length);
+        U32(Magic); U16(PresetMutants.On(PresetMutants.FormatBumped) ? FormatVersion + 1 : FormatVersion); U16(0); U32((uint)header.Length);
         header.CopyTo(o, p); p += header.Length;
         U16(blobs.Count);
         foreach (var b in blobs) { U32(b.Tag); U32((uint)b.Data.Length); b.Data.CopyTo(o, p); p += b.Data.Length; }
@@ -491,6 +491,6 @@ internal static class PresetMutants
         GbDutyDropped = 10, ProjectKeepsNothing = 11, ExportWritesWrong = 12, SearchIgnoresTags = 13, RenameKeepsOldName = 14, DeleteKeepsFile = 15,
         NoteNotChecked = 16, NoteRecipesDropped = 17, VoiceIgnored = 18,
         // SNES instrument management (2026-12-03): the rip, the library and the export
-        RipRingIgnored = 19, RipRootOctaveOff = 20, RipTuneNotBaked = 21, RipRampDropped = 22, DedupByteIdentity = 23, ExtraRootWritable = 24, ExportLoopDropped = 25, DropIgnored = 26, ExtrasDropped = 27;
+        RipRingIgnored = 19, RipRootOctaveOff = 20, RipTuneNotBaked = 21, RipRampDropped = 22, DedupByteIdentity = 23, ExtraRootWritable = 24, ExportLoopDropped = 25, DropIgnored = 26, ExtrasDropped = 27, FormatBumped = 28;
     public static bool On(int m) => Active == m;
 }

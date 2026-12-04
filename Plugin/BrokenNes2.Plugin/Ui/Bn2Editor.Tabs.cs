@@ -50,7 +50,30 @@ public sealed unsafe partial class Bn2Editor
 
     private UiCanvas Canvas() => canvas ??= new UiCanvas((id, r) => AddHit(id, r, Kind.Ui));
     private InstrumentsPanel Inst() => instPanel ??= new InstrumentsPanel(Canvas()) { KnobEdited = plugin.AutomatedKnobEdited };
-    private PresetsPanel Presets() => presetPanel ??= new PresetsPanel(Canvas()) { ChooseFile = ChooseTabFile };
+    private PresetsPanel Presets() => presetPanel ??= new PresetsPanel(Canvas()) { ChooseFile = ChooseTabFile, DragOutFiles = files => DragOut.DragFiles(Hwnd, files), ChooseFolder = ChooseTabFolder };
+
+    /// <summary>A folder for the Folders button: the user picks any preset file in it (the file dialog is the one the tab already uses; a test names the folder through hook 414).</summary>
+    private string? ChooseTabFolder(string title)
+    {
+        string? named = testTabFile;
+        testTabFile = null;
+        if (named != null) return named.Length == 0 ? null : Directory.Exists(named) ? named : Path.GetDirectoryName(named);
+        string? file = Win32.ChooseFile(Hwnd, title + ": pick any preset in it", "BrokenNes2 presets (*.bn2preset)|*.bn2preset|All files (*.*)|*.*");
+        return file == null ? null : Path.GetDirectoryName(file);
+    }
+
+    /// <summary>Files dropped on the window (WM_DROPFILES): each .bn2preset is loaded into this instance (the last one wins) and kept in the library; the Presets view shows what happened.</summary>
+    private void FilesDropped(List<string> files)
+    {
+        PresetHost.Current = plugin;
+        if (UiServices.Presets is not IPresetLibraryMore more) return;
+        ActionResult? last = null;
+        foreach (var f in files) last = more.Dropped(f);
+        if (last == null) return;
+        SetView(2);
+        Presets().Say(last.Value);
+        Refresh();
+    }
 
     private void UiDispose()
     {
@@ -259,6 +282,7 @@ public sealed unsafe partial class Bn2Editor
                     8 => instPanel == null ? null : instPanel.StatusOk ? "1" : "0",
                     9 => instPanel?.SelectedName,
                     17 => instPanel?.NameText,                // the name field "Send to Presets" opens (round 6, presets)
+                    20 => instPanel?.RipText,                 // the rip dialog: title|root|envelope|duplicate (SNES instrument management)
                     18 => presetPickMessage,                  // what the Emulator tab's preset picker last said
                     19 => plugin.PresetNote,                  // the note about the project's preset, if any
                     12 => tabError,
@@ -280,7 +304,7 @@ public sealed unsafe partial class Bn2Editor
                 {
                     0 => instPanel.ListFirstRow, 1 => instPanel.ListCount, 2 => instPanel.SelectedInstrument, 3 => instPanel.FieldFirstRow, 4 => instPanel.FieldCount,
                     5 => instPanel.HexSelected, 6 => instPanel.HexFirstRow, 7 => instPanel.BlobIndex, 8 => instPanel.WaveColumns, 9 => instPanel.Strength,
-                    10 => instPanel.WantsKeys ? 1 : 0, 11 => instPanel.StatusOk ? 1 : 0, 12 => instPanel.Naming ? 1 : 0, _ => -1,
+                    10 => instPanel.WantsKeys ? 1 : 0, 11 => instPanel.StatusOk ? 1 : 0, 12 => instPanel.Naming ? 1 : 0, 13 => instPanel.Ripping ? 1 : 0, _ => -1,
                 };
             case 421:
                 if (presetPanel == null) return -1;
