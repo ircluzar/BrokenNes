@@ -14,6 +14,9 @@ public interface IGbApu
     void Tick(int tCycles);
     /// <summary>512 Hz frame-sequencer step (falling edge of DIV bit 4, bit 5 at double speed).</summary>
     void FrameSequencerStep();
+    /// <summary>Rising edge of the same DIV bit (half a period later, unless DIV was written). Optional: a sound chip that is not told
+    /// times it itself.</summary>
+    void FrameSequencerRise() { }
     /// <summary>Registers $FF10-$FF3F by their low byte.</summary>
     byte ReadRegister(int reg);
     void WriteRegister(int reg, byte v);

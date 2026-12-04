@@ -368,7 +368,9 @@ public sealed class BOARD_GB : IGbCpuBus
         bool apuBefore = (divCounter >> ApuBit & 1) != 0;
         divCounter = value;
         if (before && !TimerInput()) IncrementTima();
-        if (apuBefore && (divCounter >> ApuBit & 1) == 0) Apu.FrameSequencerStep();
+        bool apuAfter = (divCounter >> ApuBit & 1) != 0;
+        if (apuBefore && !apuAfter) Apu.FrameSequencerStep();
+        else if (!apuBefore && apuAfter) Apu.FrameSequencerRise();
     }
 
     private void IncrementTima()

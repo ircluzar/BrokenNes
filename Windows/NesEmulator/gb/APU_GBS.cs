@@ -67,6 +67,12 @@ public sealed class APU_GBS : IGbApu, IApuExtChannels
         for (int i = 0; i < liveCount; i++) live[i].FrameSequencerStep();
     }
 
+    public void FrameSequencerRise()
+    {
+        main.FrameSequencerRise();
+        for (int i = 0; i < liveCount; i++) live[i].FrameSequencerRise();
+    }
+
     public byte ReadRegister(int reg) => main.ReadRegister(reg);
     public void WriteRegister(int reg, byte v) => main.WriteRegister(reg, v);
 

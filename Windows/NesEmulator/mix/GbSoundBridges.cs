@@ -70,6 +70,7 @@ namespace NesEmulator.Mix
         public int SampleRate => back.GetSampleRate();
         public void ResetPostBoot() => front.ResetPostBoot();
         public void FrameSequencerStep() => front.FrameSequencerStep();
+        public void FrameSequencerRise() => front.FrameSequencerRise();
         public byte ReadRegister(int reg) => front.ReadRegister(reg);
         public void WriteRegister(int reg, byte v) => front.WriteRegister(reg, v);
         // FA-ST-2: the bridge and its NES chip follow the Game Boy unit (driveOnly: the chip is the running NES's own and is saved by it)
