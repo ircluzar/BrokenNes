@@ -38,7 +38,8 @@ Output: a ranked list of steps with expected gains, in this doc.
 ## Phase R results (2026-12-03)
 
 Measured on the fleet (one job per idle PC, EventPipe sample profiles + X86_TIMEPROBE / X86_JITSTAT runs) and on the dev PC under a heavylock slot.
-Raw data: C:\BrokenNes-work	rickle (profiles, bucket.py) and C:\BrokenNes-workfleetesults	r1203w0..w3.
+Raw data: C:\BrokenNes-work	rickle (profiles, bucket.py) and C:\BrokenNes-workfleet
+esults	r1203w0..w3.
 
 ### Presets (tools/x86bench, `x86bench presets`)
 
@@ -107,6 +108,15 @@ No CPU model takes a slower path: every model compiles the same blocks and inter
 3. **CPU: link cross-page block exits / cheaper Exec1 dispatch**: ~20% of StarCraft/AoE time is dispatch, ~11-17% uncompiled steps. The only big lever for the S3 games; it is JIT-lane work (all models gain).
 4. **VGA REP MOVS bulk path**: ~13% of Quake DOS (mode 13h frame copy); est. 1.1x on DOS games.
 5. Not worth a step now: S3 Trio64 2D / render (~1%), sound (3-5%), Voodoo MMIO word cost (~4%). ViRGE: unmeasured until a state exists.
+
+### Phase B results
+
+| Step | Branch / commit | Voodoo Q2 (voodoo preset) | Bit-exact evidence |
+|---|---|---|---|
+| B1 native pixel loop on a per-triangle snapshot | x86-trickle-b1 004ba3bb | dev PC 1.09x (noisy); CORAL 1.02x | 4 reps x 600 frames identical to main; --x86voodoo 22/22 |
+| B2 ordered raster worker + front-buffer-only picture wait | x86-trickle-b2 e668f4ca + 7ad18bb2 | dev PC 1.48x (4 reps: 26.7 -> 18.1 ms); CORAL (fleet PC running nothing else, interleaved, 4 reps each) 28.4 -> 21.2 ms = 1.34x | frames + state bytes identical: main / X86_VDOTHREADS=0 / 1 (2000 frames on CORAL + QUARTZ, 400 on the dev PC); StarCraft, AoE, Quake DOS, q2, gf256 identical to main |
+
+What limits B2 now: the single worker. X86_VDOSYNCLOG=1 shows the picture skips its wait on ~88% of frames, but when a whole Quake II scene is queued (~1000 jobs) the worker is behind (~0.2 s of waits per 100 frames). Next for the Voodoo: make the raster itself faster (rank 2, per-mode pixel paths) or split rows over 2+ workers (needs a barrier for queued texture stores and rotating stipple).
 
 ## Techniques to carry down
 
