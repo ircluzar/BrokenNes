@@ -95,6 +95,10 @@ public sealed class PPU_GB
     public void ResetPostBoot()
     {
         Lcdc = 0x91; Bgp = 0xFC; Obp0 = 0xFF; Obp1 = 0xFF; Scx = Scy = Wy = Wx = Lyc = 0; statEnable = 0;
+        // A Color that found a monochrome cartridge: its boot ROM wrote one background and two object palettes through the
+        // auto-incrementing index registers and chose the monochrome object priority (mooneye misc/boot_hwio-C: BCPS reads $C8,
+        // OCPS $D0, OPRI $FF).
+        vbk = 0; bcps = (byte)(CompatMode ? 0x88 : 0); ocps = (byte)(CompatMode ? 0x90 : 0); opri = (byte)(CompatMode ? 1 : 0);
         ly = 153; dot = 396; visMode = 1; drawing = false; lyReadsZero = true; lyCmpVis = 0; lyCmpIrq = 0;
         src0 = false; src1 = true; src2 = false; statLine = false;
         windowLine = 0; windowYTriggered = false; firstLine = false; skipFrame = false; offDots = 0;
@@ -713,9 +717,10 @@ public sealed class PPU_GB
             case 0x4B: return Wx;
             case 0x4F: return Model == GbModel.Cgb ? (byte)(0xFE | vbk) : (byte)0xFF;
             case 0x68: return Model == GbModel.Cgb ? (byte)(bcps | 0x40) : (byte)0xFF;
-            case 0x69: return Model == GbModel.Cgb ? (VramBlocked ? (byte)0xFF : BgPalRam[bcps & 0x3F]) : (byte)0xFF;
+            // With a monochrome cartridge the Color's palette data ports are closed: they read $FF and ignore writes (unused_hwio-C).
+            case 0x69: return Cgb ? (VramBlocked ? (byte)0xFF : BgPalRam[bcps & 0x3F]) : (byte)0xFF;
             case 0x6A: return Model == GbModel.Cgb ? (byte)(ocps | 0x40) : (byte)0xFF;
-            case 0x6B: return Model == GbModel.Cgb ? (VramBlocked ? (byte)0xFF : ObjPalRam[ocps & 0x3F]) : (byte)0xFF;
+            case 0x6B: return Cgb ? (VramBlocked ? (byte)0xFF : ObjPalRam[ocps & 0x3F]) : (byte)0xFF;
             case 0x6C: return Model == GbModel.Cgb ? (byte)(0xFE | opri) : (byte)0xFF;
             default: return 0xFF;
         }
@@ -771,17 +776,17 @@ public sealed class PPU_GB
             case 0x4F: if (Model == GbModel.Cgb) vbk = (byte)(v & 1); break;
             case 0x68: if (Model == GbModel.Cgb) bcps = (byte)(v & 0xBF); break;
             case 0x69:
-                if (Model != GbModel.Cgb) break;
+                if (!Cgb) break;
                 if (!VramBlocked) BgPalRam[bcps & 0x3F] = v;
                 if ((bcps & 0x80) != 0) bcps = (byte)(0x80 | ((bcps + 1) & 0x3F));
                 break;
             case 0x6A: if (Model == GbModel.Cgb) ocps = (byte)(v & 0xBF); break;
             case 0x6B:
-                if (Model != GbModel.Cgb) break;
+                if (!Cgb) break;
                 if (!VramBlocked) ObjPalRam[ocps & 0x3F] = v;
                 if ((ocps & 0x80) != 0) ocps = (byte)(0x80 | ((ocps + 1) & 0x3F));
                 break;
-            case 0x6C: if (Model == GbModel.Cgb) opri = (byte)(v & 1); break;
+            case 0x6C: if (Cgb) opri = (byte)(v & 1); break;
         }
     }
 

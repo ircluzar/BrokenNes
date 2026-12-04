@@ -48,6 +48,7 @@ public sealed class BOARD_GB : IGbCpuBus
     public byte[] Wram => wram;
     public byte[] Hram => hram;
     private byte ie, iflag = 0xE1;
+    private byte io72, io73, io74, io75;   // the Color's undocumented read/write registers
     private int wramBank = 1;
 
     public GbButtons Buttons;
@@ -98,7 +99,9 @@ public sealed class BOARD_GB : IGbCpuBus
         if (Ppu.CompatMode) GbCompatPalettes.Apply(Ppu, Cart);
         Apu.ResetPostBoot();
         Array.Clear(wram); Array.Clear(hram);
-        ie = 0; iflag = 0xE1; wramBank = 1; joypSelect = 0x00;
+        // P1 after the boot ROM: a Color with a monochrome cartridge leaves both select lines high (mooneye misc/boot_hwio-C: $FF00 = $FF).
+        ie = 0; iflag = 0xE1; wramBank = 1; joypSelect = Model == GbModel.Cgb && !cgbGame ? (byte)0x30 : (byte)0x00;
+        io72 = io73 = io74 = io75 = 0;
         // DIV's 16-bit counter at the hand-over, in this board's frame (a read sees the counter after its own M-cycle, so the
         // documented values are 4 lower here: DMG $ABCC -> $ABC8). Color with a Color cartridge: gambatte div/start_inc_1/_2
         // (cgb04c) read 1E in M-cycle 24 and 1F in M-cycle 25. Color with a monochrome cartridge (the boot ROM takes longer: it
@@ -283,16 +286,25 @@ public sealed class BOARD_GB : IGbCpuBus
         {
             case 0x00: return ReadJoypad();
             case 0x01: return sb;
-            case 0x02: return (byte)(sc | (Model == GbModel.Cgb ? 0x7C : 0x7E));
+            case 0x02: return (byte)(sc | (CgbMode ? 0x7C : 0x7E));   // the fast-clock bit only exists in Color mode
             case 0x04: return (byte)(divCounter >> 8);
             case 0x05: return tima;
             case 0x06: return tma;
             case 0x07: return (byte)(tac | 0xF8);
             case 0x0F: return (byte)(iflag & ~irqNew | 0xE0);
             case 0x46: return dmaReg;
-            case 0x4D: return Model == GbModel.Cgb ? (byte)(0x7E | (DoubleSpeed ? 0x80 : 0) | (key1 & 1)) : (byte)0xFF;
-            case 0x55: return Model == GbModel.Cgb ? (byte)((hdmaActive ? 0 : 0x80) | ((hdmaBlocks - 1) & 0x7F)) : (byte)0xFF;
-            case 0x70: return Model == GbModel.Cgb ? (byte)(0xF8 | wramBank) : (byte)0xFF;
+            // A Color running a monochrome cartridge hides its Color-only registers: KEY1, HDMA5, SVBK and $FF74 read $FF
+            // (mooneye misc/boot_hwio-C and misc/bits/unused_hwio-C, both DMG-header ROMs verified on a CGB).
+            case 0x4D: return CgbMode ? (byte)(0x7E | (DoubleSpeed ? 0x80 : 0) | (key1 & 1)) : (byte)0xFF;
+            case 0x55: return CgbMode ? (byte)((hdmaActive ? 0 : 0x80) | ((hdmaBlocks - 1) & 0x7F)) : (byte)0xFF;
+            case 0x70: return CgbMode ? (byte)(0xF8 | wramBank) : (byte)0xFF;
+            // The Color's undocumented registers: $FF72 and $FF73 hold 8 bits, $FF74 holds 8 bits in Color mode only,
+            // $FF75 holds bits 4-6. $FF76 / $FF77 (PCM12 / PCM34, the channels' digital outputs) read 0 here: silence.
+            case 0x72: return Model == GbModel.Cgb ? io72 : (byte)0xFF;
+            case 0x73: return Model == GbModel.Cgb ? io73 : (byte)0xFF;
+            case 0x74: return CgbMode ? io74 : (byte)0xFF;
+            case 0x75: return Model == GbModel.Cgb ? (byte)(0x8F | io75) : (byte)0xFF;
+            case 0x76: case 0x77: return Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF;
         }
         if (r >= 0x10 && r <= 0x3F) return Apu.ReadRegister(r);
         if (r >= 0x40 && r <= 0x4B || r == 0x4F || r >= 0x68 && r <= 0x6C) return Ppu.ReadRegister(r);
@@ -305,7 +317,7 @@ public sealed class BOARD_GB : IGbCpuBus
         {
             case 0x00: joypSelect = (byte)(v & 0x30); UpdateJoypadIrq(); return;
             case 0x01: sb = v; return;
-            case 0x02: sc = (byte)(v & (Model == GbModel.Cgb ? 0x83 : 0x81)); if ((sc & 0x81) == 0x81) { serialBits = 8; serialCounter = 0; } return;
+            case 0x02: sc = (byte)(v & (CgbMode ? 0x83 : 0x81)); if ((sc & 0x81) == 0x81) { serialBits = 8; serialCounter = 0; } return;
             case 0x04: SetDiv(0); return;
             case 0x05:
                 if (timaState == 2) return;            // the reload cycle wins over a TIMA write
@@ -322,12 +334,17 @@ public sealed class BOARD_GB : IGbCpuBus
             case 0x0F: iflag = (byte)(v & 0x1F | irqNew); return;
             case 0x46: dmaReg = v; dmaSource = (ushort)(v << 8); dmaPendingCycles = 2; return;
             case 0x4D: if (Model == GbModel.Cgb) key1 = (byte)(v & 1); return;
-            case 0x51: hdmaSrc = (ushort)((hdmaSrc & 0x00F0) | v << 8); return;
-            case 0x52: hdmaSrc = (ushort)((hdmaSrc & 0xFF00) | (v & 0xF0)); return;
-            case 0x53: hdmaDst = (ushort)((hdmaDst & 0x00F0) | (v & 0x1F) << 8); return;
-            case 0x54: hdmaDst = (ushort)((hdmaDst & 0x1F00) | (v & 0xF0)); return;
-            case 0x55: if (Model == GbModel.Cgb) StartVramDma(v); return;
-            case 0x70: if (Model == GbModel.Cgb) { wramBank = v & 7; if (wramBank == 0) wramBank = 1; } return;
+            case 0x51: if (CgbMode) hdmaSrc = (ushort)((hdmaSrc & 0x00F0) | v << 8); return;
+            case 0x52: if (CgbMode) hdmaSrc = (ushort)((hdmaSrc & 0xFF00) | (v & 0xF0)); return;
+            case 0x53: if (CgbMode) hdmaDst = (ushort)((hdmaDst & 0x00F0) | (v & 0x1F) << 8); return;
+            case 0x54: if (CgbMode) hdmaDst = (ushort)((hdmaDst & 0x1F00) | (v & 0xF0)); return;
+            case 0x55: if (CgbMode) StartVramDma(v); return;   // no VRAM DMA with a monochrome cartridge ($FF55 keeps reading $FF: unused_hwio-C)
+            case 0x72: io72 = v; return;
+            case 0x73: io73 = v; return;
+            case 0x74: if (CgbMode) io74 = v; return;
+            case 0x75: io75 = (byte)(v & 0x70); return;
+            // SVBK does nothing with a monochrome cartridge (unused_hwio-C writes $FF to it with its stack at $DFFF and returns).
+            case 0x70: if (CgbMode) { wramBank = v & 7; if (wramBank == 0) wramBank = 1; } return;
         }
         if (r >= 0x10 && r <= 0x3F)
         {
@@ -519,7 +536,7 @@ public sealed class BOARD_GB : IGbCpuBus
         using var ms = new MemoryStream();
         using (var w = new BinaryWriter(ms))
         {
-            w.Write("GBST"u8); w.Write(3);   // 2: + the picture (frames the LCD does not fully draw keep earlier pixels, so a load must bring them back); 3: + dotAcc
+            w.Write("GBST"u8); w.Write(4);   // 4: + $FF72-$FF75; 2: + the picture (frames the LCD does not fully draw keep earlier pixels, so a load must bring them back); 3: + dotAcc
             Core.SaveState(w); Ppu.SaveState(w); Apu.SaveState(w); Cart.SaveState(w);
             w.Write(wram); w.Write(hram); w.Write(ie); w.Write(iflag); w.Write(wramBank); w.Write(joypSelect);
             w.Write(divCounter); w.Write(tima); w.Write(tma); w.Write(tac); w.Write(timaState);
@@ -528,6 +545,7 @@ public sealed class BOARD_GB : IGbCpuBus
             w.Write(key1); w.Write(hdmaActive); w.Write(hdmaRequest); w.Write(hdmaBlocks); w.Write(hdmaSrc); w.Write(hdmaDst);
             w.Write(DoubleSpeed); w.Write(CycleCount);
             w.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Ppu.FrameBuffer.AsSpan())); w.Write(Ppu.ShadeBuffer);
+            w.Write(io72); w.Write(io73); w.Write(io74); w.Write(io75);
             w.Write(dotAcc);   // the clock-variant CPUs' (GB-NESCLOCK, GB-SNESCLOCK, GB-HALF...) fraction of a dot: left out, a load kept the live one and the picture drifted (bfuzz undo-mismatch)
         }
         return ms.ToArray();
@@ -538,7 +556,7 @@ public sealed class BOARD_GB : IGbCpuBus
         using var r = new BinaryReader(new MemoryStream(state));
         if (r.ReadUInt32() != 0x54534247) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         int version = r.ReadInt32();
-        if (version is not (1 or 2 or 3)) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
+        if (version is not (1 or 2 or 3 or 4)) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         Core.LoadState(r); Ppu.LoadState(r); Apu.LoadState(r); Cart.LoadState(r);
         r.ReadBytes(wram.Length).CopyTo(wram, 0); r.ReadBytes(hram.Length).CopyTo(hram, 0);
         ie = r.ReadByte(); iflag = r.ReadByte(); wramBank = r.ReadInt32(); joypSelect = r.ReadByte();
@@ -552,6 +570,8 @@ public sealed class BOARD_GB : IGbCpuBus
             r.ReadBytes(Ppu.FrameBuffer.Length * 4).CopyTo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Ppu.FrameBuffer.AsSpan()));
             r.ReadBytes(Ppu.ShadeBuffer.Length).CopyTo(Ppu.ShadeBuffer, 0);
         }
+        if (version >= 4) { io72 = r.ReadByte(); io73 = r.ReadByte(); io74 = r.ReadByte(); io75 = r.ReadByte(); }
+        else io72 = io73 = io74 = io75 = 0;
         dotAcc = version >= 3 ? r.ReadDouble() : 0;
     }
 }
