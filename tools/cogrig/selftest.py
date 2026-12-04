@@ -868,6 +868,19 @@ def part_unit(rep, log):
             set(tb) == {"sc98", "aoe"} and all(x.lower().startswith("c:" + chr(92) + "brokennes" + chr(92) + "x86" + chr(92) + "data" + chr(92))
                                                for k in tb for x in [tb[k]["state"]] + tb[k]["args"][5::2])
             and tb["sc98"]["state"].endswith("st_sbingame2.bin") and tb["aoe"]["state"].endswith("st_a23.bin"), sorted(tb))
+        # ---- rule cogrig-hl3: foreign CPU over the runner's frames span; exactness needs legs of both arms
+        smp = [(float(t), 1.0 * t + (2.0 if t >= 4 else 0.5 * t), 0.9 * t) for t in range(0, 21)]     # 2 s of foreign work in the first 4 s
+        fg, sp = xr.frames_span(smp, 20.0, 10.0)                 # span [8.7, 19.7]: busy 1.0/s, own 0.9/s
+        fg2, sp2 = xr.frames_span(smp, 20.0, 18.0)               # span [0.7, 19.7]: takes in most of the early burst
+        rec("x86 runner: foreign CPU over the frames span (the load phase's own kernel work is outside it)",
+            abs(fg - 0.1) < 1e-9 and abs(sp - 11.0) < 1e-9 and fg2 > 0.18 and xr.frames_span(smp[:2], 20.0, 10.0) == (None, None)
+            and xr.frames_span(smp, 20.0, 25.0) == (None, None), "span %.3f %.1f s; with the load phase %.3f" % (fg, sp, fg2))
+
+        def idl(legs):
+            return E.identity([{"preset": "p", "legs": [{"rc": 0, "arm": a, "hash": h, "work": 1, "units": 1} for a, h in legs]}])
+        i1, i2, i3, i4 = idl([("A", "x")]), idl([("A", "x"), ("B", "x")]), idl([("A", "x"), ("B", "y")]), idl([("A", "x"), ("A", "y")])
+        rec("exactness: a quad cut after one arm's leg is no evidence of a difference; two arms that differ are",
+            i1[3] is None and i1[4] and i2[3] is True and i3[3] is False and i4[0] is not None, "%s %s %s" % (i1[3], i2[3], i3[3]))
         # one real leg on Windows: explicit NORMAL priority even under a below-normal parent, and the fallback CPU
         # accounting (system busy minus the runner's cpu_ms) when the job object is not available
         if audit.WIN:
@@ -891,6 +904,13 @@ def part_unit(rep, log):
             rec("a leg gets NORMAL_PRIORITY_CLASS explicitly, also under a below-normal parent",
                 low == "below_normal" and leg["rc"] == 0 and leg["priority"] == "normal" and leg2["priority"] == "normal",
                 "parent %s leg %s" % (low, leg["priority"]))
+            fr = os.path.join(root, "fgn_runner.py")
+            open(fr, "w").write("print('COGRIG v1 key=p ms=10.0 clock=wall units=1 hash=h work=1 fgn_cpu=0.0123 fgn_span_s=27.5')" + chr(10))
+            sess3 = dict(sess, runner="{python} -I %s" % fr.replace(chr(92), "/"))
+            leg3 = legrun.run_leg(sess3, "A", "p", os.path.join(root, "leg3"), 60, pr, 0, 2, {"timed_units": 100})
+            rec("a runner that reports fgn_cpu: its frames-span value is the leg's foreign CPU, the whole-leg value is kept beside it",
+                leg3["rc"] == 0 and leg3["foreign_cpu"] == 0.0123 and leg3["foreign_src"] == "runner_span" and leg3["foreign_span_s"] == 27.5
+                and "foreign_cpu_leg" in leg3 and leg3["foreign_src_leg"] == "job_object", "%s %s" % (leg3.get("foreign_cpu"), leg3.get("error")))
             rec("CPU accounting: job object normally; fallback system busy minus the runner's cpu_ms without it",
                 leg["foreign_src"] == "job_object" and leg["tree_cpu_s"] is not None and leg2["rc"] == 0
                 and leg2["tree_cpu_s"] is None and leg2["foreign_src"] == "runner_cpu_ms" and isinstance(leg2["foreign_cpu"], float),

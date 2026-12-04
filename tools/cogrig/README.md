@@ -2,7 +2,7 @@
 
 One script gives the verdict of a speed try: **keep**, **revert** or **unclear**. It runs two arms (A = base, B = try)
 interleaved on one PC, in A B B A blocks, checks that the PC is idle around every block, and applies one frozen
-sequential rule (`cogrig-hl2`, constants in `rule.json`). Plan: `docs/projects/cognitive-climb/PLAN.md`.
+sequential rule (`cogrig-hl3`, constants in `rule.json`). Plan: `docs/projects/cognitive-climb/PLAN.md`.
 
 Python 3 standard library only. Run everything with `python -I`. Nothing here imports numpy.
 
@@ -65,7 +65,7 @@ a reader sees the old file or the whole new one.
   average. The merge-time re-measure corrects it.
 - A second measurement is a new session, judged alone. There are no extensions.
 
-## The rule `cogrig-hl2`
+## The rule `cogrig-hl3`
 
 - **Leg**: one runner process. **Quad**: one discarded primer leg of the quad's first arm, then 4 timed legs of one
   preset in order ABBA or BAAB; the order of quad `i` is the low bit of `sha256(seed + ":" + i)`,
@@ -223,6 +223,15 @@ Canary reference: taken at the start of each chunk, and only after a load sample
 busy PC would hide the load). It must be within 1.0% of the session's first reference (from the first chunk's log) and, on a
 certified cell, of the reference stored at certification (`canary_ref` in `session.json`). A chunk that
 cannot get such a reference ends as not idle; three in a row end the session as `rig_not_idle`.
+
+**Scope of the foreign CPU (hl3).** By default it is everything outside the leg's process tree over the whole leg
+(job object). A runner may report `fgn_cpu=` measured over the span that matters, and that value is then judged
+(`foreign_src` `runner_span`; the whole-leg value stays in the record as `foreign_cpu_leg`). `runners/x86.py` does:
+its span is the warm-up frames plus the timed window, with 1 s before them. Reason, measured on QUARTZ
+(`C:/BrokenNes-work/cog/RIG-TIMING/diag/legdiag.py`, one sc98 leg, every process's CPU sampled each second): the
+leg's first 20 s read 3.9 GB of disks and state, and the kernel works 5.5 to 6 CPU-seconds for it (System process
+4.3 s, interrupt time 1.6 s, Defender 0.3 s). Over the whole 50 s leg that is 0.12 to 0.14 logical CPU, above the
+0.08 limit on every leg, for work the leg causes itself. In the frames span the rest of the PC used 0.03.
 
 A quad is dirty when a leg has foreign CPU over 0.08 logical CPU or an unknown foreign CPU, the post sample or a
 canary fails, the canaries moved by more than 1.0%, the uptime went down, a leg's priority is not the recipe's, or a
@@ -385,6 +394,10 @@ was about 0.7% in the skeptic's run and is not a self-test row).
 - **x86 cells are `clock=wall`**: the framelog's per-frame ms is a stopwatch, and Workshop used more CPU time than
   wall time in the smoke run (it is not single-threaded).
 - Extra reasons: `no_hash`, `rig_not_idle`, `rig_primer_failed`, `foreign_job`, `rig_chunk_fail`, `rig_plan_exhausted`.
+- **Rule id `cogrig-hl3`** (2026-12-04, first fleet cell): the statistics are those of `cogrig-hl2`; what changed
+  is the scope of the foreign-CPU check (frames span when the runner reports `fgn_cpu`, see "Idle check and dirty
+  rule") and one judge fix (a quad cut after one arm's leg is no longer "not identical"). No cell was certified
+  under hl2.
 - **Rule id `cogrig-hl2`.** Sessions and certificates made under `cogrig-hl1` (the first smoke data) are refused or
   provisional: their lines have no host, no build hashes and no quad primer.
 

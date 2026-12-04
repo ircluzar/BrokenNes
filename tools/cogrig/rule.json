@@ -1,5 +1,5 @@
 {
- "rule_id": "cogrig-hl2",
+ "rule_id": "cogrig-hl3",
  "note": "Any change to a value in this file needs a new rule_id and re-certification of every cell.",
  "looks": [
   6,
@@ -32,6 +32,7 @@
  "idle": {
   "busy_max": 0.03,
   "foreign_max": 0.08,
+  "foreign_scope": "the runner's frames span (fgn_cpu) when it reports one, else the whole leg",
   "canary_tol": 0.01,
   "min_uptime_s": 600,
   "sample_s": 5,

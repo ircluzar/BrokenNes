@@ -1,4 +1,4 @@
-"""cogrig estimator and rule cogrig-hl1: quad value, Walsh averages, Hodges-Lehmann, exact signed-rank
+"""cogrig estimator and rule (first cogrig-hl1, now rule.json's rule_id): quad value, Walsh averages, Hodges-Lehmann, exact signed-rank
 counts, the sequential decision table, the session judge and the A/A replay. Standard library only.
 
 Sign convention: every value is a log ratio, positive = arm B is faster.
@@ -379,7 +379,10 @@ def identity(lines):
         return items[0].split(":", 1)[1] if len(items) == 1 else hashlib.sha256("|".join(items).encode()).hexdigest()
     a, b = comb("A"), comb("B")
     presets = {p for (_, p) in sets}
-    same = all(sets.get(("A", p)) is not None and sets.get(("A", p)) == sets.get(("B", p)) for p in presets) if presets else None
+    # Only a preset that has good legs of BOTH arms can show a difference. (Until 2026-12-04 a quad that was cut
+    # after its first leg - one arm only - was judged "not identical", and the session ended as `exactness`.)
+    both = [p for p in presets if sets.get(("A", p)) and sets.get(("B", p))]
+    same = all(sets[("A", p)] == sets[("B", p)] for p in both) if both else None
     if nohash:
         return None, a, b, None, False
     return None, a, b, same, bool(presets)

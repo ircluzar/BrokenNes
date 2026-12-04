@@ -288,6 +288,10 @@ def main(a):
 
     if a.step == "pilot":
         v, ys, lines, sdir = run("pilot_aa", arm(), arm(), fixed=8, expect="identical")
+        if len(ys) < 8:
+            cogrig.die("pilot: the A/A session ended with %d of 8 blocks (%s / %s%s): nothing recorded; fix the cause and "
+                       "repeat with a new --stamp" % (len(ys), v["verdict"], v["reason"],
+                                                      "; dirty: %s" % v["dirty_dropped"][:3] if v.get("dirty_dropped") else ""), 30)
         legs = [l["wall_s"] for ln in lines for l in ln["legs"] if l.get("rc") == 0]
         leg_s = E.median(legs)
         rec = cell["recipe"]

@@ -8,7 +8,14 @@ hash  = sha256 over the window's frame hashes; work = the window's guest instruc
 cpu_ms = CPU time of the whole Workshop process (load and warm-up included: information only);
 head_ms = the ms of the first COGRIG_HEAD_UNITS frames of the window (the pilot's warm-up leak check);
 plant_ms = the ms the planted work burned inside the window's frames: only when the build links CogPlant and the
-arm sets COGRIG_PLANT=1 COGRIG_PLANT_ITERS=N (the framelog then has a 7th column; see plant/CogPlant.cs).
+arm sets COGRIG_PLANT=1 COGRIG_PLANT_ITERS=N (the framelog then has a 7th column; see plant/CogPlant.cs);
+fgn_cpu = CPU of everything except the Workshop process, in logical CPUs, over the FRAMES SPAN of the leg (the warm-up
+frames and the timed window, plus FGN_LEAD_S before them), with fgn_span_s = that span in seconds. Reason: a leg
+first reads its disks and state (about 3.9 GB for sc98), and that makes the kernel work for it: measured on QUARTZ,
+5.5 to 6 CPU-seconds of the System process and of interrupt time in the first 20 s of a 50 s leg, which is 0.12 to
+0.14 logical CPU over the whole leg and nothing in the frames span (0.03). Over the whole leg the rule's limit of
+0.08 would mark every leg dirty for work the leg itself causes; over the frames span it does what it is for.
+The span is found from the process's exit time and the framelog's own frame times (see frames_span).
 
 Presets:
   --table fleet        x86_presets_fleet.json beside this file: sc98 and aoe as they are on a fleet PC
@@ -67,6 +74,33 @@ def reroot(s, states, work):
     return s
 
 
+FGN_LEAD_S = 1.0        # the span starts this long before the first warm-up frame (errs towards the load phase)
+FGN_TAIL_S = 0.3        # and ends this long before the process exit (the report lines and the exit itself)
+
+
+def frames_span(samples, t_exit, frames_s):
+    """samples = [(t, system busy CPU-seconds, Workshop CPU-seconds)], ascending t, the last one taken at the exit.
+    -> (foreign CPU in logical CPUs over the frames span, span seconds), or (None, None) when it cannot be told.
+    The span is [t_exit - FGN_TAIL_S - frames_s - FGN_LEAD_S, t_exit - FGN_TAIL_S]; values between two samples are
+    interpolated."""
+    if len(samples) < 3 or frames_s <= 0:
+        return None, None
+    t1 = t_exit - FGN_TAIL_S
+    t0 = t1 - frames_s - FGN_LEAD_S
+    if t0 < samples[0][0] or t1 > samples[-1][0] or t1 <= t0:
+        return None, None
+
+    def at(t, col):
+        for a, b in zip(samples, samples[1:]):
+            if a[0] <= t <= b[0]:
+                f = (t - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 0.0
+                return a[col] + f * (b[col] - a[col])
+        return samples[-1][col]
+    busy = at(t1, 1) - at(t0, 1)
+    own = at(t1, 2) - at(t0, 2)
+    return max(0.0, busy - own) / (t1 - t0), t1 - t0
+
+
 def main():
     if "--export-presets" in sys.argv:
         print("x86_presets.json: %d presets" % export_presets())
@@ -102,17 +136,30 @@ def main():
     env = dict(os.environ)
     for k, v in (pr.get("env") or {}).items():
         env.setdefault(k, v)          # the arm's own variables win over the preset's
-    t = time.perf_counter()
-    with open(os.path.join(a.out, "run.log"), "w", encoding="utf-8") as fh:
-        p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env)
-        rc = p.wait()
-    wall = (time.perf_counter() - t) * 1000.0
-    cpu = None
+    idle = None
     if sys.platform == "win32":
         sys.path.insert(0, os.path.dirname(HERE))
         import idle
+    samples = []
+    t = time.perf_counter()
+    with open(os.path.join(a.out, "run.log"), "w", encoding="utf-8") as fh:
+        p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env)
+        while True:
+            if idle:
+                c = idle.process_cpu(int(p._handle))
+                samples.append((time.perf_counter(), idle.system_times()[0], c or 0.0))
+            try:
+                rc = p.wait(timeout=0.25 if idle else None)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+    t_exit = time.perf_counter()
+    wall = (t_exit - t) * 1000.0
+    cpu = None
+    if idle:
         c = idle.process_cpu(int(p._handle))
         cpu = None if c is None else c * 1000.0
+        samples.append((t_exit, idle.system_times()[0], c or 0.0))
     if rc != 0 or not os.path.exists(flog):
         sys.stderr.write("x86 runner: Workshop rc %s, framelog %s (see %s)\n" % (rc, os.path.exists(flog), a.out))
         return rc or 1
@@ -150,10 +197,12 @@ def main():
     if planted not in (0, n):
         sys.stderr.write("x86 runner: %d of %d frames of the window carry a plant column\n" % (planted, n))
         return 1
-    print("COGRIG v1 key=%s ms=%.4f clock=wall units=%d hash=%s work=%d wall_ms=%.1f warm_ms=%.3f%s%s%s%s" % (
+    fgn, span = frames_span(samples, t_exit, (warm_ms + ms) / 1000.0)
+    print("COGRIG v1 key=%s ms=%.4f clock=wall units=%d hash=%s work=%d wall_ms=%.1f warm_ms=%.3f%s%s%s%s%s" % (
         a.preset, ms, n, h.hexdigest()[:32], work, wall, warm_ms,
         "" if cpu is None else " cpu_ms=%.1f" % cpu, "" if not gc else " gc=%s" % gc,
-        "" if not 0 < head_n < timed else " head_ms=%.4f" % head_ms, "" if not planted else " plant_ms=%.4f" % plant_ms))
+        "" if not 0 < head_n < timed else " head_ms=%.4f" % head_ms, "" if not planted else " plant_ms=%.4f" % plant_ms,
+        "" if fgn is None else " fgn_cpu=%.5f fgn_span_s=%.2f" % (fgn, span)))
     return 0
 
 

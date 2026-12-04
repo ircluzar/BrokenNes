@@ -1,14 +1,17 @@
 """Run one leg: spawn the runner, parse its COGRIG line, account the CPU of its process tree, enforce the timeout.
 
 Runner contract (README section "Runner contract"): one command line per leg, exactly one stdout line
-  COGRIG v1 key=<preset> ms=<float> clock=cpu|wall units=<int> hash=<hex> work=<int> [cpu_ms=] [wall_ms=] [plant_ms=] [warm_ms=] [head_ms=] [gc=a/b/c]
+  COGRIG v1 key=<preset> ms=<float> clock=cpu|wall units=<int> hash=<hex> work=<int> [cpu_ms=] [wall_ms=] [plant_ms=] [warm_ms=] [head_ms=] [gc=a/b/c] [fgn_cpu=] [fgn_span_s=]
 and exit code 0. head_ms is the time of the first COGRIG_HEAD_UNITS units of the timed window (the warm-up leak check).
+fgn_cpu (rule cogrig-hl3): a runner whose leg has a load phase may measure the foreign CPU itself over the span that
+matters (warm-up + timed window) and report it in logical CPUs. That value is then the leg's foreign_cpu (source
+"runner_span"); the whole-leg value from the job object stays in the record as foreign_cpu_leg.
 """
 import datetime, os, shlex, subprocess, sys, time
 import audit
 import idle
 
-FLOATS = ("ms", "cpu_ms", "wall_ms", "plant_ms", "warm_ms", "head_ms")
+FLOATS = ("ms", "cpu_ms", "wall_ms", "plant_ms", "warm_ms", "head_ms", "fgn_cpu", "fgn_span_s")
 INTS = ("units", "work")
 
 
@@ -145,6 +148,10 @@ def run_leg(session, arm, preset, out_dir, timeout_s, probe, quad=None, pos=None
             rec[k] = d[k]
     if rec["foreign_cpu"] is not None:
         rec["foreign_src"] = "job_object" if in_job else "probe"
+    if d.get("fgn_cpu") is not None and d["fgn_cpu"] >= 0 and not getattr(probe, "fake", False):
+        # the runner measured the foreign CPU over its frames span: that is the judged value (see the module docstring)
+        rec.update(foreign_cpu_leg=rec["foreign_cpu"], foreign_src_leg=rec["foreign_src"], foreign_cpu=round(d["fgn_cpu"], 5),
+                   foreign_src="runner_span", foreign_span_s=d.get("fgn_span_s"))
     if rec["foreign_cpu"] is None and rec["cpu_ms"] and getattr(probe, "last_busy_s", None) is not None:
         # fallback when the process tree could not be accounted: system busy minus the runner's own cpu_ms
         rec["foreign_cpu"] = round(max(0.0, probe.last_busy_s - rec["cpu_ms"] / 1000.0) / max(1e-6, wall), 5)
