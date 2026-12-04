@@ -156,12 +156,29 @@ public static class PresetRip
         else
         {
             double root = est.Midi;
+            // a looping sample repeats every loop length, so what it sounds is made of harmonics of 32 kHz / loop length: on a short loop the half-sample estimate can land between two
+            // harmonics (Super Mario World's sample 2: 2556 Hz on a 48-sample loop whose harmonics are 2667 and 2000), which ripped it a semitone flat. Snap to the nearest harmonic.
+            if (loopOff >= 0 && !PresetMutants.On(PresetMutants.RipLoopSnapIgnored))
+            {
+                int loopSamples = (brr.Length - loopOff) / 9 * 16;
+                if (loopSamples >= 16)
+                {
+                    double fLoop = 32000.0 / loopSamples, snapped = Math.Max(1, Math.Round(est.Hz / fLoop)) * fLoop;
+                    if (Math.Abs(1200 * Math.Log2(snapped / est.Hz)) >= 1)
+                    {
+                        root = 69 + 12 * Math.Log2(snapped / 440.0);
+                        if (Math.Abs(1200 * Math.Log2(snapped / est.Hz)) >= 25) p.Lines.Add($"The pitch estimate {est.Hz:0.0} Hz was moved to {snapped:0.0} Hz, the nearest harmonic of the {loopSamples}-sample loop.");
+                    }
+                }
+            }
             string how = "yin";
             double conf = est.Clarity;
             int tune0 = (int)Math.Round(100 * (60 - root));
             if (p.Pitches.Length >= 3)
             {
                 var (dc, concentration) = RecRoot.DriverOffset(p.Pitches, tune0);
+                // one or two distinct pitch registers always "concentrate": they say nothing about the driver's tuning (Super Mario World's sample 8, six notes on one register, was pulled 26 cents off its loop)
+                if (p.Pitches.Distinct().Count() < 3) concentration = 0;
                 if (concentration >= 0.8 && Math.Abs(dc) >= 1) { root -= dc / 100.0; how = "game-notes"; conf = Math.Min(1, conf * concentration + 0.05); }
                 else if (concentration >= 0.8) how = "game-notes";
                 // the octave: the game's notes should land on musical keys

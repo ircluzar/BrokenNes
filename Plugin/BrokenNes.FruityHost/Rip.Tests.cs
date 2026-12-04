@@ -44,7 +44,7 @@ internal static partial class RipChecks
         }
         var checks = new (string Id, Func<R> Run, int[] Mutants)[]
         {
-            ("root", () => Root(games), [PresetMutants.RipRootOctaveOff, PresetMutants.RipTuneNotBaked]),
+            ("root", () => Root(games), [PresetMutants.RipRootOctaveOff, PresetMutants.RipTuneNotBaked, PresetMutants.RipLoopSnapIgnored]),
             ("envelope", () => Envelope(games), [PresetMutants.RipRingIgnored]),
             ("ramp", Ramp, [PresetMutants.RipRampDropped]),
             ("format", () => Format(games), [PresetMutants.ExtrasDropped]),
@@ -132,13 +132,20 @@ internal static partial class RipChecks
     {
         var r = new R();
         if (games.Count == 0) { r.Fail.Add("no game ROM: NOT RUN"); return r; }
-        int judged = 0, skipped = 0;
+        int judged = 0, skipped = 0, looped = 0;
         foreach (var g in games)
             foreach (int srcn in g.Listen.Where(n => !n.Recipe.Held).GroupBy(n => n.Recipe.Srcn).Where(x => x.Count() >= 3).Select(x => x.Key).OrderBy(x => x))
             {
                 var d = Rip(g, srcn, out var plan, out string? why);
                 if (d == null || plan == null) { r.Fail.Add($"{g.Name} sample {srcn}: no rip ({why})"); continue; }
                 if (plan.Drum) { r.Note.Add($"{g.Name} sample {srcn}: no clear pitch, ripped as a drum"); skipped++; continue; }
+                // a looping sample sounds harmonics of 32 kHz / loop length only: on a short loop the root must sit on one (whatever the playback estimate below can judge)
+                if (PresetExport.Samples(d) is [var so, ..] && so.LoopOffset >= 0 && (so.Brr.Length - so.LoopOffset) / 9 * 16 is int loopLen and >= 16 and <= 512)
+                {
+                    double fLoop = 32000.0 / loopLen, h = Math.Max(1, Math.Round(plan.Root.Hz / fLoop)) * fLoop, off = Cents(plan.Root.Hz, h);
+                    looped++;
+                    r.Expect(Math.Abs(off) <= 10, $"{g.Name} sample {srcn}: root {plan.Root.Hz:0.0} Hz is {off:+0;-0} cents from {h:0.0} Hz, the nearest harmonic of its {loopLen}-sample loop");
+                }
                 int pmed = plan.Pitches.OrderBy(x => x).ElementAt(plan.Pitches.Length / 2);
                 int key = (int)Math.Round(plan.KeyOf(pmed));
                 var at1000 = Acf(Play(d, null, 0x1000, 24000), 6000, 16000);
@@ -155,6 +162,7 @@ internal static partial class RipChecks
                 r.Expect(Math.Abs(c2) <= 50, $"{g.Name} sample {srcn}: key {key} plays register ${reg:X4}, {c2:+0;-0} cents off the game's ${pmed:X4} moved to the key");
             }
         r.Expect(judged >= 3, $"only {judged} pitched samples could be judged ({skipped} skipped)");
+        r.Note.Add($"{looped} short-loop samples checked against their loop's harmonics");
         return r;
     }
 

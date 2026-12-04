@@ -491,6 +491,7 @@ internal static class PresetMutants
         GbDutyDropped = 10, ProjectKeepsNothing = 11, ExportWritesWrong = 12, SearchIgnoresTags = 13, RenameKeepsOldName = 14, DeleteKeepsFile = 15,
         NoteNotChecked = 16, NoteRecipesDropped = 17, VoiceIgnored = 18,
         // SNES instrument management (2026-12-03): the rip, the library and the export
-        RipRingIgnored = 19, RipRootOctaveOff = 20, RipTuneNotBaked = 21, RipRampDropped = 22, DedupByteIdentity = 23, ExtraRootWritable = 24, ExportLoopDropped = 25, DropIgnored = 26, ExtrasDropped = 27, FormatBumped = 28;
+        RipRingIgnored = 19, RipRootOctaveOff = 20, RipTuneNotBaked = 21, RipRampDropped = 22, DedupByteIdentity = 23, ExtraRootWritable = 24, ExportLoopDropped = 25, DropIgnored = 26, ExtrasDropped = 27, FormatBumped = 28,
+        RipLoopSnapIgnored = 29;
     public static bool On(int m) => Active == m;
 }
