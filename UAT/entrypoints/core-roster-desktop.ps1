@@ -95,7 +95,9 @@ try {
     $games = @(
         @{ Name = 'Master System Sonic'; Path = (Join-Path $(if ($env:BROKENNES_WORK) { $env:BROKENNES_WORK } else { 'C:\BrokenNes-work' }) 'sega_roster\sms\Sonic The Hedgehog (USA, Europe).sms'); W = 256; H = 192; Chips = @('NES:FIXS', 'NES:DMGS', 'NES:FIX', 'SNES:SFCS', 'MD:MDS', 'SMSS') },
         @{ Name = 'Genesis Sonic'; Path = 'X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin'; W = 320; H = 224; Chips = @('NES:FIXS', 'NES:DMGS', 'NES:FIX', 'SNES:SFCS', 'SMS:SMSS', 'GG:GGS', 'MDS') })
+    . (Join-Path $PSScriptRoot '..\lib\RomStore.ps1')
     foreach ($g in $games) {
+        $g.Path = Resolve-RomStorePath $g.Path   # the local ROM store's copy first (BROKENNES_ROMSTORE); the path as given only when the store lacks it
         if (-not (Test-Path -LiteralPath $g.Path)) { Write-Host "[NOT RUN] $($g.Name): no ROM at $($g.Path)"; continue }
         $r = Start-Isolated ('{ ' + $base + ', "selectedPpuCore": "FIX" }')
         try {

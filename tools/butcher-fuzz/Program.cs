@@ -22,17 +22,20 @@ void Find(string kind, string sig, string detail)
 }
 
 // ---------- ROM pool ----------
+// the NES corpus: BN_REPO's (the battery sets it), else the main checkout's; without either, the local ROM store's NES library (RomStore.Corpus)
 string corpus = "C:/Users/philt/OneDrive/Documents/PROJECTS/BrokenNes/SubProjects/65-o-borked/bin/Debug/net8.0/roms";
+if (Environment.GetEnvironmentVariable("BN_REPO") is { Length: > 0 } bnRepo && Directory.Exists(Path.Combine(bnRepo, "SubProjects/65-o-borked/bin/Debug/net8.0/roms"))) corpus = Path.Combine(bnRepo, "SubProjects/65-o-borked/bin/Debug/net8.0/roms");
+corpus = RomStore.Corpus(corpus);
 var dirs = new Dictionary<string, (ConsoleKind k, string dir, string[] ext)>
 {
     ["nes"] = (ConsoleKind.Nes, corpus, new[] { ".nes" }),
-    ["gb"] = (ConsoleKind.GameBoy, "X:/EMULATION/GameBoy", new[] { ".zip", ".gb" }),
-    ["gbc"] = (ConsoleKind.GameBoyColor, "X:/EMULATION/GameBoy Color", new[] { ".gbc", ".zip" }),
-    ["sms"] = (ConsoleKind.MasterSystem, "X:/EMULATION/Sega Master System", new[] { ".sms", ".zip" }),
-    ["gg"] = (ConsoleKind.GameGear, "X:/EMULATION/Sega Game Gear", new[] { ".gg", ".zip" }),
-    ["md"] = (ConsoleKind.Genesis, "X:/EMULATION/Sega Genesis", new[] { ".bin", ".md", ".gen", ".zip" }),
-    ["snes"] = (ConsoleKind.Snes, "X:/EMULATION/Super Nintendo/Super Nintendo (U)", new[] { ".smc", ".sfc", ".zip" }),
-    ["wm"] = (ConsoleKind.WideMess, "X:/EMULATION/Super Nintendo/Super Nintendo (U)", new[] { ".smc", ".sfc" }),
+    ["gb"] = (ConsoleKind.GameBoy, RomStore.Dir("X:/EMULATION/GameBoy"), new[] { ".zip", ".gb" }),
+    ["gbc"] = (ConsoleKind.GameBoyColor, RomStore.Dir("X:/EMULATION/GameBoy Color"), new[] { ".gbc", ".zip" }),
+    ["sms"] = (ConsoleKind.MasterSystem, RomStore.Dir("X:/EMULATION/Sega Master System"), new[] { ".sms", ".zip" }),
+    ["gg"] = (ConsoleKind.GameGear, RomStore.Dir("X:/EMULATION/Sega Game Gear"), new[] { ".gg", ".zip" }),
+    ["md"] = (ConsoleKind.Genesis, RomStore.Dir("X:/EMULATION/Sega Genesis"), new[] { ".bin", ".md", ".gen", ".zip" }),
+    ["snes"] = (ConsoleKind.Snes, RomStore.Dir("X:/EMULATION/Super Nintendo/Super Nintendo (U)"), new[] { ".smc", ".sfc", ".zip" }),
+    ["wm"] = (ConsoleKind.WideMess, RomStore.Dir("X:/EMULATION/Super Nintendo/Super Nintendo (U)"), new[] { ".smc", ".sfc" }),
 };
 var (kind, dir, exts) = dirs[console];
 // BFUZZ_ROMS: another ROM folder (the fleet PCs get a copy of the pool; they cannot see X: or this PC's corpus)

@@ -54,7 +54,7 @@ internal static class SegaBridgeTestCli
         {
             string? mdRom = Arg(args, "--md-rom");
             if (string.IsNullOrEmpty(mdRom)) mdRom = Environment.GetEnvironmentVariable("BROKENNES_MD_ROM");
-            if (string.IsNullOrEmpty(mdRom)) { const string sonic = @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"; if (File.Exists(sonic)) mdRom = sonic; }
+            if (string.IsNullOrEmpty(mdRom)) { string sonic = RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"); if (File.Exists(sonic)) mdRom = sonic; }
             var (p, f) = SegaBridgeMdTests.Run(args, s => only.Length == 0 || only.Equals("md", StringComparison.OrdinalIgnoreCase) || only.Equals(s, StringComparison.OrdinalIgnoreCase), Arg(args, "--rom"), mdRom, verbose);
             passes += p; failures += f;
         }

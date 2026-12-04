@@ -38,16 +38,17 @@ if (!Directory.Exists(corpus))
         if (Directory.Exists(alt)) corpus = alt;
     }
 }
+corpus = RomStore.Corpus(corpus);   // neither checkout has the corpus: the local ROM store's NES library
 var lib = new Dictionary<string, (ConsoleKind k, string dir, string[] ext, string presets, string[] known)>
 {
     ["nes"] = (ConsoleKind.Nes, corpus, new[] { ".nes" }, "nes", new[] { "Super Mario Bros. (JU) (PRG0) [!].nes", "Mega Man 2 (U).nes", "Super Mario Bros. 3 (U) (PRG1) [!].nes", "Battletoads (U).nes", "Legend of Zelda, The (U) (PRG1).nes" }),
-    ["gb"] = (ConsoleKind.GameBoy, "X:/EMULATION/GameBoy", new[] { ".zip", ".gb" }, "gb", new[] { "Super Mario Land (W) (V1.1) [!].zip", "Tetris (W) (V1.1) [!].zip" }),
-    ["gbc"] = (ConsoleKind.GameBoyColor, "X:/EMULATION/GameBoy Color", new[] { ".gbc", ".zip" }, "gb", new[] { "1942 (USA).gbc" }),
-    ["sms"] = (ConsoleKind.MasterSystem, "X:/EMULATION/Sega Master System", new[] { ".sms", ".zip" }, "sms", new[] { "Sonic The Hedgehog 2 (Europe) (v1.1).sms" }),
-    ["gg"] = (ConsoleKind.GameGear, "X:/EMULATION/Sega Game Gear", new[] { ".gg", ".zip" }, "gg", new[] { "Sonic The Hedgehog (U) (V1.1) [!].gg", "Columns (U) [!].gg", "Pete Sampras Tennis (E) [!].gg" /* Codemasters RAM survived Load State (c3ab14ae) */ }),
-    ["md"] = (ConsoleKind.Genesis, "X:/EMULATION/Sega Genesis", new[] { ".bin", ".md", ".gen" }, "md", new[] { "Sonic the Hedgehog (JUE) [!].bin" }),
-    ["snes"] = (ConsoleKind.Snes, "X:/EMULATION/Super Nintendo/Super Nintendo (U)", new[] { ".smc", ".sfc" }, "snes", new[] { "Super Mario World (U) [!].smc", "Super Mario Kart (U) [!].smc", "Star Fox (U) (V1.2) [!].smc" }),
-    ["wm"] = (ConsoleKind.WideMess, "X:/EMULATION/Super Nintendo/Super Nintendo (U)", new[] { ".smc", ".sfc" }, "snes", new[] { "Super Mario World (U) [!].smc" }),
+    ["gb"] = (ConsoleKind.GameBoy, RomStore.Dir("X:/EMULATION/GameBoy"), new[] { ".zip", ".gb" }, "gb", new[] { "Super Mario Land (W) (V1.1) [!].zip", "Tetris (W) (V1.1) [!].zip" }),
+    ["gbc"] = (ConsoleKind.GameBoyColor, RomStore.Dir("X:/EMULATION/GameBoy Color"), new[] { ".gbc", ".zip" }, "gb", new[] { "1942 (USA).gbc" }),
+    ["sms"] = (ConsoleKind.MasterSystem, RomStore.Dir("X:/EMULATION/Sega Master System"), new[] { ".sms", ".zip" }, "sms", new[] { "Sonic The Hedgehog 2 (Europe) (v1.1).sms" }),
+    ["gg"] = (ConsoleKind.GameGear, RomStore.Dir("X:/EMULATION/Sega Game Gear"), new[] { ".gg", ".zip" }, "gg", new[] { "Sonic The Hedgehog (U) (V1.1) [!].gg", "Columns (U) [!].gg", "Pete Sampras Tennis (E) [!].gg" /* Codemasters RAM survived Load State (c3ab14ae) */ }),
+    ["md"] = (ConsoleKind.Genesis, RomStore.Dir("X:/EMULATION/Sega Genesis"), new[] { ".bin", ".md", ".gen" }, "md", new[] { "Sonic the Hedgehog (JUE) [!].bin" }),
+    ["snes"] = (ConsoleKind.Snes, RomStore.Dir("X:/EMULATION/Super Nintendo/Super Nintendo (U)"), new[] { ".smc", ".sfc" }, "snes", new[] { "Super Mario World (U) [!].smc", "Super Mario Kart (U) [!].smc", "Star Fox (U) (V1.2) [!].smc" }),
+    ["wm"] = (ConsoleKind.WideMess, RomStore.Dir("X:/EMULATION/Super Nintendo/Super Nintendo (U)"), new[] { ".smc", ".sfc" }, "snes", new[] { "Super Mario World (U) [!].smc" }),
 };
 var (kind, dir, exts, presetKey, known) = lib[console];
 if (kind == ConsoleKind.WideMess) Consoles.WideMessEnabled = true;

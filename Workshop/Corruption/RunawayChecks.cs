@@ -21,8 +21,8 @@ internal static partial class RunawayChecks
         string only = args.SkipWhile(a => a != "--only").Skip(1).FirstOrDefault() ?? "";
         bool Want(string g) => only.Length == 0 || only.Split(',').Contains(g);
         string Path(string name, string env, string fallback) => args.SkipWhile(a => a != "--" + name).Skip(1).FirstOrDefault() ?? Environment.GetEnvironmentVariable(env) ?? fallback;
-        string sonic = Path("sonic", "BROKENNES_TEST_SONIC", @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin");
-        string smw = Path("smw", "BROKENNES_TEST_SMW", @"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc");
+        string sonic = Path("sonic", "BROKENNES_TEST_SONIC", RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"));
+        string smw = Path("smw", "BROKENNES_TEST_SMW", RomStore.Map(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc"));
         // --write-vibrato-rom <file>: write the synthetic game with the bending sound driver to a file (for the plugin's editor screenshots), then stop
         int wi = Array.IndexOf(args, "--write-vibrato-rom");
         if (wi >= 0 && wi + 1 < args.Length) { File.WriteAllBytes(args[wi + 1], SynthSnesRom.Build(vibrato: true)); Console.WriteLine($"written: {args[wi + 1]}"); return 0; }

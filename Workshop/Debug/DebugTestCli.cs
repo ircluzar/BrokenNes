@@ -79,7 +79,7 @@ internal static partial class DebugTestCli
         Group("hooks", "Write hooks (log, break, rewrite, block, freeze)", () => WriteHooks(dir));
         Group("games", "Real Sega games", () => SegaGames());
         Group("games", "Real games", () => Games(Opt("vrun", @"C:\Users\philt\OneDrive\Documents\PROJECTS\VRUN_Nes_Dev\builds\2026-10-23_poweron\vrun_game.nes"),
-                                                  Opt("supervrun", @"T:\BrokenDev\env\out\supervrun\supervrun.sfc")));
+                                                  Opt("supervrun", RomStore.Map(@"T:\BrokenDev\env\out\supervrun\supervrun.sfc"))));
         Console.WriteLine();
         Console.WriteLine($"debug-test: {pass} pass, {fail} fail, {notRun} not run ({sw.Elapsed.TotalSeconds:F1} s); files in {dir}");
         foreach (var f in failures) Console.WriteLine("  FAILED " + f);
@@ -573,7 +573,8 @@ internal static partial class DebugTestCli
     private static void Games(string vrunPath, string superPath)
     {
         string mlb = Path.ChangeExtension(vrunPath, ".mlb");
-        if (!File.Exists(vrunPath) || !File.Exists(mlb)) NotRun("VRUN (NES) with its .mlb", $"{vrunPath} or its .mlb is not on this machine");
+        if (!File.Exists(vrunPath)) NotRun("VRUN (NES) with its .mlb", RomStore.Why(vrunPath));
+        else if (!File.Exists(mlb)) NotRun("VRUN (NES) with its .mlb", $"symbols not beside the ROM ({mlb})");
         else
         {
             var rom = File.ReadAllBytes(vrunPath);
@@ -602,8 +603,13 @@ internal static partial class DebugTestCli
             Check("VRUN: debugger attached, frame-identical to no debugger", h.PictureHash() == plain.PictureHash() && h.RamHash() == plain.RamHash(), $"{h.Runner.FramesDone} frames, picture {h.PictureHash():X16} vs {plain.PictureHash():X16}");
         }
 
-        string sym = Path.ChangeExtension(superPath, ".sym");
-        if (!File.Exists(superPath) || !File.Exists(sym)) NotRun("Super VRUN with its .sym", $"{superPath} or its .sym is not on this machine");
+        // the ROM and its .sym come from the SAME build (RomStore.WithSymbols): beside the ROM, else the game's own build output on this
+        // machine, else NOT RUN
+        var (superRom, superSyms, superWhy) = RomStore.WithSymbols(superPath, ".sym");
+        superPath = superRom;
+        string sym = superSyms.Count > 0 ? superSyms[0] : "";
+        if (!File.Exists(superPath)) NotRun("Super VRUN with its .sym", RomStore.Why(superPath));
+        else if (sym.Length == 0) NotRun("Super VRUN with its .sym", superWhy);
         else
         {
             var rom = File.ReadAllBytes(superPath);

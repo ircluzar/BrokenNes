@@ -222,6 +222,7 @@ try {
     $f7 = Get-Frame $id; $st = Get-Status $id
     Check 'guest_nes_back' ([bool]$set.success -and $st.ppu -eq 'PPU_FIX' -and $f7.Width -eq 256 -and $st.frameWidth -eq 256) "PPU $($st.ppu), picture $($f7.Width) x $($f7.Height), status $($st.frameWidth)"
     $sms = Join-Path $(if ($env:BROKENNES_WORK) { $env:BROKENNES_WORK } else { 'C:\BrokenNes-work' }) 'sega_roster\sms\Sonic The Hedgehog (USA, Europe).sms'
+    . (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); $sms = Resolve-RomStorePath $sms   # the local ROM store's copy first (BROKENNES_ROMSTORE); the path as given only when the store lacks it
     if (Test-Path -LiteralPath $sms) {
         Invoke-BrokenNesApi -ProcessId $id -Method POST -Path '/api/emulator/load-rom' -Body @{ path = $sms } | Out-Null
         Start-Sleep -Seconds 3

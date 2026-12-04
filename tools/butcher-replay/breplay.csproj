@@ -2,4 +2,6 @@
   <!-- Butchering replay experiment (proof of concept for replayable corruptions). Not part of the app build. -->
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>disable</Nullable><ImplicitUsings>enable</ImplicitUsings><NoWarn>CS8632</NoWarn></PropertyGroup>
   <ItemGroup><ProjectReference Include="..\..\Core\BrokenNes.Core.csproj" /></ItemGroup>
+  <!-- the local ROM store lookup (BROKENNES_ROMSTORE), shared with the Workshop -->
+  <ItemGroup><Compile Include="..\..\Workshop\RomStore.cs" Link="RomStore.cs" /></ItemGroup>
 </Project>
