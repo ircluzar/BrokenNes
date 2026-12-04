@@ -165,6 +165,39 @@ public interface IPresetLibrary
     ActionResult Audition(string id);
 }
 
+/// <summary>SNES instrument management (2026-12-03): what a rip of the draft will be, for the Instruments tab's name prompt (section 3.4 of docs/projects/snes-instrument-management.md).</summary>
+public sealed record RipPreview(string Title, string Name, string RootText, string EnvText, string Duplicate, string Notes, string Folder, string Tags);
+
+/// <summary>The rip dialog's side of the library (optional, implemented by the real library): a preview, the octave buttons, the audition and the save.</summary>
+public interface IPresetRip
+{
+    /// <summary>Null when the draft is not something a rip can refine (not a SNES sample): the plain name prompt is shown.</summary>
+    RipPreview? PreviewRip(PresetDraft draft, int octaves);
+    ActionResult AuditionRip(PresetDraft draft, int octaves);
+    ActionResult AddRip(PresetDraft draft, string name, string folder, string tags, int octaves, bool loadHere);
+}
+
+/// <summary>The library's section 4 additions (optional, implemented by the real library): the user's tags, audition at any key, the duplicates filter, read-only folders, export of the three files, and files dropped on the window.</summary>
+public interface IPresetLibraryMore
+{
+    string TagsOf(string id);
+    ActionResult SetTags(string id, string tags);
+    ActionResult AuditionAt(string id, int key);
+    /// <summary>Presets that share their samples with another (section 2.4), each group's kept one first; the detail says "same" or "variant".</summary>
+    IReadOnlyList<PresetSummary> Duplicates(string text, string? console);
+    bool IsReadOnly(string id);
+    ActionResult CopyIntoLibrary(string id);
+    /// <summary>Writes the .bn2preset, .wav and .brr (+ .brr.json) of a preset next to <paramref name="pathOfPreset"/> (the file name the user picked is the base name).</summary>
+    ActionResult ExportAll(string id, string pathOfPreset);
+    /// <summary>The same files in a fresh temporary folder, for a drag out of the window; null with the reason when there are none.</summary>
+    string[]? FilesForDrag(string id, out string? why);
+    /// <summary>A .bn2preset dropped on the window: loaded into this instance, and copied into the library when it is not there yet.</summary>
+    ActionResult Dropped(string path);
+    /// <summary>The extra read-only folders, and adding / removing one.</summary>
+    IReadOnlyList<string> ExtraRoots { get; }
+    ActionResult ToggleExtraRoot(string folder);
+}
+
 /// <summary>Instrument extraction in ROM mode (optional, implemented by the real library): the Presets tab shows "Capture next note" when <see cref="CaptureLabel"/> is not null.</summary>
 public interface IPresetCapture
 {

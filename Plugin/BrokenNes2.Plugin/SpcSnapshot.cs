@@ -33,7 +33,7 @@ public sealed class SpcSnapshot
     private IReadOnlyList<SpcRecipes.SpcNote> listenNotes = [];
 
     /// <summary>A copy with another overlay (null removes it); the sound memory is copied.</summary>
-    public SpcSnapshot WithOverlay(SnesOverlay? overlay) => new(Aram, Dsp, overlay) { Recipes = Recipes, ListenNote = ListenNote };
+    public SpcSnapshot WithOverlay(SnesOverlay? overlay) => new(Aram, Dsp, overlay) { Recipes = Recipes, ListenNote = ListenNote, ListenNotes = ListenNotes };
 
     /// <summary>Where the game's sample directory is (the DSP's DIR register is the page): 4 bytes per sample, start and loop address.</summary>
     public int DirectoryBase => Dsp[0x5D] * 0x100;

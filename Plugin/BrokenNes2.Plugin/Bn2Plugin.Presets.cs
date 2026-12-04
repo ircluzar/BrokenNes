@@ -230,6 +230,15 @@ public sealed unsafe partial class Bn2Plugin
         return ActionResult.Done("Playing the preset once (middle C, 1.5 seconds) through this instance's output.");
     }
 
+    /// <summary>2026-12-03: the audition at FL key <paramref name="key"/> (C5 = 60).</summary>
+    internal ActionResult StartAuditionAt(PresetPlayable p, int key)
+    {
+        var a = PresetAudition.CreateAt(p, EmulatorHub.HostRate, (key - 60) * 100.0, out string? why);
+        if (a == null) return ActionResult.Refused(why ?? "this preset cannot be played");
+        audition = a;
+        return ActionResult.Done($"Playing the preset once at {BrokenNes2.Record.RecRoot.NoteName(key)} (1.5 seconds) through this instance's output.");
+    }
+
     private void MixAudition(float* dest, int length)
     {
         var a = audition;

@@ -211,6 +211,22 @@ public sealed class PresetStore
         }
     }
 
+    /// <summary>2026-12-03 (the rip dialog's folder): a preset file in <paramref name="folder"/> (a path inside the library, '/' between levels, each level made safe), a taken name gets " (2)".</summary>
+    public StoreResult AddIn(byte[] bytes, PresetData d, string folder)
+    {
+        if (RefuseWrite() is { } no) return no;
+        var parts = (folder ?? "").Split('/', '\\').Where(x => x.Trim().Length > 0 && x.Trim() != "." && x.Trim() != "..").Select(SafeFileName).Take(MaxDepth).ToArray();
+        lock (gate)
+        {
+            string dir = parts.Length == 0 ? Path.Combine(root, CategoryFolder(d.SourceGame)) : Path.Combine([root, .. parts]);
+            string? path = WriteUnique(dir, d.Name, bytes, out string? why);
+            if (path == null) return new StoreResult(false, "Could not write the preset: " + why);
+            Refresh(force: true);
+            string id = IdOf(path);
+            return new StoreResult(true, $"Added \"{d.Name}\" to the library ({id})", id);
+        }
+    }
+
     private StoreResult AddBytes(byte[] bytes, PresetData d, string[]? subfolders = null)
     {
         lock (gate)
