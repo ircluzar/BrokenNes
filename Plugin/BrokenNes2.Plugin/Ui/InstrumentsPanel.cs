@@ -44,12 +44,23 @@ internal sealed class InstrumentsPanel
     // "Send to Presets" asks for a name first (Round 6, presets): the draft the model packaged waits here while the name field is open
     private readonly TextInput nameInput = new(UiIds.SendName) { MaxLength = 48, Placeholder = "Name of the preset" };
     private PresetDraft? pendingDraft;
+    // the rip dialog (SNES instrument management, 2026-12-03): shown instead of the plain name field when the library can refine the draft (a SNES sample)
+    private readonly TextInput tagsInput = new(UiIds.RipTags) { MaxLength = 120, Placeholder = "tags, comma separated" };
+    private readonly TextInput folderInput = new(UiIds.RipFolder) { MaxLength = 80, Placeholder = "folder in the library" };
+    private RipPreview? ripPreview;
+    private int ripOctaves;
+    private (int Row, string Name)? ripRequest;          // the Runaway tree's "Save as preset": the row to rip and the tree's name, done at the next draw
+    private const int RipY = 430, RipH = 218;
+    public bool Ripping => pendingDraft != null && ripPreview != null;
+    public string RipText => ripPreview == null ? "" : $"{ripPreview.Title}|{ripPreview.RootText}|{ripPreview.EnvText}|{ripPreview.Duplicate}";
 
     public InstrumentsPanel(UiCanvas canvas)
     {
         c = canvas;
         nameInput.Committed = text => CommitName(text);
         nameInput.Cancelled = _ => CancelName();
+        tagsInput.Committed = _ => CommitName(nameInput.Text); tagsInput.Cancelled = _ => CancelName();
+        folderInput.Committed = _ => CommitName(nameInput.Text); folderInput.Cancelled = _ => CancelName();
         for (int r = 0; r < UiIds.MaxFieldRows; r++)
         {
             sliders[r] = new Slider(UiIds.FieldBase + r * UiIds.FieldStride + UiIds.PartControl);
@@ -73,7 +84,7 @@ internal sealed class InstrumentsPanel
     public string SelectedDetail => list.Selected >= 0 && list.Selected < summaries.Count ? summaries[list.Selected].Detail : "";
     public string Status => status;
     public bool StatusOk => statusOk;
-    public bool WantsKeys => hex.Focused || nameInput.Focused;
+    public bool WantsKeys => hex.Focused || nameInput.Focused || tagsInput.Focused || folderInput.Focused;
     /// <summary>Whether the name field of "Send to Presets" is open, and what it holds (what the self-test reads).</summary>
     public bool Naming => pendingDraft != null;
     public string NameText => nameInput.Text;
@@ -81,21 +92,24 @@ internal sealed class InstrumentsPanel
     public int Strength => strength;
 
     public long Signature() => (provider?.Version ?? -1) * 7 + list.Scroll * 131 + list.Selected * 17 + fieldBar.Pos * 1009 + blobIndex * 31 + strength * 3 + (selField?.GetHashCode() ?? 0)
-        + hex.Signature() + nameInput.Signature() + (pendingDraft != null ? 17 : 0) + status.GetHashCode() + (int)drag + message.GetHashCode() + (provider?.Notice?.GetHashCode() ?? 0);
+        + hex.Signature() + nameInput.Signature() + tagsInput.Signature() + folderInput.Signature() + (pendingDraft != null ? 17 : 0) + ripOctaves * 4099 + (ripPreview?.GetHashCode() ?? 0) + status.GetHashCode() + (int)drag + message.GetHashCode() + (provider?.Notice?.GetHashCode() ?? 0);
 
     private void Act(ActionResult r) { status = r.Message; statusOk = r.Ok; }
 
     /// <summary>A model threw while handling an event: say so on the status line.</summary>
     public void Fail(string why) => Act(ActionResult.Refused("A model behind this tab failed: " + why));
 
-    public void Blur() { hex.Blur(); nameInput.Blur(); }
+    public void Blur() { hex.Blur(); nameInput.Blur(); tagsInput.Blur(); folderInput.Blur(); }
 
     /// <summary>The tab went away or the game did: let go of everything (a drag, the keyboard, a name being asked for).</summary>
     public void Cancel()
     {
         drag = Drag.None; list.BarUp(); fieldBar.Up(); hex.BarUp(); hex.Blur();
-        pendingDraft = null; nameInput.Blur();
+        pendingDraft = null; ripPreview = null; ripRequest = null; nameInput.Blur(); tagsInput.Blur(); folderInput.Blur();
     }
+
+    /// <summary>The Runaway tree's "Save as preset": rip list row <paramref name="row"/> under the tree's name (done at the next draw, when the model is there).</summary>
+    public void RequestRip(int row, string treeName) => ripRequest = (row, treeName);
 
     // ---------------------------------------------------------------- drawing
 
@@ -128,6 +142,12 @@ internal sealed class InstrumentsPanel
             DrawMessage(dc, "This game has no instruments BrokenNes2 can read", "The game's sound memory holds nothing the instrument model recognises.");
             return;
         }
+        if (ripRequest is { } rq && provider != null)
+        {
+            ripRequest = null;
+            if (rq.Row >= 0 && rq.Row < summaries.Count) { list.Selected = rq.Row; list.Scroll = Math.Clamp(rq.Row - 3, 0, Math.Max(0, summaries.Count - 1)); blobIndex = 0; selField = null; fieldBar.Pos = 0; Sync(); SendToPresets(provider, rq.Row, rq.Name); }
+            else Act(ActionResult.Refused("That instrument is not in this list any more."));
+        }
         DrawList(dc);
         if (list.Selected < 0) return;
         var inst = summaries[Math.Clamp(list.Selected, 0, summaries.Count - 1)];
@@ -137,6 +157,43 @@ internal sealed class InstrumentsPanel
         DrawBlobs(dc);
         DrawTools(dc);
         DrawStatus(dc);
+        if (Ripping) DrawRip(dc);
+    }
+
+    /// <summary>The rip dialog: over the hex, the tools and the status line. Its back registers first so a click on it never reaches what is under it.</summary>
+    private void DrawRip(nint dc)
+    {
+        var rp = ripPreview!;
+        var box = UiCanvas.R(DetailX, RipY, DetailW, RipH);
+        c.Box(dc, box, UiCanvas.Panel, UiCanvas.Accent, 6);
+        c.AddHit(UiIds.RipBack, box);
+        int x = DetailX + 12, w = DetailW - 24, y = RipY + 8;
+        c.Txt(dc, rp.Title, UiCanvas.R(x, y, w, 22), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.White, c.FontLead);
+        y += 26;
+        c.Txt(dc, "Name", UiCanvas.R(x, y, 56, 28), Win32.DT_LEFT | UiCanvas.Mid, UiCanvas.Dim, c.FontLabel);
+        nameInput.Draw(c, dc, UiCanvas.R(x + 56, y, w - 56, 28));
+        y += 32;
+        c.Txt(dc, "Root", UiCanvas.R(x, y, 56, 26), Win32.DT_LEFT | UiCanvas.Mid, UiCanvas.Dim, c.FontLabel);
+        c.Txt(dc, rp.RootText, UiCanvas.R(x + 56, y, w - 56 - 132, 26), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.Text, c.FontSmall);
+        c.Button(dc, UiIds.RipOctDown, "- oct", UiCanvas.R(x + w - 128, y, 62, 26));
+        c.Button(dc, UiIds.RipOctUp, "+ oct", UiCanvas.R(x + w - 62, y, 62, 26));
+        y += 28;
+        c.Txt(dc, "Envelope", UiCanvas.R(x, y, 56, 20), Win32.DT_LEFT | UiCanvas.Mid, UiCanvas.Dim, c.FontSmall);
+        c.Txt(dc, rp.EnvText, UiCanvas.R(x + 56, y, w - 56, 20), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.Text, c.FontSmall);
+        y += 22;
+        string line = rp.Duplicate.Length > 0 ? rp.Duplicate : rp.Notes;
+        c.Txt(dc, line, UiCanvas.R(x, y, w, 20), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, rp.Duplicate.Length > 0 ? UiCanvas.Warn : UiCanvas.Faint, c.FontSmall);
+        y += 24;
+        int half = (w - 8) / 2;
+        c.Txt(dc, "Tags", UiCanvas.R(x, y, 56, 28), Win32.DT_LEFT | UiCanvas.Mid, UiCanvas.Dim, c.FontLabel);
+        tagsInput.Draw(c, dc, UiCanvas.R(x + 56, y, half - 56, 28));
+        c.Txt(dc, "Folder", UiCanvas.R(x + half + 8, y, 56, 28), Win32.DT_LEFT | UiCanvas.Mid, UiCanvas.Dim, c.FontLabel);
+        folderInput.Draw(c, dc, UiCanvas.R(x + half + 64, y, w - half - 64, 28));
+        y += 36;
+        c.Button(dc, UiIds.RipAudition, "Audition", UiCanvas.R(x, y, 96, 30));
+        c.Button(dc, UiIds.RipSave, "Save", UiCanvas.R(x + w - 74 - 170 - 80, y, 74, 30), primary: true);
+        c.Button(dc, UiIds.RipSaveLoad, "Save and load here", UiCanvas.R(x + w - 74 - 170, y, 164, 30));
+        c.Button(dc, UiIds.RipCancel, "Cancel", UiCanvas.R(x + w - 74, y, 74, 30));
     }
 
     private void DrawMessage(nint dc, string text, string more)
@@ -324,6 +381,7 @@ internal sealed class InstrumentsPanel
 
     private void DrawStatus(nint dc)
     {
+        if (Ripping) return;                     // the rip dialog has the name field
         if (pendingDraft != null)
         {
             // "Send to Presets" is asking for a name: the field, Add and Cancel take the status line's place
@@ -351,8 +409,36 @@ internal sealed class InstrumentsPanel
         int inst = list.Selected;
         hex.Blur();
         if (id != UiIds.SendName) nameInput.Blur();
+        if (id != UiIds.RipTags) tagsInput.Blur();
+        if (id != UiIds.RipFolder) folderInput.Blur();
         if (id == UiIds.SendName) { nameInput.Click(x, doubleClick); return false; }
+        if (Ripping)
+        {
+            // the dialog is modal over the detail side: its own controls, else nothing (the list on the left still picks, and that closes it)
+            var rl = UiServices.Presets as IPresetRip;
+            switch (id)
+            {
+                case UiIds.RipTags: tagsInput.Click(x, doubleClick); return false;
+                case UiIds.RipFolder: folderInput.Click(x, doubleClick); return false;
+                case UiIds.RipOctDown or UiIds.RipOctUp:
+                    {
+                        int o = Math.Clamp(ripOctaves + (id == UiIds.RipOctUp ? 1 : -1), -4, 4);
+                        var np = rl?.PreviewRip(pendingDraft!, o);
+                        if (np == null) { Act(ActionResult.Refused("The root cannot move that far.")); return false; }
+                        bool keepName = nameInput.Text == ripPreview!.Name;
+                        ripOctaves = o; ripPreview = np;
+                        if (keepName) nameInput.Text = np.Name;
+                        return false;
+                    }
+                case UiIds.RipAudition: if (rl != null) Act(rl.AuditionRip(pendingDraft!, ripOctaves)); return false;
+                case UiIds.RipSave: CommitName(nameInput.Text); return false;
+                case UiIds.RipSaveLoad: CommitName(nameInput.Text, loadHere: true); return false;
+                case UiIds.RipCancel: CancelName(); return false;
+            }
+            if (list.RowOf(id) < 0 && !list.OwnsBar(id)) return false;
+        }
         if (id == UiIds.SendOk) { CommitName(nameInput.Text); return false; }
+        if (id == UiIds.RipBack) return false;
         if (id == UiIds.SendCancel) { CancelName(); return false; }
 
         if (list.OwnsBar(id)) { if (list.BarDown(y)) { drag = Drag.ListBar; return true; } return false; }
@@ -361,7 +447,7 @@ internal sealed class InstrumentsPanel
         {
             if (UiMutate.Has(UiMutate.RowOffByOne)) row = Math.Min(row + 1, summaries.Count - 1);
             list.Selected = row; blobIndex = 0; selField = null; fieldBar.Pos = 0;
-            pendingDraft = null;                          // another instrument: the name being asked for belonged to the one before
+            pendingDraft = null; ripPreview = null;       // another instrument: the name being asked for belonged to the one before
             return false;
         }
         if (id == UiIds.FieldsBar) { if (fieldBar.Down(y)) { drag = Drag.FieldsBar; return true; } return false; }
@@ -457,26 +543,39 @@ internal sealed class InstrumentsPanel
         Act(ActionResult.Done(locked ? $"locked {n} item{(n == 1 ? "" : "s")}: the corruption tools leave them alone" : $"unlocked {n} item{(n == 1 ? "" : "s")}"));
     }
 
-    private void SendToPresets(IInstrumentModelProvider p, int inst)
+    private void SendToPresets(IInstrumentModelProvider p, int inst, string? treeName = null)
     {
         var (draft, refusal) = p.TakeForPreset(inst);
         if (draft == null) { Act(ActionResult.Refused(refusal ?? "the model could not take this instrument")); return; }
         var lib = UiServices.Presets;
         if (lib == null) { Act(ActionResult.Refused(UiServices.NoPresetLibrary)); return; }
-        // ask for a name (the model's own is the start), then add: Enter or Add keeps it, Esc or Cancel does not
+        if (treeName != null && treeName.Trim().Length > 0) draft = draft with { Name = treeName.Trim() };
+        // a SNES sample opens the rip dialog (name, root, envelope, duplicates, tags, folder, audition); anything else the plain name field
+        ripOctaves = 0;
+        ripPreview = UiMutate.Has(UiMutate.RipDialogOff) ? null : (lib as IPresetRip)?.PreviewRip(draft, 0);
         pendingDraft = draft;
-        nameInput.Text = draft.Name;
+        nameInput.Text = ripPreview?.Name ?? draft.Name;
+        tagsInput.Text = ripPreview?.Tags ?? "";
+        folderInput.Text = ripPreview?.Folder ?? "";
         nameInput.Focus(selectAll: true);
-        Act(ActionResult.Done("Name the preset, then press Enter."));
+        Act(ActionResult.Done(ripPreview != null ? "Check the rip, then Save (Enter)." : "Name the preset, then press Enter."));
     }
 
-    private void CommitName(string text)
+    private void CommitName(string text, bool loadHere = false)
     {
         var draft = pendingDraft;
         var lib = UiServices.Presets;
         if (draft == null || lib == null) return;
         string name = (text ?? "").Trim();
         if (name.Length == 0) { Act(ActionResult.Refused("A preset needs a name.")); return; }
+        if (ripPreview != null && lib is IPresetRip rl)
+        {
+            var r = rl.AddRip(draft, name, folderInput.Text, tagsInput.Text, ripOctaves, loadHere);
+            Act(r);
+            if (!r.Ok) return;                       // the dialog stays: the user can fix the name or the folder
+            pendingDraft = null; ripPreview = null; nameInput.Blur(); tagsInput.Blur(); folderInput.Blur();
+            return;
+        }
         pendingDraft = null;
         nameInput.Blur();
         Act(lib.Add(draft with { Name = name }));
@@ -485,8 +584,8 @@ internal sealed class InstrumentsPanel
     private void CancelName()
     {
         if (pendingDraft == null) return;
-        pendingDraft = null;
-        nameInput.Blur();
+        pendingDraft = null; ripPreview = null;
+        nameInput.Blur(); tagsInput.Blur(); folderInput.Blur();
         Act(ActionResult.Done("Cancelled: nothing was added to the library."));
     }
 
@@ -525,8 +624,8 @@ internal sealed class InstrumentsPanel
         return false;
     }
 
-    public bool Char(char ch) => hex.Char(ch) || nameInput.Char(ch);
-    public bool Key(int vk) => hex.Key(vk) || nameInput.Key(vk);
+    public bool Char(char ch) => hex.Char(ch) || nameInput.Char(ch) || tagsInput.Char(ch) || folderInput.Char(ch);
+    public bool Key(int vk) => hex.Key(vk) || nameInput.Key(vk) || tagsInput.Key(vk) || folderInput.Key(vk);
 
     // ---- what the self-test reads ----
     /// <summary>"Name=value text" of the field in visible row <paramref name="slot"/> ("" when none).</summary>

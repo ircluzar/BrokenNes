@@ -44,6 +44,76 @@ internal static unsafe partial class DragOut
         return r;
     }
 
+    /// <summary>Drags several files of ONE folder out together (a preset's .bn2preset, .wav, .brr and .brr.json: SNES instrument management, 2026-12-03). LastCarried lists what the
+    /// data object carries, joined by '|'.</summary>
+    public static (bool Ok, string Message) DragFiles(nint hwnd, IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 1) return DragFile(hwnd, paths[0]);
+        Interlocked.Increment(ref Drags);
+        LastAsked = string.Join("|", paths); LastCarried = ""; LastResult = "";
+        var r = RunMany(hwnd, paths);
+        LastResult = r.Message;
+        return r;
+    }
+
+    private static (bool Ok, string Message) RunMany(nint hwnd, IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return (false, "nothing to drag");
+        string? folder = Path.GetDirectoryName(paths[0]);
+        foreach (var p in paths)
+        {
+            if (!File.Exists(p)) return (false, "the file is gone: " + p);
+            if (!string.Equals(Path.GetDirectoryName(p), folder, StringComparison.OrdinalIgnoreCase)) return (false, "the files are not in one folder");
+        }
+        int hr = OleInitialize(0);
+        if (hr < 0) return (false, $"this window's thread cannot drag (OLE error 0x{hr:X8}): use Export all...");
+        hr = SHParseDisplayName(folder!, 0, out nint parent, 0, out _);
+        if (hr < 0 || parent == 0) return (false, $"the shell does not know the folder (0x{hr:X8}): use Export all...");
+        var full = new nint[paths.Count];
+        try
+        {
+            var children = stackalloc nint[paths.Count];
+            for (int i = 0; i < paths.Count; i++)
+            {
+                hr = SHParseDisplayName(paths[i], 0, out full[i], 0, out _);
+                if (hr < 0 || full[i] == 0) return (false, $"the shell does not know {Path.GetFileName(paths[i])} (0x{hr:X8}): use Export all...");
+                children[i] = ILFindLastID(full[i]);
+            }
+            Guid iid = IidDataObject;
+            hr = SHCreateDataObject(parent, (uint)paths.Count, children, 0, &iid, out nint data);
+            if (hr < 0 || data == 0) return (false, $"the shell could not make the drag data (0x{hr:X8}): use Export all...");
+            try
+            {
+                var carried = ReadHDropAll(data);
+                LastCarried = string.Join("|", carried);
+                if (carried.Count != paths.Count || !paths.All(p => carried.Contains(p, StringComparer.OrdinalIgnoreCase))) return (false, $"the drag data does not carry the files ({(carried.Count == 0 ? "no file list" : LastCarried)}): use Export all...");
+                if (TestMode) return (true, $"test: the drag data carries {paths.Count} files");
+                hr = SHDoDragDrop(hwnd, data, 0, DROPEFFECT_COPY | DROPEFFECT_LINK, out uint effect);
+                return hr == DRAGDROP_S_DROP ? (true, $"dropped {paths.Count} files") : hr == DRAGDROP_S_CANCEL ? (false, "the drag was cancelled") : hr < 0 ? (false, $"the drag failed (0x{hr:X8})") : (true, $"the drag ended ({effect})");
+            }
+            finally { Release(data); }
+        }
+        finally { foreach (var f in full) if (f != 0) ILFree(f); ILFree(parent); }
+    }
+
+    private static List<string> ReadHDropAll(nint data)
+    {
+        var list = new List<string>();
+        var fe = new FORMATETC { cfFormat = CF_HDROP, ptd = 0, dwAspect = DVASPECT_CONTENT, lindex = -1, tymed = TYMED_HGLOBAL };
+        STGMEDIUM m;
+        var getData = (delegate* unmanaged<nint, FORMATETC*, STGMEDIUM*, int>)(*(void***)data)[3];
+        if (getData(data, &fe, &m) < 0) return list;
+        try
+        {
+            if (m.handle == 0) return list;
+            uint n = DragQueryFile(m.handle, 0xFFFFFFFF, null, 0);
+            char* buf = stackalloc char[1024];
+            for (uint i = 0; i < n; i++) { uint k = DragQueryFile(m.handle, i, buf, 1024); if (k > 0) list.Add(new string(buf, 0, (int)k)); }
+            return list;
+        }
+        finally { ReleaseStgMedium(&m); }
+    }
+
     private static (bool Ok, string Message) Run(nint hwnd, string path)
     {
         if (!File.Exists(path)) return (false, "the file is gone: " + path);

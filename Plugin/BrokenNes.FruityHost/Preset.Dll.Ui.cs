@@ -45,7 +45,7 @@ public sealed unsafe partial class SelfTest
             t.Expect(pa.Test(420, 11) == 1 && WorkingField(pa, 1, "tune.cents") == 100, $"ten shift-clicks on Tuning's plus left it at {WorkingField(pa, 1, "tune.cents")}: '{UiText(pa, 3)}'");
             var ripped = DllRead(pa, 1)!;
             UiClick(t, a, UiSendToPresets, "Send to Presets");
-            t.Expect(pa.Test(420, 12) == 1 && UiText(pa, 17).Contains("Sample 1") && PresetFiles(folder) == 0, $"Send to Presets: name field open {pa.Test(420, 12)}, offered '{UiText(pa, 17)}', files in the library {PresetFiles(folder)}");
+            t.Expect(pa.Test(420, 12) == 1 && (UiText(pa, 17).Contains("Sample 1") || UiText(pa, 17).Contains(Path.GetFileNameWithoutExtension(sfc))) && PresetFiles(folder) == 0, $"Send to Presets: name field open {pa.Test(420, 12)}, offered '{UiText(pa, 17)}', files in the library {PresetFiles(folder)}");
             Win32Host.Text(a.Hwnd, "Crushed lead");
             Win32Host.Char(a.Hwnd, '\r');
             t.Expect(pa.Test(420, 12) == 0 && pa.Test(420, 11) == 1 && UiText(pa, 3).Contains("Crushed lead") && UiText(pa, 3).Contains("Added"), $"after Enter: name field open {pa.Test(420, 12)}, said '{UiText(pa, 3)}'");
