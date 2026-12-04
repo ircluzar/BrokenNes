@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Game Boy / Game Boy Color self-checking test ROM sweep (cognitive climb GB-TESTROMS). Not part of the app build.
+       Runs the stock GB core (BOARD_GB + CPU_GB + PPU_GB + APU_GB) headless; the rules are data: rules.json. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>gbtests</AssemblyName><RootNamespace>GbTests</RootNamespace>
+    <ServerGarbageCollection>false</ServerGarbageCollection><TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\..\Core\BrokenNes.Core.csproj" /></ItemGroup>
+  <ItemGroup><None Include="rules.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+</Project>
