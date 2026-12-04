@@ -2,7 +2,7 @@
 //   - PresetPrint: a sample's fingerprint (its BRR bytes + loop offset) and what else makes the sound: THE one duplicate definition (section 2.4) for the library's Dups filter, the rip dialog's duplicate line,
 //     the test hook's "already in the library" and the distinct-instrument count;
 //   - RipPlan: what the rip dialog shows and saves, made from the one planner's decisions (Instruments/SnesRip.cs Analyse);
-//   - PresetRip.Apply: THE one way a rip's decisions get into a preset (the envelope, tuning and game weights into the CLEAN instrument with the user's edits replayed on top, the header's root / rip / tags,
+//   - PresetRip.Apply: THE one way a rip's decisions get into a preset (the envelope, tuning and CENTRED weights into the CLEAN instrument, the game's own balance into the header's rip details for reference with the user's edits replayed on top, the header's root / rip / tags,
 //     a software GAIN ramp as the NOTE block with the recipes moved beside it as GRC1), for a preset the Instruments tab made and for one made from nothing (SnesRip.MakePreset).
 using System.Security.Cryptography;
 using BrokenNes2.Instruments;
@@ -90,6 +90,8 @@ public sealed class RipPlan
     public string RampNote => Facts.RampNote;
     public double ListenSeconds;
     public bool Drum => Root.How == "none";
+    /// <summary>The preset's balance in words once applied: "centred (game: L/R)" (every new rip is centred; the game's balance is for reference).</summary>
+    public string Balance = "";
     public IReadOnlyList<string> Lines => Facts.Lines;
 
     /// <summary>The key-on pitch register's FL key under this rip's tuning (fractional).</summary>
@@ -126,7 +128,10 @@ public static class PresetRip
         if (hist == null) return "the history is " + why;
         var f = p.Facts;
         var clean = hist.Clean.Clone();
+        // the game's balance (what it was heard with, else what the instrument had from the game's state): the rip details keep it, the preset is centred (2026-12-03: "centre them, i can pan in fl")
+        var (gl, gr) = f.WeightsHeard ? (f.GameL, f.GameR) : (clean.Get("vol.l"), clean.Get("vol.r"));
         SnesRip.Apply(clean, f);
+        int cl = clean.Get("vol.l"), cr = clean.Get("vol.r");
         var h2 = new InstrumentHistory(clean);
         foreach (var op in hist.Operations.Take(hist.Cursor)) h2.Do(op);
         d.Clean = InstrumentCodec.Pack(h2.Clean);
@@ -145,12 +150,18 @@ public static class PresetRip
         {
             Game = game.Length > PresetFile.MaxGame ? game[..PresetFile.MaxGame] : game, RomSha1 = sha, Frame = Math.Max(0, frame), Srcn = [f.Srcn], Aram = [f.Origin], BrrSha1 = [f.BrrSha1], Driver = "unknown",
             ListenSeconds = p.ListenSeconds, Notes = f.Notes, Envelope = f.EnvelopeSource.Length > 200 ? f.EnvelopeSource[..200] : f.EnvelopeSource, PlayedLo = f.PlayedLo, PlayedHi = f.PlayedHi,
+            GameVol = [Math.Clamp(gl, -128, 127), Math.Clamp(gr, -128, 127)],
         };
+        p.Balance = BalanceText(cl, cr, gl, gr);
         var lines = new List<string> { p.Drum ? "No pitch: a drum, C5 plays it at its own rate." : $"Root {RecRoot.NoteName(p.Root.Midi)} ({p.Root.How}): FL's key plays that note (tuning {p.Tune:+0;-0;0} cents).", "Envelope: " + p.EnvSource + "." };
         if (f.Notes > 0) lines.Add($"The game played it {f.Notes} time{(f.Notes == 1 ? "" : "s")}" + (double.IsNaN(f.PlayedLo) ? "." : $", from {RecRoot.NoteName((int)Math.Round(f.PlayedLo))} to {RecRoot.NoteName((int)Math.Round(f.PlayedHi))}."));
+        lines.Add("Balance: " + p.Balance + ".");
         lines.AddRange(p.Lines);
         string notes = (d.Notes.Length > 0 ? d.Notes + " " : "") + string.Join(" ", lines);
         d.Notes = notes.Length > PresetFile.MaxNotes ? notes[..PresetFile.MaxNotes] : notes;
         return PresetFile.Validate(d);
     }
+
+    /// <summary>The balance in words for the dialog and the notes: "centred (game: 127/0)", or the weights as they are when they are not centred (an older plan, a deliberate bug).</summary>
+    public static string BalanceText(int l, int r, int gameL, int gameR) => (l == r && l >= 0 ? "centred" : $"{l}/{r}") + $" (game: {gameL}/{gameR})";
 }

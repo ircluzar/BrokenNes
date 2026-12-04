@@ -9,7 +9,8 @@
 //     32 kHz / loop length: LoopLocked by the loop's spectrum, else the nearest harmonic for a short loop), the cents from the game's key-on pitches when there are at least 3 distinct ones (RecRoot.DriverOffset), and
 //     the octave kept so the game's median note lands on a playable key (24..120: Super Mario World's high bell really is played around key 108, so 108 was too low a ceiling); the preset's tuning is set so FL's key k sounds MIDI note k (as Record already does). A drum or noise has no root: C5 = $1000 as before;
 //   - a software direct-GAIN ramp (a driver that writes direct GAIN values while the note sounds) is kept as a one-zone NOTE version 6 envelope measured from the log;
-//   - the volume weights (the game's most common left / right balance), echo and noise as the game mostly used them;
+//   - the volume weights: CENTRED (the user's decision of 2026-12-03, "centre them, i can pan in fl"): equal left / right at the louder side's level, positive both (a surround / negative volume is centred on its
+//     magnitude, the phase inversion left out); the game's own most common balance goes into the rip details (header rip.gameVol) for reference only. Echo and noise as the game mostly used them;
 //   - the name: the user's (the Runaway tree's) else "<game> <kind> #<sample> <note>".
 // Pure code (no UI, no plugin): linked into FruityHost (which rips real games headless with it: `rip`, `rip-test`), the desktop app and the Workshop.
 using System.Security.Cryptography;
@@ -54,8 +55,12 @@ public sealed record SnesRipFacts(
     public bool Heard { get; init; }
     /// <summary>The envelope is the organ-like default (neither the window nor a voice at the freeze had one).</summary>
     public bool EnvDefault { get; init; }
-    /// <summary>The weights are the game's most common balance (else 127 / 127).</summary>
+    /// <summary>The game was heard with a balance (WeightL / WeightR are then that balance centred, else 127 / 127).</summary>
     public bool WeightsHeard { get; init; }
+    /// <summary>The game's most common balance for this sample (weights of 127 for the louder side, signs kept), for reference only: the preset's own weights are centred (<see cref="SnesRip.Centre"/>).
+    /// 127 / 127 when the game was not heard with a balance.</summary>
+    public int GameL { get; init; } = 127;
+    public int GameR { get; init; } = 127;
     /// <summary>The game's key-on pitch registers for this sample (at most <see cref="SrcnUse.MaxPitches"/>).</summary>
     public int[] Pitches { get; init; } = [];
     /// <summary>A software GAIN ramp the driver wrote, as a one-zone preset (NOTE version 6); null when there is none.</summary>
@@ -126,9 +131,16 @@ public static class SnesRip
         return ((int)Math.Round(127.0 * l / m), (int)Math.Round(127.0 * r / m));
     }
 
+    /// <summary>A balance centred (2026-12-03, the user: "centre them, i can pan in fl"): both sides at the louder side's magnitude, positive (a surround / negative volume loses its phase inversion), at most 127.</summary>
+    public static (int L, int R) Centre(int l, int r)
+    {
+        int m = Math.Min(127, Math.Max(Math.Abs(l), Math.Abs(r)));
+        return (m, m);
+    }
+
     /// <summary>Test-only deliberate bugs (zero is the real code). The preset checks' numbers (PresetMutants 19-22, 29) switch the same bugs on.</summary>
     public static int Mutant;
-    public const int MutantIgnoresGame = 1, MutantRootOctaveOff = 2, MutantTuneNotBaked = 3, MutantDriverCentsIgnored = 4, MutantRampDropped = 5, MutantLoopIgnored = 6;
+    public const int MutantIgnoresGame = 1, MutantRootOctaveOff = 2, MutantTuneNotBaked = 3, MutantDriverCentsIgnored = 4, MutantRampDropped = 5, MutantLoopIgnored = 6, MutantKeepsGamePan = 7;
 
     private static bool Bug(int m) => Mutant == m || m switch
     {
@@ -137,6 +149,7 @@ public static class SnesRip
         MutantTuneNotBaked => PresetMutants.On(PresetMutants.RipTuneNotBaked),
         MutantRampDropped => PresetMutants.On(PresetMutants.RipRampDropped),
         MutantLoopIgnored => PresetMutants.On(PresetMutants.RipLoopSnapIgnored),
+        MutantKeepsGamePan => PresetMutants.On(PresetMutants.RipKeepsGamePan),
         _ => false,
     };
 
@@ -177,6 +190,8 @@ public static class SnesRip
         int wl = 127, wr = 127;
         bool weightsHeard = heard && use!.Balances.Count > 0;
         if (weightsHeard) { int b = use!.Balances.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).First().Key; wl = (b >> 8) - 128; wr = (b & 0xFF) - 128; }
+        int gameL = wl, gameR = wr;                                   // (the game's balance: the rip details keep it for reference)
+        if (!Bug(MutantKeepsGamePan)) (wl, wr) = Centre(wl, wr);     // the preset is centred: the user pans in FL
         var pitches = heard ? use!.Pitches.Where(p => p > 0).ToArray() : [];
 
         // the root: the sample's period for the octave, the loop's harmonics, the game's notes for the cents and the octave
@@ -261,7 +276,7 @@ public static class SnesRip
 
         return new SnesRipFacts(srcn, start, info.Loop, loopOff, brr, yin, rootMidi, how, conf, tune, dc, conc, a1, a2, g, envSource, envUses, heard ? use!.Notes : 0, wl, wr, echo, noise, lo, hi, Sha1Hex(brr), drum)
         {
-            Heard = heard, EnvDefault = envDefault, WeightsHeard = weightsHeard, Pitches = pitches, Ramp = ramp, RampNote = rampNote, Lines = lines.ToArray(),
+            Heard = heard, EnvDefault = envDefault, WeightsHeard = weightsHeard, GameL = gameL, GameR = gameR, Pitches = pitches, Ramp = ramp, RampNote = rampNote, Lines = lines.ToArray(),
         };
     }
 
@@ -384,8 +399,8 @@ public static class SnesRip
         return best;
     }
 
-    /// <summary>Puts the rip's decisions into a SNES sample instrument: the envelope and the tuning always; the weights, echo and noise only when the game was heard with the sample (else the instrument keeps its own:
-    /// the Instruments tab's copy of the game's state, or <see cref="MakePreset"/>'s defaults).</summary>
+    /// <summary>Puts the rip's decisions into a SNES sample instrument: the envelope and the tuning always; the weights (centred), echo and noise as the game was heard with the sample; else the instrument keeps
+    /// its own echo and noise (the Instruments tab's copy of the game's state, or <see cref="MakePreset"/>'s defaults) and its own weights CENTRED (<see cref="Centre"/>: every new rip is centred).</summary>
     public static void Apply(Instrument inst, SnesRipFacts f)
     {
         void Set(string id, int value) { var fl = inst.Field(id)!; fl.Value = fl.Clamp(value); }
@@ -394,6 +409,7 @@ public static class SnesRip
         Set("gain.mode", f.Gain >> 7); Set("gain.curve", f.Gain >> 5 & 3); Set("gain.rate", f.Gain & 31);
         Set("tune.cents", f.TuneCents);
         if (f.WeightsHeard) { Set("vol.l", f.WeightL); Set("vol.r", f.WeightR); }
+        else if (!Bug(MutantKeepsGamePan)) { var (l, r) = Centre(inst.Get("vol.l"), inst.Get("vol.r")); Set("vol.l", l); Set("vol.r", r); }
         if (f.Heard) { Set("mix.echo", f.Echo ? 1 : 0); Set("mix.noise", f.Noise ? 1 : 0); }
     }
 

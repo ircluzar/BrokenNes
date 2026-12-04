@@ -205,6 +205,9 @@ public sealed unsafe partial class SelfTest
             string rip = UiText(pa, 20);
             t.Expect(pa.Test(420, 13) == 1 && rip.StartsWith("Rip of sample"), $"the rip dialog is not shown (ripping {pa.Test(420, 13)}, '{rip}')");
             if (pa.Test(420, 13) != 1) return;
+            // 2026-12-03: every rip is centred; the dialog says so with the game's balance for information
+            string bal = rip.Split('|').ElementAtOrDefault(4) ?? "";
+            t.Expect(bal.StartsWith("centred (game: ", StringComparison.Ordinal), $"the rip dialog's balance reads '{bal}', expected \"centred (game: L/R)\"");
             Win32Host.Text(a.Hwnd, "Tree rip");                 // (the name field has the keyboard, its text selected)
             string before = rip.Split('|')[1];
             UiClick(t, a, UiRipOctUp, "+ oct");
@@ -217,6 +220,8 @@ public sealed unsafe partial class SelfTest
             var d = files.Count == 1 ? PresetFile.Read(File.ReadAllBytes(files[0])).Data : null;
             t.Expect(d != null && d.Name == "Tree rip" && d.Rip != null && Path.GetFileName(sfc).StartsWith(d.Rip.Game) && d.Rip.Game.Length > 0 && d.Root != null && d.Tags.Contains("rip") && pa.Test(420, 13) == 0,
                 $"Save: {files.Count} files, name '{d?.Name}', rip '{d?.Rip?.Game}', root {d?.Root?.Midi:0.0} ({d?.Root?.How}), tags [{string.Join(", ", d?.Tags ?? [])}], dialog {pa.Test(420, 13)}: '{UiText(pa, 3)}'");
+            var di = d == null ? null : BrokenNes2.Instruments.InstrumentCodec.Unpack(d.Instrument, out _);
+            t.Expect(di != null && di.Get("vol.l") == di.Get("vol.r") && di.Get("vol.l") >= 0 && d!.Rip?.GameVol.Length == 2, $"Save: the rip is not centred (balance {di?.Get("vol.l")}/{di?.Get("vol.r")}, game [{string.Join(", ", d?.Rip?.GameVol ?? [])}])");
         }
         finally
         {

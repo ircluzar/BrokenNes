@@ -52,7 +52,7 @@ internal sealed class InstrumentsPanel
     private (int Row, string Name)? ripRequest;          // the Runaway tree's "Save as preset": the row to rip and the tree's name, done at the next draw
     private const int RipY = 430, RipH = 218;
     public bool Ripping => pendingDraft != null && ripPreview != null;
-    public string RipText => ripPreview == null ? "" : $"{ripPreview.Title}|{ripPreview.RootText}|{ripPreview.EnvText}|{ripPreview.Duplicate}";
+    public string RipText => ripPreview == null ? "" : $"{ripPreview.Title}|{ripPreview.RootText}|{ripPreview.EnvText}|{ripPreview.Duplicate}|{ripPreview.Balance}";
 
     public InstrumentsPanel(UiCanvas canvas)
     {
@@ -179,7 +179,9 @@ internal sealed class InstrumentsPanel
         c.Button(dc, UiIds.RipOctUp, "+ oct", UiCanvas.R(x + w - 62, y, 62, 26));
         y += 28;
         c.Txt(dc, "Envelope", UiCanvas.R(x, y, 56, 20), Win32.DT_LEFT | UiCanvas.Mid, UiCanvas.Dim, c.FontSmall);
-        c.Txt(dc, rp.EnvText, UiCanvas.R(x + 56, y, w - 56, 20), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.Text, c.FontSmall);
+        int balW = rp.Balance.Length > 0 ? 210 : 0;          // (the balance, information only: "Balance centred (game: 127/0)"; the user pans in FL)
+        c.Txt(dc, rp.EnvText, UiCanvas.R(x + 56, y, w - 56 - balW, 20), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.Text, c.FontSmall);
+        if (balW > 0) c.Txt(dc, "Balance " + rp.Balance, UiCanvas.R(x + w - balW + 8, y, balW - 8, 20), Win32.DT_RIGHT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.Dim, c.FontSmall);
         y += 22;
         string line = rp.Duplicate.Length > 0 ? rp.Duplicate : rp.Notes;
         c.Txt(dc, line, UiCanvas.R(x, y, w, 20), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, rp.Duplicate.Length > 0 ? UiCanvas.Warn : UiCanvas.Faint, c.FontSmall);

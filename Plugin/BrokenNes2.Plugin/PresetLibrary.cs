@@ -373,7 +373,7 @@ internal sealed class PresetLibrary : IPresetLibrary, IPresetCapture, IPresetRip
         string dup = same != null ? $"Already in the library as \"{same.Name}\" ({same.Category}): Save keeps a second copy." : variant != null ? $"The same sample is in the library as \"{variant.Name}\" with another envelope or root: this one is a variant." : "";
         string root = plan.Drum ? "no clear pitch: a drum (plays at its own rate on C5)" : $"{BrokenNes2.Record.RecRoot.NoteName(plan.Root.Midi)}  ({RootWords(plan.Root.How)}{(octaves != 0 ? $", moved {octaves:+0;-0} octave{(Math.Abs(octaves) == 1 ? "" : "s")}" : "")})";
         return new RipPreview($"Rip of sample {plan.Srcn} from {(plan.Game.Length > 0 ? plan.Game : "the game")}", plan.Name, root, plan.EnvSource, dup, string.Join(" ", plan.Lines),
-            PresetStore.CategoryFolder(draft.SourceGame), string.Join(", ", d.Tags.Where(t => t is "drum")));
+            PresetStore.CategoryFolder(draft.SourceGame), string.Join(", ", d.Tags.Where(t => t is "drum")), plan.Balance);
     }
 
     /// <summary>How a root was found, in words for the dialog.</summary>

@@ -93,6 +93,13 @@ public sealed unsafe partial class SelfTest
                 var file = Path.Combine(dllLib, id.Replace('/', Path.DirectorySeparatorChar));
                 var back = File.Exists(file) ? PresetFile.Read(File.ReadAllBytes(file)) : new PresetRead(null, "no file");
                 t.Expect(back.Ok && back.Data!.Rip != null && back.Data.Rip.BrrSha1[0] == (string)r["brr_sha1"]!, $"dll rip #{srcn}: the library file {id} is not the same sample: {back.Problem}");
+                // centred (2026-12-03): the plugin's rip has equal weights at the louder side's level, the game's balance in the rip details, as the headless rip
+                if (back.Ok && back.Data!.Rip != null && r.GetValueOrDefault("_game_balance") is ValueTuple<int, int> gb && InstrumentCodec.Unpack(back.Data.Instrument, out _) is { } bi)
+                {
+                    int louder = Math.Min(127, Math.Max(Math.Abs(gb.Item1), Math.Abs(gb.Item2)));
+                    t.Expect(bi.Get("vol.l") == louder && bi.Get("vol.r") == louder && back.Data.Rip.GameVol is [var gl, var gr] && (gl, gr) == gb,
+                        $"dll rip #{srcn}: the plugin's rip has balance {bi.Get("vol.l")}/{bi.Get("vol.r")} and game balance [{string.Join(", ", back.Data.Rip.GameVol)}], expected {louder}/{louder} and {gb.Item1}/{gb.Item2}");
+                }
                 // a second Save as preset of the same row writes nothing new
                 long again = g.Test(HkRip, 0, srcn);
                 string text2 = DllText(g, HkRipText);

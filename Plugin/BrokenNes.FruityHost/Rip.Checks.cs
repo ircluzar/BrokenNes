@@ -172,6 +172,19 @@ public sealed unsafe partial class SelfTest
             };
             Console.WriteLine($"#{srcn} \"{name}\": {f.RootText}, tuning {f.TuneCents:+0;-0;0}, envelope {f.Adsr1:X2}{f.Adsr2:X2}/{f.Gain:X2} ({f.EnvelopeSource}), {(f.LoopOffset >= 0 ? "loops" : "one-shot")}, {f.Notes} notes heard");
 
+            // the balance: the preset is CENTRED at the louder side's level (2026-12-03, the user: "centre them, i can pan in fl"); the game's most common balance for this sample (counted here from the notes,
+            // apart from the rip) is kept in the rip details for reference
+            var bal = notes.Where(n => n.Recipe.Srcn == srcn && !n.Recipe.Held).Select(n => SnesRip.Balance(n.Recipe.VolL, n.Recipe.VolR)).Where(b => b != (0, 0))
+                .GroupBy(b => b).OrderByDescending(g => g.Count()).ThenBy(g => ((g.Key.L + 128) << 8) | (g.Key.R + 128)).Select(g => ((int L, int R)?)g.Key).FirstOrDefault();
+            var heardBal = bal ?? (127, 127);
+            int louder = Math.Min(127, Math.Max(Math.Abs(heardBal.L), Math.Abs(heardBal.R)));
+            var wantBal = (louder, louder);
+            t.Expect((inst.Get("vol.l"), inst.Get("vol.r")) == wantBal, $"#{srcn}: the preset's balance {inst.Get("vol.l")}/{inst.Get("vol.r")} is not centred at the louder side's level {louder}/{louder} (the game's most common: {heardBal.L}/{heardBal.R})");
+            t.Expect(back.Data.Rip?.GameVol is [var gvl, var gvr] && (gvl, gvr) == heardBal, $"#{srcn}: the rip details keep the game's balance as [{string.Join(", ", back.Data.Rip?.GameVol ?? [])}], the game's most common is {heardBal.L}/{heardBal.R}");
+            entry["balance"] = $"{inst.Get("vol.l")}/{inst.Get("vol.r")}";
+            entry["game_balance"] = $"{heardBal.L}/{heardBal.R}";
+            entry["_game_balance"] = heardBal;
+            Console.WriteLine($"   balance {inst.Get("vol.l")}/{inst.Get("vol.r")} (centred; the game's {heardBal.L}/{heardBal.R}, kept in the rip details)");
             // the game's own playback of one note of this sample, heard alone
             var note = notes.Where(n => n.Recipe.Srcn == srcn && !n.Recipe.Held && n.Recipe.Pitch > 0 && n.End - n.Start >= 3200)
                 .OrderBy(n => (n.Recipe.Adsr1, n.Recipe.Adsr2, n.Recipe.Gain) == (f.Adsr1, f.Adsr2, f.Gain) ? 0 : 1)           // (a note keyed with the envelope the preset took)
@@ -209,12 +222,6 @@ public sealed unsafe partial class SelfTest
             else t.Expect(score.Waveform >= 0.9, $"#{srcn} (drum): played at the game's pitch the preset's waveform is not the game's (similarity {score.Waveform:0.000})");
             if (!score.SoftwareEnvelope) t.Expect(score.EnvxError <= 0.05 && score.AttackError <= 0.05, $"#{srcn}: the preset's envelope (ENVX) differs from the game's note by {score.EnvxError:P1} on average, {score.AttackError:P1} over the first 0.1 s");
             else t.Warn(score.EnvxError <= 0.15, $"#{srcn}: the game changed this note's envelope while it sounded (software envelope); the preset's hardware envelope differs by {score.EnvxError:P1}");
-            // the balance: the preset's left / right weights are the game's most common for this sample (counted here from the notes, apart from the rip)
-            var bal = notes.Where(n => n.Recipe.Srcn == srcn && !n.Recipe.Held).Select(n => SnesRip.Balance(n.Recipe.VolL, n.Recipe.VolR)).Where(b => b != (0, 0))
-                .GroupBy(b => b).OrderByDescending(g => g.Count()).ThenBy(g => ((g.Key.L + 128) << 8) | (g.Key.R + 128)).Select(g => ((int L, int R)?)g.Key).FirstOrDefault();
-            var heardBal = bal ?? (127, 127);
-            t.Expect((inst.Get("vol.l"), inst.Get("vol.r")) == heardBal, $"#{srcn}: the preset's balance {inst.Get("vol.l")}/{inst.Get("vol.r")} is not the game's most common {heardBal.L}/{heardBal.R}");
-            entry["balance"] = $"{inst.Get("vol.l")}/{inst.Get("vol.r")}";
             // echo: on when the game keyed most of this sample's notes with echo (counted here)
             var keyed = notes.Where(n => n.Recipe.Srcn == srcn && !n.Recipe.Held).ToList();
             bool heardEcho = keyed.Count(n => n.Recipe.Eon) * 2 > keyed.Count;
@@ -234,13 +241,23 @@ public sealed unsafe partial class SelfTest
 
             // deliberate bugs: each must fail what the real rip passes (or be said not to apply)
             var caught = new Dictionary<string, string>();
-            foreach (var (m, label) in new[] { (SnesRip.MutantRootOctaveOff, "root octave off"), (SnesRip.MutantTuneNotBaked, "tuning not baked"), (SnesRip.MutantIgnoresGame, "game notes ignored"), (SnesRip.MutantDriverCentsIgnored, "driver cents ignored") })
+            foreach (var (m, label) in new[] { (SnesRip.MutantRootOctaveOff, "root octave off"), (SnesRip.MutantTuneNotBaked, "tuning not baked"), (SnesRip.MutantIgnoresGame, "game notes ignored"), (SnesRip.MutantDriverCentsIgnored, "driver cents ignored"), (SnesRip.MutantKeepsGamePan, "keeps game pan") })
             {
                 SnesRip.Mutant = m;
                 SnesRipFacts? mf;
-                try { mf = SnesRip.Analyse(run.Snap, srcn, use, out _); } finally { SnesRip.Mutant = 0; }
+                PresetData? md;
+                try { mf = SnesRip.Analyse(run.Snap, srcn, use, out _); md = mf == null ? null : SnesRip.MakePreset(run.Snap, mf, name, run.Name, "", 0, run.Frames, stats.WindowSeconds, out _); } finally { SnesRip.Mutant = 0; }
                 if (mf == null) { caught[label] = "n/a"; continue; }
-                var md = SnesRip.MakePreset(run.Snap, mf, name, run.Name, "", 0, run.Frames, stats.WindowSeconds, out _);
+                if (m == SnesRip.MutantKeepsGamePan)
+                {
+                    // the pan is not heard by the mono note comparison: judged on the preset's weights, as the real rip's balance check
+                    if (heardBal.L == heardBal.R && heardBal.L >= 0) { caught[label] = $"does not apply to this sample (the game plays it centred, {heardBal.L}/{heardBal.R})"; continue; }
+                    var mi = md == null ? null : InstrumentCodec.Unpack(md.Instrument, out _);
+                    bool panCaught = mi == null || (mi.Get("vol.l"), mi.Get("vol.r")) != wantBal;
+                    caught[label] = panCaught ? $"caught (balance {mi?.Get("vol.l")}/{mi?.Get("vol.r")}, centred is {louder}/{louder})" : "NOT caught";
+                    t.Expect(panCaught, $"#{srcn}: the deliberate bug '{label}' was not caught: the preset's balance {mi?.Get("vol.l")}/{mi?.Get("vol.r")} passes as centred");
+                    continue;
+                }
                 var mp = md == null ? null : PresetPlayable.Build(md, out _);
                 if (mp == null) { caught[label] = "n/a"; continue; }
                 bool applies = m switch
@@ -256,7 +273,7 @@ public sealed unsafe partial class SelfTest
                 if (SameAtKey(play, mp, score.KeyNoteMidi, note)) { caught[label] = $"makes no difference for this sample: at FL key {BrokenNes2.Record.RecRoot.NoteName((int)score.KeyNoteMidi)} it renders the same samples as the real rip"; continue; }
                 if (Math.Abs(mf.TuneCents - f.TuneCents) <= 5 && Math.Abs(ms.EnvxError - score.EnvxError) < 0.01 && Math.Abs(ms.LevelError - score.LevelError) < 0.01)
                 { caught[label] = $"makes no audible difference for this sample (envelope {mf.Adsr1:X2}{mf.Adsr2:X2}/{mf.Gain:X2} sounds like {f.Adsr1:X2}{f.Adsr2:X2}/{f.Gain:X2}, tuning {mf.TuneCents - f.TuneCents:+0;-0;0} cents)"; continue; }
-                bool balBug = (mf.WeightL, mf.WeightR) != heardBal || mf.Echo != heardEcho;
+                bool balBug = (mf.WeightL, mf.WeightR) != wantBal || mf.Echo != heardEcho;
                 bool attBug = !score.SoftwareEnvelope && ms.AttackError > Math.Max(0.05, score.AttackError + 0.03);
                 bool keyBug = !f.Drum && !double.IsNaN(score.GameHz) && (Math.Abs(ms.KeyCents) > 50 || Math.Abs(ms.KeyCents - score.KeyCents) > 8);
                 bool fails = keyBug || balBug || attBug || !f.Drum && !bent && (Math.Abs(ms.ExactCents) > 5 || !spectralInfo && ms.Spectral < 0.97 || spectralInfo && ms.Spectral < 0.97 && ms.Waveform < 0.95)

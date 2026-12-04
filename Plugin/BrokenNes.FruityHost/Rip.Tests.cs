@@ -47,6 +47,7 @@ internal static partial class RipChecks
             ("root", () => Root(games), [PresetMutants.RipRootOctaveOff, PresetMutants.RipTuneNotBaked, PresetMutants.RipLoopSnapIgnored]),
             ("envelope", () => Envelope(games), [PresetMutants.RipRingIgnored]),
             ("ramp", Ramp, [PresetMutants.RipRampDropped]),
+            ("balance", () => Balance(games), [PresetMutants.RipKeepsGamePan]),
             ("format", () => Format(games), [PresetMutants.ExtrasDropped]),
             ("export", () => Export(games), [PresetMutants.ExportLoopDropped]),
             ("readonly-root", ReadOnlyRoot, [PresetMutants.ExtraRootWritable]),
@@ -265,6 +266,60 @@ internal static partial class RipChecks
 
     // ---- test 5 (the pure half): the new fields, their mirror, and blobs beside zones ----
 
+    // ---- the balance (2026-12-03, the user: "centre them, i can pan in fl") ----
+
+    /// <summary>Every rip is CENTRED: equal left / right weights at the louder side's level, positive both; the game's own most common balance (counted here from the listen window, apart from the rip) is in
+    /// the rip details. Through Send to Presets (PresetRip.Apply over the Instruments tab's copy), the direct rip (SnesRip.MakePreset) and the file; plus a sample the game was not heard with whose copy is panned
+    /// and phase-inverted (40 / -100: centred at 100 / 100, the details keep 40 / -100). Needs at least one sample the game pans, else it proved nothing.</summary>
+    private static R Balance(List<GameAt> games)
+    {
+        var r = new R();
+        if (games.Count == 0) { r.Fail.Add("no game ROM: NOT RUN"); return r; }
+        int judged = 0, panned = 0;
+        foreach (var g in games)
+            foreach (var grp in g.Listen.Where(n => !n.Recipe.Held).GroupBy(n => n.Recipe.Srcn).OrderBy(x => x.Key))
+            {
+                int srcn = grp.Key;
+                var heard = grp.Select(n => SnesRip.Balance(n.Recipe.VolL, n.Recipe.VolR)).Where(b => b != (0, 0)).GroupBy(b => b).OrderByDescending(x => x.Count()).ThenBy(x => ((x.Key.L + 128) << 8) | (x.Key.R + 128))
+                    .Select(x => ((int L, int R)?)x.Key).FirstOrDefault() ?? (127, 127);
+                int louder = Math.Min(127, Math.Max(Math.Abs(heard.L), Math.Abs(heard.R)));
+                var d = Rip(g, srcn, out var plan, out string? why);
+                if (d == null || plan == null) continue;          // (a slot that is not a well-formed sample: the root check reports those)
+                judged++;
+                if (heard.L != heard.R || heard.L < 0) panned++;
+                var inst = InstrumentCodec.Unpack(d.Instrument, out _)!;
+                r.Expect(inst.Get("vol.l") == louder && inst.Get("vol.r") == louder, $"{g.Name} #{srcn} (Send to Presets): balance {inst.Get("vol.l")}/{inst.Get("vol.r")}, centred at the louder side is {louder}/{louder} (the game's {heard.L}/{heard.R})");
+                r.Expect(d.Rip?.GameVol is [var gl, var gr] && (gl, gr) == heard, $"{g.Name} #{srcn}: the rip details keep the game's balance as [{string.Join(", ", d.Rip?.GameVol ?? [])}], the game's is {heard.L}/{heard.R}");
+                r.Expect(plan.Balance.StartsWith("centred", StringComparison.Ordinal) && plan.Balance.Contains($"game: {heard.L}/{heard.R}"), $"{g.Name} #{srcn}: the rip dialog says the balance is '{plan.Balance}'");
+                var md = SnesRip.MakePreset(g.Snap, plan.Facts, plan.Name, g.Name, g.Sha1, PresetFixtures.Created, g.Frame, 30, out why);
+                var mi = md == null ? null : InstrumentCodec.Unpack(md.Instrument, out _);
+                r.Expect(mi != null && mi.Get("vol.l") == louder && mi.Get("vol.r") == louder && md!.Rip?.GameVol is [var ml, var mr] && (ml, mr) == heard,
+                    $"{g.Name} #{srcn} (direct rip): balance {mi?.Get("vol.l")}/{mi?.Get("vol.r")}, game [{string.Join(", ", md?.Rip?.GameVol ?? [])}], expected {louder}/{louder} and {heard.L}/{heard.R}");
+                // the software ramp's zone block is centred too (its own weights)
+                if (PresetNote.ZonesOf(d) is { } zs) r.Expect(zs.VolL == zs.VolR && zs.VolL >= 0, $"{g.Name} #{srcn}: the ramp's zone weights {zs.VolL}/{zs.VolR} are not centred");
+                if ((heard.L != heard.R || heard.L < 0) && r.Note.Count < 12) r.Note.Add($"{g.Name} #{srcn}: the game's {heard.L}/{heard.R} -> {inst.Get("vol.l")}/{inst.Get("vol.r")}");
+            }
+        // not heard: the Instruments tab's copy of a panned, phase-inverted voice; the rip centres it on its magnitude
+        var g0 = games[0];
+        int slot = g0.Snap.Instruments().First().Slot;
+        var ci = new SnesInstruments(g0.Snap).Read(slot);
+        if (ci == null) r.Fail.Add("no sample to try the unheard balance on");
+        else
+        {
+            ci.Field("vol.l")!.Value = 40; ci.Field("vol.r")!.Value = -100;
+            var h = new InstrumentHistory(ci);
+            var d = PresetMaker.Make(ci.Name, ci.Name, g0.Name, g0.Sha1, "", PresetFixtures.Created, InstrumentCodec.Pack(h.Current), InstrumentCodec.Pack(h.Clean), h.Serialize(), PresetContext.Of(g0.Snap, h.Current), out string? why);
+            var f = SnesRip.Analyse(g0.Snap, slot, null, out why);
+            string? problem = d == null || f == null ? why : PresetRip.Apply(d, RipPlan.From(f, g0.Name, "unheard", 30), g0.Sha1, g0.Frame);
+            var ui = d == null ? null : InstrumentCodec.Unpack(d.Instrument, out _);
+            r.Expect(problem == null && ui != null && ui.Get("vol.l") == 100 && ui.Get("vol.r") == 100 && d!.Rip?.GameVol is [40, -100],
+                $"a sample the game was not heard with, its copy at 40 / -100: rip balance {ui?.Get("vol.l")}/{ui?.Get("vol.r")}, game [{string.Join(", ", d?.Rip?.GameVol ?? [])}], expected 100/100 and 40/-100 ({problem})");
+        }
+        r.Note.Add($"{judged} samples ripped, {panned} of them panned by the game, all centred at the louder side's level");
+        r.Expect(panned > 0, "no sample the game pans: the balance check proved nothing");
+        return r;
+    }
+
     private static R Format(List<GameAt> games)
     {
         var r = new R();
@@ -290,6 +345,7 @@ internal static partial class RipChecks
             r.Expect(b.Root != null && Math.Abs(b.Root.Midi - d.Root!.Midi) < 0.002 && b.Root.How == d.Root.How, "the root did not survive");
             r.Expect(b.Rip != null && b.Rip.BrrSha1.Length == 1 && b.Rip.BrrSha1[0] == SnesRip.Sha1Hex(InstrumentCodec.Unpack(b.Instrument, out _)!.Blobs[0].Data) && b.Rip.Aram.Length == 1, "the rip details / the BRR's SHA-1 (the album's pin) did not survive");
             r.Expect(b.UserTags.SequenceEqual(d.UserTags) && b.Favourite && b.Rating == 4, "the user tags / library notes did not survive");
+            r.Expect(b.Rip != null && b.Rip.GameVol.Length == 2 && b.Rip.GameVol.SequenceEqual(d.Rip!.GameVol), "the game's balance (rip.gameVol) did not survive");
             r.Expect(PresetNote.ZonesOf(b) != null && PresetNote.SnesList(b) is { Length: 1 }, "zones and recipes do not live together (NOTE v6 + GRC1)");
             r.Expect(PresetFile.TryWrite(b, out _)!.AsSpan().SequenceEqual(bytes), "read -> write is not byte for byte");
         }

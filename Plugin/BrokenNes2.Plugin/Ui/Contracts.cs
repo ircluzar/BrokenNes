@@ -166,7 +166,8 @@ public interface IPresetLibrary
 }
 
 /// <summary>SNES instrument management (2026-12-03): what a rip of the draft will be, for the Instruments tab's name prompt (section 3.4 of docs/projects/snes-instrument-management.md).</summary>
-public sealed record RipPreview(string Title, string Name, string RootText, string EnvText, string Duplicate, string Notes, string Folder, string Tags);
+/// <summary><paramref name="Balance"/> (2026-12-03): "centred (game: L/R)", the rip's balance as information (every new rip is centred; the user pans in FL).</summary>
+public sealed record RipPreview(string Title, string Name, string RootText, string EnvText, string Duplicate, string Notes, string Folder, string Tags, string Balance = "");
 
 /// <summary>The rip dialog's side of the library (optional, implemented by the real library): a preview, the octave buttons, the audition and the save.</summary>
 public interface IPresetRip

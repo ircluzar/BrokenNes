@@ -103,8 +103,11 @@ public sealed class PresetRipInfo
     public double ListenSeconds;
     public int Notes;
     public double PlayedLo = double.NaN, PlayedHi = double.NaN;
+    /// <summary>The game's own left / right balance of the sample ([left, right], weights of 127 for the louder side, signs kept), for reference only: a rip is saved centred (2026-12-03). Empty = not known
+    /// (a preset ripped before; not written then, so an older preset's bytes never change).</summary>
+    public int[] GameVol = [];
 
-    public PresetRipInfo Copy() => new() { Game = Game, RomSha1 = RomSha1, Driver = Driver, Envelope = Envelope, Frame = Frame, Srcn = (int[])Srcn.Clone(), Aram = (int[])Aram.Clone(), BrrSha1 = (string[])BrrSha1.Clone(), ListenSeconds = ListenSeconds, Notes = Notes, PlayedLo = PlayedLo, PlayedHi = PlayedHi };
+    public PresetRipInfo Copy() => new() { Game = Game, RomSha1 = RomSha1, Driver = Driver, Envelope = Envelope, Frame = Frame, Srcn = (int[])Srcn.Clone(), Aram = (int[])Aram.Clone(), BrrSha1 = (string[])BrrSha1.Clone(), ListenSeconds = ListenSeconds, Notes = Notes, PlayedLo = PlayedLo, PlayedHi = PlayedHi, GameVol = (int[])GameVol.Clone() };
 }
 
 public static class PresetFile
@@ -190,7 +193,8 @@ public static class PresetFile
         if (d.Root is { } r && (!double.IsFinite(r.Midi) || r.Midi is < -60 or > 200 || !double.IsFinite(r.Hz) || r.Hz < 0 || r.Hz > 1e6 || r.How.Length is 0 or > 32 || HasControl(r.How) || !double.IsFinite(r.Confidence) || r.Confidence is < 0 or > 1)) return "the root key is out of range";
         if (d.Rip is { } rip && (rip.Game.Length > MaxGame || rip.RomSha1.Length > MaxSha1 || rip.RomSha1.Any(ch => !Uri.IsHexDigit(ch)) || rip.Srcn.Length > 64 || rip.Aram.Length > 64 || rip.BrrSha1.Length > 64
             || rip.Srcn.Any(x => x is < 0 or > 255) || rip.Aram.Any(x => x is < 0 or > 0xFFFF) || rip.BrrSha1.Any(x => x.Length != 40 || x.Any(ch => !Uri.IsHexDigit(ch))) || rip.Driver.Length > 40 || HasControl(rip.Driver) || HasControl(rip.Game)
-            || rip.Envelope.Length > 200 || HasControl(rip.Envelope) || rip.Frame < 0 || !double.IsFinite(rip.ListenSeconds) || rip.ListenSeconds < 0 || rip.Notes < 0)) return "the rip details are out of range";
+            || rip.Envelope.Length > 200 || HasControl(rip.Envelope) || rip.Frame < 0 || !double.IsFinite(rip.ListenSeconds) || rip.ListenSeconds < 0 || rip.Notes < 0
+            || rip.GameVol.Length is not (0 or 2) || rip.GameVol.Any(x => x is < -128 or > 127))) return "the rip details are out of range";
         return null;
     }
 
@@ -217,6 +221,7 @@ public static class PresetFile
             w.WriteString("driver", rip.Driver); w.WriteNumber("listenSeconds", Math.Round(rip.ListenSeconds, 2)); w.WriteNumber("notes", rip.Notes);
             if (rip.Envelope.Length > 0) w.WriteString("envelope", rip.Envelope);
             if (double.IsFinite(rip.PlayedLo) && double.IsFinite(rip.PlayedHi)) { w.WriteNumber("playedLo", Math.Round(rip.PlayedLo, 2)); w.WriteNumber("playedHi", Math.Round(rip.PlayedHi, 2)); }
+            if (rip.GameVol.Length == 2) { w.WriteStartArray("gameVol"); foreach (var x in rip.GameVol) w.WriteNumberValue(x); w.WriteEndArray(); }       // (2026-12-03: only a centred rip has it)
             w.WriteEndObject();
         }
         if (extras && d.UserTags.Length > 0) { w.WriteStartArray("userTags"); foreach (var t in d.UserTags) w.WriteStringValue(t); w.WriteEndArray(); }
@@ -436,6 +441,9 @@ public static class PresetFile
             string[]? brr = rp.TryGetProperty("brrSha1", out _) ? StrArray(rp, "brrSha1", 40) : [];
             int[]? aram = rp.TryGetProperty("aram", out _) ? AddressArray(rp, "aram") : [];
             if (srcn == null || aram == null || brr == null) return "the rip details";
+            int[]? gameVol = rp.TryGetProperty("gameVol", out _) ? IntArray(rp, "gameVol") : [];
+            if (gameVol == null || gameVol.Length is not (0 or 2) || gameVol.Any(x => x is < -128 or > 127)) return "the rip details";
+            rip.GameVol = gameVol;
             rip.Srcn = srcn; rip.Aram = aram; rip.BrrSha1 = brr;
             d.Rip = rip;
         }
@@ -543,6 +551,6 @@ internal static class PresetMutants
         NoteNotChecked = 16, NoteRecipesDropped = 17, VoiceIgnored = 18,
         // SNES instrument management (2026-12-03): the rip, the library and the export
         RipRingIgnored = 19, RipRootOctaveOff = 20, RipTuneNotBaked = 21, RipRampDropped = 22, DedupByteIdentity = 23, ExtraRootWritable = 24, ExportLoopDropped = 25, DropIgnored = 26, ExtrasDropped = 27, FormatBumped = 28,
-        RipLoopSnapIgnored = 29;
+        RipLoopSnapIgnored = 29, RipKeepsGamePan = 30;
     public static bool On(int m) => Active == m;
 }

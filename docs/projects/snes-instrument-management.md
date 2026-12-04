@@ -81,7 +81,7 @@ At a rip the dialog reads the ring for the chosen SRCN:
 
 - **envelope** = the most common (ADSR1, ADSR2, GAIN) of its key-ons (Record's rule), shown with "used by N of M notes". If the driver ramps GAIN in software (GAIN written while the voice sounds: the ring sees those writes too), the rip says so and stores the first note's ramp as a v7 IT-node envelope on its zone, measured tick by tick, so N-SPC-style software fades survive.
 - **root** = 2.2 (game-notes, then YIN).
-- **weights / echo** = the most common.
+- **echo** = the most common. **Weights = centred** (decided 2026-12-03, section 9 question 7): equal left / right at the louder side's level, positive both; the game's most common balance goes into the header's `rip.gameVol` for reference only, and the dialog shows "centred (game: L/R)".
 - Only when the SRCN never sounded in the window does the rip fall back to the organ default, and the dialog says it in words ("the game did not play this sample in the last 20 s: the envelope is a default").
 
 ### 3.2 Zone suggestion (one instrument over several samples)
@@ -269,7 +269,7 @@ The `rip` check's own blind spots, fixed (each made a correct rip fail, or let a
 
 Result: `rip` PASS on all five games with `--dll` (fresh instance, project reopened elsewhere bit-identical, the DLL's own rip = the headless one). No clean key-split instrument was found in 13 games' first 30 s (Ys IV's voices 2/3 split #2 / #3 at E5 with different envelopes is the nearest); each sample of it rips and plays its own range right, a zoned preset is still I2.
 
-Not changed, for the user: **a rip keeps the game's pan** (half the rips are panned: Ys IV #3 127/0, SMW #2 0/127, Zelda #17 12/127), so the instrument plays from one side in another project. The album's MT-32 parts play it centred.
+~~Not changed, for the user: a rip keeps the game's pan~~ (half the rips are panned: Ys IV #3 127/0, SMW #2 0/127, Zelda #17 12/127). **Answered 2026-12-03 (section 9 question 7): every new rip is centred**; see 8f.
 
 Album against FL (crstl MIDI ch 3 = FL rack 6, 48 notes, a ripped preset in a fresh PRE-SNES instance at Volume 1000 vs the ROM's capture): pitch within 1 cent on every note (Ys IV #6, SMW #1); level `"preset"` -1.0 to -1.3 dB under the FL instance, `"match"` (the default) follows the SF2 sound it replaces (-5.4 dB here).
 
@@ -314,7 +314,7 @@ Main's first build (8b/8c: `Instruments/SnesRip.cs`, `FruityHost rip`, verified 
 | Listen window | main's (30 s, `SpcRecipes.ListenWindowSeconds`) | one window: `SpcSnapshot.ListenNotes`; `Uses` is derived from it, else from the game voices after a reopen (main). |
 | Preset building | I1's `PresetRip.Apply` | it keeps the user's edits (fields into the clean instrument, user ops replayed). Main's `MakePreset` builds a template and then calls the same Apply. |
 | Duplicates | I1's `PresetPrint` (SampleKey + SoundKey) | covers zones and every field; checked on the user's 51 files (19 distinct). Main's Identity is removed; `PresetStore.Twin` / `Variants` use the same keys. The direct rip (hook 1200) refuses a twin; the dialog warns and lets the user save. |
-| Header format | the union | `root` {midi, hz, how, confidence}, `rip` {game, romSha1, frame, srcn[], aram[] ints, brrSha1[], driver, listenSeconds, notes, envelope, playedLo/Hi}. `brrSha1` = the plain SHA-1 of the BRR bytes (main's), because the album pins that. The reader also takes both first builds' shapes (aram "$hex", listenFrames, a drum root with no midi). |
+| Header format | the union | `root` {midi, hz, how, confidence}, `rip` {game, romSha1, frame, srcn[], aram[] ints, brrSha1[], driver, listenSeconds, notes, envelope, playedLo/Hi, gameVol [l, r] (2026-12-03, optional: the game's balance of a centred rip)}. `brrSha1` = the plain SHA-1 of the BRR bytes (main's), because the album pins that. The reader also takes both first builds' shapes (aram "$hex", listenFrames, a drum root with no midi). |
 | Sample listing | I1's heard-slot listing + main's `SampleAt` on `TryParseHeard` | ALttP's directory gaps (I1) and shift 13-15 samples (main) both list. |
 | Rip UI | I1's dialog | the Runaway tree's Save as preset (1800) now also takes a game voice's row (main's feature) and opens the dialog. |
 | Send to Presets / Add | I1's | keeps the name the user typed. |
@@ -337,6 +337,16 @@ Left: I2 (zone suggester, key strip, kits, NOTE v7), the "merge duplicates" pass
 
 Independent check of the merge (2026-12-03, scratch only): the tests above re-run with the same results; old 11-30 DLL loads rips of 4 more games; 17 rips exported and checked by a separate BRR decoder (.wav = the S-DSP decode, smpl loop and root, .brr SHA-1 = the album reader's); export -> import twice -> one copy. New games with `rip --dll`: Out to Lunch and Knights of the Round PASS; Lemmings 2 (one-shot hits: the sample's period is not the note the game plays, a 14-semitone miss on #2) and Radical Rex (#5: the key check's spectral cents disagree with its own Hz reading; #20 drum waveform) fail the same way on main. Fixed: `SnesInstruments` keeps `ListenSeconds` through an edit; `rip` says NOT RUN (exit 2) when the game keyed no sample (Dragon Quest 5 at 1800 and 5400 frames). Gaps: the octave rule never fires on any tested game (switching it off passes every check); a hardware-curve GAIN ramp (Out to Lunch) is not measured, so those rips keep the first GAIN value (31-61 % envelope difference, said as warnings).
 
+## 8f. Centred rips (2026-12-03, branch snes-rip-centre)
+
+The user, asked whether ripped instruments keep the game's left / right balance: "centre them, i can pan in fl".
+
+- **Every NEW rip is saved centred**: `vol.l` = `vol.r` = the louder side's magnitude (`SnesRip.Centre`; at most 127), so a hard-left or right-only sample is not quieter. A surround / negative volume is centred on its magnitude and loses its phase inversion (positive both). The software-GAIN ramp's zone block (NOTE v6 `VolL/VolR`) is centred the same way.
+- All rip paths go through it: the Runaway tree's Save as preset and the rip dialog (`PresetRip.Apply`), Send to Presets for a SNES sample (also `PresetRip.Apply`; a sample the game was not heard with has its copy's own weights centred, e.g. 40 / -100 -> 100 / 100), the direct rip (`SnesRip.MakePreset`, hook 1200) and FruityHost `rip` / `rip-test`. A user's own weight edit in the Instruments tab replays on top (it wins), as every other edit.
+- The game's balance is kept for reference only: header `rip.gameVol` [left, right] (weights of 127 for the louder side, signs kept; optional, written only by a centred rip, read back by old DLLs as an unknown field), a line in the preset's notes ("Balance: centred (game: 0/127)."), and the rip dialog's envelope row ("Balance centred (game: L/R)"; `RipText` field 5).
+- **Existing presets are never rewritten**; loading them is unchanged. A centred rip of a sample already in the library uncentred is a **variant** (the weights are part of the sound key), not a duplicate.
+- Checks: `rip` (balance = centred at the louder level and `gameVol` = the game's most common, counted in the check; the DLL's own rip the same; deliberate bug `SnesRip.Mutant` 7 "keeps game pan" caught on every panned sample), `rip-test` `balance` (every heard sample of SMW and ALttP through Send to Presets and the direct rip, the unheard 40 / -100 copy; PresetMutants 30 caught), `format` (gameVol survives the file).
+
 ## 9. Open questions for the user (one at a time)
 
 1. **Edit loop**: after you rework a song in FL 2026, should the ROM be built from that FL 2026 project (notes, tempo, levels and instruments), or do you keep writing notes in the FL 10 projects and use FL 2026 only to choose instruments? (The design supports both per track; the answer sets what is built first.)
@@ -346,6 +356,8 @@ Independent check of the merge (2026-12-03, scratch only): the tests above re-ru
 4. **Album instruments**: should a ripped preset replace an instrument for one track only, or become an album-wide instrument (every track using that MT-32 program gets it)?
 5. **Your current library**: may the "merge duplicates" pass propose cleaning your 51 SMW recording presets down to the distinct instruments (you confirm each)?
 6. **ROM with game samples**: confirm that the local album ROM may contain samples ripped from commercial games, knowing that ROM then must not be published or shared.
+7. **Pan**: should ripped instruments keep the game's left / right balance (half the rips are panned)?
+   **Answered 2026-12-03:** "centre them, i can pan in fl". Every new rip is centred at the louder side's level; the game's balance stays in the rip details (8f).
 
 ---
 
