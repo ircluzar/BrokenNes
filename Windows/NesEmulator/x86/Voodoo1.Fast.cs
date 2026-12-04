@@ -141,7 +141,7 @@ public sealed partial class Voodoo1
         t.LodMin = tx.LodMin; t.LodMax = tx.LodMax; t.LodBias = tx.LodBias; t.LodMask = tx.LodMask; t.DetailMax = tx.DetailMax; t.DetailBias = tx.DetailBias;
         for (int i = 0; i < 9; i++) t.LodOffset[i] = tx.LodOffset[i];
         t.Tex = Tex; t.FogBlend = _fogBlend; t.FogDelta = _fogDelta;
-        if (defer) { PublishJob(); return; }
+        if (defer) { SetWriteRange(ref t); PublishJob(); return; }
         _pixels += Raster3D.Triangle(va, vb, vc, ref k);
         Reg[RFbiPixelsIn] += t.PixelsIn;
         Reg[RFbiPixelsOut] += t.PixelsOut;

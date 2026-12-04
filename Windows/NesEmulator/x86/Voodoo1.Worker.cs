@@ -23,8 +23,9 @@ public sealed partial class Voodoo1
 
     private bool Deferred => RasterThreads > 0 && _sfb == null;
 
-    private struct Job { public NativeTri T; public Raster3D.Vertex A, B, C; public int TexP; public uint TexData; public bool TexStore; }
-    private const int QSize = 1024, QMask = QSize - 1;
+    private struct Job { public NativeTri T; public Raster3D.Vertex A, B, C; public int TexP; public uint TexData; public bool TexStore;
+        public int CLo, CHi, ALo, AHi; }   // framebuffer bytes the job may write: colour [CLo, CHi), aux [ALo, AHi) (empty when lo >= hi)
+    private const int QSize = 4096, QMask = QSize - 1;
     private Job[]? _q;
     private long _qHead, _qTail;   // produced / drawn (the worker owns _qTail, the CPU thread owns _qHead)
     private int _wState;   // WNone: no thread, WRunning: drawing or spinning, WSleeping: parked on _wake
@@ -38,7 +39,37 @@ public sealed partial class Voodoo1
     {
         ref var j = ref Reserve();
         j.TexStore = false; j.A = a; j.B = b; j.C = c;
+        j.CLo = 0; j.CHi = FbBytes; j.ALo = j.AHi = 0;   // (narrowed by SetWriteRange once the snapshot is filled)
         return ref j.T;
+    }
+
+    /// <summary>The bytes a queued triangle can write, from its clip rectangle (no clip: the whole framebuffer). Lets the picture skip waiting for triangles that cannot touch the front buffer.</summary>
+    private void SetWriteRange(ref NativeTri t)
+    {
+        ref var j = ref _q![_qHead & QMask];
+        if (!t.Clip) { j.CLo = 0; j.CHi = FbBytes; j.ALo = 0; j.AHi = t.AuxWrite ? FbBytes : 0; return; }
+        int rp2 = t.RowPixels * 2;
+        int top = Math.Max(0, t.ClipT), bottom = t.ClipB - 1, left = Math.Max(0, t.ClipL), right = t.ClipR - 1;
+        if (bottom < top || right < left) { j.CLo = j.CHi = j.ALo = j.AHi = 0; return; }
+        long oMin = (long)top * rp2 + left * 2L, oMax = (long)bottom * rp2 + right * 2L + 2;
+        j.CLo = (int)Math.Min(FbBytes, t.Dest + oMin); j.CHi = t.RgbWrite || t.Blend ? (int)Math.Min(FbBytes, t.Dest + oMax) : j.CLo;
+        if (t.AuxWrite && t.DepthBase >= 0) { j.ALo = (int)Math.Min(FbBytes, t.DepthBase + oMin); j.AHi = (int)Math.Min(FbBytes, t.DepthBase + oMax); }
+        else j.ALo = j.AHi = 0;
+    }
+
+    /// <summary>Waits until no queued triangle can still write a byte in [lo, hi) (RenderInto: the front buffer rows it shows).</summary>
+    private void SyncRange(int lo, int hi, [System.Runtime.CompilerServices.CallerMemberName] string who = "")
+    {
+        if (_q == null) return;
+        long tail = Volatile.Read(ref _qTail), last = -1;
+        for (long i = _qHead - 1; i >= tail; i--)
+        {
+            ref var j = ref _q[i & QMask];
+            if (j.TexStore) continue;
+            if ((j.CLo < hi && lo < j.CHi) || (j.ALo < hi && lo < j.AHi)) { last = i; break; }
+        }
+        if (last < 0) { if (DiagSync) Count(who + " (skipped)", 0, 0); ThrowIfFailed(); return; }
+        WaitTail(last + 1, who);
     }
 
     /// <summary>A texture memory word, stored in order behind the queued triangles (they may still read the old texels).</summary>
@@ -55,8 +86,10 @@ public sealed partial class Voodoo1
         long head = _qHead;
         if (head - Volatile.Read(ref _qTail) >= QSize)
         {
+            long t0 = DiagSync ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             var sw = new SpinWait();
             while (head - Volatile.Read(ref _qTail) >= QSize && _wErr == null) sw.SpinOnce(-1);
+            if (DiagSync) Count("queue full", 1, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             ThrowIfFailed();
         }
         return ref _q[head & QMask];
@@ -117,13 +150,28 @@ public sealed partial class Voodoo1
     public void Sync([System.Runtime.CompilerServices.CallerMemberName] string who = "")
     {
         if (_q == null) return;
-        if (DiagSync) lock (SyncStats) { SyncStats.TryGetValue(who, out var c); c.calls++; if (Volatile.Read(ref _qTail) != _qHead) { c.waits++; c.pending += _qHead - Volatile.Read(ref _qTail); } SyncStats[who] = c; }
-        if (Volatile.Read(ref _qTail) != _qHead)
-        {
-            var sw = new SpinWait();
-            while (Volatile.Read(ref _qTail) != _qHead && _wErr == null) sw.SpinOnce(-1);
-        }
+        WaitTail(_qHead, who);
+    }
+
+    private void WaitTail(long target, string who)
+    {
+        long tail = Volatile.Read(ref _qTail);
+        if (tail >= target) { if (DiagSync) Count(who, 0, 0); ThrowIfFailed(); return; }
+        long t0 = DiagSync ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        var sw = new SpinWait();
+        while (Volatile.Read(ref _qTail) < target && _wErr == null) sw.SpinOnce(-1);
+        if (DiagSync) Count(who, target - tail, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         ThrowIfFailed();
+    }
+
+    private static void Count(string who, long pending, long ticks)
+    {
+        lock (SyncStats)
+        {
+            SyncStats.TryGetValue(who, out var c);
+            c.calls++; if (pending > 0) { c.waits++; c.pending += pending; c.ticks += ticks; }
+            SyncStats[who] = c;
+        }
     }
 
     private void ThrowIfFailed()
@@ -133,9 +181,9 @@ public sealed partial class Voodoo1
     }
 
     private static readonly bool DiagSync = Environment.GetEnvironmentVariable("X86_VDOSYNCLOG") == "1";
-    private static readonly System.Collections.Generic.Dictionary<string, (long calls, long waits, long pending)> SyncStats = new();
+    private static readonly System.Collections.Generic.Dictionary<string, (long calls, long waits, long pending, long ticks)> SyncStats = new();
     private static readonly int DiagHook = Hook();
-    private static int Hook() { if (DiagSync) AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var kv in SyncStats) Console.Error.WriteLine($"vdosync {kv.Key}: calls {kv.Value.calls} waits {kv.Value.waits} pending {kv.Value.pending}"); }; return 0; }
+    private static int Hook() { if (DiagSync) AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var kv in SyncStats) Console.Error.WriteLine($"vdosync {kv.Key}: calls {kv.Value.calls} waits {kv.Value.waits} pending {kv.Value.pending} wait {kv.Value.ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms"); }; return 0; }
     /// <summary>True while triangles are queued (a texture store must then queue behind them).</summary>
     private bool Pending => _q != null && Volatile.Read(ref _qTail) != _qHead;
 

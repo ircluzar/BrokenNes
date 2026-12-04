@@ -101,14 +101,16 @@ public sealed partial class Voodoo1 : IPciMmio
     /// <summary>Draws the front buffer through the CLUT into <paramref name="vga"/>'s picture (when <see cref="Active"/>).</summary>
     public void RenderInto(Vga vga)
     {
-        Sync();
-        if (_sfb != null) { RenderShadowInto(vga); return; }
+        if (_sfb != null) { Sync(); RenderShadowInto(vga); return; }
         int w = Math.Max(8, Width), h = Math.Max(8, Height);
         vga.Ensure(w, h);
         w = vga.Width; h = vga.Height;
         if ((Reg[RFbiInit1] & (1 << 12)) != 0) { Array.Fill(vga.Frame, unchecked((int)0xff000000)); return; }
         if (_clutDirty) RebuildPens();
         int b = BufferOffset(_front);
+        // wait only for queued triangles that can write the rows shown (the guest is usually drawing the back buffer)
+        long end = b + ((long)(h - 1) * _rowPixels + (w - 1)) * 2 + 2;
+        if (b < 0 || end > FbBytes) Sync(); else SyncRange(b, (int)end);
         var f = vga.Frame;
         for (int y = 0; y < h; y++)
         {
