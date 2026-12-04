@@ -412,7 +412,7 @@ internal static class EnhancedPhase3Tests
 
     private static void RealGenesis(List<Chip> chips)
     {
-        string rom = Environment.GetEnvironmentVariable("BROKENNES_TEST_SONIC") is { Length: > 0 } e ? e : @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin";
+        string rom = Environment.GetEnvironmentVariable("BROKENNES_TEST_SONIC") is { Length: > 0 } e ? e : RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin");
         if (!File.Exists(rom)) { Console.WriteLine($"  NOT RUN  Sonic 1 on the other consoles' enhanced sound chips: no ROM at {rom}"); return; }
         var script = PictureBridgeCli.ParseInput("450:Start,460:");
         foreach (var c in chips.Where(c => c.Family != "Genesis"))
@@ -485,10 +485,10 @@ internal static class EnhancedPhase3Tests
     {
         var games = new (ConsoleKind console, string path, int frames)[]
         {
-            (ConsoleKind.Snes, @"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc", 600),
-            (ConsoleKind.Genesis, @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin", 600),
-            (ConsoleKind.MasterSystem, Path.Combine((Environment.GetEnvironmentVariable("BROKENNES_WORK") ?? @"C:\BrokenNes-work"), @"sega_roster\sms\Sonic The Hedgehog (USA, Europe).sms"), 600),
-            (ConsoleKind.GameGear, Path.Combine((Environment.GetEnvironmentVariable("BROKENNES_WORK") ?? @"C:\BrokenNes-work"), @"sega_roster\gg\Columns (U) [!].gg"), 600),
+            (ConsoleKind.Snes, RomStore.Map(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc"), 600),
+            (ConsoleKind.Genesis, RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"), 600),
+            (ConsoleKind.MasterSystem, RomStore.Map(Path.Combine((Environment.GetEnvironmentVariable("BROKENNES_WORK") ?? @"C:\BrokenNes-work"), @"sega_roster\sms\Sonic The Hedgehog (USA, Europe).sms")), 600),
+            (ConsoleKind.GameGear, RomStore.Map(Path.Combine((Environment.GetEnvironmentVariable("BROKENNES_WORK") ?? @"C:\BrokenNes-work"), @"sega_roster\gg\Columns (U) [!].gg")), 600),
         };
         foreach (var (console, path, frames) in games)
         {

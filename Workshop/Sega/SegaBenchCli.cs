@@ -175,7 +175,7 @@ internal static class SegaBenchCli
             if (ab != null && !AbSwitches.ContainsKey(ab)) { Console.Error.WriteLine($"unknown --ab switch '{ab}' ({(AbSwitches.Count == 0 ? "none defined" : string.Join(", ", AbSwitches.Keys))})"); return 2; }
 
             var cases = new List<(Case c, byte[] rom)>();
-            string? romsDirArg = Opt(args, "--roms") ?? Environment.GetEnvironmentVariable("BROKENNES_SEGA_ROMS");
+            string? romsDirArg = Opt(args, "--roms") ?? Environment.GetEnvironmentVariable("BROKENNES_SEGA_ROMS") ?? RomStore.Roster;   // the local ROM store has sms\ gg\ md\ with the roster names
             if (Flag(args, "--suite"))
             {
                 // the games are never in the repository: a folder with sms\ gg\ md\ under it, from --roms or the BROKENNES_SEGA_ROMS variable

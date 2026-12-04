@@ -51,11 +51,14 @@ try {
         foreach ($d in 'sms', 'gg', 'md') { New-Item -ItemType Directory -Force (Join-Path $Roms $d) | Out-Null }
         $sz = 'C:\Program Files\7-Zip\7z.exe'
         $lib = 'X:\EMULATION'
+        # the local ROM store's mirror of the libraries first (lib\sms, lib\gg, lib\md keep the library's own file names)
+        . (Join-Path $PSScriptRoot '..\lib\RomStore.ps1')
+        $libSms = Resolve-RomStoreDir "$lib\Sega Master System"; $libGg = Resolve-RomStoreDir "$lib\Sega Game Gear"; $libMd = Resolve-RomStoreDir "$lib\Sega Genesis"
         $wantSms = 'Alex Kidd in Miracle World.7z', 'Fantasy Zone.7z', 'Phantasy Star.7z'
-        foreach ($f in $wantSms) { $p = Join-Path "$lib\Sega Master System" $f; if ((Test-Path $p) -and (Test-Path $sz)) { & $sz x -y "-o$(Join-Path $Roms 'sms')" $p | Out-Null } }
+        foreach ($f in $wantSms) { $p = Join-Path $libSms $f; if ((Test-Path $p) -and (Test-Path $sz)) { & $sz x -y "-o$(Join-Path $Roms 'sms')" $p | Out-Null } }
         $gg = 'Sonic The Hedgehog (U)*', 'Columns (U)*'
-        foreach ($g in $gg) { Get-ChildItem "$lib\Sega Game Gear" -Filter "$g.gg" -ErrorAction SilentlyContinue | Select-Object -First 1 | Copy-Item -Destination (Join-Path $Roms 'gg') }
-        foreach ($m in 'Sonic the Hedgehog (JUE) [!].bin', 'Streets of Rage (JUE) (REV 00) [!].bin', 'Gunstar Heroes (E) [!].bin', 'NBA Jam (EU) (REV 01) [!].bin', 'Wonder Boy In Monster World (UE) [!].bin') { $p = Join-Path "$lib\Sega Genesis" $m; if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p (Join-Path $Roms 'md') } }      # -LiteralPath: the [!] in the names is not a wildcard
+        foreach ($g in $gg) { Get-ChildItem $libGg -Filter "$g.gg" -ErrorAction SilentlyContinue | Select-Object -First 1 | Copy-Item -Destination (Join-Path $Roms 'gg') }
+        foreach ($m in 'Sonic the Hedgehog (JUE) [!].bin', 'Streets of Rage (JUE) (REV 00) [!].bin', 'Gunstar Heroes (E) [!].bin', 'NBA Jam (EU) (REV 01) [!].bin', 'Wonder Boy In Monster World (UE) [!].bin') { $p = Join-Path $libMd $m; if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p (Join-Path $Roms 'md') } }      # -LiteralPath: the [!] in the names is not a wildcard
     }
     $notes.Add("publish: $Publish; games: $Roms")
     # ---- the suite

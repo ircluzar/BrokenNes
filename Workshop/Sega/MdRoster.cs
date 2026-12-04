@@ -10,7 +10,7 @@ namespace BrokenNes.Workshop.Sega;
 /// </summary>
 internal static class MdRoster
 {
-    public static string Dir => Environment.GetEnvironmentVariable("BROKENNES_MD_ROMS") is { Length: > 0 } e ? e : @"X:\EMULATION\Sega Genesis";
+    public static string Dir => Environment.GetEnvironmentVariable("BROKENNES_MD_ROMS") is { Length: > 0 } e ? e : RomStore.Dir(@"X:\EMULATION\Sega Genesis");
 
     public sealed record Game(int Number, string Short, string File)
     {

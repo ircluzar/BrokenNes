@@ -228,9 +228,9 @@ internal static class ApuSweepCli
         string? tsv = M68kTestCli.Arg(args, "--tsv");
         string nesPath = FindUp("Plugin/BrokenNes2.Plugin/Resources/musictest.nes");
         if (File.Exists(nesPath)) nesRom = File.ReadAllBytes(nesPath);
-        string smw = @"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc";
+        string smw = RomStore.Map(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc");
         if (File.Exists(smw)) snesRom = File.ReadAllBytes(smw);
-        string sml = @"X:\EMULATION\GameBoy\Super Mario Land (W) (V1.0) [!].zip";
+        string sml = RomStore.Map(@"X:\EMULATION\GameBoy\Super Mario Land (W) (V1.0) [!].zip");
         if (File.Exists(sml)) gbRom = RomDetect.Unwrap(File.ReadAllBytes(sml), Path.GetFileName(sml), out _);
 
         if (M68kTestCli.Flag(args, "--nes-load-diff")) return NesLoadDiff();

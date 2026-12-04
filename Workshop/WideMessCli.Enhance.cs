@@ -26,7 +26,7 @@ internal static partial class WideMessCli
     /// <summary>A proven game: its file in the SNES set, the pad script that plays it (frame:Buttons, held until the next step) and the moments of its contact sheet.</summary>
     internal sealed record EnhanceGame(string Key, string Title, string File, string Script, int[] Moments);
 
-    internal const string DefaultSnesDir = @"X:\EMULATION\Super Nintendo\Super Nintendo (U)";
+    internal static readonly string DefaultSnesDir = RomStore.Dir(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)");
 
     /// <summary>Taps: a button for 6 frames every <paramref name="period"/> frames from <paramref name="from"/> to <paramref name="to"/>, cycling through <paramref name="buttons"/>.</summary>
     private static string Taps(int from, int to, int period, params string[] buttons)

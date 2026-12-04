@@ -227,7 +227,7 @@ Run 'lite-sega' {
         foreach ($d in 'sms', 'gg', 'md') { if (-not (Test-Path (Join-Path $LiteRoms $d))) { return @{ Status = 'NOT RUN'; Detail = "-LiteRoms $LiteRoms has no $d\ folder (it needs sms\ gg\ md\)" } } }
         $a += @('-Roms', $LiteRoms)
     }
-    elseif (-not (Test-Path 'X:\EMULATION')) { return @{ Status = 'NOT RUN'; Detail = 'the games library X:\EMULATION is not on this machine (the script gathers its games there): pass -LiteRoms <a folder with sms\ gg\ md\>' } }
+    elseif (-not (Test-Path (Join-Path $(if ($env:BROKENNES_ROMSTORE) { $env:BROKENNES_ROMSTORE } else { 'C:\BrokenNes-work\romstore' }) 'lib\md')) -and -not ($env:BROKENNES_ALLOW_NAS -eq '1' -and (Test-Path 'X:\EMULATION'))) { return @{ Status = 'NOT RUN'; Detail = 'ROM not in local store: the Sega libraries (lib\md), and the NAS library X:\EMULATION is not read (BROKENNES_ALLOW_NAS=1 allows it): pass -LiteRoms <a folder with sms\ gg\ md\>' } }
     elseif (-not (Test-Path 'C:\Program Files\7-Zip\7z.exe')) { return @{ Status = 'NOT RUN'; Detail = '7-Zip is not installed (the script opens the Master System archives with it): pass -LiteRoms <a folder with sms\ gg\ md\>' } }
     if ($LiteOnly) { $a += @('-Only', ($LiteOnly -join ',')) }
     $out = & pwsh -NoProfile -File $liteScript @a 2>&1
