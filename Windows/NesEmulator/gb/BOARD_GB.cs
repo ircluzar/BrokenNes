@@ -415,8 +415,12 @@ public sealed class BOARD_GB : IGbCpuBus
     // instead of in memory. DMG: cartridge ROM, cartridge RAM, work RAM and its echo are one bus, video RAM is the
     // other. CGB: work RAM has a bus of its own. (gambatte oamdma_src*_busypop / busypush / busyread, whose DMG and
     // CGB expectations differ exactly there, e.g. src0000_busypopBFFF dmg08_out65766576 cgb04c_out657665AA.)
-    private const int DmaSrcRom = 0, DmaSrcSram = 1, DmaSrcVram = 2, DmaSrcWram = 3;
-    private int DmaSrcKind => dmaReg < 0x80 ? DmaSrcRom : dmaReg < 0xA0 ? DmaSrcVram : dmaReg < 0xC0 ? DmaSrcSram : DmaSrcWram;
+    // Source pages $E0-$FF: the DMG reads the work RAM echo; the CGB reads nothing there (every byte is $FF) while the
+    // transfer still sits on the cartridge bus. (gambatte srcE000 / srcEF00 / srcF000 / srcFE00 / srcFF00: the dmg08
+    // expectations equal the srcC000 / srcDF00 ones, every cgb04c one has FF in OAM, e.g. srcE000_readFE00 dmg08_out2 cgb04c_out0.)
+    private const int DmaSrcRom = 0, DmaSrcSram = 1, DmaSrcVram = 2, DmaSrcWram = 3, DmaSrcNone = 4;
+    private int DmaSrcKind => dmaReg < 0x80 ? DmaSrcRom : dmaReg < 0xA0 ? DmaSrcVram : dmaReg < 0xC0 ? DmaSrcSram
+        : dmaReg >= 0xE0 && Model == GbModel.Cgb ? DmaSrcNone : DmaSrcWram;
 
     private bool DmaConflict(ushort a)
     {
@@ -476,7 +480,8 @@ public sealed class BOARD_GB : IGbCpuBus
         {
             ushort shown = (ushort)(dmaReg << 8 | dmaPos), src = shown;
             if (src >= 0xE000) src -= 0x2000;                  // $E0-$FF sources read the WRAM echo
-            byte v = Butcher?.Dma != null ? Butcher.DmaRead8(src, x => ReadBus((ushort)x, cpu: false)) : ReadBus(src, cpu: false);   // Butchering mode: the OAM DMA source bus
+            byte v = DmaSrcKind == DmaSrcNone ? (byte)0xFF
+                : Butcher?.Dma != null ? Butcher.DmaRead8(src, x => ReadBus((ushort)x, cpu: false)) : ReadBus(src, cpu: false);   // Butchering mode: the OAM DMA source bus
             if (DebugTap is { } tap) { tap.OnRead(shown, v, GbBusSource.OamDma); tap.OnWrite((ushort)(0xFE00 + dmaPos), v, GbBusSource.OamDma); }
             Ppu.Oam[dmaPos] = v;
         }
