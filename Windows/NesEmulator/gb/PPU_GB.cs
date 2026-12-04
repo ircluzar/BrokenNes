@@ -104,6 +104,7 @@ public sealed class PPU_GB
         src0 = false; src1 = true; src2 = false; statLine = false;
         windowLine = 0; windowYTriggered = false; firstLine = false; skipFrame = false; offDots = 0;
         phase = PhPreLine; nextEvent = 452;
+        scanCount = 0; scanLine = -1; lineSerial = 0; oamHidden = false;
         Array.Fill(FrameBuffer, DmgColors[0]);
         UpdateLyc(); UpdateStatLine();
     }
@@ -299,6 +300,7 @@ public sealed class PPU_GB
         if (ly < Height && windowRendered) windowLine++;
         windowRendered = false;
         firstLine = false;
+        lineSerial++;
         bgpWriteDot = obp0WriteDot = obp1WriteDot = lcdcWriteDot = -1;
         ly++;
         if (bandOn || Butcher is { BandsActive: true }) ButcherBandsLine();
@@ -383,14 +385,54 @@ public sealed class PPU_GB
         spriteFetchDots = 0; spriteWait = -1; leftTileSeen = false;
     }
 
+    // OAM scan. Mode 2 reads one entry (its Y and X) every 2 dots, and while an OAM DMA transfer runs the scan does
+    // not see OAM: every entry reads $FF (not on the line). The entries are latched all at once when drawing starts,
+    // except that a DMA starting or ending first latches the entries the scan had already passed.
+    // (gambatte oamdma late_sp00 / 01 / 02 / 39, x = transfer start and y = transfer end, pairs one M-cycle apart.)
+    private readonly byte[] scanY = new byte[40], scanX = new byte[40];
+    private int scanCount;            // entries latched so far for line scanLine
+    private int scanLine, lineSerial; // lineSerial counts lines (and LCD switch-ons)
+    private bool oamHidden;
+    /// <summary>Dot of the line at which the scan reads entry 0 (entry n: 2n dots later), as seen from the start of the M-cycle in
+    /// which the DMA state changes; negative = in the last dots of the line before. Set by the 30 late_sp tests: -2 and -1 pass
+    /// all of them (single and double speed), -3 and 0 fail several.</summary>
+    private const int ScanStart = -2;
+
+    /// <summary>The board's OAM DMA: true from the M-cycle of byte 0 to the M-cycle after the last byte.</summary>
+    public void SetOamHidden(bool hidden)
+    {
+        if (hidden == oamHidden) return;
+        if (LcdOn) ScanCatchUp();
+        oamHidden = hidden;
+    }
+
+    private void ScanCatchUp()
+    {
+        // Before drawing on a visible line the scan in progress is this line's; after it, the next line's.
+        bool thisLine = !drawing && (phase == PhDot4 || phase == PhDraw);
+        int line = thisLine ? lineSerial : lineSerial + 1, rel = (thisLine ? dot : dot - DotsPerLine) - ScanStart;
+        if (scanLine != line) { scanLine = line; scanCount = 0; }
+        int n = rel <= 0 ? 0 : Math.Min(40, (rel + 1) >> 1);
+        while (scanCount < n) ScanEntry();
+    }
+
+    private void ScanEntry()
+    {
+        scanY[scanCount] = oamHidden ? (byte)0xFF : Oam[scanCount * 4];
+        scanX[scanCount] = oamHidden ? (byte)0xFF : Oam[scanCount * 4 + 1];
+        scanCount++;
+    }
+
     private void SelectSprites()
     {
+        if (scanLine != lineSerial) { scanLine = lineSerial; scanCount = 0; }
+        while (scanCount < 40) ScanEntry();
         lineSpriteCount = 0;
         int h = (Lcdc & 0x04) != 0 ? 16 : 8;
         for (int i = 0; i < 40 && lineSpriteCount < 10; i++)
         {
-            int y = Oam[i * 4] - 16;
-            if (ly >= y && ly < y + h) { lineSprites[lineSpriteCount] = i; spriteX[lineSpriteCount] = Oam[i * 4 + 1]; lineSpriteCount++; }
+            int y = scanY[i] - 16;
+            if (ly >= y && ly < y + h) { lineSprites[lineSpriteCount] = i; spriteX[lineSpriteCount] = scanX[i]; lineSpriteCount++; }
         }
         // Fetch order: by X, OAM order breaking ties (stable insertion sort).
         for (int i = 1; i < lineSpriteCount; i++)
@@ -726,6 +768,7 @@ public sealed class PPU_GB
                 else if (!wasOn && LcdOn)
                 {
                     // The first line starts 4 dots in, without an OAM scan (STAT reads mode 0 until drawing).
+                    lineSerial++;
                     ly = 0; dot = 4; visMode = 0; drawing = false; firstLine = true; skipFrame = true; lyReadsZero = false;
                     windowLine = 0; windowYTriggered = false; windowRendered = false;
                     src0 = src1 = src2 = false; lyCmpVis = lyCmpIrq = 0;
@@ -800,6 +843,16 @@ public sealed class PPU_GB
         w.Write(pendBc); w.Write(pendOc); w.Write(pendOa); w.Write(pendAttr); w.Write(pendX); for (int i = 0; i < 8; i++) w.Write(pendDue[i]);
         w.Write(pendHead); w.Write(pendCount); w.Write(bgpOld); w.Write(obp0Old); w.Write(obp1Old); w.Write(bgpWriteDot); w.Write(obp0WriteDot); w.Write(obp1WriteDot);
     }
+
+    /// <summary>The OAM scan state (the board appends it to the state, version 6 on).</summary>
+    public void SaveScanState(BinaryWriter w) { w.Write(scanY); w.Write(scanX); w.Write(scanCount); w.Write(scanLine); w.Write(lineSerial); w.Write(oamHidden); }
+    public void LoadScanState(BinaryReader r)
+    {
+        r.ReadBytes(40).CopyTo(scanY, 0); r.ReadBytes(40).CopyTo(scanX, 0);
+        scanCount = r.ReadInt32(); scanLine = r.ReadInt32(); lineSerial = r.ReadInt32(); oamHidden = r.ReadBoolean();
+    }
+    /// <summary>A state from before version 6: nothing latched yet, hidden as the board's DMA says.</summary>
+    public void ResetScanState(bool hidden) { scanCount = 0; scanLine = -1; lineSerial = 0; oamHidden = hidden; }
 
     public void LoadState(BinaryReader r)
     {
