@@ -101,8 +101,10 @@ public sealed class BOARD_GB : IGbCpuBus
         ie = 0; iflag = 0xE1; wramBank = 1; joypSelect = 0x00;
         // DIV's 16-bit counter at the hand-over, in this board's frame (a read sees the counter after its own M-cycle, so the
         // documented values are 4 lower here: DMG $ABCC -> $ABC8). Color with a Color cartridge: gambatte div/start_inc_1/_2
-        // (cgb04c) read 1E in M-cycle 24 and 1F in M-cycle 25.
-        divCounter = Model == GbModel.Dmg ? (ushort)0xABC8 : cgbGame ? (ushort)0x1E9C : (ushort)0x1EA0;
+        // (cgb04c) read 1E in M-cycle 24 and 1F in M-cycle 25. Color with a monochrome cartridge (the boot ROM takes longer: it
+        // loads the compatibility palettes): mooneye misc/boot_div-cgbABCDE reads 27 28 28 29 2A 2C in M-cycles 35, 99, 162, 226,
+        // 290 and 355, which leaves one value.
+        divCounter = Model == GbModel.Dmg ? (ushort)0xABC8 : cgbGame ? (ushort)0x1E9C : (ushort)0x2674;
         tima = 0; tma = 0; tac = 0xF8; timaState = 0;
         sb = 0; sc = 0x7E; serialBits = 0; serialCounter = 0;
         dmaActive = false; dmaPendingCycles = 0; dmaIndex = 0; dmaSource = 0; dmaReg = 0xFF;
@@ -114,6 +116,10 @@ public sealed class BOARD_GB : IGbCpuBus
         // line 0 (PPU_GB.ResetPostBoot). A Color's boot ROM jumps in line 144: with a Color cartridge at dot 164 (gambatte
         // display_startstate, cgb04c: LY reads $90 in M-cycle 11, and STAT's mode 3 -> 0 edge of line 0 falls between
         // M-cycles 1162 and 1163 for SCX 0, 2 and 3, between 1163 and 1164 for SCX 5: one dot position fits all of them).
+        // With a monochrome cartridge the Color's hand-over point is not known, so the picture chip keeps the monochrome position.
+        // (DIV says that hand-over is 2,008 clocks later than with a Color cartridge, modulo 65,536; "the same point plus 2,008 dots"
+        // makes mooneye acceptance/ppu/stat_irq_blocking fail on the Color, which passes on hardware, and no other test in the
+        // c-sp collection depends on it.)
         if (Model == GbModel.Cgb && cgbGame) Ppu.AdvancePostBoot(CgbPostBootDots);
     }
 
