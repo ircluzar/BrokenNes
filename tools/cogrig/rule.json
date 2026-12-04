@@ -33,6 +33,7 @@
   "busy_max": 0.03,
   "foreign_max": 0.08,
   "foreign_scope": "the runner's frames span (fgn_cpu) when it reports one, else the whole leg",
+  "canary_note": "memory canary: fastest 64 MiB copy over 16 fresh buffer pairs (a fixed pair measures its own pages); the tolerance is unchanged",
   "canary_tol": 0.01,
   "min_uptime_s": 600,
   "sample_s": 5,

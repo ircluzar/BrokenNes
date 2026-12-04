@@ -182,7 +182,6 @@ class Job:
 # ---------------------------------------------------------------- canaries
 
 _CBUF = None
-_MBUF = None
 
 
 def cpu_canary_ms(reps=9):
@@ -198,18 +197,22 @@ def cpu_canary_ms(reps=9):
     return best * 1000.0
 
 
-def mem_canary_ms(reps=9):
-    """Minimum of `reps` copies of a 64 MiB buffer."""
-    global _MBUF
-    if _MBUF is None:
-        _MBUF = (bytearray(64 << 20), bytearray(64 << 20))
-        _MBUF[0][::4096] = b"\x01" * len(_MBUF[0][::4096])
-    src, dst = _MBUF
+def mem_canary_ms(allocs=16, reps=5):
+    """Fastest 64 MiB copy over `allocs` FRESH pairs of buffers (`reps` timed copies each, after one untimed copy
+    that faults the pages in). Why fresh buffers: the copy time of one fixed pair is a property of the pages it got,
+    not only of the PC (QUARTZ, canarydiag2: pairs allocated one after the other on the idle PC gave 5.40 to 6.49 ms,
+    each stable within 0.5%; and a pair whose pages the system took back during a leg came back 2% slower). The
+    fastest over many fresh pairs repeats across processes."""
     best = 1e9
-    for _ in range(reps):
-        t = time.perf_counter()
+    for _ in range(allocs):
+        src, dst = bytearray(64 << 20), bytearray(64 << 20)
+        src[::4096] = b"\x01" * len(src[::4096])
         dst[:] = src
-        best = min(best, time.perf_counter() - t)
+        for _ in range(reps):
+            t = time.perf_counter()
+            dst[:] = src
+            best = min(best, time.perf_counter() - t)
+        del src, dst
     return best * 1000.0
 
 

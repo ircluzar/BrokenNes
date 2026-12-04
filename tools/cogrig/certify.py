@@ -434,9 +434,17 @@ def main(a):
     if a.step == "pairs":
         if not (a.a and a.b):
             cogrig.die("give --a and --b (arm specs) and --pair-name")
-        v, ys, _, sdir = run("pair_" + (a.pair_name or "x"), cogrig.parse_arm(a.a), cogrig.parse_arm(a.b))
-        cell.setdefault("pairs", []).append({"name": a.pair_name, "verdict": v["verdict"], "reason": v["reason"],
-                                            "look": v["look"], "speedup": v["speedup"], "session": sdir})
+        pa, pb = cogrig.parse_arm(a.a), cogrig.parse_arm(a.b)
+        # a known pair of two builds runs in build mode whatever the cell's mode (the cell's tau bound applies)
+        over = {"mode": "build"} if pa["build"] != pb["build"] else None
+        v, ys, _, sdir = run("pair_" + (a.pair_name or "x"), pa, pb, recipe_over=over)
+        iv = v.get("interval") or {}
+        rec = {"name": a.pair_name, "a": pa["build"], "b": pb["build"], "verdict": v["verdict"], "reason": v["reason"],
+               "look": v["look"], "speedup": v["speedup"], "ratio": v.get("ratio"), "ratio_lo": iv.get("ratio_lo"),
+               "ratio_hi": iv.get("ratio_hi"), "blocks": len(ys), "identical": (v.get("identity") or {}).get("same"), "session": sdir}
+        cell["pairs"] = [p for p in cell.get("pairs") or [] if p.get("session") != sdir] + [rec]
+        print("pair %s: speedup %s (ratio B/A %s [%s, %s]), %s / %s, look %s, outputs identical: %s" % (
+              a.pair_name, v["speedup"], v.get("ratio"), iv.get("ratio_lo"), iv.get("ratio_hi"), v["verdict"], v["reason"], v["look"], rec["identical"]))
         save()
         return 0
 
