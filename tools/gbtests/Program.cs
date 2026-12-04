@@ -98,7 +98,7 @@ internal static class Program
         void Control(Case c)
         {
             var o = Run(c);
-            bool ok = c.Control == "must-pass" ? o.Verdict == "pass" : o.Verdict == "fail";
+            bool ok = o.Verdict == c.Control switch { "must-pass" => "pass", "must-timeout" => "timeout", _ => "fail" };
             controlsOk &= ok;
             controlLines.Add(J(new JsonObject
             {
@@ -150,6 +150,20 @@ internal static class Program
             }
         }
 
+        // A long expectation with only its LAST digit wrong must fail: proves the whole row is compared, not a prefix.
+        {
+            int planted = 0;
+            for (int i = 0; i < cases.Count && planted < 2; i++)
+            {
+                var c = cases[i];
+                if (outcomes[i].Verdict != "pass" || c.Hex == null || c.Hex.Length < 16) continue;
+                var m = With(c, x => x.Hex = c.Hex[..^1] + "0123456789ABCDEF"[(Convert.ToInt32(c.Hex[^1..], 16) + 1) & 15]);
+                m.Control = "must-fail";
+                Control(m);
+                planted++;
+            }
+        }
+
         // ------------------------------------------------------------ write
         lines.AddRange(controlLines);
         var perRom = new Dictionary<string, List<int>>();
@@ -191,6 +205,11 @@ internal static class Program
         foreach (var e in excluded) { Stat(e.Suite)[5]++; romLines.Add(J(new JsonObject { ["rom"] = e.Rom, ["sha256"] = Sha(e.RomPath), ["suite"] = e.Suite, ["verdict"] = "excluded", ["reason"] = e.Reason })); }
         File.WriteAllLines(Path.Combine(outDir, "roms.jsonl"), romLines);
 
+        // identical files (same sha256) are counted once in the "unique" numbers; the headline keeps one unit per ROM file
+        var bySha = perRom.GroupBy(k => Sha(cases[k.Value[0]].RomPath)).ToList();
+        int uniqueIn = bySha.Count, uniquePass = bySha.Count(g => g.All(k => k.Value.All(i => outcomes[i].Verdict == "pass")));
+        var dupNames = bySha.Where(g => g.Count() > 1).Select(g => string.Join(" = ", g.Select(k => k.Key).OrderBy(x => x, StringComparer.Ordinal))).OrderBy(x => x, StringComparer.Ordinal).ToList();
+
         var tot = new int[8];
         var sj = new JsonObject();
         var md = new StringBuilder();
@@ -207,12 +226,14 @@ internal static class Program
         {
             ["roms_root"] = root, ["rom_files"] = tot[0] + tot[5] + unclaimed.Count, ["denominator"] = tot[0], ["pass"] = tot[1], ["fail"] = tot[2], ["timeout"] = tot[3], ["crash"] = tot[4],
             ["excluded"] = tot[5] + unclaimed.Count, ["unclaimed"] = unclaimed.Count, ["cases"] = tot[6], ["cases_pass"] = tot[7],
+            ["unique_files"] = uniqueIn, ["unique_pass"] = uniquePass, ["identical_files"] = new JsonArray(dupNames.Select(d => (JsonNode)d).ToArray()),
             ["controls"] = controlLines.Count, ["controls_ok"] = controlsOk, ["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 1), ["jobs"] = jobs, ["suites"] = sj,
         };
         File.WriteAllText(Path.Combine(outDir, "summary.json"), summary.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.WriteAllText(Path.Combine(outDir, "summary.md"), md.ToString());
         Console.WriteLine(md.ToString());
         Console.WriteLine($"PASS {tot[1]} of {tot[0]} ROMs in the denominator ({tot[5] + unclaimed.Count} of {tot[0] + tot[5] + unclaimed.Count} files excluded by rule); controls {(controlsOk ? "ok" : "WRONG")} ({controlLines.Count})");
+        Console.WriteLine($"identical files counted once: PASS {uniquePass} of {uniqueIn} ({dupNames.Count} groups of files with the same sha256)");
         return controlsOk ? 0 : 3;
     }
 
@@ -334,14 +355,15 @@ internal static class Program
                         foreach (string model in new[] { "dmg", "cgb" })
                         {
                             string me = model == "dmg" ? "dmg08" : "cgb04c";
-                            var m = Regex.Match(stem, @"dmg08_cgb04c_out(audio[01]|[0-9A-F]+)");
-                            if (!m.Success) m = Regex.Match(stem, me + @"_out(audio[01]|[0-9A-F]+)");
+                            // hex digits in either case: three disable_display_regs ROMs carry lower-case digits in their names
+                            var m = Regex.Match(stem, @"dmg08_cgb04c_out(audio[01]|[0-9A-Fa-f]+)");
+                            if (!m.Success) m = Regex.Match(stem, me + @"_out(audio[01]|[0-9A-Fa-f]+)");
                             var c = New(model);
                             c.Frames = 15; c.GambatteColours = true;
                             if (m.Success)
                             {
                                 string v = m.Groups[1].Value;
-                                if (v.StartsWith("audio")) c.Audio = v[5] - '0'; else c.Hex = v;
+                                if (v.StartsWith("audio")) c.Audio = v[5] - '0'; else c.Hex = v.ToUpperInvariant();
                                 made.Add(c);
                                 continue;
                             }
@@ -688,5 +710,23 @@ internal static class Program
         }
         yield return new Case { Rom = "(built in memory) prints 'Passed' on the serial port", Model = "dmg", Detector = "blargg", Frames = 300, Control = "must-pass", RomBytes = Synth(false, Serial("Passed\n")) };
         yield return new Case { Rom = "(built in memory) prints 'Failed' on the serial port", Model = "dmg", Detector = "blargg", Frames = 300, Control = "must-fail", RomBytes = Synth(false, Serial("Failed\n")) };
+        // blargg's other channel: signature DE B0 61 at $A001 and a status byte at $A000 in cartridge RAM (0 = passed, other = failed, $80 = running)
+        byte[] A000(byte status)
+        {
+            var rom = Synth(false, 0x3E, 0x0A, 0xEA, 0x00, 0x00,                       // enable cartridge RAM
+                0x3E, 0xDE, 0xEA, 0x01, 0xA0, 0x3E, 0xB0, 0xEA, 0x02, 0xA0, 0x3E, 0x61, 0xEA, 0x03, 0xA0,
+                0xAF, 0xEA, 0x04, 0xA0, 0x3E, status, 0xEA, 0x00, 0xA0, 0x18, 0xFE);
+            rom[0x147] = 0x03; rom[0x149] = 0x02;                                      // MBC1 + RAM + battery, 8 KiB
+            return rom;
+        }
+        yield return new Case { Rom = "(built in memory) $A000 signature with status 0", Model = "dmg", Detector = "blargg", Frames = 60, Control = "must-pass", RomBytes = A000(0) };
+        yield return new Case { Rom = "(built in memory) $A000 signature with status 1", Model = "dmg", Detector = "blargg", Frames = 60, Control = "must-fail", RomBytes = A000(1) };
+        // A ROM that does nothing (JR -2) must end as TIMEOUT under every exit-signal detector, never as a pass.
+        yield return new Case { Rom = "(built in memory) does nothing, Fibonacci detector", Model = "dmg", Detector = "fib", Frames = 60, Control = "must-timeout", RomBytes = Synth(false, 0x18, 0xFE) };
+        yield return new Case { Rom = "(built in memory) does nothing, $FF82 detector", Model = "dmg", Detector = "ff82", Frames = 30, Control = "must-timeout", RomBytes = Synth(false, 0x18, 0xFE) };
+        yield return new Case { Rom = "(built in memory) does nothing, blargg detector", Model = "dmg", Detector = "blargg", Frames = 60, Control = "must-timeout", RomBytes = Synth(false, 0x18, 0xFE) };
+        yield return new Case { Rom = "(built in memory) does nothing, picture at LD B,B", Model = "dmg", Detector = "image", Exit = "ldbb", Frames = 60, Control = "must-timeout", RomBytes = Synth(false, 0x18, 0xFE) };
+        // ... and under the gambatte hex detector it must FAIL (a blank tile is no glyph).
+        yield return new Case { Rom = "(built in memory) does nothing, gambatte hex 0", Model = "dmg", Detector = "gambatte", Frames = 15, Hex = "0", GambatteColours = true, Control = "must-fail", RomBytes = Synth(false, 0x18, 0xFE) };
     }
 }

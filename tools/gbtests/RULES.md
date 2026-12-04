@@ -10,6 +10,14 @@ The rules are data: `rules.json` (this file explains it; `rules.json` wins). Col
   (a ROM that claims DMG and CGB must pass on both).
 - A ROM is OUT only by a rule on its path, its file-name tags, the files beside it, or its bytes. Never by its result.
 - Result of the rules on v7.0: **4,334 in, 176 out** (6,357 cases).
+- **Identical files are counted twice in the headline.** Two pairs of files have the same sha256 (`gambatte/window/arg/late_wy_1...`
+  and `late_wy_2...` equal their `gambatte/window/` copies). `summary.json` also gives the numbers with identical files counted
+  once (`unique_files`, `unique_pass`: 4,332 and 2,824 at the baseline) and names the groups (`identical_files`).
+- **The same test in two suites is counted in both** (different binaries, a policy and not an error): 48 mooneye-wilbertpol ROMs
+  share path and name with a mooneye ROM in the denominator, and 6 blargg combined ROMs repeat their singles. The headline is
+  not that many independent proofs.
+- gambatte `_out<HEX>`: the digits are read in either case (three `disable_display_regs` ROMs use lower case) and compared
+  on their whole length.
 
 ## The emulated models
 
@@ -49,6 +57,10 @@ Every run plants controls and writes them as suite `control` in `results.jsonl`;
 - Built in memory (no ROM file): Fibonacci registers at `$40` and at `$ED` must PASS; `$42` registers must FAIL; one register
   wrong (strict) must FAIL; a store of `$01` to `$FF82` must PASS, of `$FF` must FAIL; `Passed` on the serial port must PASS,
   `Failed` must FAIL.
+- Also built in memory: blargg's `$A000` signature with status 0 must PASS and with status 1 must FAIL; a ROM that does
+  nothing (`JR -2`) must give TIMEOUT under the Fibonacci, `$FF82`, blargg and picture-at-LD B,B detectors and FAIL under the
+  gambatte hex detector.
+- A passing hex case of 16 digits or more, with only its last digit changed, must FAIL (the whole row is compared).
 - Wrong expectations on real cases that just passed (3 per detector): a hex value with its last digit changed, the audio
   answer flipped, a gambatte picture and a suite picture with inverted colours: all must FAIL.
 
