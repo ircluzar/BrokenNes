@@ -115,6 +115,20 @@ Exit codes:
 
 Options for every run: `--no-lock` (the caller already holds a slot), `--timeout SECONDS`, `--env NAME=V`, `--arg=X`.
 
+## Counting, not timing: X86_JITCENSUS and the exit bench (cognitive climb X86-JIT, ticket t001)
+
+- `X86_JITCENSUS=1` on any `--x86boot` run prints, for the frame windows 0-A and A-B (`X86_CENSUSWIN=A-B`, default 600-1800), per frame:
+  Exec1 steps, block entries from Exec1, exits through JExitLink by kind of the exiting instruction x outcome x page x "target has code" x
+  "same target as last time", the uncompiled steps by decline reason, helper calls from compiled code by kind, out-of-line instructions by
+  opcode, JXlat calls, TLB refills, fetch-page misses, and the batches where a device poll changed the interrupt request state.
+  Counts only. With `X86_JITSYNC=1` two runs print the same `hash` line. Frames and states are the same as without the switch; the frame
+  time is not (about +50%): never time a census run. Switch off, no counter code runs (static readonly tests; the census state is static,
+  so the CPU class has no new field). One census per process: two machines in one process add up.
+- `Workshop --x86bench --exits [--m 16] [--k 256] [--nopaging] [--only 5,6]`: the cost of one transfer between compiled blocks, from the
+  slope of wall time over iteration counts of guest loops (inline, CALL + RET same page / other page, JMP other page, CALL through a table
+  to K pages). No timestamp inside a run. One process per arm (`X86_NOLINK=1`, `X86_PAGELINK=1` are read at start-up). Do not pin the
+  process to one logical CPU: the .NET tiering then never finishes and the loops run at interpreter speed.
+
 ## Rules
 
 - Heavy runs only on a heavylock slot. The tool claims one itself. Never run two benches on one slot.
