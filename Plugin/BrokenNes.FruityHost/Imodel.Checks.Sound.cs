@@ -284,7 +284,8 @@ internal static partial class ImodelChecks
     internal static readonly Dictionary<string, string> Baseline = new()
     {
         ["snes-testsample"] = "68C1E70FEE49D1B4", ["snes-samples-012"] = "FB43C1502050B57C", ["snes-samples-210"] = "987DF6D6A5FA851D",
-        ["gb-dmg"] = "3C8182EC1214095B", ["gb-cgb"] = "3C8182EC1214095B", ["psg"] = "072F4F9B130B72B5", ["opll"] = "C1BB4AF5907E2CBF", ["opn"] = "33DB00A31FAB5379",
+        ["gb-dmg"] = "EC18713D6E46AE2C", ["gb-cgb"] = "FFB6BA7FE6512216",   // re-recorded with the 2 MHz Game Boy sound model (GB-TESTROMS round 1); the two models differ since (noise start phase, sweep restart)
+        ["psg"] = "072F4F9B130B72B5", ["opll"] = "C1BB4AF5907E2CBF", ["opn"] = "33DB00A31FAB5379",
     };
 
     internal static readonly Dictionary<string, string> RealBaseline = new()

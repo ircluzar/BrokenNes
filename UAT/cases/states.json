@@ -283,7 +283,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "4FD0F9AB37B5EE44",
-                                     "audioHash":  "46ABA37E017E48FC",
+                                     "audioHash":  "78B5A275DB7DB102",
                                      "framesRun":  700,
                                      "distinctColors":  4,
                                      "result":  "ok"
@@ -305,7 +305,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "4FD0F9AB37B5EE44",
-                                     "audioHash":  "46ABA37E017E48FC",
+                                     "audioHash":  "78B5A275DB7DB102",
                                      "framesRun":  700,
                                      "distinctColors":  4,
                                      "result":  "ok"
