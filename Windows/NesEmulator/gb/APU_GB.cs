@@ -273,27 +273,7 @@ public sealed class APU_GB : IGbApu
         {
             bool dac = c == 2 ? (regs[0x0A] & 0x80) != 0 : PulseNoiseDac(c);
             if (!dac || !power) continue;
-            int d = 0;
-            if (enabled[c] && (DebugMute & (1 << c)) == 0)   // DebugMute: the sound monitor's mute (BrokenDev D8), 0 unless it is open
-            {
-                switch (c)
-                {
-                    case 0:
-                    case 1:
-                        d = ((DutyMask[regs[c * 5 + 1] >> 6] >> dutyPos[c]) & 1) * volume[c];
-                        break;
-                    case 2:
-                    {
-                        int s = (wavePos & 1) == 0 ? waveBuffer >> 4 : waveBuffer & 15;
-                        int code = (regs[0x0C] >> 5) & 3;
-                        d = code == 0 ? 0 : s >> (code - 1);
-                        break;
-                    }
-                    default:
-                        d = (~lfsr & 1) * volume[3];
-                        break;
-                }
-            }
+            int d = (DebugMute & (1 << c)) == 0 ? Digital(c) : 0;   // DebugMute: the sound monitor's mute (BrokenDev D8), 0 unless it is open
             float a = 1f - d / 7.5f;
             if ((nr51 & (0x10 << c)) != 0) l += a;
             if ((nr51 & (1 << c)) != 0) r += a;
@@ -353,6 +333,35 @@ public sealed class APU_GB : IGbApu
             return (byte)v;
         }
         return (byte)(regs[reg - 0x10] | ReadMask[reg - 0x10]);
+    }
+
+    /// <summary>PCM12 / PCM34 (CGB): each channel's digital output 0-15, before its DAC. A channel that is off reads 0 (so does
+    /// everything with the APU off, and a channel whose DAC is off, because turning a DAC off turns its channel off).</summary>
+    public byte ReadPcm(int reg)
+    {
+        if (Dmg) return 0xFF;
+        if (!power) return 0;
+        return reg == 0x76 ? (byte)(Digital(1) << 4 | Digital(0)) : reg == 0x77 ? (byte)(Digital(3) << 4 | Digital(2)) : (byte)0xFF;
+    }
+
+    /// <summary>The digital output of a channel, 0 when it is off.</summary>
+    private int Digital(int c)
+    {
+        if (!enabled[c]) return 0;
+        switch (c)
+        {
+            case 0:
+            case 1:
+                return ((DutyMask[regs[c * 5 + 1] >> 6] >> dutyPos[c]) & 1) * volume[c];
+            case 2:
+            {
+                int s = (wavePos & 1) == 0 ? waveBuffer >> 4 : waveBuffer & 15;
+                int code = (regs[0x0C] >> 5) & 3;
+                return code == 0 ? 0 : s >> (code - 1);
+            }
+            default:
+                return (~lfsr & 1) * volume[3];
+        }
     }
 
     private byte ReadWave(int i)

@@ -276,6 +276,7 @@ public sealed class BOARD_GB : IGbCpuBus
             case 0x4D: return Model == GbModel.Cgb ? (byte)(0x7E | (DoubleSpeed ? 0x80 : 0) | (key1 & 1)) : (byte)0xFF;
             case 0x55: return Model == GbModel.Cgb ? (byte)((hdmaActive ? 0 : 0x80) | ((hdmaBlocks - 1) & 0x7F)) : (byte)0xFF;
             case 0x70: return Model == GbModel.Cgb ? (byte)(0xF8 | wramBank) : (byte)0xFF;
+            case 0x76: case 0x77: return Model == GbModel.Cgb ? Apu.ReadPcm(r) : (byte)0xFF;   // PCM12 / PCM34
         }
         if (r >= 0x10 && r <= 0x3F) return Apu.ReadRegister(r);
         if (r >= 0x40 && r <= 0x4B || r == 0x4F || r >= 0x68 && r <= 0x6C) return Ppu.ReadRegister(r);

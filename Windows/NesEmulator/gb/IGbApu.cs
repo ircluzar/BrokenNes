@@ -17,6 +17,9 @@ public interface IGbApu
     /// <summary>Registers $FF10-$FF3F by their low byte.</summary>
     byte ReadRegister(int reg);
     void WriteRegister(int reg, byte v);
+    /// <summary>CGB only: PCM12 ($76: channel 2 high nibble, channel 1 low) and PCM34 ($77: channel 4 high, channel 3 low), the channels'
+    /// digital outputs. A sound chip that does not expose them reads $FF (the default: the foreign units keep what they always read).</summary>
+    byte ReadPcm(int reg) => 0xFF;
     int SampleRate { get; }
     /// <summary>Interleaved stereo 16-bit samples; returns the number of shorts written.</summary>
     int ReadSamples(short[] buffer);
