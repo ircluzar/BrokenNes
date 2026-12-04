@@ -38,7 +38,7 @@ public sealed partial class I386
         CS_INVVARIANT = 11, CS_XLAT_TLBHIT = 12, CS_INSTR_IN = 13, CS_ENTRY_SAMEPREV = 14, CS_IRQ = 15, CS_N = 16;
     public static readonly string[] CenScalarName = { "Exec1 steps", "block entries from Exec1", "  returned OK", "  returned FAIL (fault raised inside the block)", "  returned END", "  declined in the prologue",
         "exits through JExitOk (after an out-of-line instruction that changed the flow, or an unusable segment)", "exits through JExitFail (fault)", "TLB refills (page walks, interpreter + compiled)", "page faults raised by a translation",
-        "fetch-page misses at Exec1 (first fetch on another page)", "invalidated block replaced by a stored variant and run", "JXlat calls that found the page in the TLB (tag miss only)", "guest instructions retired inside blocks entered from Exec1 (Cycle delta)",
+        "fetch-page misses at Exec1 (first fetch on another page)", "invalidated block replaced by a stored variant and run", "JXlat calls that found the page in the TLB (tag miss only)", "guest clock spent inside blocks entered from Exec1, linked blocks included (Cycle delta: cost-model cycles, not instructions)",
         "block entries from Exec1 at the same address as the previous entry", "interrupts delivered (at a batch start)" };
     // layout of the one counter array: scalars, why, helpers, exits, out-of-line by first opcode byte (256, 0F xx as 256 + xx)
     private const int C_SC = 0, C_WHY = C_SC + CS_N, C_HELP = C_WHY + 16, C_EXIT = C_HELP + CH_N, C_OOL = C_EXIT + CX_N, C_POLL = C_OOL + 512, C_CYCLE = C_POLL + 16, C_TOTAL = C_CYCLE + 1;
@@ -209,7 +209,7 @@ public sealed partial class I386
         string F(long v) => $"{v,12} {(double)v / frames,12:F1}";
         yield return $"census {tag}: {frames} frames; columns: total, per frame";
         for (int i = 0; i < CS_N; i++) if (CenScalarName[i].Length > 0) yield return $"census {tag} | {F(D(C_SC + i))} | {CenScalarName[i]}";
-        yield return $"census {tag} | {F(D(C_CYCLE))} | guest instructions (Cycle delta)";
+        yield return $"census {tag} | {F(D(C_CYCLE))} | guest clock (Cycle delta: the cost model's cycles, not an instruction count; instructions = batches x batch size)";
         for (int i = 0; i < CenPollName.Length; i++) yield return $"census {tag} | {F(D(C_POLL + i))} | {CenPollName[i]}";
         long un = 0; for (int i = 0; i < 9; i++) un += D(C_WHY + i);
         yield return $"census {tag} | {F(un)} | uncompiled steps (Exec1 steps that ran no block)";

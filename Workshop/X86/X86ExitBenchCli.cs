@@ -104,7 +104,12 @@ internal static class X86ExitBenchCli
         {
             slope[v] = double.NaN;
             if (only != null && !only.Contains(v)) continue;
-            Time(cpu, v, v == 6 ? (uint)Math.Max(300000, k * 20000) : 300000, paging, k, out _, out _);   // warm-up: the .NET JIT's own tiers, the guest regions compiled
+            // warm-up: the .NET JIT's own tiers and the guest regions compiled (background threads: give them time, then run once more);
+            // without it the compile wait lands in the first timed point only and bends the slope
+            Time(cpu, v, v == 6 ? (uint)Math.Max(2000000, k * 20000) : 2000000, paging, k, out _, out _);
+            System.Threading.Thread.Sleep(400);
+            Time(cpu, v, 1000000, paging, k, out _, out _);
+            System.Threading.Thread.Sleep(100);
             var xs = new List<double>(); var ys = new List<double>();
             string cen = "";
             foreach (uint n in counts)
