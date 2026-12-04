@@ -435,7 +435,12 @@ public sealed partial class NvGeForce
         if (IsDxt(t.Fmt)) return DxtTexel(t, lvOff, lw, x, y);
         int bpp = t.Bpp != 0 ? t.Bpp : TexBpp(t.Fmt);
         uint off = lvOff + (t.Rect ? (uint)(y * t.Pitch + x * bpp) : (SwzTables(lw, lh, out var sx, out var sy) ? sx[x] | sy[y] : Swz(x, y, lw, lh)) * (uint)bpp);
-        uint raw = TexRead(t, off, bpp);
+        return TexConv(t, TexRead(t, off, bpp));
+    }
+
+    /// <summary>A raw texel of format t.Fmt as A8R8G8B8 (not DXT).</summary>
+    private uint TexConv(in Tex t, uint raw)
+    {
         switch (t.Fmt)
         {
             case 0: return 0xff000000 | raw * 0x010101;                                     // L8
@@ -462,6 +467,7 @@ public sealed partial class NvGeForce
         }
     }
 
+    private static readonly bool NoQuadTexel = Environment.GetEnvironmentVariable("X86_NVNOQUADTEXEL") == "1";   // (s13: the old four Texel calls)
     private uint Sample(in Tex t, float u, float v) => SampleLevel(t, 0, u, v, t.Lin);
 
     private uint SampleLevel(in Tex t, int l, float u, float v, bool lin)
@@ -472,6 +478,14 @@ public sealed partial class NvGeForce
         fu -= 0.5f; fv -= 0.5f;
         int x0 = (int)MathF.Floor(fu), y0 = (int)MathF.Floor(fv);
         int fx = (int)((fu - x0) * 256), fy = (int)((fv - y0) * 256);
+        if (!t.Rect && t.Fast && !IsDxt(t.Fmt) && !NoQuadTexel && SwzTables(lw, lh, out var tx, out var ty))
+        {   // (s13: the four texels with one table lookup and one wrap per coordinate; the same reads and conversions as four Texel calls)
+            int bpp = t.Bpp != 0 ? t.Bpp : TexBpp(t.Fmt);
+            int xa = Wrap(x0, lw, t.WrapS), xb = Wrap(x0 + 1, lw, t.WrapS), ya = Wrap(y0, lh, t.WrapT), yb = Wrap(y0 + 1, lh, t.WrapT);
+            uint sxa = tx[xa], sxb = tx[xb], sya = ty[ya], syb = ty[yb], ub = (uint)bpp;
+            return Rgba.Bilinear(TexConv(t, TexRead(t, off + (sxa | sya) * ub, bpp)), TexConv(t, TexRead(t, off + (sxb | sya) * ub, bpp)),
+                                 TexConv(t, TexRead(t, off + (sxa | syb) * ub, bpp)), TexConv(t, TexRead(t, off + (sxb | syb) * ub, bpp)), fx, fy).ToArgb();
+        }
         return Rgba.Bilinear(Texel(t, off, lw, lh, x0, y0), Texel(t, off, lw, lh, x0 + 1, y0), Texel(t, off, lw, lh, x0, y0 + 1), Texel(t, off, lw, lh, x0 + 1, y0 + 1), fx, fy).ToArgb();
     }
 

@@ -74,6 +74,7 @@ public sealed partial class NvGeForce
     private void ResetTiming()
     {
         _gClk = _gLastClk = _gLastNs = _gFracQ8 = _gCostQ8 = 0; _gTimerLast = long.MinValue; _gPending = false;
+        _vpLenFor = -1;   // (the VP length cache: a reset or a loaded state can hold another program at the same start)
         Array.Clear(_chCount); Array.Clear(_chMethod); Array.Clear(_chSubc); Array.Clear(_chNonInc);
         if (GpuTiming) GpuSetup();
     }
@@ -298,6 +299,7 @@ public sealed partial class NvGeForce
     private void LoadTiming(BinaryReader r)
     {
         GpuTiming = false;
+        _vpLenFor = -1;   // (the VP length cache is keyed by VpInstUploads, which a load does not move: an in-process load could reuse a stale length)
         if (r.BaseStream.Position + 4 > r.BaseStream.Length || r.ReadInt32() != 0x4d495447) { ResetTiming(); return; }
         int ver = r.ReadInt32(); int len = r.ReadInt32();
         byte[] body = r.ReadBytes(len);

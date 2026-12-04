@@ -476,6 +476,7 @@ internal static class X86BootCli
                 Console.WriteLine($"physgrep @{a:X8}: {string.Join(" ", pmem.AsSpan(Math.Max(0, a - 24), 24 + pb.Length + 24).ToArray().Select(b => b.ToString("X2")))}");
             }
         }
+        if (Args(args, "--vramdump").Any()) m.Vga.RamSync();
         foreach (var va in Args(args, "--vramdump")) { var pp = va.Split(':'); int a0 = Convert.ToInt32(pp[0], 16), ln = int.Parse(pp[1]); for (int k = 0; k < ln; k += 32) Console.WriteLine($"vram {a0 + k:X6}: " + string.Join(" ", m.Vga.Ram.Skip(a0 + k).Take(32).Select(b => b.ToString("X2")))); }
         if (Arg(args, "--ipsync") is string isy)   // --ipsync LO-HI (hex linear): run small slices until EIP is in that range, so --dump reads that process's address space (Win98: per-process low memory)
         {
