@@ -301,7 +301,7 @@ public static class FlpSong
         FlpControls CtlOf(int r) { if (!ctl.TryGetValue(r, out var x)) ctl[r] = x = new FlpControls(); return x; }
         foreach (var it in autos)
         {
-            if (!chans.TryGetValue(it.Channel, out var c) || c.Automation == null) { song.Caveats.Add($"playlist clip at tick {it.Pos} is an audio/automation clip of channel {it.Channel}: not read"); continue; }
+            if (!chans.TryGetValue(it.Channel, out var c) || c.Automation == null) { song.Caveats.Add($"playlist clip at tick {(uint)it.Pos} is an audio/automation clip of channel {it.Channel}: not read"); continue; }
             bool has = link.TryGetValue(it.Channel, out uint tgt);
             int of = has && tgt != TempoTarget ? (int)(tgt >> 16) : -1;
             string? knob = has ? Knob(tgt) : null;
@@ -368,11 +368,11 @@ public static class FlpSong
             {
                 if (it.Pattern <= 0)
                 {
-                    if ((it.Flags & 0x1000) != 0) song.Caveats.Add($"playlist clip at tick {it.Pos} (channel {it.Channel}) is muted: skipped");
+                    if ((it.Flags & 0x1000) != 0) song.Caveats.Add($"playlist clip at tick {(uint)it.Pos} (channel {it.Channel}) is muted: skipped");
                     else autos.Add(it);
                     continue;
                 }
-                if ((it.Flags & 0x1000) != 0) { song.Caveats.Add($"playlist clip at tick {it.Pos} (pattern {it.Pattern}) is muted: skipped"); continue; }
+                if ((it.Flags & 0x1000) != 0) { song.Caveats.Add($"playlist clip at tick {(uint)it.Pos} (pattern {it.Pattern}) is muted: skipped"); continue; }
                 if (!patterns.TryGetValue(it.Pattern, out var pat)) continue;
                 long from = it.Start >= 0 ? it.Start : 0, to = from + (long)(uint)it.Len;
                 foreach (var n in pat.Notes)
