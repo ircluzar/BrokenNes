@@ -110,7 +110,8 @@ public sealed class BOARD_GB : IGbCpuBus
         divCounter = Model == GbModel.Dmg ? (ushort)0xABC8 : cgbGame ? (ushort)0x1E9C : (ushort)0x2674;
         tima = 0; tma = 0; tac = 0xF8; timaState = 0;
         sb = 0; sc = 0x7E; serialBits = 0; serialCounter = 0;
-        dmaActive = false; dmaPendingCycles = 0; dmaIndex = 0; dmaSource = 0; dmaReg = 0xFF;
+        // $FF46 before any OAM DMA: $FF on a monochrome Game Boy, $00 on a Color (wilbertpol misc/boot_hwio-C).
+        dmaActive = false; dmaPendingCycles = 0; dmaIndex = 0; dmaSource = 0; dmaReg = Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF;
         hdmaActive = false; hdmaRequest = false; hdmaBlocks = 0; hdmaSrc = 0; hdmaDst = 0;
         key1 = 0; DoubleSpeed = false;
         CycleCount = 0; clockAccumulator = 0;

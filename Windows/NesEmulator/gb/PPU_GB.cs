@@ -94,7 +94,10 @@ public sealed class PPU_GB
     /// <summary>State right after the boot ROM hands over: line 153 of the last boot frame, 60 dots before line 0.</summary>
     public void ResetPostBoot()
     {
-        Lcdc = 0x91; Bgp = 0xFC; Obp0 = 0xFF; Obp1 = 0xFF; Scx = Scy = Wy = Wx = Lyc = 0; statEnable = 0;
+        Lcdc = 0x91; Bgp = 0xFC; Scx = Scy = Wy = Wx = Lyc = 0; statEnable = 0;
+        // OBP0 / OBP1 are never written by a boot ROM: they hold $FF on a monochrome Game Boy and $00 on a Color
+        // (wilbertpol misc/boot_hwio-C asserts $FF48 = $FF49 = $00).
+        Obp0 = Obp1 = Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF;
         // A Color that found a monochrome cartridge: its boot ROM wrote one background and two object palettes through the
         // auto-incrementing index registers and chose the monochrome object priority (mooneye misc/boot_hwio-C: BCPS reads $C8,
         // OCPS $D0, OPRI $FF).
