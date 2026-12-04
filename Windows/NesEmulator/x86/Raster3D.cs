@@ -70,33 +70,6 @@ public static partial class Raster3D
         return (int)ip + (v - ip > 0.5f ? 1 : 0);
     }
 
-    /// <summary>Calls <paramref name="span"/>(y, startx, stopx) for every scanline of the triangle, top to bottom (pixel centres at +0.5).</summary>
-    public static int Triangle(Vertex a, Vertex b, Vertex c, Action<int, int, int> span)
-    {
-        Vertex v1 = a, v2 = b, v3 = c;
-        if (v2.Y < v1.Y) (v1, v2) = (v2, v1);
-        if (v3.Y < v2.Y) { (v2, v3) = (v3, v2); if (v2.Y < v1.Y) (v1, v2) = (v2, v1); }
-        int y1 = RoundCoordinate(v1.Y), y3 = RoundCoordinate(v3.Y);
-        y1 = Math.Max(y1, -4096); y3 = Math.Min(y3, 4096);
-        if (y3 - y1 <= 0) return 0;
-        float d12 = v2.Y == v1.Y ? 0f : (v2.X - v1.X) / (v2.Y - v1.Y);
-        float d13 = v3.Y == v1.Y ? 0f : (v3.X - v1.X) / (v3.Y - v1.Y);
-        float d23 = v3.Y == v2.Y ? 0f : (v3.X - v2.X) / (v3.Y - v2.Y);
-        int pixels = 0;
-        for (int y = y1; y < y3; y++)
-        {
-            float fy = y + 0.5f;
-            float sx = v1.X + (fy - v1.Y) * d13;
-            float ex = fy < v2.Y ? v1.X + (fy - v1.Y) * d12 : v2.X + (fy - v2.Y) * d23;
-            int isx = RoundCoordinate(sx), iex = RoundCoordinate(ex);
-            if (isx > iex) (isx, iex) = (iex, isx);
-            if (isx >= iex) continue;
-            pixels += iex - isx;
-            span(y, isx, iex);
-        }
-        return pixels;
-    }
-
     // ---------------- dithering (hardware-verified Voodoo equations, MAME dither_helper) ----------------
     public static readonly byte[] Dither4x4 = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
     public static readonly byte[] Dither2x2 = { 8, 10, 8, 10, 11, 9, 11, 9, 8, 10, 8, 10, 11, 9, 11, 9 };
