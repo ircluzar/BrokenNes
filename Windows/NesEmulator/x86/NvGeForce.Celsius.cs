@@ -265,6 +265,7 @@ public sealed partial class NvGeForce
     private void DrawPrim(uint inst, int prim, List<CVert> v)
     {
         int n = v.Count;
+        if (GpuTiming) GDrawBegin(n, 13);   // (NV10 T&L: 6 + 7 per light, 1 light)
         switch (prim)
         {
             case 1: for (int i = 0; i < n; i++) Point(inst, v[i]); break;
@@ -277,6 +278,7 @@ public sealed partial class NvGeForce
             case 8: for (int i = 0; i + 3 < n; i += 4) { ClipTri(inst, v[i], v[i + 1], v[i + 2]); ClipTri(inst, v[i], v[i + 2], v[i + 3]); } break;
             case 9: for (int i = 0; i + 3 < n; i += 2) { ClipTri(inst, v[i], v[i + 1], v[i + 3]); ClipTri(inst, v[i], v[i + 3], v[i + 2]); } break;
         }
+        if (GpuTiming) GDrawEnd();
         _mt?.PublishOpen();
     }
 
@@ -520,7 +522,7 @@ public sealed partial class NvGeForce
             bool cw = area > 0;    // (y down: a positive area is clockwise on screen)
             bool front = G(inst, 0x3a0) == 0x900 ? cw : !cw;
             uint cf = G(inst, 0x39c);
-            if (cf == 0x408 || (cf == 0x405 && !front) || (cf == 0x404 && front)) return;
+            if (cf == 0x408 || (cf == 0x405 && !front) || (cf == 0x404 && front)) { if (GpuTiming) _dCull++; return; }
         }
         Triangles3D++;
         if (Triangles3D < TriLogN - 20) OpLog?.Invoke($"tri ({a.X:F1},{a.Y:F1},{a.Z:F2},{a.W:F2} c{a.R:F2}) ({b.X:F1},{b.Y:F1}) ({c.X:F1},{c.Y:F1}) rt {G(inst, 0x210):X} pitch {G(inst, 0x20c):X} fmt {G(inst, 0x208):X}");
@@ -547,6 +549,11 @@ public sealed partial class NvGeForce
         int minY = Math.Max(cy0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)))), maxY = Math.Min(cy1 - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
         if (minX > maxX || minY > maxY) return;
         var t0 = TexUnit(inst, 0); var t1 = TexUnit(inst, 1);
+        if (GpuTiming)
+        {   // NV10: a clock per texture (loopback), 4 pipes
+            int nt = (t0.Ok ? 1 : 0) + (t1.Ok ? 1 : 0), zb = z16 ? 2 : 4;
+            GTri(Covered(area, minX, maxX, minY, maxY), Math.Max(nt, 1) * 256, 4, cbpp * 256 + zb * _gc.KzQ8 * ((zTest ? 1 : 0) + (zWrite ? 1 : 0)) + nt * 4 * _gc.KtQ8);
+        }
         bool ramin = WritesReachRamin(cbase, cpitch, cbpp, zbase, zpitch, z16 ? 2 : 4, maxX, maxY);
         {   // the texture fast path, unless this triangle can write into PRAMIN (the DMA objects) while it draws
             bool fast = !ramin;

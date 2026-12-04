@@ -31,7 +31,7 @@ public sealed partial class NvGeForce
                 RankineClear(inst, 3, (int)(ch & 0xffff), (int)(cv & 0xffff), (int)(ch >> 16) - (int)(ch & 0xffff) + 1, (int)(cv >> 16) - (int)(cv & 0xffff) + 1);
                 return;
             }
-            case 0x1e9c: _vpUpInst = (int)data; _vpUpWord = 0; return;                 // VP_UPLOAD_FROM_ID
+            case 0x1e9c: _vpUpInst = (int)data; _vpUpWord = 0; if (GpuTiming) GMisc(GpuProgClk); return;                 // VP_UPLOAD_FROM_ID
             case >= 0xb80 and <= 0xb8c:                                                 // VP_UPLOAD_INST[4]
                 if (_vpUpInst < 544) _vpInst[_vpUpInst * 4 + ((mthd - 0xb80) >> 2)] = data;
                 VpInstUploads++;
@@ -58,6 +58,7 @@ public sealed partial class NvGeForce
             case 0x1d70:                                                                // FENCE_VALUE: written to DMA_FENCE + FENCE_OFFSET
             {
                 uint fd = G(inst, 0x1a4 | 0x8000);
+                if (GpuTiming) GMisc(GpuNotifyClk);
                 if (fd != 0) DmaWrite32(fd, G(inst, 0x1d6c), data);
                 if (OpLog != null) { var (fv, fa) = fd != 0 ? DmaAddr(fd, G(inst, 0x1d6c)) : (false, 0u); OpLog($"rankine fence {data:X} obj {fd:X} -> {(fv ? "vram" : "sys")} {fa:X}"); }
                 return;
@@ -65,6 +66,7 @@ public sealed partial class NvGeForce
             case 0x1800:                                                                // QUERY_GET: a 16-byte report at DMA_QUERY + offset
             {
                 uint qd = G(inst, 0x1a8 | 0x8000);
+                if (GpuTiming) GMisc(GpuNotifyClk);
                 if (qd == 0) return;
                 if (data >> 24 == 1) _mt?.Join("query");   // (the pixel count of every draw before it)
                 uint off = data & 0xffffff; long ns = TimeNs(0);
@@ -104,6 +106,7 @@ public sealed partial class NvGeForce
         uint rtf = G(inst, 0x208), pitches = G(inst, 0x20c);
         if (w <= 0 || h <= 0 || (long)w * h > 4 << 20) return;
         int cfmt = (int)(rtf & 0x1f), zfmt = (int)(rtf >> 5) & 7;
+        if (GpuTiming) { long px = (long)w * h; GFill(px, px * (((what & 0xf0) != 0 ? (cfmt == 3 ? 2 : cfmt == 9 ? 1 : 4) : 0) + ((what & 3) != 0 ? (zfmt == 1 ? 2 : 4) : 0)), 0, true); }
         OpLog?.Invoke($"rankine clear {what:X} rect {x0},{y0} {w}x{h} fmt {rtf:X} col {G(inst, 0x210):X} z {G(inst, 0x214):X} pitch {pitches:X} value {G(inst, 0x1d90):X8}/{G(inst, 0x1d8c):X8}");
         var c = new ClrRec { What = what, X0 = x0, Y0 = y0, W = w, H = h };
         if ((what & 0xf0) != 0)
