@@ -231,7 +231,7 @@ internal static class FlpAlbumChecks
             if (id < 64) size = 1; else if (id < 128) size = 2;
             else if (id < 192) { size = 4; if (id == 172 && b[p + 4] < 0xC0) size = b[p + 3] >= 0xC0 ? 3 : b[p + 5] >= 0xC0 ? 5 : 4; }
             else { int sh = 0; for (; ; ) { int c = b[p++]; size += (c & 127) << sh; sh += 7; if ((c & 128) == 0) break; } }
-            if (id == 199) ver = Encoding.Latin1.GetString(b, p, size).TrimEnd(' ');
+            if (id == 199) ver = Encoding.Latin1.GetString(b, p, size).TrimEnd('\0');
             if (id == 233)
             {
                 var d = b.AsSpan(p, size).ToArray(); int z = FlpSong.PlaylistItemSize(d, ver);

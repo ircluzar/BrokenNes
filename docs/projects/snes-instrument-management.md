@@ -161,7 +161,7 @@ Flags a song instrument cannot have (noise, pitch modulation) are reported and d
 
 Today the album is built from the user's **FL 10** projects (`source\incmprhnsbl\NN. name.flp`, MIDI Out to a MIDINES and an MT-32). The `_bn2.flp` projects are **derived** from the ROM. If the user reworks a song in FL 2026 (`<name>_bn2.flp` saved under a new name), the build must read that project, or the rework never reaches the ROM.
 
-**The user's FL projects live outside git** (user, 2026-12-03): FL projects that use ripped game samples are the "source code" of the user's compositions and stay in the user's personal archive. The album builder reads them from a configurable folder outside the repo (album setting / environment variable / a per-album json key; no default path is invented: the build asks for it and fails clearly without it; tests use a scratch folder). Only the generated Colombo/MNES projects stay in `releaselp`.
+**The user's FL projects live outside git** (user, 2026-12-03): FL projects that use ripped game samples are the "source code" of the user's compositions and stay in the user's personal archive. The album builder reads them from a configurable folder outside the repo (album setting / environment variable / a per-album json key; no default path is invented: the build asks for it and fails clearly without it; tests use a scratch folder). Only the generated Colombo/MNES projects stay in `release\flp`.
 
 Two modes, chosen per track in its fragment (`"source": "flp10"` default, or `"source": { "flp": "<path to the user's FL 2026 project>" }`):
 
@@ -182,7 +182,7 @@ The shared reader `flpsong.mjs` (and its C# twin `FlpSong.cs`) already reads Bro
 **Built in phase F1 (BrokenNes branch snes-instr-f1, 2026-12-03)**, in both twins (`flpsong.mjs`, `FlpSong.cs`; model version 2, byte-identical JSON):
 
 - the channel's events end at the playlist and the mixer (233, 235, 236): the Edison after the last channel no longer replaces its plugin and state (all 22 FL 10 sources and the 21 `_bn2` projects in FL 10 layout had it; three of them on an automation clip channel);
-- the playlist item size comes from the FL version (before 12: 32 bytes) and is checked on the items (same pattern base, track field <= 499): stn, tmpl, sphr, hs, brk now read every note;
+- the playlist item size comes from the FL version (before 12: 32 bytes) and is checked on the items (same pattern base, track field <= 499): stn, tmpl, sphr, hs, brk now read every note. The old guess (the first of 88 / 60 / 32 that divides) also misread FL 11.0, 20.8 (32-byte items) and FL 24 (60) projects outside the album, for example the VRUN sources Boss2.flp (891 notes read, now 7511) and rise.flp (143, now 1501): game music built from such projects changes when it is rebuilt;
 - FL 10 text: tempo (event 66), channel names (192), the C# twin's 8-bit text (it never switched before: FL 10 names came out as UTF-16 garbage);
 - `tempo`: the tempo map `[tick, BPM x 1000]` from the project tempo and tempo automation clips (227 link 0x40000005, FL's 60..180 BPM range, ramps every 1/4 beat), same rules as flp2mid;
 - `layer` per channel, and a layer's notes placed on its children (FL plays them there);

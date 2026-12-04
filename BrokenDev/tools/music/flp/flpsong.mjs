@@ -28,7 +28,7 @@ export const MODEL_FORMAT = 'brokennes-song', MODEL_VERSION = 2;   // 2 (2026-12
 //   pattern  224 notes, 24 bytes each: u32 position, u16 flags (bit 3 = slide note), u16 rack channel, u32 length, u16 key (60 = C5), u16 group,
 //            u8 fine pitch (120 = none), u8 -, u8 release, u8 colour (MIDI channel), u8 pan (64 = centre), u8 velocity (0-128, 100 default), u8 mod X, u8 mod Y
 //            223 pattern controller events (recorded automation), 193 name
-//   arrangement 241 name, 233 playlist items (FL 21+: 88 bytes; FL 12-20: 60; FL before 12: 32). The size is chosen by the FL version and checked on the items (each item's
+//   arrangement 241 name, 233 playlist items (measured on 265 of the user's projects, 2026-12-03: FL 10 / 11 / 20.8: 32 bytes; FL 21 / 24: 60; FL 26: 88). The size is chosen by the FL version and checked on the items (each item's
 //            u16 at 4 is the same "pattern base"): the old guess (the first of 88 / 60 / 32 that divides the event) misread FL 10 playlists of 15, 30, 45, 55 or 75 items
 // FL 26 quirk: event 172 in the project header is not always 4 bytes (3 and 5 seen in the user's FL 26.1 projects): the length after which a text event follows.
 
