@@ -27,7 +27,7 @@ param(
     [string]$SnesRom = 'T:\BrokenDev\env\out\supervrun\supervrun.sfc',
     [string]$WorkDir = (Join-Path $(if ($env:BROKENNES_WORK) { $env:BROKENNES_WORK } else { 'C:\BrokenNes-work' }) 'uat_bug_capture_desktop')
 )
-. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); $VrunRom = Resolve-RomStorePath $VrunRom; $SnesRom = Resolve-RomStorePath $SnesRom   # the local ROM store's copy first (BROKENNES_ROMSTORE); the path as given only when the store lacks it
+. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); if (-not $PSBoundParameters.ContainsKey('VrunRom')) { $VrunRom = Resolve-RomStorePath $VrunRom }; if (-not $PSBoundParameters.ContainsKey('SnesRom')) { $SnesRom = Resolve-RomStorePath $SnesRom }   # a default names the local ROM store's copy (BROKENNES_ROMSTORE); a path given by hand is used as given
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $checks = [ordered]@{}
@@ -90,6 +90,8 @@ $before = Listing $userDir
 try {
     . (Join-Path $repo 'UAT\lib\ApiClient.ps1')
     foreach ($r in $VrunRom, $SnesRom, $Exe, $WorkshopExe) { if (-not (Test-Path -LiteralPath $r)) { throw "missing $r" } }
+    # the .mlb must be the VRUN build's own (beside the ROM): the local ROM store has ROMs only until the symbol files are copied in
+    if (-not (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($VrunRom, '.mlb')))) { throw "symbols not in the local store: $([IO.Path]::GetFileName([IO.Path]::ChangeExtension($VrunRom, '.mlb'))) is not beside $VrunRom (pass -VrunRom <a VRUN build with its .mlb beside it>)" }
     if (Test-Path -LiteralPath $WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurse -Force }
     $cfgDir = Join-Path $WorkDir 'config'; $saveDir = Join-Path $WorkDir 'saves'; $bdHome = Join-Path $WorkDir 'bdhome'
     $ws = Join-Path $WorkDir 'VRUN_ws'; $defaultBugs = Join-Path $WorkDir 'default-bugs'

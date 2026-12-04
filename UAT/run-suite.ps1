@@ -462,9 +462,10 @@ foreach ($w in $work) {
     # (a Sega case may name a version inside an archive: "archive.7z#text" - the file to look for is the archive)
     if ($kind -ne 'none' -and -not (Test-Path -LiteralPath ($w.RomPath -replace '(?i)(\.7z)#.*$', '$1'))) {
         if ($StrictMissing) {
-            $row.status = 'FAIL'; $row.note = "ROM not found: $($w.RomPath)"; $failCount++
+            $row.status = 'FAIL'; $row.note = $(if (Test-RomStoreMiss $w.RomPath) { Get-RomStoreMissNote $w.RomPath } else { "ROM not found: $($w.RomPath)" }); $failCount++
         } else {
-            $row.status = 'SKIP'; $row.note = "ROM not found on this machine: $($w.RomPath)"; $skipCount++
+            # a name the local ROM store lacks whose path as written is on the NAS: not read, skipped with that reason (lib\RomStore.ps1)
+            $row.status = 'SKIP'; $row.note = $(if (Test-RomStoreMiss $w.RomPath) { Get-RomStoreMissNote $w.RomPath } else { "ROM not found on this machine: $($w.RomPath)" }); $skipCount++
         }
         $row.expected = '(not run)'; $row.actual = '-'
         $rows += [pscustomobject]$row

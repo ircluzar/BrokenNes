@@ -30,7 +30,7 @@ param(
     [string]$Rom = 'T:\BrokenDev\env\out\vrun-nes\vrun_game.nes',
     [string]$WorkDir = (Join-Path $(if ($env:BROKENNES_WORK) { $env:BROKENNES_WORK } else { 'C:\BrokenNes-work' }) 'uat_timeflow_desktop')
 )
-. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); $Rom = Resolve-RomStorePath $Rom   # the local ROM store's copy first (BROKENNES_ROMSTORE); the path as given only when the store lacks it
+. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); if (-not $PSBoundParameters.ContainsKey('Rom')) { $Rom = Resolve-RomStorePath $Rom }   # a default names the local ROM store's copy (BROKENNES_ROMSTORE); a path given by hand is used as given
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $checks = [ordered]@{}

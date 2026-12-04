@@ -1,7 +1,8 @@
 # The local ROM store (default C:\BrokenNes-work\romstore, BROKENNES_ROMSTORE overrides): one lookup for every UAT script.
 # The tests name ROMs by the path they had on the NAS (X:\EMULATION\<library>\..., T:\BrokenDev\..., T:\VRUN_Demo\...) or in a
 # folder that is rebuilt from it (C:\BrokenNes-work\sega_roms, sega_roster). Resolve-RomStorePath gives the store's copy of that
-# file when the store has it, and the path as written when it does not (the old path stays the fallback, never the only source).
+# file when the store has it. When it does not: a path on this machine is returned as written; a path on the NAS is NOT read (see
+# Protect-RomStoreNas below: one "ROM not in local store" line and a skip, unless BROKENNES_ALLOW_NAS=1).
 # Same rules as Workshop\RomStore.cs. The store's own README.txt / REMAP.md describe its layout. ROMs are never in git.
 
 $script:RomStoreLibraries = @(      # NAS library folder -> the store's console folder (longest prefixes first)
@@ -24,6 +25,35 @@ function Get-RomStoreRoot {
     $r = if ($env:BROKENNES_ROMSTORE) { $env:BROKENNES_ROMSTORE } else { 'C:\BrokenNes-work\romstore' }
     if (Test-Path -LiteralPath $r -PathType Container) { return ($r -replace '/', '\').TrimEnd('\') }
     return ''
+}
+
+# The NAS fallback is explicit, never silent. A name the store lacks whose path as written is on the NAS (X:, T:, P:, \\STORAGE) is NOT
+# read: one line says "ROM not in local store: <name>" (once a name) and the caller gets <store>\NOT-IN-LOCAL-STORE\<name>, a path that
+# never exists, so its own "ROM not found" branch skips. BROKENNES_ALLOW_NAS=1 gives the path as written (the old behaviour).
+$script:RomStoreMissFolder = 'NOT-IN-LOCAL-STORE'
+$script:RomStoreTold = @{}
+function Test-RomStoreNas { param([string]$Path) return [bool]($Path -match '^(?i)([XTP]:|[\\/]{2}STORAGE[\\/])') }
+function Test-RomStoreMiss { param([string]$Path) return [bool]($Path -and ($Path -replace '/', '\').ToUpperInvariant().Contains('\' + $script:RomStoreMissFolder + '\')) }
+function Get-RomStoreMissNote {
+    # the skip reason of a path Resolve-RomStorePath / Resolve-RomStoreDir gave back as a miss
+    param([string]$Path)
+    return "ROM not in local store: $([System.IO.Path]::GetFileName(($Path -replace '(?i)(\.7z)#.*$', '$1'))) (the NAS is not read; BROKENNES_ALLOW_NAS=1 allows it)"
+}
+function Protect-RomStoreNas {
+    param([string]$Path)
+    if ($env:BROKENNES_ALLOW_NAS -eq '1' -or -not (Test-RomStoreNas $Path)) { return $Path }
+    $piece = ''
+    $p = $Path
+    $m = [regex]::Match($p, '(?i)^(.*\.7z)(#.*)$')
+    if ($m.Success) { $p = $m.Groups[1].Value; $piece = $m.Groups[2].Value }
+    $name = [System.IO.Path]::GetFileName(($p -replace '/', '\').TrimEnd('\'))
+    if (-not $script:RomStoreTold.ContainsKey($Path)) {
+        $script:RomStoreTold[$Path] = $true
+        Write-Host "ROM not in local store: $name   (named as $Path; skipped, the NAS is not read: BROKENNES_ALLOW_NAS=1 allows it)" -ForegroundColor Yellow
+    }
+    $root = Get-RomStoreRoot
+    if (-not $root) { $root = if ($env:BROKENNES_ROMSTORE) { $env:BROKENNES_ROMSTORE } else { 'C:\BrokenNes-work\romstore' } }
+    return ((Join-Path (Join-Path $root $script:RomStoreMissFolder) $name) + $piece)
 }
 
 function Get-RomStoreIndex {
@@ -64,7 +94,7 @@ function Resolve-RomStorePath {
     param([string]$Path)
     if (-not $Path) { return $Path }
     $root = Get-RomStoreRoot
-    if (-not $root) { return $Path }
+    if (-not $root) { return (Protect-RomStoreNas $Path) }
     $piece = ''
     $p = $Path.Replace('\', '/')
     $m = [regex]::Match($p, '(?i)^(.*\.7z)(#.*)$')
@@ -96,7 +126,7 @@ function Resolve-RomStorePath {
         $c = $c -replace '/', '\'
         if (Test-Path -LiteralPath $c -PathType Leaf) { return ($c + $piece) }
     }
-    return $Path
+    return (Protect-RomStoreNas $Path)
 }
 
 function Resolve-RomStoreDir {
@@ -105,7 +135,7 @@ function Resolve-RomStoreDir {
     param([string]$Dir)
     if (-not $Dir) { return $Dir }
     $root = Get-RomStoreRoot
-    if (-not $root) { return $Dir }
+    if (-not $root) { return (Protect-RomStoreNas $Dir) }
     $p = $Dir.Replace('\', '/').TrimEnd('/')
     $cands = @()
     foreach ($lib in $script:RomStoreLibraries) {
@@ -119,5 +149,5 @@ function Resolve-RomStoreDir {
     if ($p -match '(?i)(^|/)sega_roms/sms$') { $cands += (Join-Path $root 'sms\_stable') }
     $m = [regex]::Match($p, '(?i)^T:/(.+)$'); if ($m.Success) { $cands += (Join-Path $root (Join-Path 'user' $m.Groups[1].Value)) }
     foreach ($c in $cands) { if (Test-Path -LiteralPath $c -PathType Container) { return ($c -replace '/', '\') } }
-    return $Dir
+    return (Protect-RomStoreNas $Dir)
 }

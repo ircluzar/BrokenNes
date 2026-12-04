@@ -22,7 +22,7 @@ param(
     [string]$GbRom = 'T:\BrokenDev\env\out\vrun-voc\vrun_voc.gbc',
     [string]$WorkDir = (Join-Path $(if ($env:BROKENNES_WORK) { $env:BROKENNES_WORK } else { 'C:\BrokenNes-work' }) 'uat_lite_bugs')
 )
-. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); $NesRom = Resolve-RomStorePath $NesRom; $GbRom = Resolve-RomStorePath $GbRom   # the local ROM store's copy first (BROKENNES_ROMSTORE); the path as given only when the store lacks it
+. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); if (-not $PSBoundParameters.ContainsKey('NesRom')) { $NesRom = Resolve-RomStorePath $NesRom }; if (-not $PSBoundParameters.ContainsKey('GbRom')) { $GbRom = Resolve-RomStorePath $GbRom }   # a default names the local ROM store's copy (BROKENNES_ROMSTORE); a path given by hand is used as given
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $sw = [Diagnostics.Stopwatch]::StartNew()

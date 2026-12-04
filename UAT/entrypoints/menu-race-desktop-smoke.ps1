@@ -32,7 +32,7 @@ param(
     [int]$Rounds = 4,
     [string]$WorkDir = (Join-Path $(if ($env:BROKENNES_WORK) { $env:BROKENNES_WORK } else { 'C:\BrokenNes-work' }) 'uat_menu_race_desktop')
 )
-. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); $GbcRom = Resolve-RomStorePath $GbcRom   # the local ROM store's copy first (BROKENNES_ROMSTORE); the path as given only when the store lacks it
+. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); if (-not $PSBoundParameters.ContainsKey('GbcRom')) { $GbcRom = Resolve-RomStorePath $GbcRom }   # a default names the local ROM store's copy (BROKENNES_ROMSTORE); a path given by hand is used as given
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $checks = [ordered]@{}

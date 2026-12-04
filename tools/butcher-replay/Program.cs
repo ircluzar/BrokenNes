@@ -26,7 +26,7 @@ string corpus = Path.Combine(repo, "SubProjects/65-o-borked/bin/Debug/net8.0/rom
 var lib = new Dictionary<string, (ConsoleKind k, string rom)>
 {
     ["nes"] = (ConsoleKind.Nes, RomStore.Map(Path.Combine(corpus, "Super Mario Bros. (JU) (PRG0) [!].nes"))),
-    ["nes2"] = (ConsoleKind.Nes, Path.Combine(corpus, "Mega Man 2 (U).nes")),
+    ["nes2"] = (ConsoleKind.Nes, RomStore.Map(Path.Combine(corpus, "Mega Man 2 (U).nes"))),
     ["gb"] = (ConsoleKind.GameBoy, RomStore.Map("X:/EMULATION/GameBoy/Super Mario Land (W) (V1.1) [!].zip")),
     ["gbc"] = (ConsoleKind.GameBoyColor, RomStore.Map("X:/EMULATION/GameBoy Color/1942 (USA).gbc")),
     ["sms"] = (ConsoleKind.MasterSystem, RomStore.Map("X:/EMULATION/Sega Master System/Sonic The Hedgehog 2 (Europe) (v1.1).sms")),

@@ -385,15 +385,19 @@ internal static partial class CheckTestCli
     // ================================================================================================================================ real games
     private static void Games(string vrunPath, string superPath)
     {
-        foreach (var (path, console, frames, input) in new[]
+        foreach (var (named, console, frames, input) in new[]
         {
             (vrunPath, ConsoleKind.Nes, 1200, "120:Start,132:,400:Right,600:Right+B,700:Right,900:Up,1000:Right+B"),
             (superPath, ConsoleKind.Snes, 900, "300:Start,306:,520:Start,526:,800:Right"),
         })
         {
+            // the ROM and its symbols come from the SAME build (RomStore.WithSymbols): beside the ROM, else the game's own build output on
+            // this machine, else NOT RUN (never a run with another build's symbols, never a read of the NAS)
+            var (path, symFiles, whyNot) = RomStore.WithSymbols(named, console == ConsoleKind.Nes ? ".mlb" : ".sym");
             string name = Path.GetFileName(path);
-            string sym = Path.ChangeExtension(path, console == ConsoleKind.Nes ? ".mlb" : ".sym");
-            if (!File.Exists(path) || !File.Exists(sym)) { Console.WriteLine($"  NOT RUN  {name}: {path} or its symbols are not on this machine"); notRun++; continue; }
+            if (!File.Exists(path)) { Console.WriteLine($"  NOT RUN  {Path.GetFileName(named)}: {RomStore.Why(path)}"); notRun++; continue; }
+            if (symFiles.Count == 0) { Console.WriteLine($"  NOT RUN  {name}: {whyNot}"); notRun++; continue; }
+            string sym = symFiles[0];
             var rom = File.ReadAllBytes(path);
             var steps = CheckedGame.ParseInput(input);
             using var plain = CheckedGame.Open(rom, name, console);

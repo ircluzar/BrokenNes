@@ -172,7 +172,10 @@ internal static class PortToolsTest
     {
         void Run(string name, string path, string? sym, ConsoleKind? kind, int frames, string input, Action<DebugPort> check)
         {
+            if (RomStore.IsMiss(path) || (RomStore.OnNas(path) && !RomStore.AllowNas)) { NotRun(name, RomStore.IsMiss(path) ? RomStore.Why(path) : $"ROM not in local store: {Path.GetFileName(path)} ({path} is on the NAS, which is not read; BROKENNES_ALLOW_NAS=1 allows it)"); return; }
             if (!File.Exists(path)) { NotRun(name, $"{path} is not on this machine"); return; }
+            // symbols that were asked for and are not there: NOT RUN (never a run that quietly has no symbols)
+            if (sym != null && (sym.Length == 0 || !File.Exists(sym))) { NotRun(name, $"symbols not in the local store ({(sym.Length == 0 ? "the build's symbol file beside " + path : sym)})"); return; }
             if (kind == ConsoleKind.WideMess) NesEmulator.Systems.Consoles.WideMessEnabled = true;
             byte[] rom = RomDetect.Unwrap(File.ReadAllBytes(path), Path.GetFileName(path), out string inner);
             using var g = CheckedGame.Open(rom, inner, kind);
@@ -185,8 +188,12 @@ internal static class PortToolsTest
         string home = Environment.GetEnvironmentVariable("BROKENDEV_HOME") is { Length: > 0 } eh ? eh : @"T:\BrokenDev\env";
         // the hello world is frozen at V0 (the game repo's commit f828fbe, built once by BrokenDev\tests\voc-v0.ps1): the live game moves on
         string v0 = Path.Combine(home, "out", "vrun-voc-v0");
-        if (!File.Exists(Path.Combine(v0, "vrun_voc.gbc"))) NotRun("the Game Boy hello world's dev build", $"{v0}\\vrun_voc.gbc is not built here (powershell -File BrokenDev\\tests\\voc-v0.ps1)");
-        else Run("the Game Boy hello world's dev build", Path.Combine(v0, "vrun_voc.gbc"), Path.Combine(v0, "vrun_voc.noi"), null, 400, "120:Right,180:,200:A,206:", p =>
+        // the ROM and its .noi from the SAME build (RomStore.WithSymbols): beside the ROM under BROKENDEV_HOME when it is built here, else the
+        // store's copy with the symbol file beside it. The store has the ROM only until its .noi is copied in: Run then says NOT RUN.
+        var (v0Rom, v0Syms, _) = RomStore.WithSymbols(Path.Combine(v0, "vrun_voc.gbc"), ".noi");
+        string v0Noi = v0Syms.Count > 0 ? v0Syms[0] : "";
+        if (!RomStore.IsMiss(v0Rom) && !File.Exists(v0Rom)) NotRun("the Game Boy hello world's dev build", $"{v0}\\vrun_voc.gbc is not built here (powershell -File BrokenDev\\tests\\voc-v0.ps1)");
+        else Run("the Game Boy hello world's dev build", v0Rom, v0Noi, null, 400, "120:Right,180:,200:A,206:", p =>
         {
             var prints = p.Events.Where(e => e.Kind == PortEventKind.Print).Select(e => e.Text).ToList();
             var t = p.Timer("move_player");
@@ -197,7 +204,11 @@ internal static class PortToolsTest
         // the user's Game Boy game as it is today (BrokenDev's build of vrun-voc): its port says what the shipped manifest's first verify
         // scenario expects (expect.port: markers, prints, timers), with the scenario's own pad script; it follows the manifest as the game moves on
         string live = Path.Combine(home, "out", "vrun-voc", "vrun_voc.gbc"), manifest = FindUp("BrokenDev\\projects\\vrun-voc\\project.json");
-        if (!File.Exists(live)) NotRun("the Game Boy game's dev build (vrun-voc)", $"{live} is not built here (BrokenDev\\brokendev.ps1 build vrun-voc)");
+        // (BrokenDev's DEV build under BROKENDEV_HOME, port compiled in, with the .noi beside it: not the store's snapshot and not the game
+        // workspace's own build folder, which may hold a release build. Not built here, or a home on the NAS: NOT RUN.)
+        string liveNoi = Path.ChangeExtension(live, ".noi");
+        if (RomStore.OnNas(live) && !RomStore.AllowNas) NotRun("the Game Boy game's dev build (vrun-voc)", $"BROKENDEV_HOME is not set and its default ({home}) is on the NAS, which is not read");
+        else if (!File.Exists(live)) NotRun("the Game Boy game's dev build (vrun-voc)", $"{live} is not built here (BrokenDev\\brokendev.ps1 build vrun-voc)");
         else if (!File.Exists(manifest)) NotRun("the Game Boy game's dev build (vrun-voc)", "BrokenDev\\projects\\vrun-voc\\project.json not found from the current folder");
         else
         {
@@ -213,10 +224,10 @@ internal static class PortToolsTest
             }
             string Said(DebugPort p) => $"expects markers [{string.Join(", ", markers)}] prints [{string.Join(" | ", prints)}] timers [{string.Join(", ", timers)}]; got {string.Join(" | ", p.Events.Take(12).Select(e => e.Text))}; timers {string.Join(", ", timers.Select(n => $"{n} {p.Timer(n)?.Calls ?? 0}"))}";
             int frames = (int)sc["frames"]!; string input = (string?)sc["input"] ?? "";
-            Run("the Game Boy game's dev build (vrun-voc)", live, Path.ChangeExtension(live, ".noi"), null, frames, input, p =>
+            Run("the Game Boy game's dev build (vrun-voc)", live, liveNoi, null, frames, input, p =>
                 Check("VOC (the live game): the port says what its manifest expects (markers, prints, timers), no assert, no error", Meets(p), Said(p)));
             // the negative control: another game's port (the frozen V0 hello world) does not meet the live game's expectations
-            Run("the Game Boy game's expectations on the V0 hello world", Path.Combine(v0, "vrun_voc.gbc"), Path.Combine(v0, "vrun_voc.noi"), null, frames, input, p =>
+            Run("the Game Boy game's expectations on the V0 hello world", v0Rom, v0Noi, null, frames, input, p =>
                 Check("NEGATIVE: VOC: the V0 hello world's port does not meet the live game's manifest", !Meets(p), Said(p)));
         }
         Run("VRUN (does not use the port)", @"C:\Users\philt\OneDrive\Documents\PROJECTS\VRUN_Nes_Dev\builds\2026-10-23_poweron\vrun_game.nes", null, null, 900, "120:Start,132:,400:Right", p =>

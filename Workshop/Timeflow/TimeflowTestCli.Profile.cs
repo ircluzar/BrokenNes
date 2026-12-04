@@ -335,20 +335,31 @@ internal static partial class TimeflowTestCli
     private static void ProfileMeasure(string dir, string nes, string snes, string gb, int frames)
     {
         string real = @"T:\BrokenDev\env";
+        // Sym: the symbol files a game is measured WITH (the user's own games: the build's .mlb / .sym / .noi). Such a game is measured only
+        // with the symbols of its own build (RomStore.WithSymbols); without them it is NOT RUN, never a pass on an empty symbol list.
         var roms = new List<(string Name, string? Path, string? Console)>
         {
             ("NES planted game", nes, null), ("SNES test ROM", snes, null), ("Game Boy test ROM", gb, null),
-            ("VRUN (NES)", RomStore.Map(Path.Combine(real, "out", "vrun-nes", "vrun_game.nes")), "nes"),
-            ("Super VRUN (SNES)", RomStore.Map(Path.Combine(real, "out", "supervrun", "supervrun.sfc")), "snes"),
+            ("VRUN (NES)", Path.Combine(real, "out", "vrun-nes", "vrun_game.nes"), "nes"),
+            ("Super VRUN (SNES)", Path.Combine(real, "out", "supervrun", "supervrun.sfc"), "snes"),
             ("Super Mario World (SNES)", RomStore.Map(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc"), "snes"),
             ("WideMess sample", FindUp("WideMess", "testroms", "bin", "devkit_sample.wms"), "wms"),
-            ("Vaults of Obsolete Code (GBC)", RomStore.Map(Path.Combine(real, "out", "vrun-voc", "vrun_voc.gbc")), "gbc"),
-            ("Link's Awakening DX (GBC)", RomStore.Map(@"X:\EMULATION\Nintendo Game Boy Color\Legend of Zelda, The - Link's Awakening DX (USA, Europe) (Rev 2) (SGB Enhanced) (GB Compatible).gbc"), "gbc"),
+            ("Vaults of Obsolete Code (GBC)", Path.Combine(real, "out", "vrun-voc", "vrun_voc.gbc"), "gbc"),
+            ("Link's Awakening DX (GBC)", RomStore.Map(@"X:\EMULATION\GameBoy Color\Legend of Zelda, The - Link's Awakening DX (USA, Europe) (Rev 2) (SGB Enhanced) (GB Compatible).gbc"), "gbc"),
         };
-        foreach (var (name, path, console) in roms)
+        foreach (var (name, named, console) in roms)
         {
-            if (path == null || !File.Exists(path)) { NotRun($"pmeasure: {name}", $"not on this machine ({path})"); continue; }
-            var syms = new[] { ".mlb", ".sym", ".noi" }.Select(e => Path.ChangeExtension(path, e)).Where(File.Exists).ToList();
+            // a game named under BrokenDev's output folder is the user's own: its build has symbols and it is measured with them
+            bool own = named != null && named.StartsWith(real, StringComparison.OrdinalIgnoreCase);
+            string? path = named;
+            var syms = new List<string>();
+            if (own)
+            {
+                (path, syms, string whyNot) = RomStore.WithSymbols(named!, ".mlb", ".sym", ".noi");
+                if (File.Exists(path) && syms.Count == 0) { NotRun($"pmeasure: {name} (with its symbols)", whyNot); continue; }
+            }
+            if (path == null || !File.Exists(path)) { NotRun($"pmeasure: {name}", RomStore.Why(path)); continue; }
+            if (!own) syms = new[] { ".mlb", ".sym", ".noi" }.Select(e => Path.ChangeExtension(path, e)).Where(File.Exists).ToList();
             try
             {
                 var j = TimeflowProfiling.MeasureOne(path, console, frames, 300, "auto:1", syms);
