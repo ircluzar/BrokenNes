@@ -13,7 +13,16 @@ public sealed record StoreResult(bool Ok, string Message, string? Id = null);
 public sealed record StoreEntry(string Id, string Name, ConsoleId? Console, string Category, string Detail, string Game, string Sha1, string[] Tags, string Notes, int Fields, int Blobs, bool HasNoteBehaviour, bool Corrupted, string? Problem, long Size, uint Crc)
 {
     public string ConsoleName => Console is { } c ? PresetFile.ConsoleName(c) : "?";
+    /// <summary>2026-12-03: the user's tags, the samples' fingerprints (section 2.4: equal = the same samples), what else makes the sound (equal too = a duplicate, else a variant), the root in words.</summary>
+    public string[] UserTags { get; init; } = [];
+    public string SampleKey { get; init; } = "";
+    public string SoundKey { get; init; } = "";
+    public string RootText { get; init; } = "";
+    public bool Favourite { get; init; }
 }
+
+/// <summary>A group of library entries with the same samples: the first is the one kept, the rest are its duplicates (same sound) or variants (another envelope, root or zones).</summary>
+public sealed record DuplicateGroup(string SampleKey, StoreEntry Keep, StoreEntry[] Duplicates, StoreEntry[] Variants);
 
 public sealed class PresetStore
 {
@@ -25,7 +34,12 @@ public sealed class PresetStore
     private long version = 1;
     private long lastScanTick;
 
-    public PresetStore(string folder) { root = Path.GetFullPath(folder); }
+    public PresetStore(string folder, bool readOnly = false) { root = Path.GetFullPath(folder); ReadOnly = readOnly; }
+
+    /// <summary>An extra root of the library (section 4): listed and loaded from, never written (rename, tags, delete and add are refused).</summary>
+    public bool ReadOnly { get; }
+
+    private StoreResult? RefuseWrite() => ReadOnly && !PresetMutants.On(PresetMutants.ExtraRootWritable) ? new StoreResult(false, "This preset is in a read-only folder of the library: copy it into your library first.") : null;
 
     public string Root => root;
 
@@ -115,8 +129,14 @@ public sealed class PresetStore
         var r = PresetFile.ReadShallow(bytes);
         if (r.Data == null) return new StoreEntry(id, Path.GetFileNameWithoutExtension(path), null, category, "cannot be opened: " + r.Problem, "", "", [], "", 0, 0, false, false, r.Problem, fi.Length, 0);
         var d = r.Data;
+        string sampleKey = "", soundKey = "";
+        if (d.Console == ConsoleId.Snes && PresetFile.Validate(d) == null) { sampleKey = string.Join("+", PresetPrint.Samples(d).Order()); soundKey = PresetPrint.SoundKey(d); }
         string detail = $"{(d.InstrumentName.Length > 0 ? d.InstrumentName : d.Kind.ToString())}{(d.Steps > 0 ? $", corrupted ({d.Steps})" : ", clean")}{(d.SourceGame.Length > 0 ? ", " + GameTitle(d.SourceGame) : "")}";
-        return new StoreEntry(id, d.Name, d.Console, category, detail, d.SourceGame, d.SourceSha1, d.Tags, d.Notes, d.FieldCount, d.BlobCount, d.HasNoteBehaviour, d.Steps > 0, null, fi.Length, PresetFile.Checksum(bytes));
+        return new StoreEntry(id, d.Name, d.Console, category, detail, d.SourceGame, d.SourceSha1, d.Tags, d.Notes, d.FieldCount, d.BlobCount, d.HasNoteBehaviour, d.Steps > 0, null, fi.Length, PresetFile.Checksum(bytes))
+        {
+            UserTags = d.UserTags, SampleKey = sampleKey, SoundKey = soundKey, Favourite = d.Favourite,
+            RootText = d.Root is { } rt ? (rt.How == "none" ? "drum (no pitch)" : $"{BrokenNes2.Record.RecRoot.NoteName(rt.Midi)} ({rt.How})") : "",
+        };
     }
 
     private static string CategoryOfId(string id) { int i = id.LastIndexOf('/'); return i < 0 ? "Library" : id[..i]; }
@@ -136,7 +156,7 @@ public sealed class PresetStore
             {
                 bool hit = e.Name.Contains(w, StringComparison.OrdinalIgnoreCase) || e.Game.Contains(w, StringComparison.OrdinalIgnoreCase) || e.Category.Contains(w, StringComparison.OrdinalIgnoreCase)
                     || e.ConsoleName.Contains(w, StringComparison.OrdinalIgnoreCase) || e.Detail.Contains(w, StringComparison.OrdinalIgnoreCase)
-                    || !PresetMutants.On(PresetMutants.SearchIgnoresTags) && e.Tags.Any(t => t.Contains(w, StringComparison.OrdinalIgnoreCase));
+                    || !PresetMutants.On(PresetMutants.SearchIgnoresTags) && (e.Tags.Any(t => t.Contains(w, StringComparison.OrdinalIgnoreCase)) || e.UserTags.Any(t => t.Contains(w, StringComparison.OrdinalIgnoreCase)));
                 if (!hit) { all = false; break; }
             }
             if (all) list.Add(e);
@@ -170,6 +190,7 @@ public sealed class PresetStore
     /// <summary>Puts a preset in the library (in the folder of its source game); a name that is taken gets " (2)". The new file is written whole, then moved into place: a crash never leaves half a preset under the final name.</summary>
     public StoreResult Add(PresetData d)
     {
+        if (RefuseWrite() is { } no) return no;
         var bytes = PresetFile.TryWrite(d, out string? problem);
         if (bytes == null) return new StoreResult(false, "This instrument cannot be kept as a preset: " + problem);
         return AddBytes(bytes, d);
@@ -179,6 +200,7 @@ public sealed class PresetStore
     /// in the library is not added twice: its id is returned with Ok.</summary>
     public StoreResult AddFile(byte[] bytes, PresetData d, params string[] subfolders)
     {
+        if (RefuseWrite() is { } no) return no;
         lock (gate)
         {
             Refresh(force: true);
@@ -236,6 +258,7 @@ public sealed class PresetStore
         if (newName.Length == 0) return new StoreResult(false, "A preset needs a name.");
         if (newName.Length > PresetFile.MaxName) return new StoreResult(false, $"A name is at most {PresetFile.MaxName} characters.");
         if (newName.Any(ch => ch < 32 || ch == 127)) return new StoreResult(false, "A name cannot hold control characters.");
+        if (RefuseWrite() is { } no) return no;
         lock (gate)
         {
             var r = Load(id, out _);
@@ -271,6 +294,7 @@ public sealed class PresetStore
     {
         string? path = PathOf(id);
         if (path == null) return new StoreResult(false, "That is not a preset of this library.");
+        if (RefuseWrite() is { } no) return no;
         lock (gate)
         {
             if (!File.Exists(path)) { Refresh(force: true); return new StoreResult(false, "The file is already gone."); }
@@ -310,6 +334,7 @@ public sealed class PresetStore
     public StoreResult Import(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return new StoreResult(false, "No file was chosen.");
+        if (RefuseWrite() is { } no) return no;
         byte[] bytes;
         try
         {
@@ -329,6 +354,52 @@ public sealed class PresetStore
             if (twin != null) return new StoreResult(false, $"\"{r.Data.Name}\" is already in the library ({twin.Id}).", twin.Id);
             return AddBytes(bytes, r.Data);
         }
+    }
+
+    /// <summary>2026-12-03: replaces a preset's user tags (each trimmed, empty ones dropped, at most the format's limits), in place: the file keeps its name.</summary>
+    public StoreResult SetUserTags(string id, IEnumerable<string> tags)
+    {
+        if (RefuseWrite() is { } no) return no;
+        var list = tags.Select(t => (t ?? "").Trim()).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (list.Length > PresetFile.MaxTags || list.Any(t => t.Length > PresetFile.MaxTagLength)) return new StoreResult(false, $"At most {PresetFile.MaxTags} tags of at most {PresetFile.MaxTagLength} characters.");
+        lock (gate)
+        {
+            var r = Load(id, out _);
+            if (r.Data == null) return new StoreResult(false, "Cannot change the tags: " + r.Problem);
+            r.Data.UserTags = list;
+            var bytes = PresetFile.TryWrite(r.Data, out string? problem);
+            if (bytes == null) return new StoreResult(false, "Cannot change the tags: " + problem);
+            string path = PathOf(id)!;
+            try { string tmp = path + ".tmp-" + Guid.NewGuid().ToString("N"); File.WriteAllBytes(tmp, bytes); File.Move(tmp, path, overwrite: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new StoreResult(false, "Could not write the tags: " + e.Message); }
+            Refresh(force: true);
+            return new StoreResult(true, list.Length == 0 ? $"\"{r.Data.Name}\" has no tags of yours now" : $"\"{r.Data.Name}\" is tagged {string.Join(", ", list)}", id);
+        }
+    }
+
+    /// <summary>Section 2.4: the entries grouped by their samples (SNES presets; an entry that cannot be opened or has no samples is in no group). Only groups of two or more are returned. The kept one of a group is the
+    /// oldest-named (shortest name, then alphabetical); the others are duplicates when their sound key equals the kept one's, else variants. Nothing is deleted here.</summary>
+    public IReadOnlyList<DuplicateGroup> Duplicates()
+    {
+        Func<StoreEntry, string> key = PresetMutants.On(PresetMutants.DedupByteIdentity) ? e => e.Crc.ToString("X8") + ":" + e.Size : e => e.SampleKey;
+        var groups = new List<DuplicateGroup>();
+        foreach (var g in Entries.Where(e => e.Problem == null && e.SampleKey.Length > 0).GroupBy(key))
+        {
+            var list = g.OrderBy(e => e.Name.Length).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Id, StringComparer.OrdinalIgnoreCase).ToList();
+            if (list.Count < 2) continue;
+            var keep = list[0];
+            groups.Add(new DuplicateGroup(g.Key, keep, list.Skip(1).Where(e => e.SoundKey == keep.SoundKey).ToArray(), list.Skip(1).Where(e => e.SoundKey != keep.SoundKey).ToArray()));
+        }
+        return groups;
+    }
+
+    /// <summary>How many distinct instruments the library holds by section 2.4: the same samples AND the same sound (envelope, tuning, weights, note block) are one instrument; a variant is another one
+    /// (grouped under its sample set). An entry with no sample key (not a SNES sample) counts once each. <paramref name="samplesOnly"/>: count the sample sets instead.</summary>
+    public int DistinctInstruments(bool samplesOnly = false)
+    {
+        Func<StoreEntry, string> key = PresetMutants.On(PresetMutants.DedupByteIdentity) ? e => e.Crc.ToString("X8") + ":" + e.Size
+            : e => e.SampleKey.Length == 0 ? "id:" + e.Id : samplesOnly ? e.SampleKey : e.SampleKey + "|" + e.SoundKey;
+        return Entries.Where(e => e.Problem == null).Select(key).Distinct().Count();
     }
 
     // ---- names ----

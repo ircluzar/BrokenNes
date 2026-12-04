@@ -24,9 +24,13 @@ public sealed class SpcSnapshot
     }
 
     /// <summary>What the game's sound driver was heard doing with its instruments just before the capture (see <see cref="SpcRecipe"/>); empty when nothing was listened to. Set once, by the capture, before the snapshot is handed out. A copy made by <see cref="WithOverlay"/> keeps them.</summary>
-    public SpcRecipe[] Recipes { get; set; } = [];
+    public SpcRecipe[] Recipes { get => recipes; set { recipes = value ?? []; instruments = null; } }
+    private SpcRecipe[] recipes = [];
     /// <summary>A line for the window: what the listening found (or why it found nothing).</summary>
     public string ListenNote { get; set; } = "";
+    /// <summary>SNES instrument management (2026-12-03): every note the S-DSP write log saw in the last 20 s before the freeze (the rip's listen window, PresetRip). Not saved with the project; empty after a reopen.</summary>
+    public IReadOnlyList<SpcRecipes.SpcNote> ListenNotes { get => listenNotes; set { listenNotes = value ?? []; instruments = null; } }
+    private IReadOnlyList<SpcRecipes.SpcNote> listenNotes = [];
 
     /// <summary>A copy with another overlay (null removes it); the sound memory is copied.</summary>
     public SpcSnapshot WithOverlay(SnesOverlay? overlay) => new(Aram, Dsp, overlay) { Recipes = Recipes, ListenNote = ListenNote };
@@ -69,6 +73,19 @@ public sealed class SpcSnapshot
             for (int v = 0; v < 8; v++) if (Dsp[v * 16 + 4] == slot && Dsp[v * 16 + 8] != 0) sounding = true;
             list.Add(new SampleInfo(slot, SampleStart(slot), SampleLoop(slot), blocks, loops, sounding));
         }
+        // 2026-12-03: a sample the game was heard playing (a voice holds it, a recipe or the listen window keyed it) is listed even past a gap in the directory (A Link to the Past's 10 and 13 were not)
+        var heard = new SortedSet<int>();
+        for (int v = 0; v < 8; v++) if (Dsp[v * 16 + 8] != 0 || (Dsp[0x4C] >> v & 1) != 0) heard.Add(Dsp[v * 16 + 4]);
+        foreach (var r in Recipes) heard.Add(r.Srcn & 0xFF);
+        foreach (var n in listenNotes) heard.Add(n.Recipe.Srcn & 0xFF);
+        foreach (int slot in heard)
+        {
+            if (list.Any(i => i.Slot == slot) || !TryParseHeard(slot, out int blocks, out bool loops)) continue;
+            bool sounding = false;
+            for (int v = 0; v < 8; v++) if (Dsp[v * 16 + 4] == slot && Dsp[v * 16 + 8] != 0) sounding = true;
+            list.Add(new SampleInfo(slot, SampleStart(slot), SampleLoop(slot), blocks, loops, sounding));
+        }
+        list.Sort((a, b) => a.Slot.CompareTo(b.Slot));
         return instruments = list.ToArray();
     }
 
@@ -99,6 +116,22 @@ public sealed class SpcSnapshot
             }
             a += 9;
         }
+        return false;
+    }
+
+    /// <summary>The looser reading for a sample the game was heard playing: any range nibble (the S-DSP plays 13-15 too), and a loop pointer outside the sample (the DSP jumps there) counts as a sample that loops elsewhere.</summary>
+    private bool TryParseHeard(int srcn, out int blocks, out bool loops)
+    {
+        if (TryParse(srcn, out blocks, out loops)) return true;
+        blocks = 0; loops = false;
+        int start = SampleStart(srcn);
+        if (start < 0x0100 || start + 9 > 0xFFC0 || DirectoryBase + (srcn & 0xFF) * 4 + 3 >= AramSize) return false;
+        for (int a = start; blocks < 4096 && a + 9 <= 0xFFC0; a += 9)
+        {
+            blocks++;
+            if ((Aram[a] & 1) != 0) { loops = (Aram[a] & 2) != 0; return true; }
+        }
+        blocks = 0;
         return false;
     }
 

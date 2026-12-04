@@ -48,16 +48,32 @@ public sealed class PresetData
     /// <summary>Blobs this version does not know (tag, bytes), written back as they were.</summary>
     public List<(uint Tag, byte[] Data)> Unknown = new();
 
+    // ---- SNES instrument management (2026-12-03, docs/projects/snes-instrument-management.md section 2): optional, a reader made before ignores them ----
+    /// <summary>The musical root: the MIDI note (fractional) the instrument's sample plays at pitch $1000, its frequency there, how it was found ("yin", "game-notes", "user", "none") and how sure (0..1). Null: not known (an older preset).</summary>
+    public PresetRoot? Root;
+    /// <summary>Where a rip came from (game, frame, samples, their BRR fingerprints). Null: not a rip of this kind.</summary>
+    public PresetRipInfo? Rip;
+    /// <summary>The user's own tags (the automatic ones are <see cref="Tags"/>). Search covers both.</summary>
+    public string[] UserTags = [];
+    /// <summary>The library's notes about the file: favourite and a 0..5 rating.</summary>
+    public bool Favourite;
+    public int Rating;
+    /// <summary>GRC1: the game's recipes (SpcRecipe.Write bytes) when the NOTE block is taken by something else (zones); empty: none.</summary>
+    public byte[] GameRecipes = [];
+    /// <summary>CAP1: a captured note (u16 NOTE version 4 or 5, then its bytes) when the NOTE block is taken by something else; empty: none.</summary>
+    public byte[] CapturedNote = [];
+
     // derived by Read / Validate (not stored)
     public int FieldCount, BlobCount;
 
     public bool Corrupted => Steps > 0;
-    public bool HasNoteBehaviour => NoteVersion != 0 || NoteBehaviour.Length > 0;
+    public bool HasNoteBehaviour => NoteVersion != 0 || NoteBehaviour.Length > 0 || GameRecipes.Length > 0 || CapturedNote.Length > 0;
 
     public PresetData Copy() => new()
     {
         Name = Name, Notes = Notes, SourceGame = SourceGame, SourceSha1 = SourceSha1, InstrumentName = InstrumentName, Tags = (string[])Tags.Clone(), Console = Console, Kind = Kind, Index = Index, CreatedUnix = CreatedUnix, Steps = Steps,
         Instrument = Instrument, Clean = Clean, History = History, Context = Context, NoteVersion = NoteVersion, NoteBehaviour = NoteBehaviour, Unknown = new(Unknown), FieldCount = FieldCount, BlobCount = BlobCount,
+        Root = Root, Rip = Rip, UserTags = (string[])UserTags.Clone(), Favourite = Favourite, Rating = Rating, GameRecipes = GameRecipes, CapturedNote = CapturedNote,
     };
 }
 
@@ -66,6 +82,16 @@ public readonly record struct PresetRead(PresetData? Data, string? Problem)
 {
     public bool Ok => Data != null;
 }
+
+/// <summary>A preset's musical root (section 2.2 of the design): <see cref="Midi"/> is the FL key (C5 = 60, fractional) the sample sounds at pitch register $1000, <see cref="Hz"/> its frequency there.
+/// The preset's tuning is set so that FL key K plays concert pitch K; the root only says where the sample is played at its own rate.</summary>
+public sealed record PresetRoot(double Midi, double Hz, string How, double Confidence)
+{
+    public static readonly string[] Hows = ["yin", "game-notes", "user", "none"];
+}
+
+/// <summary>Where a rip came from (section 2.1): the game, the frame it was frozen at, the samples (SRCN) and their audio-RAM addresses, each sample's BRR fingerprint (<see cref="PresetPrint"/>), the driver and how long it was listened to.</summary>
+public sealed record PresetRipInfo(string Game, string RomSha1, long Frame, int[] Srcn, string[] Aram, string[] BrrSha1, string Driver, int ListenFrames);
 
 public static class PresetFile
 {
@@ -76,6 +102,8 @@ public static class PresetFile
 
     private const uint Magic = 0x50324E42;                       // "BN2P"
     public const uint TagInstrument = 0x31534E49, TagClean = 0x314E4C43, TagHistory = 0x31534948, TagContext = 0x31585443, TagNote = 0x45544F4E;   // INS1, CLN1, HIS1, CTX1, NOTE
+    /// <summary>GRC1 (the game's recipes) and CAP1 (a captured note), 2026-12-03: optional blobs beside NOTE, so recipes, a captured note and key zones can live in one preset. A reader made before keeps them byte for byte.</summary>
+    public const uint TagRecipes = 0x31435247, TagCaptured = 0x31504143, TagExtras = 0x31444D58;   // GRC1, CAP1, XMD1
 
     public static readonly string[] ConsoleNames = ["NES", "GB", "SNES", "SMS", "MD"];      // the short names the Presets tab filters by (ConsoleId order)
 
@@ -102,6 +130,9 @@ public static class PresetFile
             (TagInstrument, d.Instrument), (TagClean, d.Clean), (TagHistory, d.History), (TagContext, d.Context),
             (TagNote, NoteBlob(d)),
         };
+        if (d.GameRecipes.Length > 0) blobs.Add((TagRecipes, d.GameRecipes));
+        if (d.CapturedNote.Length > 0) blobs.Add((TagCaptured, d.CapturedNote));
+        if (HasExtras(d) && !PresetMutants.On(PresetMutants.ExtrasDropped)) blobs.Add((TagExtras, ExtrasBlob(d)));
         foreach (var u in d.Unknown.OrderBy(x => x.Tag)) blobs.Add(u);
         foreach (var b in blobs) if (b.Data.Length > MaxBlobBytes) { problem = $"a part of the preset is {b.Data.Length:N0} bytes, over the limit of {MaxBlobBytes:N0}"; return null; }
         if (blobs.Count > MaxBlobs) { problem = "too many parts"; return null; }
@@ -140,10 +171,52 @@ public static class PresetFile
         if (HasControl(d.Name) || HasControl(d.SourceGame) || HasControl(d.InstrumentName) || d.Tags.Any(HasControl)) return "a text holds a control character";
         if ((int)d.Console >= ConsoleNames.Length) return "unknown console";
         if (d.NoteVersion is < 0 or > 0xFFFF) return "bad note-behaviour version";
+        if (d.UserTags.Length > MaxTags || d.UserTags.Any(t => t.Length == 0 || t.Length > MaxTagLength || HasControl(t))) return "too many user tags, or one that is empty, too long or holds a control character";
+        if (d.Rating is < 0 or > 5) return "a rating outside 0 to 5";
+        if (d.Root is { } r && (!double.IsFinite(r.Midi) || r.Midi is < -48 or > 175 || !double.IsFinite(r.Hz) || r.Hz < 0 || r.Hz > 1e6 || !PresetRoot.Hows.Contains(r.How) || !double.IsFinite(r.Confidence) || r.Confidence is < 0 or > 1)) return "the root key is out of range";
+        if (d.Rip is { } rip && (rip.Game.Length > MaxGame || rip.RomSha1.Length > MaxSha1 || rip.RomSha1.Any(ch => !Uri.IsHexDigit(ch)) || rip.Srcn.Length > SnesZones.MaxZones || rip.Aram.Length > SnesZones.MaxZones || rip.BrrSha1.Length > SnesZones.MaxZones
+            || rip.Srcn.Any(x => x is < 0 or > 255) || rip.Aram.Any(x => x.Length > 8 || HasControl(x)) || rip.BrrSha1.Any(x => x.Length != 40 || x.Any(ch => !Uri.IsHexDigit(ch))) || rip.Driver.Length > 40 || HasControl(rip.Driver) || HasControl(rip.Game) || rip.Frame < 0 || rip.ListenFrames < 0)) return "the rip details are out of range";
         return null;
     }
 
     private static bool HasControl(string s) { foreach (char c in s) if (c < 32 || c == 127) return true; return false; }
+
+    /// <summary>The optional fields of 2026-12-03, written only when there is something to say (an older preset's bytes do not change when it is rewritten).</summary>
+    private static void WriteExtras(Utf8JsonWriter w, PresetData d)
+    {
+        // optional (2026-12-03): written only when there is something to say, so an older preset's bytes do not change when it is rewritten
+        bool extras = !PresetMutants.On(PresetMutants.ExtrasDropped);
+        if (extras && d.Root is { } r)
+        {
+            w.WriteStartObject("root");
+            w.WriteNumber("midi", Math.Round(r.Midi, 3)); w.WriteNumber("hz", Math.Round(r.Hz, 3)); w.WriteString("how", r.How); w.WriteNumber("confidence", Math.Round(r.Confidence, 3));
+            w.WriteEndObject();
+        }
+        if (extras && d.Rip is { } rip)
+        {
+            w.WriteStartObject("rip");
+            w.WriteString("game", rip.Game); w.WriteString("romSha1", rip.RomSha1.ToLowerInvariant()); w.WriteNumber("frame", rip.Frame);
+            w.WriteStartArray("srcn"); foreach (var x in rip.Srcn) w.WriteNumberValue(x); w.WriteEndArray();
+            w.WriteStartArray("aram"); foreach (var x in rip.Aram) w.WriteStringValue(x); w.WriteEndArray();
+            w.WriteStartArray("brrSha1"); foreach (var x in rip.BrrSha1) w.WriteStringValue(x.ToLowerInvariant()); w.WriteEndArray();
+            w.WriteString("driver", rip.Driver); w.WriteNumber("listenFrames", rip.ListenFrames);
+            w.WriteEndObject();
+        }
+        if (extras && d.UserTags.Length > 0) { w.WriteStartArray("userTags"); foreach (var t in d.UserTags) w.WriteStringValue(t); w.WriteEndArray(); }
+        if (d.Favourite || d.Rating != 0) { w.WriteStartObject("library"); w.WriteBoolean("favourite", d.Favourite); w.WriteNumber("rating", d.Rating); w.WriteEndObject(); }
+    }
+
+    /// <summary>Whether the preset has any of the optional fields.</summary>
+    public static bool HasExtras(PresetData d) => d.Root != null || d.Rip != null || d.UserTags.Length > 0 || d.Favourite || d.Rating != 0;
+
+    /// <summary>XMD1: the same optional fields as their own JSON blob. A plugin made before them rewrites the header without them (a rename) but keeps unknown blobs byte for byte, so the fields survive
+    /// and come back from here when the header lost them.</summary>
+    private static byte[] ExtrasBlob(PresetData d)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms)) { w.WriteStartObject(); WriteExtras(w, d); w.WriteEndObject(); }
+        return ms.ToArray();
+    }
 
     private static byte[] HeaderJson(PresetData d)
     {
@@ -170,6 +243,7 @@ public static class PresetFile
             w.WriteNumber("blobs", d.BlobCount);
             w.WriteNumber("steps", d.Steps);
             w.WriteNumber("noteBehaviour", d.NoteVersion);
+            WriteExtras(w, d);
             w.WriteEndObject();
         }
         return ms.ToArray();
@@ -198,6 +272,7 @@ public static class PresetFile
         int count = b[p] | b[p + 1] << 8; p += 2;
         if (count > MaxBlobs) return Fail("damaged (too many parts)");
         var seen = new HashSet<uint>();
+        byte[]? extras = null;
         for (int i = 0; i < count; i++)
         {
             if (p + 8 > end) return Fail("cut short");
@@ -218,10 +293,24 @@ public static class PresetFile
                     d.NoteBehaviour = data.AsSpan(2).ToArray();
                     if (d.NoteVersion == 0 && d.NoteBehaviour.Length != 0) return Fail("damaged (an empty note-behaviour part holds data)");
                     break;
+                case TagRecipes: if (data.Length == 0) return Fail("damaged (an empty recipes part)"); d.GameRecipes = data; break;
+                case TagCaptured: if (data.Length < 3) return Fail("damaged (the captured-note part)"); d.CapturedNote = data; break;
+                case TagExtras: extras = data; break;
                 default: d.Unknown.Add((tag, data)); break;
             }
         }
         if (p != end) return Fail("damaged (bytes after the last part)");
+        if (extras != null && !HasExtras(d))
+        {
+            // the header lost the optional fields (an older plugin rewrote it): they come back from XMD1
+            try
+            {
+                using var doc = JsonDocument.Parse(extras, new JsonDocumentOptions { MaxDepth = 4 });
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) return Fail("damaged (the extra details part is not an object)");
+                if (ParseExtras(doc.RootElement, d) is { } ep) return Fail("damaged (the extra details part: " + ep + ")");
+            }
+            catch (JsonException) { return Fail("damaged (the extra details part is not JSON)"); }
+        }
         if (d.Instrument.Length == 0 || d.Clean.Length == 0 || d.History.Length == 0 || d.Context.Length == 0 && d.Console != ConsoleId.Nes) return Fail("damaged (a part is missing)");
         return new PresetRead(d, null);
     }
@@ -292,9 +381,56 @@ public static class PresetFile
                 list.Add(s);
             }
             d.Tags = list.ToArray();
-            return null;
+            return ParseExtras(root, d);
         }
         catch (JsonException e) { return "the header is not JSON: " + e.Message; }
+    }
+
+    /// <summary>The optional fields of 2026-12-03 (root, rip, userTags, library). Absent = not known; present and wrong = damaged.</summary>
+    private static string? ParseExtras(JsonElement root, PresetData d)
+    {
+        static bool Num(JsonElement o, string name, out double v) { v = 0; return o.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.Number && e.TryGetDouble(out v) && double.IsFinite(v); }
+        if (root.TryGetProperty("root", out var r))
+        {
+            if (r.ValueKind != JsonValueKind.Object || !Num(r, "midi", out double midi) || !Num(r, "hz", out double hz) || !Str(r, "how", 16, out string how) || !Num(r, "confidence", out double conf)) return "the root key";
+            d.Root = new PresetRoot(midi, hz, how, conf);
+        }
+        if (root.TryGetProperty("rip", out var rp))
+        {
+            if (rp.ValueKind != JsonValueKind.Object || !Str(rp, "game", MaxGame, out string game) || !Str(rp, "romSha1", MaxSha1, out string sha) || !rp.TryGetProperty("frame", out var fr) || !fr.TryGetInt64(out long frame)
+                || !Str(rp, "driver", 40, out string driver) || !Int(rp, "listenFrames", out int listen)) return "the rip details";
+            int[]? srcn = IntArray(rp, "srcn"); string[]? aram = StrArray(rp, "aram", 8), brr = StrArray(rp, "brrSha1", 40);
+            if (srcn == null || aram == null || brr == null) return "the rip details";
+            d.Rip = new PresetRipInfo(game, sha, frame, srcn, aram, brr, driver, listen);
+        }
+        if (root.TryGetProperty("userTags", out _))
+        {
+            var ut = StrArray(root, "userTags", MaxTagLength);
+            if (ut == null || ut.Length > MaxTags || ut.Any(t => t.Length == 0)) return "the user tags";
+            d.UserTags = ut;
+        }
+        if (root.TryGetProperty("library", out var lib))
+        {
+            if (lib.ValueKind != JsonValueKind.Object || !lib.TryGetProperty("favourite", out var fav) || fav.ValueKind is not (JsonValueKind.True or JsonValueKind.False) || !Int(lib, "rating", out d.Rating)) return "the library notes";
+            d.Favourite = fav.GetBoolean();
+        }
+        return null;
+    }
+
+    private static int[]? IntArray(JsonElement o, string name)
+    {
+        if (!o.TryGetProperty(name, out var a) || a.ValueKind != JsonValueKind.Array || a.GetArrayLength() > 64) return null;
+        var l = new List<int>();
+        foreach (var e in a.EnumerateArray()) { if (e.ValueKind != JsonValueKind.Number || !e.TryGetInt32(out int v)) return null; l.Add(v); }
+        return l.ToArray();
+    }
+
+    private static string[]? StrArray(JsonElement o, string name, int max)
+    {
+        if (!o.TryGetProperty(name, out var a) || a.ValueKind != JsonValueKind.Array || a.GetArrayLength() > 64) return null;
+        var l = new List<string>();
+        foreach (var e in a.EnumerateArray()) { if (e.ValueKind != JsonValueKind.String) return null; string s = e.GetString() ?? ""; if (s.Length > max) return null; l.Add(s); }
+        return l.ToArray();
     }
 
     private static bool Int(JsonElement o, string name, out int v)
@@ -353,6 +489,8 @@ internal static class PresetMutants
     public static int Active;
     public const int CrcNotChecked = 1, HistoryNotChecked = 2, LibraryOverwrites = 3, SectionCrcNotChecked = 4, LoadsWrongBytes = 5, ImportSkipsValidation = 6, SnesEnvelopeDropped = 7, SnesTuningDropped = 8, GenesisPatchIndexOff = 9,
         GbDutyDropped = 10, ProjectKeepsNothing = 11, ExportWritesWrong = 12, SearchIgnoresTags = 13, RenameKeepsOldName = 14, DeleteKeepsFile = 15,
-        NoteNotChecked = 16, NoteRecipesDropped = 17, VoiceIgnored = 18;
+        NoteNotChecked = 16, NoteRecipesDropped = 17, VoiceIgnored = 18,
+        // SNES instrument management (2026-12-03): the rip, the library and the export
+        RipRingIgnored = 19, RipRootOctaveOff = 20, RipTuneNotBaked = 21, RipRampDropped = 22, DedupByteIdentity = 23, ExtraRootWritable = 24, ExportLoopDropped = 25, DropIgnored = 26, ExtrasDropped = 27;
     public static bool On(int m) => Active == m;
 }
