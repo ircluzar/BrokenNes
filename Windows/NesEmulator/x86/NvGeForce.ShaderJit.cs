@@ -478,9 +478,8 @@ public sealed partial class NvGeForce
         if (op == 0x18 && a3 != 0) { u /= a3; v /= a3; }
         float rr = a2; if (op == 0x18 && a3 != 0) rr /= a3;
         int tu = (int)(w0 >> 17) & 15;
-        uint c = RTex(inst, tu, u, v, rr, op == 0x31 ? a3 : 0);
         if (_rtex[tu].Fmt == 0x28) { (r0, r1) = DsdtSample(_rtex[tu], u, v); r2 = 0; r3 = 1; }
-        else { r0 = ((c >> 16) & 0xff) / 255f; r1 = ((c >> 8) & 0xff) / 255f; r2 = (c & 0xff) / 255f; r3 = (c >> 24) / 255f; }
+        else { RTexF(inst, tu, u, v, rr, op == 0x31 ? a3 : 0, _jt); return; }
         _jt[0] = r0; _jt[1] = r1; _jt[2] = r2; _jt[3] = r3;
     }
 
@@ -489,8 +488,7 @@ public sealed partial class NvGeForce
     {
         float du = a4, dv = a5;
         float bu = a0 + a8 * du + a10 * dv, bv = a1 + a9 * du + a11 * dv;
-        uint c = RTex(inst, (int)(w0 >> 17) & 15, bu, bv, 0, 0);
-        _jt[0] = ((c >> 16) & 0xff) / 255f; _jt[1] = ((c >> 8) & 0xff) / 255f; _jt[2] = (c & 0xff) / 255f; _jt[3] = (c >> 24) / 255f;
+        RTexF(inst, (int)(w0 >> 17) & 15, bu, bv, 0, 0, _jt);
     }
 
     /// <summary>The pack / fetch opcodes (0x2E, 0x2F, 0x27, 0x13) as RunFpRef runs them (into _pk / _pkReg / _pkSet).</summary>
@@ -637,6 +635,7 @@ public sealed partial class NvGeForce
                     break;
                 }
                 case 0x33:
+                case 0x34 when !NoBeml:
                 {
                     var res = CallRes(MiJBump, Expression.Constant(f.W0), a[0], a[1], a[4], a[5], a[8], a[9], a[10], a[11]);
                     r0 = res[0]; r1 = res[1]; r2 = res[2]; r3 = res[3];

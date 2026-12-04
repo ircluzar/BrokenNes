@@ -336,10 +336,13 @@ public sealed partial class NvGeForce
                     if ((h0 & (1u << 15)) != 0 && !vecW) _vcc[c] = _vsr[c];
                 }
             }
+            if (_vpTrace) OpLog!($"rankine vptrace #{_dtIdx + 1} pc {pc} vop {vop:X} sop {sop:X} src ({a[0]:G5},{a[1]:G5},{a[2]:G5},{a[3]:G5}) ({a[4]:G5},{a[5]:G5},{a[6]:G5},{a[7]:G5}) ({a[8]:G5},{a[9]:G5},{a[10]:G5},{a[11]:G5}) -> v ({_vr[0]:G5},{_vr[1]:G5},{_vr[2]:G5},{_vr[3]:G5}) s {_vsr[0]:G5} tid {tid} oid {oid} vtm {vtm:X} vom {vom:X} stm {stm:X} som {som:X} s0 {s0:X} s1 {s1:X} s2 {s2:X} cidx {cidx} in {input}");
             if (last) return;
             pc++;
         }
     }
+    private bool _vpTrace;
+    private static readonly long[]? VpTrace = Environment.GetEnvironmentVariable("X86_NVVPTRACE")?.Split(',').Select(long.Parse).ToArray();   // (with X86_NVDRAWTRACE: vertex 0's program, instruction by instruction, for draws #A..#B)
 
     private void VpSrc(uint sr, bool abs, float[] vin, int input, int cidx, int pos)
     {
@@ -404,17 +407,48 @@ public sealed partial class NvGeForce
             vout[20] = Math.Clamp(ff, 0, 1);
             if (!_ffFogLogged && OpLog != null) { _ffFogLogged = true; OpLog($"rankine fffog src {src:X} mode {mode:X} k {k0} {k1} {k2} fc {fc} -> {vout[20]}"); }
         }
+        bool eyeDone = false;
         for (int t = 0; t < 8; t++)
         {
             int si = (8 + t) * 4;
+            float s0 = vin[si], s1 = vin[si + 1], s2 = vin[si + 2], s3 = vin[si + 3];
+            if (!NoTexGen && t < 4 && (G(inst, 0x400 + t * 16) | G(inst, 0x404 + t * 16) | G(inst, 0x408 + t * 16) | G(inst, 0x40c + t * 16)) != 0)
+            {   // TEX_GEN_MODE (0x400 + 16 t + 4 c, GL enums; nouveau nv30-40_3d.xml) with the planes at 0xE00 + 64 t + 16 c (S, T, R, Q:
+                // inferred from the 45.23 driver, which writes identity S/T/R planes there next to EYE_LINEAR for D3D's
+                // TCI_CAMERASPACEPOSITION: Far Cry's terrain sends no texture coordinates at all). Eye position = MODELVIEW x v.
+                if (!eyeDone)
+                {
+                    eyeDone = true;
+                    _tgEye[0] = mv[0] * x + mv[1] * y + mv[2] * z + mv[3] * w; _tgEye[1] = mv[4] * x + mv[5] * y + mv[6] * z + mv[7] * w;
+                    _tgEye[2] = mv[8] * x + mv[9] * y + mv[10] * z + mv[11] * w; _tgEye[3] = mv[12] * x + mv[13] * y + mv[14] * z + mv[15] * w;
+                }
+                for (int c = 0; c < 4; c++)
+                {
+                    uint mode = G(inst, 0x400 + t * 16 + c * 4);
+                    if (mode == 0) continue;
+                    int pb = 0xe00 + t * 64 + c * 16;
+                    float p0 = F32(G(inst, pb)), p1 = F32(G(inst, pb + 4)), p2 = F32(G(inst, pb + 8)), p3 = F32(G(inst, pb + 12));
+                    float g = mode switch
+                    {
+                        0x2400 => p0 * _tgEye[0] + p1 * _tgEye[1] + p2 * _tgEye[2] + p3 * _tgEye[3],   // EYE_LINEAR
+                        0x2401 => p0 * x + p1 * y + p2 * z + p3 * w,                                    // OBJECT_LINEAR (same planes: inferred)
+                        _ => c switch { 0 => s0, 1 => s1, 2 => s2, _ => s3 },                          // (sphere / normal / reflection map: not yet)
+                    };
+                    if (mode is not (0x2400 or 0x2401) && !_tgLogged && OpLog != null) { _tgLogged = true; OpLog($"rankine texgen mode {mode:X} unit {t} comp {c} not done"); }
+                    switch (c) { case 0: s0 = g; break; case 1: s1 = g; break; case 2: s2 = g; break; default: s3 = g; break; }
+                }
+            }
             if (G(inst, 0x240 + t * 4) != 0)
             {
                 float[] tm = RMatInto(inst, 0x6c0 + t * 64, _rs.Tm);
-                for (int r = 0; r < 4; r++) vout[si + r] = tm[r * 4] * vin[si] + tm[r * 4 + 1] * vin[si + 1] + tm[r * 4 + 2] * vin[si + 2] + tm[r * 4 + 3] * vin[si + 3];
+                for (int r = 0; r < 4; r++) vout[si + r] = tm[r * 4] * s0 + tm[r * 4 + 1] * s1 + tm[r * 4 + 2] * s2 + tm[r * 4 + 3] * s3;
             }
-            else for (int c = 0; c < 4; c++) vout[si + c] = vin[si + c];
+            else { vout[si] = s0; vout[si + 1] = s1; vout[si + 2] = s2; vout[si + 3] = s3; }
         }
     }
+    private readonly float[] _tgEye = new float[4];
+    private bool _tgLogged;
+    private static readonly bool NoTexGen = Environment.GetEnvironmentVariable("X86_NVNOTEXGEN") == "1";   // old: no fixed-function texgen
 
     private bool _ffFogLogged;
     private static readonly bool DsdtUnsignedFilter = Environment.GetEnvironmentVariable("X86_NVDSDTOLD") == "1";
@@ -457,6 +491,31 @@ public sealed partial class NvGeForce
 
     private static readonly bool ScreenVp = Environment.GetEnvironmentVariable("X86_NVSCREENVP") == "1";   // old behaviour: VP positions always screen space
     private static readonly bool DrawTrace = Environment.GetEnvironmentVariable("X86_NVDRAWTRACE") == "1";
+    // diagnostics (with X86_NVDRAWTRACE=1): X86_NVDRAWSHOT=DIR,FROM,TO[,MINPIX] writes the 640x480 colour buffer as a BMP after each traced draw
+    // #FROM..#TO that wrote at least MINPIX pixels (default 1)
+    private static readonly string[]? DrawShot = Environment.GetEnvironmentVariable("X86_NVDRAWSHOT")?.Split(',');
+    private static readonly long DrawShotFrom = DrawShot is { Length: > 1 } ? long.Parse(DrawShot[1]) : 0, DrawShotTo = DrawShot is { Length: > 2 } ? long.Parse(DrawShot[2]) : long.MaxValue,
+        DrawShotMinPix = DrawShot is { Length: > 3 } ? long.Parse(DrawShot[3]) : 1;
+    private long _dtIdx;
+    private static readonly long[]? VtxDump = Environment.GetEnvironmentVariable("X86_NVVTXDUMP")?.Split(',').Select(long.Parse).ToArray();   // (with X86_NVDRAWTRACE: every vertex of draws #A..#B)
+    private void DumpRt(uint cb, int pitch, string name)
+    {
+        const int w = 640, h = 480;
+        var px = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                uint c = BitConverter.ToUInt32(_v.Ram, (int)((cb + (uint)(y * pitch + x * 4)) & VramMask));
+                int o = ((h - 1 - y) * w + x) * 4;
+                px[o] = (byte)c; px[o + 1] = (byte)(c >> 8); px[o + 2] = (byte)(c >> 16); px[o + 3] = 255;
+            }
+        System.IO.Directory.CreateDirectory(DrawShot![0]);
+        using var f = System.IO.File.Create(System.IO.Path.Combine(DrawShot![0], name + ".bmp"));
+        using var bw = new System.IO.BinaryWriter(f);
+        bw.Write((ushort)0x4d42); bw.Write(54 + px.Length); bw.Write(0); bw.Write(54);
+        bw.Write(40); bw.Write(w); bw.Write(h); bw.Write((ushort)1); bw.Write((ushort)32); bw.Write(0); bw.Write(px.Length); bw.Write(2835); bw.Write(2835); bw.Write(0); bw.Write(0);
+        bw.Write(px);
+    }
     private long _dtLastPix;
     private bool[] _passTc = new bool[4];
     private static readonly bool NoPassTc = Environment.GetEnvironmentVariable("X86_NVNOPASSTC") == "1";
@@ -466,6 +525,7 @@ public sealed partial class NvGeForce
     private static readonly bool FfTranspose = Environment.GetEnvironmentVariable("X86_NVFFT") == "1";
     private static readonly bool FfUseMv = Environment.GetEnvironmentVariable("X86_NVFFMV") == "1";
     private static readonly bool ProgDump = Environment.GetEnvironmentVariable("X86_NVPROGDUMP") == "1";
+    private static readonly bool DrawFull = Environment.GetEnvironmentVariable("X86_NVDRAWFULL") == "1";   // (with X86_NVPROGDUMP: the draw line for every draw, not once per state key)
     private readonly HashSet<int> _seenVp = new();
     private readonly HashSet<uint> _seenFp = new();
     private readonly HashSet<string> _seenDraw = new();
@@ -488,7 +548,9 @@ public sealed partial class NvGeForce
         {
             if ((G(inst, 0x1e94) & 2) != 0)
             {
+                _vpTrace = VpTrace != null && i == 0 && OpLog != null && _dtIdx + 1 >= VpTrace[0] && _dtIdx + 1 <= VpTrace[1];
                 RunVp(inst, vin[i], vout);
+                _vpTrace = false;
                 if (G(inst, 0x36c) != 0 && !VpRawFog)
                 {   // the fog unit sits after the vertex program too: the program's FOGC.x is the fog coordinate, and the hardware still
                     // applies FOG_MODE / FOG_EQUATION to it (the D3D9 driver sets LINEAR_ABS, k = 2, -1: factor = 1 - |oFog|; Far Cry's
@@ -525,7 +587,7 @@ public sealed partial class NvGeForce
             uint fpa = G(inst, 0x8e4);
             if (_seenFp.Add(fpa))
                 OpLog($"rankine fpdump {fpa:X}: {string.Join(" ", Array.ConvertAll(_fp, f => $"{f.W0:X8} {f.W1:X8} {f.W2:X8} {f.W3:X8}" + (f.HasConst ? $" [{f.C0} {f.C1} {f.C2} {f.C3}]" : "")))}");
-            if (_seenDraw.Add($"{eng:X}_{vps}_{fpa:X}_{G(inst, 0x8fc):X}_{G(inst, 0x904):X}"))
+            if (_seenDraw.Add($"{eng:X}_{vps}_{fpa:X}_{G(inst, 0x8fc):X}_{G(inst, 0x904):X}") || DrawFull)
             {
                 var i0 = vin[0]; var o0 = vs[0];
                 var sb = new System.Text.StringBuilder();
@@ -573,7 +635,12 @@ public sealed partial class NvGeForce
             uint cb = (cdma != 0 ? DmaAddr(cdma, G(inst, 0x210)).addr : G(inst, 0x210)) & VramMask;
             int cp = (int)(G(inst, 0x20c) & 0xffff);
             uint probe = (uint)(cb + DtProbe[1] * cp + DtProbe[0] * 4) & VramMask;
-            OpLog($"rankine dt eng {G(inst, 0x1e94):X} fp {G(inst, 0x8e4):X} rt {G(inst, 0x210):X} prim {_rPrim} n {nv} pix {RankinePixels - _dtLastPix} blend {G(inst, 0x310)} {G(inst, 0x314):X}/{G(inst, 0x318):X} eq {G(inst, 0x320):X} zt {G(inst, 0xa74)} zf {G(inst, 0xa6c):X} st {G(inst, 0x328)} cmask {G(inst, 0x324):X} centre {BitConverter.ToUInt32(_v.Ram, (int)probe):X8} cb {cb:X} rej {string.Join("/", _dc)} vp {G(inst, 0x1ea0)} v0 ({vs[0].X:F0},{vs[0].Y:F0},{vs[0].Z:G3},{vs[0].Iw:G3})");
+            _dtIdx++;
+            if (VtxDump != null && _dtIdx >= VtxDump[0] && _dtIdx <= VtxDump[1])
+                for (int i = 0; i < nv; i++)
+                    OpLog($"rankine vtx #{_dtIdx} {i} in ({vin[i][0]:G5},{vin[i][1]:G5},{vin[i][2]:G5},{vin[i][3]:G5}) tc0in ({vin[i][32]:G4},{vin[i][33]:G4},{vin[i][34]:G4},{vin[i][35]:G4}) -> scr ({vs[i].X:G5},{vs[i].Y:G5},{vs[i].Z:G6}) w {1 / vs[i].Iw:G5} col0 ({vs[i].Var[12]:G3},{vs[i].Var[13]:G3},{vs[i].Var[14]:G3},{vs[i].Var[15]:G3}) fog {vs[i].Var[20]:G4} tc0 ({vs[i].Var[32]:G4},{vs[i].Var[33]:G4},{vs[i].Var[34]:G4},{vs[i].Var[35]:G4}) tc1 ({vs[i].Var[36]:G4},{vs[i].Var[37]:G4},{vs[i].Var[38]:G4},{vs[i].Var[39]:G4})");
+            if (DrawShot != null && _dtIdx >= DrawShotFrom && _dtIdx <= DrawShotTo && RankinePixels - _dtLastPix >= DrawShotMinPix) DumpRt(cb, cp, $"d{_dtIdx:D6}");
+            OpLog($"rankine dt #{_dtIdx} eng {G(inst, 0x1e94):X} fp {G(inst, 0x8e4):X} rt {G(inst, 0x210):X} prim {_rPrim} n {nv} pix {RankinePixels - _dtLastPix} blend {G(inst, 0x310)} {G(inst, 0x314):X}/{G(inst, 0x318):X} eq {G(inst, 0x320):X} zt {G(inst, 0xa74)} zf {G(inst, 0xa6c):X} st {G(inst, 0x328)} cmask {G(inst, 0x324):X} centre {BitConverter.ToUInt32(_v.Ram, (int)probe):X8} cb {cb:X} rej {string.Join("/", _dc)} vp {G(inst, 0x1ea0)} v0 ({vs[0].X:F0},{vs[0].Y:F0},{vs[0].Z:G3},{vs[0].Iw:G3})");
             _dtLastPix = RankinePixels; Array.Clear(_dc);
         }
         if (RankinePrims < 12 && OpLog != null)
@@ -712,17 +779,18 @@ public sealed partial class NvGeForce
                     if (op == 0x18 && a[3] != 0) { u /= a[3]; v /= a[3]; }
                     float rr = a[2]; if (op == 0x18 && a[3] != 0) rr /= a[3];
                     int tu = (int)(f.W0 >> 17) & 15;
-                    uint c = RTex(inst, tu, u, v, rr, op == 0x31 ? a[3] : 0);
                     if (_rtex[tu].Fmt == 0x28) { (r0, r1) = DsdtSample(_rtex[tu], u, v); r2 = 0; r3 = 1; break; }   // DSDT8: signed du, dv (filtered as signed)
-                    r0 = ((c >> 16) & 0xff) / 255f; r1 = ((c >> 8) & 0xff) / 255f; r2 = (c & 0xff) / 255f; r3 = (c >> 24) / 255f;
+                    RTexF(inst, tu, u, v, rr, op == 0x31 ? a[3] : 0, _ftx);
+                    r0 = _ftx[0]; r1 = _ftx[1]; r2 = _ftx[2]; r3 = _ftx[3];
                     break;
                 }
                 case 0x33:                                                                                           // (the 45.23 FF BUMPENVMAP): sample the unit at
-                {                                                                                                    // src0.xy + 2x2 matrix (src2 = m00 m01 m10 m11) x src1.xy
-                    float du = a[4], dv = a[5];
+                case 0x34 when !NoBeml:                                                                              // src0.xy + 2x2 matrix (src2 = m00 m01 m10 m11) x src1.xy
+                {                                                                                                    // (0x34: BUMPENVMAPLUMINANCE, Far Cry's water - inferred: same
+                    float du = a[4], dv = a[5];                                                                      //  operands; the driver does the luminance in the combiners)
                     float bu = a[0] + a[8] * du + a[10] * dv, bv = a[1] + a[9] * du + a[11] * dv;
-                    uint c = RTex(inst, (int)(f.W0 >> 17) & 15, bu, bv, 0, 0);
-                    r0 = ((c >> 16) & 0xff) / 255f; r1 = ((c >> 8) & 0xff) / 255f; r2 = (c & 0xff) / 255f; r3 = (c >> 24) / 255f;
+                    RTexF(inst, (int)(f.W0 >> 17) & 15, bu, bv, 0, 0, _ftx);
+                    r0 = _ftx[0]; r1 = _ftx[1]; r2 = _ftx[2]; r3 = _ftx[3];
                     break;
                 }
                 case 0x1a: r0 = r1 = r2 = r3 = 1 / a[0]; break;
@@ -843,7 +911,61 @@ public sealed partial class NvGeForce
         if (t.Fmt == 0xb) { uint p = G(inst, 0x1840 + u * 4); t.Pal = p & ~0x3fu; t.PalDma = G(inst, ((p & 2) != 0 ? 0x188 : 0x184) | 0x8000); }   // TEX_PALETTE_OFFSET (A8R8G8B8 entries)
         t.Ok = t.W > 0 && t.H > 0 && t.Dma != 0;
         t.Bpp = TexBpp(t.Fmt);
+        if (!NoTexSwz)
+        {   // nouveau nv30-40_3d.xml: TEX_FILTER bits 28-31 = SIGNED_ALPHA / RED / GREEN / BLUE; TEX_SWIZZLE bits 0-15 = S0 (zero / one / S1) and
+            // S1 (W / Z / Y / X) per output x, y, z, w (0xAAE4 = identity). Far Cry's water bump map (X8L8V8U8) uses both: 0xAA6C swaps R and B
+            // so du, dv, L arrive as x, y, z, with du and dv signed.
+            t.Sgn = flt >> 28;
+            uint sw = G(inst, 0x1a10 + u * 32) & 0xffff;
+            t.Swz = sw is 0xaae4 or 0 ? 0 : sw;
+        }
         return t;
+    }
+
+    private readonly float[] _ftx = new float[4];
+    private static readonly bool NoBeml = Environment.GetEnvironmentVariable("X86_NVNOBEML") == "1";   // old: FP opcode 0x34 copied its first operand
+    private static readonly bool NoTexSwz = Environment.GetEnvironmentVariable("X86_NVNOTEXSWZ") == "1";   // old: TEX_SWIZZLE and the signed channels ignored
+
+    /// <summary>A texture sample as floats r, g, b, a (into o[0..3]) with the unit's signed channels and swizzle applied (the plain
+    /// /255 decode of RTex when the unit has neither). Signed channels are filtered as signed values (the DSDT8 lesson).</summary>
+    private void RTexF(uint inst, int unit, float u, float v, float r, float bias, float[] o)
+    {
+        ref var t = ref _rtex[unit & 15];
+        if (!t.Ok || (t.Sgn == 0 && t.Swz == 0) || _rcube[unit & 15])
+        {
+            uint c = RTex(inst, unit, u, v, r, bias);
+            o[0] = ((c >> 16) & 0xff) / 255f; o[1] = ((c >> 8) & 0xff) / 255f; o[2] = (c & 0xff) / 255f; o[3] = (c >> 24) / 255f;
+        }
+        else if (t.Sgn == 0 || !t.Lin)
+        {
+            uint c = t.Sgn == 0 ? SampleLevel(t, 0, u, v, t.Lin) : Texel(t, 0, t.W, t.H, (int)MathF.Floor(t.Rect ? u : u * t.W), (int)MathF.Floor(t.Rect ? v : v * t.H));
+            o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0; TexAcc(c, t.Sgn, 1, o);
+        }
+        else
+        {
+            float fu = (t.Rect ? u : u * t.W) - 0.5f, fv = (t.Rect ? v : v * t.H) - 0.5f;
+            int x0 = (int)MathF.Floor(fu), y0 = (int)MathF.Floor(fv); float ax = fu - x0, ay = fv - y0;
+            o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
+            TexAcc(Texel(t, 0, t.W, t.H, x0, y0), t.Sgn, (1 - ax) * (1 - ay), o); TexAcc(Texel(t, 0, t.W, t.H, x0 + 1, y0), t.Sgn, ax * (1 - ay), o);
+            TexAcc(Texel(t, 0, t.W, t.H, x0, y0 + 1), t.Sgn, (1 - ax) * ay, o); TexAcc(Texel(t, 0, t.W, t.H, x0 + 1, y0 + 1), t.Sgn, ax * ay, o);
+        }
+        if (t.Swz != 0 && t.Ok)
+        {
+            float x = o[0], y = o[1], z = o[2], w = o[3];
+            for (int k = 0; k < 4; k++)
+            {
+                uint s0 = (t.Swz >> (14 - 2 * k)) & 3, s1 = (t.Swz >> (6 - 2 * k)) & 3;
+                o[k] = s0 == 0 ? 0 : s0 == 1 ? 1 : s1 switch { 3 => x, 2 => y, 1 => z, _ => w };
+            }
+        }
+    }
+
+    /// <summary>o += wgt x the ARGB texel as r, g, b, a floats, the channels in sgn (bit 0 A, 1 R, 2 G, 3 B) as signed bytes.</summary>
+    private static void TexAcc(uint c, uint sgn, float wgt, float[] o)
+    {
+        static float Ch(uint b, bool s) => s ? MathF.Max(-1, (sbyte)(byte)b / 127f) : b / 255f;
+        o[0] += wgt * Ch((c >> 16) & 0xff, (sgn & 2) != 0); o[1] += wgt * Ch((c >> 8) & 0xff, (sgn & 4) != 0);
+        o[2] += wgt * Ch(c & 0xff, (sgn & 8) != 0); o[3] += wgt * Ch(c >> 24, (sgn & 1) != 0);
     }
 
     private Tex[] _rtex = new Tex[16];   // (not readonly: a raster context points it at its batch, NvGeForce.RasterMt.cs)
@@ -1284,7 +1406,8 @@ public sealed partial class NvGeForce
             if (!_rtex[t].Ok) { reg[8 + t] = new Vec4(0, 0, 0, 1); continue; }
             float q = _fin[b + 3]; float u = _fin[b], v = _fin[b + 1], r = _fin[b + 2];
             if (q != 0 && q != 1) { u /= q; v /= q; r /= q; }
-            reg[8 + t] = Vec4.FromArgb(RTex(inst, t, u, v, r, 0));
+            if (_rtex[t].Sgn != 0 || _rtex[t].Swz != 0) { RTexF(inst, t, u, v, r, 0, _ftx); reg[8 + t] = new Vec4(_ftx[0], _ftx[1], _ftx[2], _ftx[3]); }
+            else reg[8 + t] = Vec4.FromArgb(RTex(inst, t, u, v, r, 0));
         }
         reg[12] = new Vec4(0, 0, 0, reg[8].W);
         if (fromFp && _fpPacks && PkMode2)
