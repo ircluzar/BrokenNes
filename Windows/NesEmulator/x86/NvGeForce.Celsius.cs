@@ -265,6 +265,7 @@ public sealed partial class NvGeForce
     private void DrawPrim(uint inst, int prim, List<CVert> v)
     {
         int n = v.Count;
+        if (GpuTiming) GDrawBegin(n, 13);   // (NV10 T&L: 6 + 7 per light, 1 light)
         switch (prim)
         {
             case 1: for (int i = 0; i < n; i++) Point(inst, v[i]); break;
@@ -277,6 +278,7 @@ public sealed partial class NvGeForce
             case 8: for (int i = 0; i + 3 < n; i += 4) { ClipTri(inst, v[i], v[i + 1], v[i + 2]); ClipTri(inst, v[i], v[i + 2], v[i + 3]); } break;
             case 9: for (int i = 0; i + 3 < n; i += 2) { ClipTri(inst, v[i], v[i + 1], v[i + 3]); ClipTri(inst, v[i], v[i + 3], v[i + 2]); } break;
         }
+        if (GpuTiming) GDrawEnd();
         _mt?.PublishOpen();
     }
 
@@ -285,6 +287,7 @@ public sealed partial class NvGeForce
         public uint Base; public bool Vram, Ok, Rect, Lin, Mip; public int Fmt, W, H, Pitch, WrapS, WrapT, MinF, MagF, Levels; public float Bias; public uint Dma, Pal, PalDma;
         public int Bpp;                                   // TexBpp(Fmt)
         public bool Fast, PalFast; public uint Addr, PalAddr;   // TexResolve: the texture / palette as VRAM addresses (linear VRAM DMA objects)
+        public uint Sgn, Swz;                             // Rankine: signed channels (TEX_FILTER bits 28-31 >> 28: A, R, G, B) and TEX_SWIZZLE (0 = identity)
     }
 
     /// <summary>A line as a quad of LINE_WIDTH (1/8 pixel units, at least 1 pixel) across its minor axis, half a pixel longer at each end.</summary>
@@ -432,7 +435,12 @@ public sealed partial class NvGeForce
         if (IsDxt(t.Fmt)) return DxtTexel(t, lvOff, lw, x, y);
         int bpp = t.Bpp != 0 ? t.Bpp : TexBpp(t.Fmt);
         uint off = lvOff + (t.Rect ? (uint)(y * t.Pitch + x * bpp) : (SwzTables(lw, lh, out var sx, out var sy) ? sx[x] | sy[y] : Swz(x, y, lw, lh)) * (uint)bpp);
-        uint raw = TexRead(t, off, bpp);
+        return TexConv(t, TexRead(t, off, bpp));
+    }
+
+    /// <summary>A raw texel of format t.Fmt as A8R8G8B8 (not DXT).</summary>
+    private uint TexConv(in Tex t, uint raw)
+    {
         switch (t.Fmt)
         {
             case 0: return 0xff000000 | raw * 0x010101;                                     // L8
@@ -459,6 +467,7 @@ public sealed partial class NvGeForce
         }
     }
 
+    private static readonly bool NoQuadTexel = Environment.GetEnvironmentVariable("X86_NVNOQUADTEXEL") == "1";   // (s13: the old four Texel calls)
     private uint Sample(in Tex t, float u, float v) => SampleLevel(t, 0, u, v, t.Lin);
 
     private uint SampleLevel(in Tex t, int l, float u, float v, bool lin)
@@ -469,6 +478,14 @@ public sealed partial class NvGeForce
         fu -= 0.5f; fv -= 0.5f;
         int x0 = (int)MathF.Floor(fu), y0 = (int)MathF.Floor(fv);
         int fx = (int)((fu - x0) * 256), fy = (int)((fv - y0) * 256);
+        if (!t.Rect && t.Fast && !IsDxt(t.Fmt) && !NoQuadTexel && SwzTables(lw, lh, out var tx, out var ty))
+        {   // (s13: the four texels with one table lookup and one wrap per coordinate; the same reads and conversions as four Texel calls)
+            int bpp = t.Bpp != 0 ? t.Bpp : TexBpp(t.Fmt);
+            int xa = Wrap(x0, lw, t.WrapS), xb = Wrap(x0 + 1, lw, t.WrapS), ya = Wrap(y0, lh, t.WrapT), yb = Wrap(y0 + 1, lh, t.WrapT);
+            uint sxa = tx[xa], sxb = tx[xb], sya = ty[ya], syb = ty[yb], ub = (uint)bpp;
+            return Rgba.Bilinear(TexConv(t, TexRead(t, off + (sxa | sya) * ub, bpp)), TexConv(t, TexRead(t, off + (sxb | sya) * ub, bpp)),
+                                 TexConv(t, TexRead(t, off + (sxa | syb) * ub, bpp)), TexConv(t, TexRead(t, off + (sxb | syb) * ub, bpp)), fx, fy).ToArgb();
+        }
         return Rgba.Bilinear(Texel(t, off, lw, lh, x0, y0), Texel(t, off, lw, lh, x0 + 1, y0), Texel(t, off, lw, lh, x0, y0 + 1), Texel(t, off, lw, lh, x0 + 1, y0 + 1), fx, fy).ToArgb();
     }
 
@@ -519,7 +536,7 @@ public sealed partial class NvGeForce
             bool cw = area > 0;    // (y down: a positive area is clockwise on screen)
             bool front = G(inst, 0x3a0) == 0x900 ? cw : !cw;
             uint cf = G(inst, 0x39c);
-            if (cf == 0x408 || (cf == 0x405 && !front) || (cf == 0x404 && front)) return;
+            if (cf == 0x408 || (cf == 0x405 && !front) || (cf == 0x404 && front)) { if (GpuTiming) _dCull++; return; }
         }
         Triangles3D++;
         if (Triangles3D < TriLogN - 20) OpLog?.Invoke($"tri ({a.X:F1},{a.Y:F1},{a.Z:F2},{a.W:F2} c{a.R:F2}) ({b.X:F1},{b.Y:F1}) ({c.X:F1},{c.Y:F1}) rt {G(inst, 0x210):X} pitch {G(inst, 0x20c):X} fmt {G(inst, 0x208):X}");
@@ -546,6 +563,11 @@ public sealed partial class NvGeForce
         int minY = Math.Max(cy0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)))), maxY = Math.Min(cy1 - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
         if (minX > maxX || minY > maxY) return;
         var t0 = TexUnit(inst, 0); var t1 = TexUnit(inst, 1);
+        if (GpuTiming)
+        {   // NV10: a clock per texture (loopback), 4 pipes
+            int nt = (t0.Ok ? 1 : 0) + (t1.Ok ? 1 : 0), zb = z16 ? 2 : 4;
+            GTri(Covered(area, minX, maxX, minY, maxY), Math.Max(nt, 1) * 256, 4, cbpp * 256 + zb * _gc.KzQ8 * ((zTest ? 1 : 0) + (zWrite ? 1 : 0)) + nt * 4 * _gc.KtQ8);
+        }
         bool ramin = WritesReachRamin(cbase, cpitch, cbpp, zbase, zpitch, z16 ? 2 : 4, maxX, maxY);
         {   // the texture fast path, unless this triangle can write into PRAMIN (the DMA objects) while it draws
             bool fast = !ramin;

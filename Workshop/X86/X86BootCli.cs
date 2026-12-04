@@ -83,6 +83,13 @@ internal static class X86BootCli
         var video = Arg(args, "--video") is string vs ? (vs.ToLowerInvariant() switch { "s3" or "s3trio64" => PcVideo.S3Trio64, "virge" or "s3virge" => PcVideo.S3Virge, "geforce" or "nv10" => PcVideo.GeForce256, "gf4mx" or "nv17" => throw new ArgumentException("--video gf4mx: the GeForce4 MX card was retired (2026-11-28); use fx5200 or geforce"), "fx5200" or "nv34" => PcVideo.GeForceFx5200, _ => PcVideo.Vga }) : preset?.Video ?? PcVideo.Vga;
         var m = cfg == PcConfig.Default ? new PcMachine(PcMachine.DefaultMemory, model, video) : new PcMachine(cfg, model, video);
         if (Arg(args, "--ips") is string ips) m.InstructionsPerSecond = long.Parse(ips);
+        // GPU timing (GeForce cards, NvGeForce.Timing.cs): on for a new machine unless X86_NVTIMING=0 / --gputiming off; a loaded state sets it
+        if (m.Nv != null)
+        {
+            if (Arg(args, "--gpuprofile") is string gpp) m.Nv.GpuProfile = NesEmulator.X86.NvGeForce.ParseGpuProfile(gpp);
+            if (Arg(args, "--gpubus") is string gpb) m.Nv.GpuBus = gpb.Equals("pci", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            if (Arg(args, "--gputiming") is string gpt && gpt != "force") m.GpuTiming = gpt is "on" or "1" or "true";   // (force: on after --loadstate, below)
+        }
         if (Arg(args, "--wav") != null) _wav = new System.IO.MemoryStream();
         if (Arg(args, "--mp4") is string mp4p) { var sz = (Arg(args, "--mp4size") ?? "640x480").Split('x'); _mp4 = new BrokenNes.Workshop.Movies.Mp4Writer(mp4p, int.Parse(sz[0]), int.Parse(sz[1]), 25175000, 449 * 800, audioRate: _mp4Rate = int.Parse(Arg(args, "--mp4rate") ?? "44100"), videoKbps: int.Parse(Arg(args, "--mp4kbps") ?? "4000")); }   // --mp4rate 48000: the 44.1 kHz card sound resampled (linear) for the AAC track
         if (Arg(args, "--cdwav") != null) _cdWav = new System.IO.MemoryStream();
@@ -116,6 +123,8 @@ internal static class X86BootCli
         m.PowerOn();
         // --loadstate: carry on from a --savestate of the same machine (its disks come from the state; the CD stays the one given)
         if (Arg(args, "--loadstate") is string ls) { var lsw = System.Diagnostics.Stopwatch.StartNew(); var lsb = File.ReadAllBytes(ls); double lsr = lsw.Elapsed.TotalMilliseconds; m.LoadState(lsb); Console.WriteLine($"x86boot: loadstate {lsb.Length / 1024 / 1024} MB: read {lsr:F0} ms + load {lsw.Elapsed.TotalMilliseconds - lsr:F0} ms"); lsb = null!; ReleaseStateGarbage(); if (_allocs != null) lock (_allocs.ByType) _allocs.ByType.Clear();   /* (count the run, not the load) */ if (args.Contains("--cdchanged")) m.Ata?.Secondary.MediaChanged(0); if (Arg(args, "--floppy") is string lf) m.Floppy[0] = new DiskImage(File.ReadAllBytes(lf), true); }   // (a floppy inserted into a loaded state)   // --cdchanged: the disc was swapped since the state was saved (UNIT ATTENTION)
+        if (m.Nv != null && (Environment.GetEnvironmentVariable("X86_NVTIMING_FORCE") == "1" || Arg(args, "--gputiming") == "force")) m.ForceGpuTimingOn();   // (tests: timing on from a state saved with it off)
+        if (m.Nv != null) Console.WriteLine($"x86boot: gpu timing {m.Nv.GpuTimingInfo}");
         // --net: plug the network card into the built-in NAT (DHCP, DNS, the HTTPS bridge); off by default
         PcNat? nat = null;
         if (Arg(args, "--niclog") is string nl && m.Nic != null)
@@ -467,6 +476,7 @@ internal static class X86BootCli
                 Console.WriteLine($"physgrep @{a:X8}: {string.Join(" ", pmem.AsSpan(Math.Max(0, a - 24), 24 + pb.Length + 24).ToArray().Select(b => b.ToString("X2")))}");
             }
         }
+        if (Args(args, "--vramdump").Any()) m.Vga.RamSync();
         foreach (var va in Args(args, "--vramdump")) { var pp = va.Split(':'); int a0 = Convert.ToInt32(pp[0], 16), ln = int.Parse(pp[1]); for (int k = 0; k < ln; k += 32) Console.WriteLine($"vram {a0 + k:X6}: " + string.Join(" ", m.Vga.Ram.Skip(a0 + k).Take(32).Select(b => b.ToString("X2")))); }
         if (Arg(args, "--ipsync") is string isy)   // --ipsync LO-HI (hex linear): run small slices until EIP is in that range, so --dump reads that process's address space (Win98: per-process low memory)
         {
@@ -546,6 +556,7 @@ internal static class X86BootCli
         if (m.Ata != null && m.Pci != null) Console.WriteLine($"ide: PCI cmd {m.Pci.ConfigRead(0, PciBus.IdeDevFn, 4) & 0xffff:X4} BAR4 {m.Pci.ConfigRead(0, PciBus.IdeDevFn, 0x20):X8} IDETIM {m.Pci.ConfigRead(0, PciBus.IdeDevFn, 0x40):X8} UDMA {m.Pci.ConfigRead(0, PciBus.IdeDevFn, 0x48):X8}; bus-master register accesses {m.Ata.Primary.BmAccesses}/{m.Ata.Secondary.BmAccesses}");
         if (m.Ata != null) Console.WriteLine($"ide: bus-master DMA transfers {m.Ata.Primary.DmaTransfers + m.Ata.Secondary.DmaTransfers}, {(m.Ata.Primary.DmaBytes + m.Ata.Secondary.DmaBytes) / 1024} KB");
         if (m.Nic != null && m.Pci?.NicFn != null) Console.WriteLine($"nic: sent {m.Nic.FramesSent} frames, received {m.Nic.FramesReceived}; BAR0 {m.Pci!.NicFn!.Read32(0x10):X8} cmd {m.Pci.NicFn.Cfg[4]:X2} line {m.Pci.NicFn.Cfg[0x3c]} PIRQB {m.Pci.Isa.Cfg[0x61]:X2}");
+        if (m.Nv is { GpuTiming: true }) Console.WriteLine(m.Nv.GpuTimingStats());
         if (args.Contains("--jitstat")) Console.WriteLine($"jit: compiled {m.Cpu.JitCompiled} reused {m.Cpu.JitReused} variant-hits {m.Cpu.JitVariantHits} runs {m.Cpu.JitRuns} invalid {m.Cpu.JitInvalid} cycle {m.Cpu.Cycle} compiled-instrs {m.Cpu.JitInstrsTotal} ({100.0 * m.Cpu.JitInstrsTotal / Math.Max(1, m.Cpu.Cycle):F1}%) (set X86_JITSTAT for the per-block counts)");
         if (args.Contains("--jitstat")) Console.WriteLine($"jit: declined at entry {m.Cpu.JitDeclines} (unusable segment at the time: {string.Join(" ", m.Cpu.JitDeclineSeg)}); why: {string.Join(" ", Enumerable.Range(0, 64).Where(i => m.Cpu.DeclineWhy[i] > 0).Select(i => $"{i}={m.Cpu.DeclineWhy[i]}"))}");
         if (args.Contains("--jitstat")) { Console.WriteLine(m.Cpu.JitPipeStat()); Console.WriteLine(NesEmulator.X86.I386.JitIlKindStat()); }

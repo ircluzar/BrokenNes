@@ -112,9 +112,24 @@ public sealed partial class NvGeForce
         {
             if (o != 0x40) return;
             if (v == TracePut) PutHit = true;
+            if (GpuTiming)
+            {   // timing on: the PUT store only queues; GpuAdvance runs the words at the batch boundaries (H1, H9: no switch here)
+                if (chid == ActiveChid) _reg[0x003240] = v & 0x1ffffffc; else RaminW32(RamfcBase + (uint)chid * RamfcStride, v & 0x1ffffffc);
+                _gPending = true;
+                return;
+            }
             if (chid != ActiveChid) SwitchTo(chid);
             _reg[0x003240] = v & 0x1ffffffc;
             RunPusher();
+            return;
+        }
+        if (GpuTiming)
+        {   // PIO with timing on: the queued DMA work runs first (CACHE1 order), then the method, both charged
+            if (_gPending) GpuRun(long.MaxValue);
+            if (_gClk < _gLastClk) _gClk = _gLastClk;
+            if (chid != ActiveChid) SwitchTo(chid);
+            Method(chid, subc, (int)o, v);
+            Charge(256, ref GBusyPush);
             return;
         }
         if (chid != ActiveChid) SwitchTo(chid);
@@ -129,7 +144,8 @@ public sealed partial class NvGeForce
         _reg[0x003240] = Ramin32(nb); _reg[0x003244] = Ramin32(nb + 4); _reg[0x003248] = Ramin32(nb + 8); _reg[0x00322c] = Ramin32(nb + 12);
         _reg[0x003204] = (Reg(0x003204) & ~0x1fu) | (uint)chid | (DmaMode(chid) ? 0x100u : 0);
         if (DmaMode(chid)) _reg[0x003220] = Reg(0x003220) | 1;   // a DMA channel switched in pushes (hardware restores DMA_PUSH with the context)
-        ResetDecode();
+        if (GpuTiming) { SaveDecoder(old); LoadDecoder(chid); }   // (timing on: a switch can come between a header and its data)
+        else ResetDecode();
     }
 
     // ================= the DMA pusher =================

@@ -134,6 +134,7 @@ public sealed partial class NvGeForce
         if (_notifyPend && mthd != 0x104 && !NotifyOld) { _notifyPend = false; RaiseNotify(subc, inst, cls, mthd, data); }   // the awaken fires on the next method
         if (mthd == 0x104)
         {
+            if (GpuTiming) GMisc(GpuNotifyClk);
             WriteNotify(subc, inst, 0);
             if (data != 0 && !NoNotifyIrq)
             {
@@ -275,6 +276,7 @@ public sealed partial class NvGeForce
         int ys = Math.Max(y0, Math.Max(clip.y0, 0)), ye = Math.Min(y1, clip.y1);
         if (xs >= xe || ys >= ye) return;
         int n = xe - xs, bpp = d.Bpp;
+        if (GpuTiming) { long px = (long)n * (ye - ys); GFill(px, px * Math.Max(1, bpp) * (rop == 0xcc ? 1 : 2), 0, false); }
         if (rop == 0xcc && bpp is 1 or 2 or 4)
         {
             if (_mt is { Busy: true } mt && MtFill(mt, inst, d, xs, xe, ys, ye, col)) return;   // (queued behind the in-flight draws)
@@ -322,6 +324,7 @@ public sealed partial class NvGeForce
             var (vi, ai) = DmaAddr(din, oin); var (vo, ao) = DmaAddr(dout, oout);
             OpLog($"m2mf small {len}x{lines} in {din:X}+{oin:X} -> {(vi ? "vram" : "sys")} {ai:X} [{Ramin32(din):X8} {Ramin32(din + 4):X8} {Ramin32(din + 8):X8}] = {DmaRead8(din, oin + 3):X2}{DmaRead8(din, oin + 2):X2}{DmaRead8(din, oin + 1):X2}{DmaRead8(din, oin):X2} out {dout:X}+{oout:X} -> {(vo ? "vram" : "sys")} {ao:X} [{Ramin32(dout):X8} {Ramin32(dout + 4):X8} {Ramin32(dout + 8):X8}]");
         }
+        if (GpuTiming) { long nb = (long)len * lines; bool vi = DmaAddr(din, oin).vram, vo = DmaAddr(dout, oout).vram; GFill(nb / 4, (vi ? nb : 0) + (vo ? nb : 0), (vi ? 0 : nb) + (vo ? 0 : nb), false); }
         bool words = (len & 3) == 0 && ((oin | oout | (uint)pin | (uint)pout) & 3) == 0;   // whole 32-bit words (a register write stays one write)
         for (int l = 0; l < lines; l++)
             if (words) for (int i = 0; i < len; i += 4) DmaWrite32(dout, oout + (uint)(l * pout + i), DmaRead32(din, oin + (uint)(l * pin + i)));
@@ -495,6 +498,7 @@ public sealed partial class NvGeForce
         if (ow <= 0 || oh <= 0 || iw <= 0 || ih <= 0 || (long)ow * oh > 4 << 20) return;
         long s0 = (long)(ipt & 0xffff) << 16, t0 = (long)(ipt >> 16) << 16;   // 12.4 -> 12.20
         int rop = Rop(inst);
+        if (GpuTiming) { long px = (long)ow * oh; bool sv = DmaAddr(sdma, ioff).vram; GFill(px, px * ((sv ? sbpp : 0) + Math.Max(1, swz != 0 ? swBpp : d.Bpp)), sv ? 0 : px * sbpp, false); }
         OpLog?.Invoke($"sifm fmt {sf} in {iw}x{ih} pitch {pitch} off {ioff:X} -> {ox},{oy} {ow}x{oh} ds {dsdx:X} dt {dtdy:X} dst {(swz != 0 ? $"swz {swOff:X} {sW}x{sH} fmt {swFmt & 0xff:X}" : $"{d.Base:X}/{d.Pitch}/{d.Bpp}")} clip {clip}");
         for (int y = 0; y < oh; y++)
         {
@@ -546,6 +550,7 @@ public sealed partial class NvGeForce
         if (w <= 0 || h <= 0 || (long)w * h > 4 << 20) return;
         int rop = Rop(inst); var clip = ClipOf(inst);
         OpLog?.Invoke($"blit {sx},{sy} -> {dx},{dy} {w}x{h} rop {rop:X2} src {s.Base:X}/{s.Pitch} dst {d.Base:X}/{d.Pitch} clip {clip}");
+        if (GpuTiming) GFill((long)w * h, 2L * w * h * d.Bpp, 0, false);
         var buf = new uint[w * h];   // (copied out first: overlapping moves come out right in any direction)
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) buf[y * w + x] = Px(s, sx + x, sy + y);
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) Draw(inst, d, dx + x, dy + y, buf[y * w + x], rop, clip);

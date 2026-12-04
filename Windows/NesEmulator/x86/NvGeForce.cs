@@ -71,6 +71,7 @@ public sealed partial class NvGeForce : IPciMmio
         _mt?.Join("reset");
         _reg.Clear();
         ResetFifo();
+        ResetTiming();
         Unlocked = false; Frame = 0; _timerReads = 0;
         PcrtcIntr = PcrtcIntrEn = PcrtcStart = PmcIntrEn = 0;
         PmcEnable = 0x00000000;
@@ -127,6 +128,22 @@ public sealed partial class NvGeForce : IPciMmio
     public int StartByte => (int)(PcrtcStart & (VramMask));
 
     private readonly int[] _pal = new int[256];
+
+    /// <summary>Before Vga.Render shows the GeForce picture: waits for the in-flight raster batches that write the bytes it reads (the
+    /// front buffer rows, the cursor image, the first 8000 bytes NvMessageText probes), not for every batch (s13: no full join per frame).</summary>
+    public void ScanoutSync()
+    {
+        var p = _mt;
+        if (p == null) return;
+        p.PublishOpen();   // (an open batch's triangles count as in flight too)
+        if (!p.Busy) return;
+        p.Sync(0, 8000, false, "scan-text");
+        int h = Height, stride = Stride, bpp = BytesPerPixel, w = Width;
+        long lo = StartByte, hi = lo + (long)Math.Max(0, h - 1) * stride + (long)w * bpp;
+        if (h <= 0 || stride <= 0 || hi > VramBytes) { lo = 0; hi = VramBytes; }
+        p.Sync(lo, hi, false, "scanout");
+        if ((_v.Cr[0x31] & 1) != 0) { long ca = Reg(0x60080c) & VramMask; p.Sync(ca, ca + 2048, false, "scan-cursor"); }
+    }
 
     public void Render()
     {
@@ -218,14 +235,19 @@ public sealed partial class NvGeForce : IPciMmio
     // PTIMER: frames x 1/70 s + 1 us per read, plus the base the driver set by writing TIME_0/TIME_1 (kept in the register store at
     // 9404h/9414h, so it is in the savestate); ALARM_0 (9420h) raises PTIMER_INTR bit 0 when the low word passes it
     private long TimeBase => (long)((ulong)Reg(0x009414) << 32 | Reg(0x009404));
-    private long TimeNs(long reads) => TimeBase + Frame * 14_285_714 + reads * 1000;
+    // (GPU timing on: the last batch boundary's guest time + 1 ns per read since it, NvGeForce.Timing.cs)
+    private long TimeNs(long reads) => GpuTiming ? TimeBase + _gLastNs + reads : TimeBase + Frame * 14_285_714 + reads * 1000;
 
     public void TickFrame()
     {
-        uint lo0 = (uint)TimeNs(0);
-        Frame++; _timerReads = 0;
-        uint lo1 = (uint)TimeNs(0), alarm = Reg(0x009420);
-        if (unchecked(alarm - lo0) < unchecked(lo1 - lo0) || alarm == lo1) { _reg[0x009100] = Reg(0x009100) | 1; }
+        if (GpuTiming) Frame++;   // (PTIMER and ALARM_0 follow the batch boundaries: GpuAdvance)
+        else
+        {
+            uint lo0 = (uint)TimeNs(0);
+            Frame++; _timerReads = 0;
+            uint lo1 = (uint)TimeNs(0), alarm = Reg(0x009420);
+            if (unchecked(alarm - lo0) < unchecked(lo1 - lo0) || alarm == lo1) { _reg[0x009100] = Reg(0x009100) | 1; }
+        }
         PcrtcIntr |= 1;   // vblank
         UpdateIrq();
     }
@@ -335,17 +357,18 @@ public sealed partial class NvGeForce : IPciMmio
             case 0x000140: return PmcIntrEn;
             case 0x000200: return PmcEnable;
             case 0x002400: return 0x00000010;                    // PFIFO RUNOUT_STATUS: empty
-            case 0x003214: return 0x00000010;                    // CACHE1_STATUS: empty
+            case 0x003214: return GpuTiming && _gPending && !Stalled ? 0u : 0x00000010;   // CACHE1_STATUS: empty (timing on: words queued = not empty)
             case 0x003220: return (Reg(a) & ~0x100u) | (Reg(0x003240) == Reg(0x003244) ? 0x100u : 0);   // DMA_PUSH: bit 8 = push buffer empty
             case 0x009400:                                       // PTIMER TIME_0 / TIME_1: frames x 1/70 s + 1 us per read (deterministic)
             case 0x009410:
             {
                 long ns = TimeNs(++_timerReads);
+                if (GpuTiming) { if (ns <= _gTimerLast) ns = _gTimerLast + 1; _gTimerLast = ns; }   // (monotonic)
                 return a == 0x009400 ? (uint)ns & 0xffffffe0 : (uint)(ns >> 32);
             }
             case 0x100200: return Reg(a);
             case 0x10020c: return (uint)VramBytes;                     // PFB MEM_AMOUNT
-            case 0x400700: return 0;                             // PGRAPH STATUS: idle
+            case 0x400700: return GpuTiming && GpuBusy ? 1u : 0;   // PGRAPH STATUS: idle (timing on: busy until the queued work and its cost are done)
             case 0x600100: return PcrtcIntr;
             case 0x600140: return PcrtcIntrEn;
             case 0x600800: return PcrtcStart;
@@ -374,6 +397,7 @@ public sealed partial class NvGeForce : IPciMmio
                 long want = a == 0x009400 ? (long)(((ulong)now & 0xffffffff00000000) | v) : (long)(((ulong)v << 32) | ((ulong)now & 0xffffffff));
                 long nb = TimeBase + (want - now);
                 _reg[0x009404] = (uint)nb; _reg[0x009414] = (uint)((ulong)nb >> 32);
+                _gTimerLast = long.MinValue;
                 return;
             }
         }
@@ -385,14 +409,14 @@ public sealed partial class NvGeForce : IPciMmio
             if (a == 0x002100 && (v & 1) != 0)
             {
                 if (Reg(0x003ff0) != 0) { _reg[a] |= 1; UpdateIrq(); }   // a software method still in CACHE1: the puller raises CACHE_ERROR again
-                else { _reg[0x003250] = Reg(0x003250) & ~0x1110u; RunPusher(); }
+                else { _reg[0x003250] = Reg(0x003250) & ~0x1110u; Kick(); }
             }   // (the ISR takes a method by moving CACHE1 GET; the pusher resumes once GET == PUT)
             return;
         }
         if (a == 0x003250) v = (v & 1) | (Reg(a) & 0x1110);
         if (a is 0x003210 or 0x003270) v &= 0x7c;   // CACHE1 PUT / GET: 32 entries   // PULL0: bits 4/8/12 are the puller's status (hash failed / software device), read-only
         _reg[a] = v;
-        if (a is 0x003240 or 0x003220 or 0x003200 or 0x003270 or 0x002500) RunPusher();
+        if (a is 0x003240 or 0x003220 or 0x003200 or 0x003270 or 0x002500) Kick();
     }
 
     // ================= BAR1: the VRAM aperture =================
@@ -431,6 +455,7 @@ public sealed partial class NvGeForce : IPciMmio
         SaveFifo(w);
         if (TwoHeads) { w.Write(_cr2Idx); w.Write(_cr2); }   // (NV34 states only: the NV10 format is unchanged)
         if (Nv34) { w.Write(0x4e563334); SaveRankine(w); }   // "NV34": the Rankine VP memory
+        if (GpuTiming) SaveTiming(w);   // "GTIM": last, timing on only (an off state is byte for byte what it was)
     }
 
     public void Load(BinaryReader r)
@@ -447,6 +472,7 @@ public sealed partial class NvGeForce : IPciMmio
         if (ver >= 4) LoadFifo(r, ver); else ResetFifo();
         if (TwoHeads && r.BaseStream.Position < r.BaseStream.Length) { _cr2Idx = r.ReadByte(); r.Read(_cr2, 0, 256); }
         if (Nv34 && r.BaseStream.Position + 4 <= r.BaseStream.Length && r.ReadInt32() == 0x4e563334) LoadRankine(r);
+        LoadTiming(r);   // no "GTIM" tail: timing off (every state saved before 2026-12-03)
         if (ver < 7)   // a state from before the reversed PRAMIN: move instance memory from the old straight layout (top 1 MB) to the real one
         {
             var old = _v.Ram.AsSpan(RaminBase, 0x100000).ToArray();

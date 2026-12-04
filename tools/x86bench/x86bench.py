@@ -54,6 +54,78 @@ PRESETS = {
         "env": {},
         "frames": 120,
     },
+    # ---- trickle-down presets (docs/projects/x86-trickle-down-plan.md, Phase R, 2026-12-03)
+    "sc98": {
+        "desc": "StarCraft in game, Win98 on P166 MMX + S3 Trio64 (sc98\\pair\\st_sbingame2.bin; DirectDraw 640x480x8)",
+        "state": os.path.join(STATES, "sc98_st_sbingame2.bin"),
+        "args": ["--machine", "WIN98-P166", "--apu", "SB16_D072",
+                 "--hdd", os.path.join(STATES, "hd_scpairC_256.img"), "--hdd2", os.path.join(STATES, "hd_scpairD.img"),
+                 "--cd", os.path.join(WORK, "x86_cds", "starcraft_xp_cd1.iso")],
+        "env": {"X86_NONIC": "1"},
+        "frames": 600,
+    },
+    "aoe": {
+        "desc": "Age of Empires in game, Win98 on P166 MMX + S3 Trio64 (aoe\\st_a23.bin; DirectDraw 640x480x8)",
+        "state": os.path.join(STATES, "aoe_st_a23.bin"),
+        "args": ["--machine", "WIN98-P166", "--apu", "SB16_D072",
+                 "--hdd", os.path.join(STATES, "hd_aoeC.img"), "--hdd2", os.path.join(STATES, "hd_aoeD.img"),
+                 "--cd", os.path.join(WORK, "x86_cds", "age_of_empires.iso")],
+        "env": {"X86_NONIC": "1"},
+        "frames": 600,
+    },
+    "voodoo": {
+        "desc": "Quake II 3.05 demo1 on 3dfxgl (Glide), Win98 on P166 MMX + S3 Trio64 + 3dfx Voodoo 1 (voodoo\\disks\\st_q16.bin, the "
+                "Voodoo gate's busy-card state; 640x480 16-bit)",
+        "state": os.path.join(STATES, "voodoo_st_q16.bin"),
+        "args": ["--machine", "WIN98-P166-VOODOO", "--hdd", os.path.join(STATES, "voodoo_hd_q2.img"),
+                 "--cd", os.path.join(WORK, "x86_cds", "quake2.cue")],
+        "env": {"X86_NONIC": "1"},
+        "frames": 300,
+    },
+    "qdos": {
+        "desc": "Quake 1.06 timedemo demo1 under FreeDOS, P166 MMX board (VGA mode 13h through the S3), CPU + x87 only "
+                "(qdos_p166_f4500.bin: bench\\disks\\quakedos.img booted 4500 frames). Other CPU models: the qdos_386 / qdos_486 / "
+                "qdos_dx4 / qdos_p2 / qdos_p3 presets (a state records its CPU model)",
+        "state": os.path.join(STATES, "qdos_p166_f4500.bin"),
+        "args": ["--machine", "WIN98-P166", "--hdd", os.path.join(STATES, "qdos_quakedos.img")],
+        "env": {"X86_NONIC": "1"},
+        "frames": 600,
+    },
+    "qdos_386": {
+        "desc": "Quake 1.06 timedemo demo1 under FreeDOS on the 386DX + 387 (same disk as qdos; a state records its CPU model, so each model has its own state, taken inside the timedemo)",
+        "state": os.path.join(STATES, "qdos_386_s30000.bin"),
+        "args": ["--machine", "WIN98-P166", "--cpu", "386DX+387", "--hdd", os.path.join(STATES, "qdos_quakedos.img")],
+        "env": {"X86_NONIC": "1"},
+        "frames": 600,
+    },
+    "qdos_486": {
+        "desc": "Quake 1.06 timedemo demo1 under FreeDOS on the 486DX2 (same disk as qdos; a state records its CPU model, so each model has its own state, taken inside the timedemo)",
+        "state": os.path.join(STATES, "qdos_486dx2_s9000.bin"),
+        "args": ["--machine", "WIN98-P166", "--cpu", "486DX2", "--hdd", os.path.join(STATES, "qdos_quakedos.img")],
+        "env": {"X86_NONIC": "1"},
+        "frames": 600,
+    },
+    "qdos_dx4": {
+        "desc": "Quake 1.06 timedemo demo1 under FreeDOS on the 486DX4 (same disk as qdos; a state records its CPU model, so each model has its own state, taken inside the timedemo)",
+        "state": os.path.join(STATES, "qdos_486dx4_s6000.bin"),
+        "args": ["--machine", "WIN98-P166", "--cpu", "486DX4", "--hdd", os.path.join(STATES, "qdos_quakedos.img")],
+        "env": {"X86_NONIC": "1"},
+        "frames": 600,
+    },
+    "qdos_p2": {
+        "desc": "Quake 1.06 timedemo demo1 under FreeDOS on the Pentium II (same disk as qdos; a state records its CPU model, so each model has its own state, taken inside the timedemo)",
+        "state": os.path.join(STATES, "qdos_p2_s701.bin"),
+        "args": ["--machine", "WIN98-P166", "--cpu", "P2", "--hdd", os.path.join(STATES, "qdos_quakedos.img")],
+        "env": {"X86_NONIC": "1"},
+        "frames": 600,
+    },
+    "qdos_p3": {
+        "desc": "Quake 1.06 timedemo demo1 under FreeDOS on the Pentium III (same disk as qdos; a state records its CPU model, so each model has its own state, taken inside the timedemo)",
+        "state": os.path.join(STATES, "qdos_p3_s301.bin"),
+        "args": ["--machine", "WIN98-P166", "--cpu", "P3", "--hdd", os.path.join(STATES, "qdos_quakedos.img")],
+        "env": {"X86_NONIC": "1"},
+        "frames": 600,
+    },
 }
 
 
