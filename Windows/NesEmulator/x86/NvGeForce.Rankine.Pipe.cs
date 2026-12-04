@@ -1110,6 +1110,7 @@ public sealed partial class NvGeForce
         bool at = s.At; uint af = s.Af; float aref = s.Aref;
         bool blend = s.Blend;
         uint bs = s.Bs, bd = s.Bd, beq = s.Beq, bcol = s.Bcol;
+        byte[]? btab = blend ? BlendTable(bs, bd, beq) : null;   // (s13: channel-local blend modes as a table of Blend's own results)
         uint keep = s.Keep;
         float zmax = z16 ? 65535f : 16777215f;
         int zbpp = z16 ? 2 : 4;
@@ -1171,7 +1172,7 @@ public sealed partial class NvGeForce
                 uint caddr = (uint)(cbase + y * cpitch + x * cbpp) & vmask;
                 uint dst = cbpp == 4 ? (caddr <= vlast ? BitConverter.ToUInt32(ram, (int)caddr) : 0)
                          : cbpp == 2 ? C565((uint)(ram[caddr] | ram[(caddr + 1) & vmask] << 8)) : ram[caddr] * 0x010101u;
-                uint outc = blend ? Blend(ca8, dst, bs, bd, beq, bcol) : ca8;
+                uint outc = btab != null ? BlendT(btab, ca8, dst) : blend ? Blend(ca8, dst, bs, bd, beq, bcol) : ca8;
                 outc = (outc & ~keep) | (dst & keep);
                 if (cbpp == 4 && caddr <= vlast) BitConverter.TryWriteBytes(ram.AsSpan((int)caddr), cfmt == 5 ? outc | 0xff000000 : outc);
                 else if (cbpp == 2) { uint p = ((outc >> 8) & 0xf800) | ((outc >> 5) & 0x07e0) | ((outc >> 3) & 0x1f); ram[caddr] = (byte)p; ram[(caddr + 1) & vmask] = (byte)(p >> 8); }
@@ -1369,6 +1370,34 @@ public sealed partial class NvGeForce
         0x200 => false, 0x201 => v < r, 0x202 => v == r, 0x203 => v <= r, 0x204 => v > r, 0x205 => v != r, 0x206 => v >= r, _ => true,
     };
 
+    // s13: a blend mode whose factors read only the channel itself (ZERO, ONE, SRC/DST_COLOR and their inverses for R, G, B; any
+    // non-constant factor for A, where SRC/DST_ALPHA are the channel) gives each output byte as a function of the source and
+    // destination bytes alone: Blend's own results for all 65536 pairs, once per mode (colour channels at [0, 64K), alpha after).
+    private static readonly bool NoBlendTable = Environment.GetEnvironmentVariable("X86_NVNOBLENDTAB") == "1";
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(uint, uint, uint), byte[]> BlendTabs = new();
+    private static bool BlendLocal(uint f) { uint c = f & 0xffff, a = f >> 16; return c is not (>= 0x302 and <= 0x305) and not 0x308 and not (>= 0x8001 and <= 0x8004) && a is not (>= 0x8001 and <= 0x8004); }
+    private static byte[]? BlendTable(uint fs, uint fd, uint eq)
+    {
+        if (NoBlendTable || !BlendLocal(fs) || !BlendLocal(fd)) return null;
+        return BlendTabs.GetOrAdd((fs, fd, eq), key =>
+        {
+            var t = new byte[131072];
+            for (uint sv = 0; sv < 256; sv++)
+                for (uint dv = 0; dv < 256; dv++)
+                {
+                    t[sv << 8 | dv] = (byte)Blend(sv, dv, key.Item1, key.Item2, key.Item3, 0);
+                    t[65536 + (sv << 8 | dv)] = (byte)(Blend(sv << 24, dv << 24, key.Item1, key.Item2, key.Item3, 0) >> 24);
+                }
+            return t;
+        });
+    }
+    private static uint BlendT(byte[] t, uint s, uint d)
+    {
+        if (t.Length != 131072) throw new IndexOutOfRangeException();
+        ref byte b = ref MemoryMarshal.GetArrayDataReference(t);
+        return Unsafe.Add(ref b, (int)((s & 0xff) << 8 | (d & 0xff))) | (uint)Unsafe.Add(ref b, (int)((s & 0xff00) | ((d >> 8) & 0xff))) << 8
+             | (uint)Unsafe.Add(ref b, (int)(((s >> 8) & 0xff00) | ((d >> 16) & 0xff))) << 16 | (uint)Unsafe.Add(ref b, 65536 + (int)(((s >> 16) & 0xff00) | (d >> 24))) << 24;
+    }
     private static uint Blend(uint s, uint d, uint fs, uint fd, uint eq, uint k)
     {
         uint r = 0;
