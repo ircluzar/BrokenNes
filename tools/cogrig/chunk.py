@@ -251,7 +251,7 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
     quad_legs = 5 if recipe.get("quad_primer") else 4
 
     def quad_est():
-        return quad_legs * (E.median(walls) if walls else 0) + 2 * cfg.get("sample_s", 5) + 5
+        return quad_legs * (E.median(walls) if walls else 0) + 2 * cfg.get("sample_s", 5) + cfg.get("settle_s", 10) + 12
 
     def reference(added):
         """-> (reference, None) or (None, rc of the chunk). The reference is measured only after a passing load
@@ -356,7 +356,8 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
                 reasons.append("foreign_cpu %.3f leg %d" % (leg["foreign_cpu"], pos))
             if leg.get("priority") is not None and leg["priority"] != want_pri:
                 reasons.append("leg %d ran at priority %s, the recipe says %s" % (pos, leg["priority"], want_pri))
-        # ---- post-quad sample
+        # ---- post-quad sample (after the settle time: see Probe.settle)
+        probe.settle()
         smp = probe.sample(None, nq["quad"])
         can = probe.canaries(nq["quad"])
         post = dict(busy=smp["busy"], free_mb=smp["free_mb"], uptime_s=smp["uptime_s"], canary_ms=can[0], mem_canary_ms=can[1])

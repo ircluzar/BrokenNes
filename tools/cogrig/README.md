@@ -214,12 +214,15 @@ Load data only, never leg timings. Nothing is killed. Windows Update and Defende
 
 Before each quad (waits 30 s and retries up to 10 times, then the chunk ends; a quad that did not start is not dirty):
 busy <= 3% of all logical CPUs over 5 s; free RAM >= the cell's `min_free_mb`; uptime >= 10 minutes; CPU canary
-(sha256 of 16 MiB, minimum of 9) and memory canary (64 MiB copy, the fastest over 16 fresh pairs of buffers, 5
-copies each) within 1.0% of the chunk reference. The memory canary allocates fresh buffers at every reading because
-one fixed pair measures the pages it happened to get: on QUARTZ, pairs allocated one after the other gave 5.40 to
-6.49 ms (each stable within 0.5%), and a fixed pair came back 2% slower after a leg had made the system take its
-pages back, which failed every idle check of the first pilot. The fastest of 16 fresh pairs repeats across
-processes.
+(sha256 of 16 MiB, minimum of 9) and memory canary (64 MiB copy in a fixed layout: the median over 40 fresh blocks of
+the fastest of 5 copies) within 1.0% of the chunk reference. Why this shape, measured on QUARTZ: the copy time of two
+buffers depends on their distance in the address space (two separate buffers land at a random distance: 5.5 to
+7.6 ms; inside one block, 80 MiB apart 6.9 ms, 80 MiB + 64 KiB apart 5.5 ms) and on the pages they got (same layout,
+fresh blocks: 5.42 to 5.58 ms). The first version, one fixed pair of buffers, measured its own pages: it came back 2%
+slower after a leg had made the system take them back, and failed every idle check of the first fleet pilot. The
+median over fresh blocks in one layout gave 5.449 to 5.488 ms across four processes. The post-quad sample starts
+10 s after the last leg's exit (`settle_s`): right after a leg the system clears the 3.9 GB the leg gave back, and
+one reading in six taken 5 s after an exit was 5% slow; that is the leg's own after-effect, not the PC's state.
 A workload process (Workshop, dotnet, Mesen, EmuHawk, cor64, node, chrome, python, pwsh, powershell, BrokenNes.Mcp)
 that is not ours **and used CPU during the sample or is new** makes the check fail; it is retried like the other
 checks, and only a process that lasts through the retries ends the chunk with `foreign_job`.

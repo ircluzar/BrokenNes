@@ -197,23 +197,43 @@ def cpu_canary_ms(reps=9):
     return best * 1000.0
 
 
-def mem_canary_ms(allocs=16, reps=5):
-    """Fastest 64 MiB copy over `allocs` FRESH pairs of buffers (`reps` timed copies each, after one untimed copy
-    that faults the pages in). Why fresh buffers: the copy time of one fixed pair is a property of the pages it got,
-    not only of the PC (QUARTZ, canarydiag2: pairs allocated one after the other on the idle PC gave 5.40 to 6.49 ms,
-    each stable within 0.5%; and a pair whose pages the system took back during a leg came back 2% slower). The
-    fastest over many fresh pairs repeats across processes."""
+_MWARM = False
+
+
+def _mem_block_ms(reps=5):
+    """Fastest of `reps` 64 MiB copies inside ONE fresh block: source at offset 0, destination at 80 MiB + 128 KiB."""
+    n, off = 64 << 20, (80 << 20) + (1 << 17)
+    blk = bytearray(off + n)
+    blk[::4096] = b"\x01" * len(blk[::4096])
+    mv = memoryview(blk)
+    src, dst = mv[0:n], mv[off:off + n]
+    dst[:] = src
     best = 1e9
-    for _ in range(allocs):
-        src, dst = bytearray(64 << 20), bytearray(64 << 20)
-        src[::4096] = b"\x01" * len(src[::4096])
+    for _ in range(reps):
+        t = time.perf_counter()
         dst[:] = src
-        for _ in range(reps):
-            t = time.perf_counter()
-            dst[:] = src
-            best = min(best, time.perf_counter() - t)
-        del src, dst
+        best = min(best, time.perf_counter() - t)
+    del src, dst, mv, blk
     return best * 1000.0
+
+
+def mem_canary_ms(blocks=40, reps=5):
+    """Median over `blocks` fresh blocks of the fastest of `reps` 64 MiB copies, in a FIXED layout.
+    Measured on QUARTZ (C:/BrokenNes-work/cog/RIG-TIMING/diag/canarydiag2, 5, 6): the copy time of two buffers
+    depends on (a) the distance between them in the address space (two separate bytearrays land 0x4004000 to
+    0x401c000 apart at random and gave 5.5 to 7.6 ms; inside one block a distance of 80 MiB gives 6.9 ms, 80 MiB +
+    64 KiB 5.5 ms), so the layout is fixed; and (b) the pages the block got (one layout over fresh blocks: 5.42 to
+    5.58 ms), so a reading is the median over many fresh blocks (24 blocks: 5.449 to 5.488 ms across four
+    processes). One fixed pair, as before, measured its own pages: 2% slower after a leg had made the system take
+    them back. The first blocks of a process are slower and are not timed."""
+    global _MWARM
+    if not _MWARM:
+        for _ in range(6):
+            _mem_block_ms(1)
+        _MWARM = True
+    v = sorted(_mem_block_ms(reps) for _ in range(blocks))
+    h = len(v) // 2
+    return v[h] if len(v) % 2 else 0.5 * (v[h - 1] + v[h])
 
 
 # ---------------------------------------------------------------- probes
@@ -269,6 +289,12 @@ class RealProbe:
 
     def canaries(self, quad=None):
         return round(cpu_canary_ms(), 4), round(mem_canary_ms(), 4)
+
+    def settle(self):
+        """Wait before the post-quad sample: for some seconds after a leg exits, the system clears the memory the
+        leg gave back (QUARTZ: 3.9 GB) and a memory copy can be 5% slower. That is the leg's own after-effect, the
+        same after every leg, and not the state of the PC the post check asks about."""
+        time.sleep(self.cfg.get("settle_s", 10))
 
     def leg_begin(self, quad=None, pos=None):
         self._leg = (system_times()[0], snapshot(), time.perf_counter())
@@ -343,6 +369,9 @@ class FakeProbe:
 
     def canaries(self, quad=None):
         return self.s.get("canary_ms", 10.0), self.s.get("mem_canary_ms", 20.0)
+
+    def settle(self):
+        pass
 
     def leg_begin(self, quad=None, pos=None):
         pass
