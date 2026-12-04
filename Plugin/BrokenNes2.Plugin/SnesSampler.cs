@@ -413,6 +413,9 @@ internal sealed class SnesSampler
         }
     }
 
+    /// <summary>Tests (SNES instrument management, rip-test): the ENVX register (the envelope's level, 0..127) of DSP voice <paramref name="voice"/>.</summary>
+    public int Envx(int voice) => dsp.Regs[(voice & 7) * 16 + 8];
+
     /// <summary>Makes the key-ons of this block take effect (the DSP keeps one pending key-on register).</summary>
     public void FlushKon()
     {

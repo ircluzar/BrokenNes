@@ -1529,6 +1529,7 @@ public sealed unsafe partial class Bn2Plugin : FruityPluginBase
             default:
                 if (id - Fpd.TestBase is >= 340 and < 360) return PresetTestHook(id - Fpd.TestBase, index, value);        // the presets (Bn2Plugin.Presets.cs)
                 if (id - Fpd.TestBase is >= 1200 and < 1210) return RipTestHook(id - Fpd.TestBase, index, value);        // SNES rips (Bn2Plugin.Rip.cs)
+                if (id - Fpd.TestBase is >= 360 and < 370) return InstrLibTestHook(id - Fpd.TestBase, index, value);       // SNES instrument management: drop-in, read-only folders (Bn2Plugin.InstrLib.cs)
                 if (id - Fpd.TestBase is >= 600 and < 620) return SongTestHook(id - Fpd.TestBase, index, value);          // Test MIDI export (Bn2Plugin.Song.cs)
                 if (id - Fpd.TestBase is (>= 640 and < 670) or (>= 680 and < 700)) return RecordTestHook(id - Fpd.TestBase, index, value);        // the recording and the live MIDI out (Bn2Plugin.Record.cs)
                 if (id - Fpd.TestBase is >= 700 and < 720) return TrackTestHook(id - Fpd.TestBase, index, value);                                // the tracks on offer (Bn2Plugin.Tracks.cs)

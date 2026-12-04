@@ -106,6 +106,7 @@ public sealed unsafe partial class Bn2Editor : IFruityEditor
         Hwnd = Win32.CreateWindowEx(0, ClassName, Bn2Plugin.DisplayName, Win32.WS_CHILD | Win32.WS_VISIBLE | Win32.WS_CLIPCHILDREN, 0, 0, Width, Height, parent, 0, module, 0);
         self = GCHandle.Alloc(this);
         Win32.SetWindowLongPtr(Hwnd, Win32.GWLP_USERDATA, GCHandle.ToIntPtr(self));
+        BrokenNes2.Ui.DropIn.Accept(Hwnd);                // a .bn2preset dropped on the window loads here (SNES instrument management, Ui/DropIn.cs)
         fontTitle = Win32.MakeFont("Segoe UI", 24, Win32.FW_BOLD);
         fontBig = Win32.MakeFont("Segoe UI", 20, Win32.FW_SEMIBOLD);
         fontSection = Win32.MakeFont("Segoe UI", 12, Win32.FW_BOLD);
@@ -1711,6 +1712,9 @@ public sealed unsafe partial class Bn2Editor : IFruityEditor
                         return 0;
                     case Win32.WM_CAPTURECHANGED:
                         ed.active = 0; ed.heldPad = -1; ed.UiUp();
+                        return 0;
+                    case BrokenNes2.Ui.DropIn.WM_DROPFILES:
+                        ed.FilesDropped(BrokenNes2.Ui.DropIn.Files(wParam));
                         return 0;
                     case UiNative.WM_CHAR:                                // typed text, for the tabs' text and hex fields
                         if (ed.UiChar((char)wParam)) return 0;

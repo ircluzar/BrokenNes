@@ -30,8 +30,19 @@ public static class PresetNote
     public static void AttachZones(PresetData d, SnesZones zones)
     {
         if (d.Console != ConsoleId.Snes) return;
+        MoveAside(d);
         d.NoteVersion = SnesZoned;
         d.NoteBehaviour = zones.Write();
+    }
+
+    /// <summary>2026-12-03: recipes (version 1) or a captured note (4, 5) that hold the NOTE block move to their own blobs (GRC1, CAP1) before something else takes the block, so a preset can carry all of them.</summary>
+    public static void MoveAside(PresetData d)
+    {
+        if (d.NoteVersion == SnesRecipes && d.GameRecipes.Length == 0) d.GameRecipes = d.NoteBehaviour;
+        else if ((d.NoteVersion == Captured || d.NoteVersion == CapturedWide) && d.CapturedNote.Length == 0) d.CapturedNote = [(byte)d.NoteVersion, (byte)(d.NoteVersion >> 8), .. d.NoteBehaviour];
+        else if (d.NoteVersion is SnesRecipes or Captured or CapturedWide) return;
+        else return;
+        d.NoteVersion = 0; d.NoteBehaviour = [];
     }
 
     /// <summary>The zones a SNES preset carries (version 6), or null.</summary>
@@ -44,7 +55,18 @@ public static class PresetNote
     }
 
     /// <summary>The captured note a version-4 preset carries, or null.</summary>
-    public static BrokenNes2.Extract.CapturedNote? CapturedOf(PresetData d) =>
+    public static BrokenNes2.Extract.CapturedNote? CapturedOf(PresetData d)
+    {
+        if (d.NoteVersion is not (Captured or CapturedWide) && d.CapturedNote.Length >= 3)
+        {
+            int v = d.CapturedNote[0] | d.CapturedNote[1] << 8;
+            var side = new PresetData { Console = d.Console, Index = d.Index, NoteVersion = v, NoteBehaviour = d.CapturedNote.AsSpan(2).ToArray() };
+            return CapturedIn(side);
+        }
+        return CapturedIn(d);
+    }
+
+    private static BrokenNes2.Extract.CapturedNote? CapturedIn(PresetData d) =>
         (d.NoteVersion == Captured || d.NoteVersion == CapturedWide) && BrokenNes2.Extract.CapturedNote.FromBytes(d.NoteBehaviour) is { } n && n.Console == d.Console
         && n.Wide == (d.NoteVersion == CapturedWide) && (n.Wide || n.Channel == d.Index) ? n : null;     // (a wide note's channel is a chip voice, not the instrument's number: a SNES sample slot, a Sega picker index)
 
@@ -76,13 +98,16 @@ public static class PresetNote
         if (PresetMutants.On(PresetMutants.NoteRecipesDropped)) return;
         var list = ForSample(recipes, slot);
         if (list.Length == 0 || d.Console != ConsoleId.Snes) return;
+        if (d.NoteVersion != 0 && d.NoteVersion != SnesRecipes) { d.GameRecipes = SpcRecipe.Write(list); return; }      // (the block holds zones or a captured note: the recipes go beside it, GRC1)
         d.NoteVersion = SnesRecipes;
         d.NoteBehaviour = SpcRecipe.Write(list);
     }
 
     /// <summary>The recipes a SNES preset carries (version 1), or null when it carries none this code plays (no block, another version, or bytes that are not a recipe list).</summary>
     public static SpcRecipe[]? SnesList(PresetData d) =>
-        d.NoteVersion == SnesRecipes && d.Console == ConsoleId.Snes ? SpcRecipe.Read(d.NoteBehaviour) is { Length: > 0 } list ? list : null : null;
+        d.Console != ConsoleId.Snes ? null
+        : d.NoteVersion == SnesRecipes ? SpcRecipe.Read(d.NoteBehaviour) is { Length: > 0 } list ? list : null
+        : d.GameRecipes.Length > 0 && SpcRecipe.Read(d.GameRecipes) is { Length: > 0 } side ? side : null;
 
     /// <summary>Null when the block is something this version understands completely or does not know at all; the reason when it is version 1 and wrong.</summary>
     public static string? Check(PresetData d)
@@ -93,6 +118,20 @@ public static class PresetNote
             var list = SpcRecipe.Read(d.NoteBehaviour);
             if (list == null || list.Length == 0) return "damaged (the game's note behaviour is not a recipe list)";
             if (list.Any(r => !PlaysOn(r, d.Index) && !PresetMutants.On(PresetMutants.NoteNotChecked))) return "damaged (the note behaviour is for another sample)";
+        }
+        if (d.GameRecipes.Length > 0)
+        {
+            if (d.Console != ConsoleId.Snes) return "damaged (SNES recipes in a preset of another console)";
+            var list = SpcRecipe.Read(d.GameRecipes);
+            if (list == null || list.Length == 0) return "damaged (the game's recipes part is not a recipe list)";
+            if (list.Any(r => !PlaysOn(r, d.Index) && !PresetMutants.On(PresetMutants.NoteNotChecked))) return "damaged (the recipes part is for another sample)";
+        }
+        if (d.CapturedNote.Length > 0)
+        {
+            int v = d.CapturedNote.Length >= 2 ? d.CapturedNote[0] | d.CapturedNote[1] << 8 : 0;
+            if (v is not (Captured or CapturedWide)) return "damaged (the captured-note part's version)";
+            var side = new PresetData { Console = d.Console, Index = d.Index, NoteVersion = v, NoteBehaviour = d.CapturedNote.AsSpan(2).ToArray() };
+            if (CapturedIn(side) == null) return "damaged (the captured-note part)";
         }
         if (d.NoteVersion == NesTrack)
         {
@@ -109,5 +148,9 @@ public static class PresetNote
         return null;
     }
 
-    public static string Describe(PresetData d) => d.NoteVersion == 0 ? "" : SnesList(d) is { } l ? $"{l.Length} game voice{(l.Length == 1 ? "" : "s")}" : IsNesTrack(d) ? "a recorded track (volume from the notes)" : CapturedOf(d) is { } cn ? $"the game's envelope ({cn.Frames} frames)" : ZonesOf(d) is { } zn ? $"{zn.Zones.Length} key zone{(zn.Zones.Length == 1 ? "" : "s")}, the driver's envelopes{(zn.Mono ? ", one note at a time" : "")}" : "note behaviour this version cannot play";
+    public static string Describe(PresetData d) => DescribeNote(d) is var main && (d.GameRecipes.Length > 0 || d.CapturedNote.Length > 0)
+        ? string.Join(", ", new[] { main, d.GameRecipes.Length > 0 && SnesList(d) is { } gl ? $"{gl.Length} game voice{(gl.Length == 1 ? "" : "s")}" : "", d.CapturedNote.Length > 0 && CapturedOf(d) is { } c ? $"the game's envelope ({c.Frames} frames)" : "" }.Where(x => x.Length > 0))
+        : main;
+
+    private static string DescribeNote(PresetData d) => d.NoteVersion == 0 ? "" : SnesList(d) is { } l ? $"{l.Length} game voice{(l.Length == 1 ? "" : "s")}" : IsNesTrack(d) ? "a recorded track (volume from the notes)" : CapturedOf(d) is { } cn ? $"the game's envelope ({cn.Frames} frames)" : ZonesOf(d) is { } zn ? $"{zn.Zones.Length} key zone{(zn.Zones.Length == 1 ? "" : "s")}, the driver's envelopes{(zn.Mono ? ", one note at a time" : "")}" : "note behaviour this version cannot play";
 }

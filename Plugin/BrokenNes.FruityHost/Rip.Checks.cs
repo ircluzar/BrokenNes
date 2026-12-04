@@ -143,19 +143,19 @@ public sealed unsafe partial class SelfTest
             string name = SnesRip.Name(run.Name, f);
             var d = SnesRip.MakePreset(run.Snap, f, name, run.Name, "", 0, run.Frames, stats.WindowSeconds, out string? problem);
             if (d == null) { t.Expect(false, $"#{srcn}: {problem}"); continue; }
-            var twin = store.Twin(f.Identity);
+            var twin = store.Twin(d);
             var added = twin != null ? new StoreResult(true, "already there", twin.Id) : store.Add(d);
             t.Expect(added.Ok && added.Id != null, $"#{srcn}: the library refused the rip: {added.Message}");
             if (!added.Ok || added.Id == null) continue;
-            // a second rip of the same sample is not kept twice (the identity), whatever the file name
-            t.Expect(store.Twin(f.Identity)?.Id == added.Id, $"#{srcn}: the library does not find the rip by its identity");
+            // a second rip of the same sample is not kept twice (the library's one duplicate definition: same samples, same sound), whatever the file name
+            t.Expect(store.Twin(d)?.Id == added.Id, $"#{srcn}: the library does not find the rip as the same instrument");
             // what a fresh instance does: read the file, check everything, build what plays it
             var bytes = File.ReadAllBytes(store.PathOf(added.Id)!);
             var back = PresetFile.Read(bytes);
             t.Expect(back.Ok, $"#{srcn}: the rip's file does not read back: {back.Problem}");
             if (back.Data == null) continue;
-            t.Expect(Math.Abs((back.Data.RootMidi is var rm && double.IsNaN(rm) ? -1 : rm) - (f.HasRoot ? f.RootMidi : -1)) < 0.001 && back.Data.Rip?.Identity == f.Identity && back.Data.Rip?.BrrSha1[0] == f.BrrSha1,
-                $"#{srcn}: the header facts did not survive the file (root {back.Data.RootMidi} vs {f.RootMidi})");
+            t.Expect(back.Data.Root is { } br && (f.HasRoot ? br.HasPitch && Math.Abs(br.Midi - f.RootMidi) < 0.001 : !br.HasPitch) && back.Data.Rip?.BrrSha1[0] == f.BrrSha1 && back.Data.Rip.Srcn[0] == srcn && back.Data.Rip.Aram[0] == f.Origin,
+                $"#{srcn}: the header facts did not survive the file (root {back.Data.Root?.Midi} {back.Data.Root?.How} vs {f.RootMidi})");
             var play = PresetPlayable.Build(back.Data, out string? pw);
             t.Expect(play?.Snes != null, $"#{srcn}: the rip cannot be played: {pw}");
             if (play?.Snes == null) continue;

@@ -34,6 +34,8 @@ switch (args[0])
     case "inject-probe":
         return InjectProbe.Main(args);
 
+    case "rip-scan": return RipChecks.Scan(args);
+    case "rip-test": return RipChecks.Test(args);   // rip-test [--smw rom] [--alttp rom] [--userlib copy] [--out dir] [--no-mutants]: SNES instrument management I1/I3 (Rip.Tests.cs)   // rip-scan <snes rom> [frames] [pad script]: what the game keyed per sample in the last 20 s (Rip.Checks.cs)
     case "imodel-test":
         return ImodelChecks.Main(args);
 
