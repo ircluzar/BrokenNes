@@ -865,6 +865,7 @@ public sealed class APU_GB : IGbApu
         }
         if (model2)
         {
+            sweepCountdown = oldSweepTimer & 7;
             skipDiv = r.ReadInt32(); lfDiv = r.ReadInt32() & 1; tHalf = r.ReadInt32() & 1; externalRise = r.ReadBoolean(); riseLeft = r.ReadInt32(); divHigh = r.ReadBoolean();
             for (int c = 0; c < 4; c++) { envClock[c] = r.ReadBoolean(); envLocked[c] = r.ReadBoolean(); envShouldLock[c] = r.ReadBoolean(); samples[c] = r.ReadInt32() & 15; }
             for (int c = 0; c < 2; c++) { sqCountdown[c] = r.ReadInt32(); sqSuppressed[c] = r.ReadBoolean(); sqDidTick[c] = r.ReadBoolean(); }
