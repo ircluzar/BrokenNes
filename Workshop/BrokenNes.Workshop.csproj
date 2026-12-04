@@ -126,6 +126,7 @@
     <Compile Include="..\Plugin\BrokenNes2.Plugin\Extract\*.cs" LinkBase="PluginShared\Extract" />
     <Compile Include="..\Plugin\BrokenNes2.Plugin\Presets\*.cs" LinkBase="PluginShared\Presets" />
     <Compile Include="..\Plugin\BrokenNes2.Plugin\Instruments\*.cs" Exclude="..\Plugin\BrokenNes2.Plugin\Instruments\InstrumentsUi.cs;..\Plugin\BrokenNes2.Plugin\Instruments\InstrumentPushHandler.cs;..\Plugin\BrokenNes2.Plugin\Instruments\SnesOverlay.cs;..\Plugin\BrokenNes2.Plugin\Instruments\InstrumentMutants.cs" LinkBase="PluginShared\Instruments" />
+    <Compile Include="..\Plugin\BrokenNes2.Plugin\Record\RecRoot.cs" Link="PluginShared\Record\RecRoot.cs" />  <!-- the SNES rip's root key (Instruments\SnesRip.cs) -->
     <Compile Include="..\Plugin\BrokenNes2.Plugin\GbSampler.cs" Link="PluginShared\GbSampler.cs" />
 
     <!-- nullproviders/: only the 7 that don't `using BrokenNes.Windows.Rendering` (ColorMath,
