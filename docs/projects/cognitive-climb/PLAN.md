@@ -138,6 +138,24 @@ The questions and the user's answers are recorded in `climb/questions` and in th
 4. **Portfolio (2026-12-04):** "yes, start with these 12" (the 12 climbs in the Portfolio section, 3 waves, rig first; the bench waits).
 5. **Merging (2026-12-04):** asked "(a) verified bit-exact speed changes merge into local main without asking, never pushed; (b) accuracy fixes may re-record reference pictures when a test ROM or reference emulator proves the new one, each listed on the page; I recommend yes to both. OK?"; answer: "yes".
    - Still ask first: a speed change that is not bit-exact; no test ROM or reference can prove the picture; a default the user sees or hears changes; old save states would stop loading.
+6. **Usage (2026-12-04):** "here's the deal, we have 3 fable resets. so we will do all the heavy cognitive work with fable. if we max out fable, which wont max out the week, i will use resets."
+   - All heavy cognitive work runs on Fable. The Fable pool has no 90% stop: it may run to its limit, and the user then uses a reset (3 available).
+   - When Fable runs out: agents commit verified work, the page says "waiting for a Fable reset", and the conductor tells the user. Nothing falls back to another model silently.
+   - The weekly all-models 90% stop stays (conductor's reading; the user expects the week not to max out).
+7. **Native x64 (2026-12-04):** asked whether the portable N64 CPU becomes the default once it matches the x64 engine; answer: "for both n64 and x86, x64 engines is the last resort. we do not work on native x64 until we have truly ran out of options."
+   - No climb spends work on a native x64 engine, on N64 or x86. Every speed hypothesis targets the portable .NET paths.
+   - N64: the portable IL CPU becomes the default when it matches the existing x64 engine (conductor's reading); the x64 engine stays as it is, as a switch and a comparison number, and gets no new work.
+   - A native x64 idea may only be raised after a climb is parked with a written verdict that the portable options are exhausted, and it is asked first.
+8. **Real-CPU truth tool (2026-12-04, picked in the question dialog):** "Yes (Recommended)". A test-only program may run generated 32-bit snippets on the real CPUs (dev PC and fleet) and record flags, registers and faults. Native code only inside that tool; built when X86-SILICON is promoted.
+9. **Downloads (2026-12-04, dialog):** "Yes, both (Recommended)": AccuracyCoin (NES) and n64-systemtest (N64), each sha256-pinned and recorded; licences checked and reported before use. Any other download is asked separately.
+10. **Build box (2026-12-04, dialog):** "Only if builds queue (Recommended)": one fleet PC gets the .NET SDK as a recorded zip (no installer) only when the dev PC build lane's median wait passes 15 minutes.
+11. **Assumptions (2026-12-04, dialog):** "All four OK (Recommended)":
+    - the Quake II headline run takes both workline slots for about 10 minutes at merge points;
+    - PEARL runs one measurement at each summit and nothing else;
+    - the 13 old x86 speed branches are judged from their notes, re-measured if not dead, nothing deleted;
+    - the parked game items stay parked.
+
+The user closed the interview with "we gotta get this rolling".
 
 ## ROM store (built 2026-12-04)
 
