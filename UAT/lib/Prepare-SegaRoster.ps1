@@ -15,6 +15,9 @@ param(
     [string]$GgLibrary = 'X:\EMULATION\Sega Game Gear',
     [string]$List = (Join-Path $PSScriptRoot '..\..\Workshop\Sega\mesen\roster-scripts.tsv')
 )
+. (Join-Path $PSScriptRoot 'RomStore.ps1')   # the local ROM store's mirrors of the two libraries first
+if (-not $PSBoundParameters.ContainsKey('SmsLibrary')) { $SmsLibrary = Resolve-RomStoreDir $SmsLibrary }
+if (-not $PSBoundParameters.ContainsKey('GgLibrary')) { $GgLibrary = Resolve-RomStoreDir $GgLibrary }
 $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
 if (-not (Test-Path -LiteralPath $List)) { Write-Host "roster list not found ($List)"; exit 0 }
 $names = @(Get-Content -LiteralPath $List | Where-Object { $_ -notmatch '^#' -and $_.Trim().Length -gt 0 } | ForEach-Object { ($_ -split "`t")[0] })

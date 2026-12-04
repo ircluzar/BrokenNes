@@ -109,7 +109,65 @@ runner could not run (no Workshop build, no manifests, nothing matched the filte
 Prerequisite: `dotnet build Workshop/BrokenNes.Workshop.csproj -c Release`. The runner shells out to
 `Workshop\bin\Release\net10.0-windows\BrokenNes.Workshop.exe` and refuses to run without it. Note
 the story-ROM cases resolve against `Windows\bin\Release\...\Data\story\`, so a Release build of
-BrokenNes.Windows is needed for those too.
+BrokenNes.Windows is needed for those too (since 2026-12-04 the repository's own `Windows\Data\story`
+serves when that build is not there, as in a git worktree).
+
+## Where the ROMs come from: the local ROM store
+
+ROMs are never in git. Since 2026-12-04 every runner looks in the **local ROM store** first:
+`C:\BrokenNes-work\romstore` (`BROKENNES_ROMSTORE` overrides; its `README.txt` describes the layout,
+`index.json` the files). The manifests, `determinism-roms.txt` and the Workshop tests still *name* a
+ROM by the path it had on the NAS (`X:\EMULATION\<library>\...`, `T:\BrokenDev\...`, `T:\VRUN_Demo\...`)
+or in a folder rebuilt from it (`C:\BrokenNes-work\sega_roms`, `sega_roster`, the 65-o-borked corpus
+folder); one lookup turns that name into the store's copy of the same bytes:
+
+- PowerShell: `UAT/lib/RomStore.ps1` (`Resolve-RomStorePath`, `Resolve-RomStoreDir`), called by
+  `Resolve-RomPath` in `run-suite.ps1` for every case of every manifest, and by the entry points.
+- C#: `Workshop/RomStore.cs` (`RomStore.Map`, `RomStore.Dir`, `RomStore.Roster`, `RomStore.Corpus`),
+  also compiled into `tools/butcher-*`.
+
+**A name the store lacks.** A path on this machine (C:, a relative path) is used as written. A path
+on the NAS (`X:`, `T:`, `P:`, `\\STORAGE`) is **not read**: one line says `ROM not in local store: <name>`
+and the case is a SKIP with that reason (a Workshop test: NOT RUN). The lookup hands back
+`<store>\NOT-IN-LOCAL-STORE\<name>`, a path that never exists, so every caller's own "ROM not found"
+branch does the skipping. `BROKENNES_ALLOW_NAS=1` turns the old behaviour back on (the NAS path as
+written is tried). With `-StrictMissing` such a case is a FAIL, as any missing ROM.
+
+**An explicit path wins.** The entry points (`UAT/entrypoints/*.ps1`) and the Prepare-Sega scripts map
+only their *default*: `-Rom <path>`, `-GbcRom`, `-Library` ... given by hand are used as given
+(that is how today's build of a game is tested instead of the store's snapshot).
+
+**The store is a pinned snapshot.** `user\BrokenDev\env\out\...` holds the builds of the user's games
+as they were on 2026-12-04, and `cases/brokendev.json` pins each by `romSha256`. The pin check is
+still made on every run, so a store copy that is replaced without re-recording says `ROM REBUILT`
+(a FAIL that is not an emulator result). What the suite can no longer notice by itself is a game
+rebuilt *outside* the store: it keeps testing the snapshot. To move the suite to a new build:
+
+1. copy the new ROM (and its symbol files, see below) over the store's copy, one file at a time,
+   and update its `sha256` in the store's `index.json` (`romstore\README.txt`, "Adding a ROM");
+2. run the suite: the case now FAILS with `ROM REBUILT`, which is the notice;
+3. check the game on its own (`brokendev.ps1 verify <project>`), then re-record the case with
+   `run-suite.ps1 -Filter <case> -UpdateGolden` (it stores the new `romSha256` with the new hashes).
+
+To test a fresh build without touching the store, pass it by hand (`-Rom` on an entry point,
+`--vrun` / `--supervrun` on `--check-test` and `--debug-test`).
+
+**ROMs with symbols.** Some Workshop tests need a game *and* the symbol file of the same build
+(`--check-test`, `--debug-test`, `--movie-test`, `--port-test`'s real games, `--timeflow-test pmeasure`).
+`RomStore.WithSymbols` gives the pair, and never mixes builds:
+
+1. the store's ROM, when its `.mlb` / `.sym` / `.noi` sits beside it (today the store has ROMs only);
+2. else the game's own build output on this machine, ROM **and** symbols from that one folder (the
+   game's live workspace: `BROKENDEV_LIVE_<NAME>` or the folder of that name beside the repository,
+   e.g. `VRUN_Nes_Dev\sys0\simulations\VRUN\build`), refused when the two files were written more
+   than 15 minutes apart;
+3. else NOT RUN: `symbols not in the local store`. Such a test never passes on an empty symbol list.
+
+The path as written is otherwise used only when the store does not have the file, so a machine
+without a store behaves as before (apart from the NAS rule above). `BROKENNES_MD_ROMS`, `BROKENNES_SNES_ROMS`, `BROKENNES_GB_ROMS` (and `_NES_`,
+`_GBC_`, `_GG_`) name a folder of one console's games and win over the store for that library;
+`BROKENNES_SMS_ROMS` / `BROKENNES_SEGA_ROMS` still name a roster folder (`sms\`, `gg\`, `md\` inside)
+and fall back to the store, which has that layout.
 
 ## What each manifest covers
 

@@ -416,14 +416,17 @@ internal static class MovieTestCli
     private static void Games(string dir)
     {
         string home = Environment.GetEnvironmentVariable("BROKENDEV_HOME") is { Length: > 0 } e ? e : @"T:\BrokenDev\env";
-        foreach (var (name, rom, sym, script, frames) in new[]
+        foreach (var (name, named, ext, script, frames) in new[]
         {
-            ("VRUN", Path.Combine(home, "out", "vrun-nes", "vrun_game.nes"), Path.Combine(home, "out", "vrun-nes", "vrun_game.mlb"), "120:Start,132:,400:Right,600:Right+B,700:Right", 900),
-            ("Super VRUN", Path.Combine(home, "out", "supervrun", "supervrun.sfc"), Path.Combine(home, "out", "supervrun", "supervrun.sym"), "200:Start,206:,400:Start,406:,600:Right,700:", 900),
+            ("VRUN", Path.Combine(home, "out", "vrun-nes", "vrun_game.nes"), ".mlb", "120:Start,132:,400:Right,600:Right+B,700:Right", 900),
+            ("Super VRUN", Path.Combine(home, "out", "supervrun", "supervrun.sfc"), ".sym", "200:Start,206:,400:Start,406:,600:Right,700:", 900),
         })
         {
-            if (!File.Exists(rom)) { NotRun($"{name}: record and replay", $"{rom} is not built here"); continue; }
-            var syms = File.Exists(sym) ? new List<string> { sym } : new List<string>();
+            // the ROM and its symbols come from the SAME build (RomStore.WithSymbols; the symbols used to be read from BROKENDEV_HOME while
+            // the ROM came from the store: two builds, and a NAS read). No symbols of the ROM's build: NOT RUN, said loudly.
+            var (rom, syms, whyNot) = RomStore.WithSymbols(named, ext);
+            if (!File.Exists(rom)) { NotRun($"{name}: record and replay", RomStore.IsMiss(rom) ? RomStore.Why(rom) : $"{rom} is not built here"); continue; }
+            if (syms.Count == 0) { NotRun($"{name}: record and replay (with its symbols)", whyNot); continue; }
             Movie mv;
             var sw = Stopwatch.StartNew();
             using (var m = MovieMachine.Open(rom, null, "", "fceux", false, true, syms)) mv = MoviePlayer.Record(m, script, "", frames, 60, Array.Empty<(string, string)>(), "");

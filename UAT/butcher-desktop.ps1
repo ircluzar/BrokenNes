@@ -42,6 +42,7 @@ $games = @(
     @{ c = 'sms';  rom = 'X:\EMULATION\Sega Master System\Sonic The Hedgehog 2 (Europe) (v1.1).sms' },
     @{ c = 'md';   rom = 'X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin' }
 )
+. (Join-Path $PSScriptRoot 'lib\RomStore.ps1'); foreach ($g in $games) { $g.rom = Resolve-RomStorePath $g.rom }   # the local ROM store's copy first (BROKENNES_ROMSTORE); the path as given only when the store lacks it
 $presetDir = Join-Path $Repo 'Windows\Webmodules\ButcheringMode\builtins'
 
 function Api($m, $p, $body = $null) {

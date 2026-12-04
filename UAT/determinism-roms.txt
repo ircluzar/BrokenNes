@@ -1,4 +1,6 @@
-# --determinism-test's ROM list: console | path | label. A missing file is NOT RUN (never a pass). Commercial ROMs stay on X:\ (read only), never in git.
+# --determinism-test's ROM list: console | path | label. A missing file is NOT RUN (never a pass). ROMs are never in git.
+# Each path is the file's NAS name; the reader maps it to the local ROM store first (Workshop\RomStore.cs: BROKENNES_ROMSTORE, default
+# C:\BrokenNes-work\romstore: X:\EMULATION\<library> -> <console>\ or lib\<console>\, T:\ -> user\) and reads the NAS only when the store lacks the file.
 # the user's games (T:\VRUN_Demo)
 nes  | T:\VRUN_Demo\VRUN CTW\NES (MMC3)\VRUN_CTW_MMC3_2026-11-14_6838abc.nes | VRUN CTW (MMC3)
 nes  | T:\VRUN_Demo\VRUN CTW\NES (mapper 30)\VRUN_CTW_m30_2026-11-14_6838abc.nes | VRUN CTW (mapper 30)
@@ -12,8 +14,8 @@ gbc  | T:\VRUN_Demo\_Music tests\Vaults GB\VRUN_Vaults_GB_MusicTest_73a03bc.gbc 
 sms  | T:\VRUN_Demo\VRUN CTW\SMS\VRUN_CTW_SMS_2026-11-10_mmc3.sms | VRUN CTW (SMS)
 sms  | T:\VRUN_Demo\VRUN Vaults of Obsolete Code\SMS (Nested GG to SMS)\VRUN_Vaults_GG_on_SMS_87aff3f4.sms | Vaults GG on SMS
 gg   | T:\VRUN_Demo\VRUN Vaults of Obsolete Code\Game Gear\VRUN_Vaults_GG_9ea616a.gg | Vaults (GG)
-md   | T:\VRUN_Demo\Super VRUN\Genesis\supervrun_md_338a853.bin | Super VRUN (Genesis)
-md   | T:\VRUN_Demo\VRUN CTW\Genesis (Nested SMS to MD, WIP)\VRUN_CTW_SMS_on_MD_wip5.md | VRUN CTW SMS on MD (WIP)
+md   | T:\BrokenDev\Releases\SuperVRUN_MD\2026-11-13_338a853\supervrun_md_338a853.bin | Super VRUN (Genesis)
+md   | T:\BrokenDev\Releases\CTW_SMS_on_MD\2026-11-14_5cfbc2bf\VRUN_CTW_SMS_on_MD_wip5.md | VRUN CTW SMS on MD (WIP)
 md   | T:\VRUN_Demo\_Hardware tests\Genesis Mode 4 test\md_mode4_test.md | Genesis mode 4 test
 # commercial ROMs (X:\EMULATION, read only)
 nes  | X:\EMULATION\Nintendo Entertainment System\Mega Man 2 (U).nes | Mega Man 2

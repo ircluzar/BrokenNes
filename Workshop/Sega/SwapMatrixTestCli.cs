@@ -65,7 +65,7 @@ internal static partial class SwapMatrixTestCli
         catch (Exception ex) { Check($"{title}: the group ran to the end", false, ex.GetType().Name + ": " + ex.Message.Split('\n')[0]); }
     }
 
-    private static string Lib(string rel) => Path.Combine(@"X:\EMULATION", rel);
+    private static string Lib(string rel) => RomStore.Map(Path.Combine(@"X:\EMULATION", rel));
     private static byte[]? LoadMaybe(string path, out string name) { name = Path.GetFileName(path); return File.Exists(path) ? File.ReadAllBytes(path) : null; }
 
     private static string FindUp(string rel)

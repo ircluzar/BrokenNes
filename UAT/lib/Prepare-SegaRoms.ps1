@@ -13,6 +13,7 @@ param(
     [string]$Library = 'X:\EMULATION\Sega Master System',
     [string]$Out = (Join-Path $(if ($env:BROKENNES_WORK) { $env:BROKENNES_WORK } else { 'C:\BrokenNes-work' }) 'sega_roms\sms')
 )
+. (Join-Path $PSScriptRoot 'RomStore.ps1'); if (-not $PSBoundParameters.ContainsKey('Library')) { $Library = Resolve-RomStoreDir $Library }   # the local ROM store's mirror of the library first (the archives are there under their own names)
 $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
 if (-not (Test-Path $sevenZip)) { Write-Host "7-Zip not found ($sevenZip): the Master System cases will SKIP"; exit 0 }
 if (-not (Test-Path $Library)) { Write-Host "library not found ($Library): the Master System cases will SKIP"; exit 0 }

@@ -548,7 +548,11 @@ internal static class WideMessGuestTests
 
     // =========================================================================================================================================== real games
     /// <summary>A game of the user's library: its console, the file, a few presses to reach play (frame: buttons), and the frames to look at.</summary>
-    internal sealed record Game(string Name, ConsoleKind Console, string Path, string Input, int Frames, int[] Moments);
+    internal sealed record Game(string Name, ConsoleKind Console, string Path, string Input, int Frames, int[] Moments)
+    {
+        /// <summary>The local ROM store's copy when it has the file (RomStore.Map), else the library path as written.</summary>
+        public string Path { get; init; } = RomStore.Map(Path);
+    }
 
     internal static readonly string Lib = @"X:\EMULATION", Roster = System.IO.Path.Combine((Environment.GetEnvironmentVariable("BROKENNES_WORK") ?? @"C:\BrokenNes-work"), @"sega_roster");
 

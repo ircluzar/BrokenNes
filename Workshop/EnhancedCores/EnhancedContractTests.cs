@@ -245,7 +245,7 @@ internal static class EnhancedContractTests
     /// <summary>A real game (Sonic 1, when its ROM is on this machine): into Green Hill, its music on the enhanced chip opens the banks it needs and no voice goes without a channel; on the stock chip voices are dropped and counted.</summary>
     private static void RealGenesisGame()
     {
-        string rom = Environment.GetEnvironmentVariable("BROKENNES_TEST_SONIC") is { Length: > 0 } e ? e : @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin";
+        string rom = Environment.GetEnvironmentVariable("BROKENNES_TEST_SONIC") is { Length: > 0 } e ? e : RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin");
         if (!System.IO.File.Exists(rom)) { Console.WriteLine($"  NOT RUN  Sonic 1 on the enhanced sound chip: no ROM at {rom} (BROKENNES_TEST_SONIC)"); return; }
         var script = PictureBridgeCli.ParseInput("450:Start,460:");
         (int open, long without, long syncs) Run(string apu)

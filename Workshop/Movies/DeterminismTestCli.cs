@@ -62,7 +62,7 @@ internal static class DeterminismTestCli
                 if (l.Length == 0 || l.StartsWith('#')) continue;
                 var p = l.Split('|', 3, StringSplitOptions.TrimEntries);
                 if (p.Length < 2) continue;
-                roms.Add((p[0].ToLowerInvariant(), Environment.ExpandEnvironmentVariables(p[1]), p.Length > 2 ? p[2] : Path.GetFileName(p[1])));
+                roms.Add((p[0].ToLowerInvariant(), RomStore.Map(Environment.ExpandEnvironmentVariables(p[1])), p.Length > 2 ? p[2] : Path.GetFileName(p[1])));   // the local ROM store's copy first; the listed path only when the store lacks it
             }
         else Console.WriteLine($"NOT RUN  the ROM list {list} is missing: only the built-in test ROMs run");
 

@@ -188,7 +188,7 @@ internal static class SessionStateSuite
     // ------------------------------------------------------------------------------------------------ the Game Boy
     private static IEnumerable<SmsCheck> GameBoyChecks(SmsSuiteContext ctx)
     {
-        string dir = Environment.GetEnvironmentVariable("BROKENNES_GB_ROMS") is { Length: > 0 } e ? e : @"X:\EMULATION\GameBoy";
+        string dir = Environment.GetEnvironmentVariable("BROKENNES_GB_ROMS") is { Length: > 0 } e ? e : RomStore.Dir(@"X:\EMULATION\GameBoy");
         var games = new[] { "Super Mario Land (W) (V1.1) [!].zip", "Legend of Zelda, The - Link's Awakening (U) (V1.2) [!].zip" };
         bool any = false;
         foreach (var file in games)
@@ -246,7 +246,7 @@ internal static class SessionStateSuite
     /// </summary>
     private static IEnumerable<SmsCheck> SnesChecks()
     {
-        string dir = Environment.GetEnvironmentVariable("BROKENNES_SNES_ROMS") is { Length: > 0 } e ? e : @"X:\EMULATION\Super Nintendo";
+        string dir = Environment.GetEnvironmentVariable("BROKENNES_SNES_ROMS") is { Length: > 0 } e ? e : RomStore.Dir(@"X:\EMULATION\Super Nintendo");
         string? zip = null;
         if (Directory.Exists(dir))
         {
