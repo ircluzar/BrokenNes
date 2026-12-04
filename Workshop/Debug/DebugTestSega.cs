@@ -535,9 +535,9 @@ internal static partial class DebugTestCli
     {
         var games = new (string name, string path, ConsoleKind kind)[]
         {
-            ("Sonic 2 (Master System)", @"X:\EMULATION\Sega Master System\Sonic The Hedgehog 2 (Europe) (v1.1).sms", ConsoleKind.MasterSystem),
-            ("Sonic (Game Gear)", @"X:\EMULATION\Sega Game Gear\Sonic The Hedgehog (U) (V1.1) [!].gg", ConsoleKind.GameGear),
-            ("Sonic (Genesis)", @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin", ConsoleKind.Genesis),
+            ("Sonic 2 (Master System)", RomStore.Map(@"X:\EMULATION\Sega Master System\Sonic The Hedgehog 2 (Europe) (v1.1).sms"), ConsoleKind.MasterSystem),
+            ("Sonic (Game Gear)", RomStore.Map(@"X:\EMULATION\Sega Game Gear\Sonic The Hedgehog (U) (V1.1) [!].gg"), ConsoleKind.GameGear),
+            ("Sonic (Genesis)", RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"), ConsoleKind.Genesis),
         };
         foreach (var (name, path, kind) in games)
         {

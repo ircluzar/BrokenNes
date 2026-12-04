@@ -173,6 +173,8 @@ foreach ($mf in $manifestFiles) {
     $manifests += [pscustomobject]@{ File = $mf.FullName; Name = $mf.BaseName; Doc = $doc; Dirty = $false }
 }
 
+. (Join-Path $UatRoot 'lib\RomStore.ps1')
+
 function Resolve-RomPath {
     param([string]$Raw, $Roots)
     $p = $Raw
@@ -183,8 +185,20 @@ function Resolve-RomPath {
     }
     $p = [Environment]::ExpandEnvironmentVariables($p)   # a root may be %TEMP%\something (the Sega cases' generated programs) or name %LOCALAPPDATA% (the Sega session cases keep unpacked ROMs under it)
     $p = $p -replace '/', '\'
+    # The local ROM store first (lib\RomStore.ps1; BROKENNES_ROMSTORE, default C:\BrokenNes-work\romstore): a NAS path (X:\EMULATION, T:\),
+    # a rebuilt folder (sega_roms, sega_roster) or the corpus folder (build output, absent from a worktree) resolves to the store's copy
+    # of the same bytes. The path as written is used only when the store does not have the file.
+    $s = Resolve-RomStorePath -Path $p
+    if ($s -ne $p) { return $s }
     if ([System.IO.Path]::IsPathRooted($p)) { return $p }
-    return (Join-Path $RepoRoot $p)
+    $full = Join-Path $RepoRoot $p
+    # the story ROMs: a case may name the desktop build's copy (Windows\bin\...\Data\story); the repository's own copy
+    # (Windows\Data\story, the same files) serves when that build is not there
+    if (-not (Test-Path -LiteralPath $full)) {
+        $m = [regex]::Match($p, '(?i)(?:^|\\)Data\\story\\(.+)$')
+        if ($m.Success) { $alt = Join-Path $RepoRoot (Join-Path 'Windows\Data\story' $m.Groups[1].Value); if (Test-Path -LiteralPath $alt) { return $alt } }
+    }
+    return $full
 }
 
 # Flatten every manifest into a work list, applying -Filter.

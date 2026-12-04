@@ -338,12 +338,12 @@ internal static partial class TimeflowTestCli
         var roms = new List<(string Name, string? Path, string? Console)>
         {
             ("NES planted game", nes, null), ("SNES test ROM", snes, null), ("Game Boy test ROM", gb, null),
-            ("VRUN (NES)", Path.Combine(real, "out", "vrun-nes", "vrun_game.nes"), "nes"),
-            ("Super VRUN (SNES)", Path.Combine(real, "out", "supervrun", "supervrun.sfc"), "snes"),
-            ("Super Mario World (SNES)", @"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc", "snes"),
+            ("VRUN (NES)", RomStore.Map(Path.Combine(real, "out", "vrun-nes", "vrun_game.nes")), "nes"),
+            ("Super VRUN (SNES)", RomStore.Map(Path.Combine(real, "out", "supervrun", "supervrun.sfc")), "snes"),
+            ("Super Mario World (SNES)", RomStore.Map(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc"), "snes"),
             ("WideMess sample", FindUp("WideMess", "testroms", "bin", "devkit_sample.wms"), "wms"),
-            ("Vaults of Obsolete Code (GBC)", Path.Combine(real, "out", "vrun-voc", "vrun_voc.gbc"), "gbc"),
-            ("Link's Awakening DX (GBC)", @"X:\EMULATION\Nintendo Game Boy Color\Legend of Zelda, The - Link's Awakening DX (USA, Europe) (Rev 2) (SGB Enhanced) (GB Compatible).gbc", "gbc"),
+            ("Vaults of Obsolete Code (GBC)", RomStore.Map(Path.Combine(real, "out", "vrun-voc", "vrun_voc.gbc")), "gbc"),
+            ("Link's Awakening DX (GBC)", RomStore.Map(@"X:\EMULATION\Nintendo Game Boy Color\Legend of Zelda, The - Link's Awakening DX (USA, Europe) (Rev 2) (SGB Enhanced) (GB Compatible).gbc"), "gbc"),
         };
         foreach (var (name, path, console) in roms)
         {

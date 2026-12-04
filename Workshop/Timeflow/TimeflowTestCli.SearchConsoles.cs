@@ -51,9 +51,9 @@ internal static partial class TimeflowTestCli
         new byte[] { 0xF3, 0x3E, 0x8E, 0xD3, 0x7F, 0x3E, 0x0F, 0xD3, 0x7F, 0x3E, 0x90, 0xD3, 0x7F, 0x18, 0xFE }.CopyTo(sms, 0);
         System.Text.Encoding.ASCII.GetBytes("TMR SEGA").CopyTo(sms, 0x7FF0); sms[0x7FFF] = 0x4C;
         var cases = new List<(string Name, string Rom, string Console)> { ("Master System tone", DebugTestRoms.Write(dir, "tone.sms", sms), "sms") };
-        foreach (var (n, p, c) in new[] { ("Sonic 2 (Master System)", @"X:\EMULATION\Sega Master System\Sonic The Hedgehog 2 (Europe) (v1.1).sms", "sms"),
-                                          ("Sonic (Game Gear)", @"X:\EMULATION\Sega Game Gear\Sonic The Hedgehog (U) (V1.1) [!].gg", "gg"),
-                                          ("Sonic (Genesis)", @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin", "md") })
+        foreach (var (n, p, c) in new[] { ("Sonic 2 (Master System)", RomStore.Map(@"X:\EMULATION\Sega Master System\Sonic The Hedgehog 2 (Europe) (v1.1).sms"), "sms"),
+                                          ("Sonic (Game Gear)", RomStore.Map(@"X:\EMULATION\Sega Game Gear\Sonic The Hedgehog (U) (V1.1) [!].gg"), "gg"),
+                                          ("Sonic (Genesis)", RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"), "md") })
             if (System.IO.File.Exists(p)) cases.Add((n, p, c)); else Console.WriteLine($"  (not on this machine: {p})");
         var (mdRom, _, _, _) = BrokenNes.Workshop.Debug.SegaDebugTestRoms.Genesis();
         cases.Add(("Genesis test ROM", DebugTestRoms.Write(dir, "drain.md", mdRom), "md"));

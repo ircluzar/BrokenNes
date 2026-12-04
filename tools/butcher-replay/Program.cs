@@ -25,15 +25,15 @@ for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Paren
 string corpus = Path.Combine(repo, "SubProjects/65-o-borked/bin/Debug/net8.0/roms");
 var lib = new Dictionary<string, (ConsoleKind k, string rom)>
 {
-    ["nes"] = (ConsoleKind.Nes, Path.Combine(corpus, "Super Mario Bros. (JU) (PRG0) [!].nes")),
+    ["nes"] = (ConsoleKind.Nes, RomStore.Map(Path.Combine(corpus, "Super Mario Bros. (JU) (PRG0) [!].nes"))),
     ["nes2"] = (ConsoleKind.Nes, Path.Combine(corpus, "Mega Man 2 (U).nes")),
-    ["gb"] = (ConsoleKind.GameBoy, "X:/EMULATION/GameBoy/Super Mario Land (W) (V1.1) [!].zip"),
-    ["gbc"] = (ConsoleKind.GameBoyColor, "X:/EMULATION/GameBoy Color/1942 (USA).gbc"),
-    ["sms"] = (ConsoleKind.MasterSystem, "X:/EMULATION/Sega Master System/Sonic The Hedgehog 2 (Europe) (v1.1).sms"),
-    ["gg"] = (ConsoleKind.GameGear, "X:/EMULATION/Sega Game Gear/Sonic The Hedgehog (U) (V1.1) [!].gg"),
-    ["md"] = (ConsoleKind.Genesis, "X:/EMULATION/Sega Genesis/Sonic the Hedgehog (JUE) [!].bin"),
-    ["snes"] = (ConsoleKind.Snes, "X:/EMULATION/Super Nintendo/Super Nintendo (U)/Super Mario World (U) [!].smc"),
-    ["wm"] = (ConsoleKind.WideMess, "X:/EMULATION/Super Nintendo/Super Nintendo (U)/Super Mario World (U) [!].smc"),
+    ["gb"] = (ConsoleKind.GameBoy, RomStore.Map("X:/EMULATION/GameBoy/Super Mario Land (W) (V1.1) [!].zip")),
+    ["gbc"] = (ConsoleKind.GameBoyColor, RomStore.Map("X:/EMULATION/GameBoy Color/1942 (USA).gbc")),
+    ["sms"] = (ConsoleKind.MasterSystem, RomStore.Map("X:/EMULATION/Sega Master System/Sonic The Hedgehog 2 (Europe) (v1.1).sms")),
+    ["gg"] = (ConsoleKind.GameGear, RomStore.Map("X:/EMULATION/Sega Game Gear/Sonic The Hedgehog (U) (V1.1) [!].gg")),
+    ["md"] = (ConsoleKind.Genesis, RomStore.Map("X:/EMULATION/Sega Genesis/Sonic the Hedgehog (JUE) [!].bin")),
+    ["snes"] = (ConsoleKind.Snes, RomStore.Map("X:/EMULATION/Super Nintendo/Super Nintendo (U)/Super Mario World (U) [!].smc")),
+    ["wm"] = (ConsoleKind.WideMess, RomStore.Map("X:/EMULATION/Super Nintendo/Super Nintendo (U)/Super Mario World (U) [!].smc")),
 };
 var (kind, rom) = lib[console];
 if (kind == ConsoleKind.WideMess) Consoles.WideMessEnabled = true;

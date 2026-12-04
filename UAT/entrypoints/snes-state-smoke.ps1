@@ -30,6 +30,7 @@ param(
     # a folder with the SNES library (the real-game check is skipped, with the reason, when Super Mario World is not in it)
     [string]$Library = 'X:\EMULATION\Super Nintendo\Super Nintendo (U)'
 )
+. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); $Library = Resolve-RomStoreDir $Library   # the local ROM store's copy first (BROKENNES_ROMSTORE); the path as given only when the store lacks it
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $sw = [Diagnostics.Stopwatch]::StartNew()

@@ -109,7 +109,28 @@ runner could not run (no Workshop build, no manifests, nothing matched the filte
 Prerequisite: `dotnet build Workshop/BrokenNes.Workshop.csproj -c Release`. The runner shells out to
 `Workshop\bin\Release\net10.0-windows\BrokenNes.Workshop.exe` and refuses to run without it. Note
 the story-ROM cases resolve against `Windows\bin\Release\...\Data\story\`, so a Release build of
-BrokenNes.Windows is needed for those too.
+BrokenNes.Windows is needed for those too (since 2026-12-04 the repository's own `Windows\Data\story`
+serves when that build is not there, as in a git worktree).
+
+## Where the ROMs come from: the local ROM store
+
+ROMs are never in git. Since 2026-12-04 every runner looks in the **local ROM store** first:
+`C:\BrokenNes-work\romstore` (`BROKENNES_ROMSTORE` overrides; its `README.txt` describes the layout,
+`index.json` the files). The manifests, `determinism-roms.txt` and the Workshop tests still *name* a
+ROM by the path it had on the NAS (`X:\EMULATION\<library>\...`, `T:\BrokenDev\...`, `T:\VRUN_Demo\...`)
+or in a folder rebuilt from it (`C:\BrokenNes-work\sega_roms`, `sega_roster`, the 65-o-borked corpus
+folder); one lookup turns that name into the store's copy of the same bytes:
+
+- PowerShell: `UAT/lib/RomStore.ps1` (`Resolve-RomStorePath`, `Resolve-RomStoreDir`), called by
+  `Resolve-RomPath` in `run-suite.ps1` for every case of every manifest, and by the entry points.
+- C#: `Workshop/RomStore.cs` (`RomStore.Map`, `RomStore.Dir`, `RomStore.Roster`, `RomStore.Corpus`),
+  also compiled into `tools/butcher-*`.
+
+The path as written is used only when the store does not have the file, so a machine without a store
+behaves as before. `BROKENNES_MD_ROMS`, `BROKENNES_SNES_ROMS`, `BROKENNES_GB_ROMS` (and `_NES_`,
+`_GBC_`, `_GG_`) name a folder of one console's games and win over the store for that library;
+`BROKENNES_SMS_ROMS` / `BROKENNES_SEGA_ROMS` still name a roster folder (`sms\`, `gg\`, `md\` inside)
+and fall back to the store, which has that layout.
 
 ## What each manifest covers
 

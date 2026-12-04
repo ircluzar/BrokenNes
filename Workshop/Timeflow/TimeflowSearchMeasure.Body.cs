@@ -121,7 +121,7 @@ internal static partial class TimeflowSearchMeasure
     private static JsonArray Real(string scratch, int frames)
     {
         string env = @"T:\BrokenDev\env";
-        var games = new[] { ("VRUN (NES)", Path.Combine(env, "out", "vrun-nes", "vrun_game.nes"), "nes"), ("Super VRUN (SNES)", Path.Combine(env, "out", "supervrun", "supervrun.sfc"), "snes") };
+        var games = new[] { ("VRUN (NES)", RomStore.Map(Path.Combine(env, "out", "vrun-nes", "vrun_game.nes")), "nes"), ("Super VRUN (SNES)", RomStore.Map(Path.Combine(env, "out", "supervrun", "supervrun.sfc")), "snes") };
         var a = new JsonArray();
         foreach (var (name, path, console) in games)
         {
