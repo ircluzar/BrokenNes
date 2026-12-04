@@ -47,6 +47,9 @@ internal static class FlpChecks
         new("fl-volume", "an FL channel volume knob off its default (78%) gives the note line on every back end (VRUN NES, CTW SMS, Vaults GB / GG, Super VRUN), the default gives none; overworld's real knobs", FlVolume),
         new("adlib-sv", "AdLib back end (x86 PC console instances) -> Super VRUN DOS / 95 song blob: voices, the instances' own patches (bank and OPC1), fence OVER for non-AdLib PC chips, played by dos_snd.c's run_tick on the AdLib: A4, a slide's end, the loop", AdlibChecks.Sv),
         new("adlib-vaults", "AdLib back end -> Vaults DOS AdLib song (dos_opl.c's player format): header, SBI patches, 3-voice fence, played by a model of the player on the AdLib: A4", AdlibChecks.Vaults),
+        new("album-notes", "the SNES album's 22 FL 10 sources and their BrokenNes2 projects: the notes, layers, tempo map, CC 7 and bends the album's own FL 10 path plays; the last channel's own plugin", FlpAlbumChecks.Notes),
+        new("album-fl2026", "the user's FL 2026 save of drn: the FL 10 source's notes, the tempo map, the channel knobs as CC 7 / CC 10, a preset per part; the events not read listed", FlpAlbumChecks.Fl2026),
+        new("reader-automation", "a project written here: tempo steps and a ramp, volume / pan / pitch clips, a layer, FL 10 playlists of 15 / 30 / 55 items, an Edison after the last channel; the JS twin alike", FlpAlbumChecks.Automation),
         new("sv-songs", "every song on every Super VRUN engine: MIDI notes = the model's sounding notes, fence printed (with --out: written)", SvChecks.Songs),
     ];
 
@@ -479,7 +482,7 @@ internal static class FlpChecks
 
     // ---- deliberate bugs ----
 
-    public sealed record Mutant(int Bit, string What, string CaughtBy, int MusicBit = 0);
+    public sealed record Mutant(int Bit, string What, string CaughtBy, int MusicBit = 0, int ReaderBit = 0);
     public static readonly Mutant[] Mutants =
     [
         new(FlpMutants.SlideSignFlipped, "slides glide the wrong way", "fl-pitch"),
@@ -520,6 +523,15 @@ internal static class FlpChecks
         new(AdlibMutants.PatchOrderSwapped, "the AdLib song's patch bytes have the modulator and carrier swapped", "adlib-sv"),
         new(AdlibMutants.OctaveUp, "the AdLib song plays an octave up", "adlib-sv"),
         new(AdlibMutants.FenceBlindChip, "the AdLib fence does not see a speaker instance", "adlib-sv"),
+        new(0, "the playlist item size guessed from the event length (88 / 60 / 32, the rule before 2026-12-03)", "album-notes", ReaderBit: FlpReaderMutants.ItemSizeGuessed),
+        new(0, "the mixer slot after the last channel read as that channel's plugin", "album-notes", ReaderBit: FlpReaderMutants.MixerSlotIsChannel),
+        new(0, "a layer's notes stay on the layer", "album-notes", ReaderBit: FlpReaderMutants.LayerNotesKept),
+        new(0, "tempo automation ignored", "album-fl2026", ReaderBit: FlpReaderMutants.TempoAutomationIgnored),
+        new(0, "the channel knobs not read as CC 7 / CC 10", "album-fl2026", ReaderBit: FlpReaderMutants.KnobsIgnored),
+        new(0, "the playlist item size guessed (synthetic FL 10 playlists)", "reader-automation", ReaderBit: FlpReaderMutants.ItemSizeGuessed),
+        new(0, "the mixer slot read as the last channel's plugin (synthetic)", "reader-automation", ReaderBit: FlpReaderMutants.MixerSlotIsChannel),
+        new(0, "tempo automation ignored (synthetic)", "reader-automation", ReaderBit: FlpReaderMutants.TempoAutomationIgnored),
+        new(0, "a layer's notes stay on the layer (synthetic)", "reader-automation", ReaderBit: FlpReaderMutants.LayerNotesKept),
     ];
 
     public static int Main(string[] args)
@@ -553,10 +565,10 @@ internal static class FlpChecks
             Console.WriteLine("deliberate bugs (each must be caught by the check named):");
             foreach (var m in Mutants.Where(m => ids == null || ids.Contains(m.CaughtBy)))
             {
-                FlpMutants.Mask = m.Bit; MusicMutate.Mask = m.MusicBit;
+                FlpMutants.Mask = m.Bit; MusicMutate.Mask = m.MusicBit; FlpReaderMutants.Mask = m.ReaderBit;
                 var rep = new ImodelReport();
                 try { All.First(c => c.Id == m.CaughtBy).Run(rep); } catch (Exception e) { rep.Failures.Add("threw: " + e.Message); }
-                FlpMutants.Mask = 0; MusicMutate.Mask = 0;
+                FlpMutants.Mask = 0; MusicMutate.Mask = 0; FlpReaderMutants.Mask = 0;
                 bool caught = rep.Failures.Count > 0;
                 bool skipped = rep.Assertions == 0;
                 if (!caught && !skipped) missed++;

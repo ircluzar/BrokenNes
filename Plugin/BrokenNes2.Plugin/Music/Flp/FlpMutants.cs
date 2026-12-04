@@ -7,3 +7,11 @@ public static class FlpMutants
     public static int Mask;
     public static bool On(int bit) => (Mask & bit) != 0;
 }
+
+/// <summary>The reader's own deliberate bugs (FlpSong.cs), a mask of their own: every bit of <see cref="FlpMutants.Mask"/> is taken by a back end.</summary>
+public static class FlpReaderMutants
+{
+    public const int ItemSizeGuessed = 1, TempoAutomationIgnored = 2, LayerNotesKept = 4, MixerSlotIsChannel = 8, KnobsIgnored = 16;
+    public static int Mask;
+    public static bool On(int bit) => (Mask & bit) != 0;
+}

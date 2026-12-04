@@ -36,9 +36,21 @@ public sealed class FlpInstrument
     public int Rack, Type;
     public string Name = "", Plugin = "";
     public int[]? Levels;
+    /// <summary>A layer channel's children (FL plays its notes on each of them; the reader puts them there).</summary>
+    public List<int> Layer = new();
     public FlpBn2? Bn2;
     public List<FlpNote> Notes = new();
+    /// <summary>The channel's knobs at tick 0 and its automation clips as MIDI: CC 7 (volume), CC 10 (pan), pitch bend (-8192..8191), each [tick, value] by tick.</summary>
+    public FlpControls? Controls;
 }
+
+public sealed class FlpControls
+{
+    public List<(int Tick, int Value)> Cc7 = new(), Cc10 = new(), Bend = new();
+}
+
+/// <summary>An automation clip channel the playlist plays: what it moves ("tempo", "volume", "pan", "pitch", "other"), of which rack channel, FL's parameter number, how many clips.</summary>
+public sealed record FlpAutomation(int Rack, string Target, int Of, int Param, int Clips);
 
 public sealed class FlpSongModel
 {
@@ -46,13 +58,17 @@ public sealed class FlpSongModel
     public int Ppq, TempoMilli, Bytes, End;
     public List<FlpInstrument> Instruments = new();
     public List<string> Caveats = new();
+    /// <summary>The tempo map: [tick, BPM x 1000], the first at tick 0 (the project tempo, or the tempo automation's value there).</summary>
+    public List<(int Tick, int Milli)> TempoMap = new();
+    public List<FlpAutomation> Automation = new();
     public double Tempo => TempoMilli / 1000.0;
 }
 
 public static class FlpSong
 {
     public const string Format = "brokennes-song";
-    public const int Version = 1, SlideFlag = 0x08;
+    public const int Version = 2, SlideFlag = 0x08;   // 2 (2026-12-03): tempo map, layers placed on their children, controls, automation summary
+    public const uint TempoTarget = 0x40000005;
     public static readonly string[] Consoles = ["NES", "GB", "SNES", "SMS", "MD"];
     public static readonly string[] NoteFields = ["start", "end", "key", "fine", "velocity", "pan", "colour", "slide", "pattern"];
 
@@ -60,7 +76,7 @@ public static class FlpSong
     private sealed class RawPattern { public int Index; public List<RawNote> Notes = new(); public int Controllers; }
     private sealed class RawItem { public int Pos, Len, Flags, Pattern, Channel, Start; }
     private sealed class RawArr { public string Name = ""; public List<RawItem> Items = new(); }
-    private sealed class RawChannel { public int Index, Type = -1; public byte[]? NameRaw, PluginRaw, State; public int[]? Levels; }
+    private sealed class RawChannel { public int Index, Type = -1; public byte[]? NameRaw, Name8, PluginRaw, State; public int[]? Levels; public List<int> Layer = new(); public List<(double Beat, double Value)>? Automation; }
 
     private static uint U32(byte[] b, int o) => BitConverter.ToUInt32(b, o);
     private static int I32(byte[] b, int o) => BitConverter.ToInt32(b, o);
@@ -98,6 +114,9 @@ public static class FlpSong
         var channels = new List<RawChannel>();
         var patterns = new Dictionary<int, RawPattern>();
         var arrs = new List<RawArr>();
+        var links = new List<(int Channel, uint Target)>();
+        int tempoSource = 0, tempoFine = 0;
+        byte[]? titleRaw = null;
         RawChannel? ch = null; RawPattern? pat = null; RawArr? arr = null;
         var created = new List<RawPattern>();
         RawPattern PatOf(int n) { if (!patterns.TryGetValue(n, out var x)) { patterns[n] = x = new RawPattern { Index = n }; created.Add(x); } return x; }
@@ -127,9 +146,16 @@ public static class FlpSong
                 case 21: if (ch != null) ch.Type = value; break;
                 case 65: pat = PatOf(value); ch = null; break;
                 case 99: arr = new RawArr(); arrs.Add(arr); ch = null; pat = null; break;
-                case 156: song.TempoMilli = value; break;
+                case 235: case 236: if (!FlpReaderMutants.On(FlpReaderMutants.MixerSlotIsChannel)) { ch = null; pat = null; } break;
+                case 156: song.TempoMilli = value; tempoSource = 156; break;
+                case 66: if (ch == null && pat == null && tempoSource != 156) { song.TempoMilli = value * 1000; tempoSource = 66; } break;
+                case 93: if (ch == null && pat == null) tempoFine = value; break;
+                case 192: if (ch != null) ch.Name8 = data; break;
+                case 94: if (ch != null) ch.Layer.Add(value); break;
+                case 234: if (ch != null) ch.Automation = AutomationOf(data!); break;
+                case 227: if (data!.Length >= 12) links.Add((U16(data, 2), U32(data, 8))); break;
                 case 199: song.FlVersion = Latin1(data!, 0, data!.Length).TrimEnd('\0'); break;
-                case 194: song.Title = Utf16(data); break;
+                case 194: titleRaw = data; break;
                 case 201: if (ch != null) ch.PluginRaw = data; break;
                 case 203: if (ch != null) ch.NameRaw = data; break;
                 case 213: if (ch != null) ch.State = data; break;
@@ -147,8 +173,9 @@ public static class FlpSong
                     break;
                 case 233:
                     {
+                        if (!FlpReaderMutants.On(FlpReaderMutants.MixerSlotIsChannel)) { ch = null; pat = null; }
                         if (arr == null) { arr = new RawArr(); arrs.Add(arr); }
-                        int size = data!.Length % 88 == 0 ? 88 : data.Length % 60 == 0 ? 60 : 32;
+                        int size = PlaylistItemSize(data!, song.FlVersion);
                         for (int k = 0; k + size <= data.Length; k += size)
                         {
                             int bse = U16(data, k + 4), idx = U16(data, k + 6);
@@ -159,11 +186,15 @@ public static class FlpSong
             }
         }
         if (p != end) song.Caveats.Add($"the event stream ended {p - end} bytes off its declared length: a part of the file was not understood");
+        // FL before 11.5 writes its text 8-bit (flpsong.mjs: set from the version once the stream is read; the C# twin never set it before 2026-12-03, so FL 10 names differed)
+        ansiText = PreUnicodeFl(song.FlVersion);
+        song.Title = Utf16(titleRaw);
 
-        var notes = Timeline(song, patterns, created, arrs);
+        var notes = Timeline(song, patterns, created, arrs, out var autos);
+        if (tempoFine != 0) song.Caveats.Add($"FL 10 fine tempo {tempoFine}: not read");
         foreach (var c in channels)
         {
-            var ins = new FlpInstrument { Rack = c.Index, Name = Utf16(c.NameRaw), Plugin = Utf16(c.PluginRaw), Type = c.Type, Levels = c.Levels };
+            var ins = new FlpInstrument { Rack = c.Index, Name = Utf16(c.NameRaw ?? c.Name8), Plugin = Utf16(c.PluginRaw), Type = c.Type, Levels = c.Levels, Layer = new List<int>(c.Layer) };
             if (ins.Plugin.Equals("BrokenNes2", StringComparison.OrdinalIgnoreCase))
             {
                 var st = ReadBn2(c.State, out int rest);
@@ -180,22 +211,153 @@ public static class FlpSong
                     ins.Bn2 = st;
                 }
             }
-            else if (c.Type == 5) song.Caveats.Add($"channel {c.Index} \"{ins.Name}\" is an automation clip: automation is not read");
+            else if (c.Type == 5 && c.Automation == null) song.Caveats.Add($"channel {c.Index} \"{ins.Name}\" is an automation clip with no points: not read");
             song.Instruments.Add(ins);
         }
         var byRack = new Dictionary<int, FlpInstrument>();
         foreach (var i in song.Instruments) byRack[i.Rack] = i;
-        foreach (var n in notes)
+        // a note on a layer channel plays on each of its children (as FL does), not on the layer
+        var layeredOrder = new List<int>(); var layered = new Dictionary<int, int>();
+        void Place(int rack, RawNote n, int depth)
         {
-            if (!byRack.TryGetValue(n.Channel, out var ins)) { song.Caveats.Add($"a note at tick {n.Start} is on rack channel {n.Channel}, which the project does not have: not read"); continue; }
+            if (!byRack.TryGetValue(rack, out var ins)) { song.Caveats.Add($"a note at tick {n.Start} is on rack channel {rack}, which the project does not have: not read"); return; }
+            if (ins.Layer.Count > 0 && !FlpReaderMutants.On(FlpReaderMutants.LayerNotesKept))
+            {
+                if (depth >= 8) { song.Caveats.Add($"a note at tick {n.Start}: layer channel {rack} nests deeper than 8 layers: not read"); return; }
+                if (!layered.ContainsKey(rack)) { layered[rack] = 0; layeredOrder.Add(rack); }
+                layered[rack]++;
+                foreach (int k in ins.Layer) Place(k, n, depth + 1);
+                return;
+            }
             ins.Notes.Add(new FlpNote(n.Start, n.End, n.Key, n.Fine, n.Velocity, n.Pan, n.Colour, (n.Flags & SlideFlag) != 0, n.Pattern));
         }
+        foreach (var n in notes) Place(n.Channel, n, 0);
+        foreach (int r in layeredOrder) song.Caveats.Add($"layer channel {r} \"{byRack[r].Name}\": its {layered[r]} notes play on its children {string.Join(", ", byRack[r].Layer)}");
+        var ctl = Automate(song, channels, links, autos, byRack);
+        foreach (var c in channels) byRack[c.Index].Controls = ControlsOf(c.Levels, ctl.TryGetValue(c.Index, out var a) ? a : null);
         return song;
     }
 
-    private static List<RawNote> Timeline(FlpSongModel song, Dictionary<int, RawPattern> patterns, List<RawPattern> created, List<RawArr> arrs)
+    /// <summary>The playlist item size: by the FL version (before 12: 32 bytes; else 88, 60 or 32), the first that divides the event AND reads as items (every item's pattern base,
+    /// u16 at 4, the same, its track field, u16 at 12, at most 499); none plausible -> the first that divides (the old rule), else 32. The old guess misread FL 10 playlists of
+    /// 15, 30, 45, 55 or 75 items (the SNES album's stn, tmpl, sphr, hs, brk).</summary>
+    public static int PlaylistItemSize(byte[] data, string version)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(version ?? "", @"^(\d+)");
+        int major = m.Success ? int.Parse(m.Groups[1].Value) : 0;
+        int[] cands = major > 0 && major < 12 ? [32] : [88, 60, 32];
+        var fits = cands.Where(z => data.Length % z == 0).ToList();
+        if (FlpReaderMutants.On(FlpReaderMutants.ItemSizeGuessed)) return data.Length % 88 == 0 ? 88 : data.Length % 60 == 0 ? 60 : 32;   // the guess before 2026-12-03
+        foreach (int z in fits)
+        {
+            bool ok = data.Length > 0;
+            for (int k = 0; ok && k + z <= data.Length; k += z) ok = U16(data, k + 4) == U16(data, 4) && U16(data, k + 12) <= 499;
+            if (ok) return z;
+        }
+        return fits.Count > 0 ? fits[0] : 32;
+    }
+
+    private static List<(double Beat, double Value)>? AutomationOf(byte[] d)
+    {
+        if (d.Length < 21) return null;
+        uint count = U32(d, 17);
+        var pts = new List<(double, double)>();
+        for (int i = 0, o = 21; i < count && o + 24 <= d.Length; i++, o += 24) pts.Add((BitConverter.ToDouble(d, o), BitConverter.ToDouble(d, o + 8)));
+        return pts;
+    }
+
+    // ---- automation: tempo map and channel controls (flpsong.mjs `automate`: the SNES album's FL 10 rules, tools/flp/flp2mid.py). Rounded half up in both twins ----
+    private static int Rnd(double x) => (int)Math.Floor(x + 0.5);
+    private static double Clamp(double x, double a, double b) => Math.Max(a, Math.Min(b, x));
+    private static int ClampI(int x, int a, int b) => Math.Max(a, Math.Min(b, x));
+    private static List<(double T, double V)> ClipCurve(List<(double Beat, double Value)> points, RawItem it, int ppq)
+    {
+        var o = new List<(double, double)>(); double b = 0;
+        double end = it.Pos + (double)it.Len;
+        foreach (var p in points) { b += p.Beat; double t = it.Pos + b * ppq; if (t <= end + 1e-6) o.Add((t, p.Value)); }
+        return o;
+    }
+    private static List<(double T, double V)> SampleCurve(List<(double T, double V)> curve, double step)
+    {
+        var res = new List<(double, double)>();
+        for (int i = 0; i + 1 < curve.Count; i++)
+        {
+            var (t0, v0) = curve[i]; var (t1, v1) = curve[i + 1];
+            res.Add((t0, v0));
+            if (t1 > t0 && v1 != v0) for (double t = t0 + step; t < t1 - 1e-6; t += step) res.Add((t, v0 + (v1 - v0) * (t - t0) / (t1 - t0)));
+        }
+        if (curve.Count > 0) res.Add(curve[^1]);
+        return res;
+    }
+    private static string? Knob(uint target) => (target & 0xFFFF) switch { 0 => "volume", 1 => "pan", 4 => "pitch", _ => null };
+
+    private static Dictionary<int, FlpControls> Automate(FlpSongModel song, List<RawChannel> channels, List<(int Channel, uint Target)> links, List<RawItem> autos, Dictionary<int, FlpInstrument> byRack)
+    {
+        var chans = new Dictionary<int, RawChannel>(); foreach (var c in channels) chans[c.Index] = c;
+        var link = new Dictionary<int, uint>(); foreach (var l in links) link[l.Channel] = l.Target;
+        var tempoPts = new List<(double T, double Bpm)>();
+        var ctl = new Dictionary<int, FlpControls>();
+        var usedOrder = new List<int>(); var used = new Dictionary<int, FlpAutomation>();
+        FlpControls CtlOf(int r) { if (!ctl.TryGetValue(r, out var x)) ctl[r] = x = new FlpControls(); return x; }
+        foreach (var it in autos)
+        {
+            if (!chans.TryGetValue(it.Channel, out var c) || c.Automation == null) { song.Caveats.Add($"playlist clip at tick {it.Pos} is an audio/automation clip of channel {it.Channel}: not read"); continue; }
+            bool has = link.TryGetValue(it.Channel, out uint tgt);
+            int of = has && tgt != TempoTarget ? (int)(tgt >> 16) : -1;
+            string? knob = has ? Knob(tgt) : null;
+            string kind = has && tgt == TempoTarget ? "tempo" : of >= 0 && byRack.ContainsKey(of) && knob != null ? knob : "other";
+            if (!used.TryGetValue(it.Channel, out var u)) { u = new FlpAutomation(it.Channel, kind, kind == "tempo" ? -1 : of, has && kind != "tempo" ? (int)(tgt & 0xFFFF) : -1, 0); usedOrder.Add(it.Channel); }
+            used[it.Channel] = u with { Clips = u.Clips + 1 };
+            var curve = ClipCurve(c.Automation, it, song.Ppq);
+            if (kind == "tempo") foreach (var (t, v) in SampleCurve(curve, song.Ppq / 4.0)) tempoPts.Add((t, 60 + 120 * v));
+            else if (kind == "volume") foreach (var (t, v) in SampleCurve(curve, song.Ppq / 16.0)) CtlOf(of).Cc7.Add((Rnd(t), ClampI(Rnd(v * 127), 0, 127)));
+            else if (kind == "pan") foreach (var (t, v) in SampleCurve(curve, song.Ppq / 16.0)) CtlOf(of).Cc10.Add((Rnd(t), ClampI(Rnd(v * 127), 0, 127)));
+            else if (kind == "pitch") foreach (var (t, v) in SampleCurve(curve, song.Ppq / 16.0)) CtlOf(of).Bend.Add((Rnd(t), ClampI(Rnd((v - 0.5) * 2 * 8192), -8192, 8191)));
+        }
+        foreach (int r in usedOrder)
+            if (used[r].Target == "other")
+                song.Caveats.Add($"automation clip channel {r} \"{Utf16(chans[r].NameRaw ?? chans[r].Name8)}\" moves {(link.TryGetValue(r, out uint tg) ? "0x" + tg.ToString("x") : "a target the project does not link")}: not read");
+        // the tempo map: [tick, BPM x 1000]
+        var tmap = new List<(int Tick, int Milli)> { (0, song.TempoMilli) };
+        if (!FlpReaderMutants.On(FlpReaderMutants.TempoAutomationIgnored))
+            foreach (var (t, bpm) in tempoPts.OrderBy(x => x.T).ThenBy(x => x.Bpm))
+            {
+                int milli = Rnd(Clamp(bpm, 10, 522) * 1000);
+                if (t <= 0) { var keep = tmap.Where(x => x.Tick > 0).ToList(); tmap = [(0, milli), .. keep]; }
+                else if (milli != tmap[^1].Milli) tmap.Add((Rnd(t), milli));
+            }
+        song.TempoMap.Clear();
+        foreach (var x in tmap)
+        {
+            if (song.TempoMap.Count > 0 && song.TempoMap[^1].Tick == x.Tick) song.TempoMap[^1] = x;
+            else if (song.TempoMap.Count == 0 || song.TempoMap[^1].Milli != x.Milli) song.TempoMap.Add(x);
+        }
+        song.Automation.AddRange(usedOrder.Select(r => used[r]).OrderBy(a => a.Rack));
+        return ctl;
+    }
+
+    /// <summary>The channel's controls: its knobs at tick 0 (when FL wrote them), then its automation, by tick (stable), a value equal to the one before dropped.</summary>
+    private static FlpControls ControlsOf(int[]? levels, FlpControls? auto)
+    {
+        var c = new FlpControls();
+        List<(int Tick, int Value)> Merge(List<(int Tick, int Value)> start, List<(int Tick, int Value)>? more)
+        {
+            var all = start.Concat(more ?? []).Select((x, i) => (x.Tick, x.Value, i)).OrderBy(x => x.Tick).ThenBy(x => x.i);
+            var o = new List<(int, int)>();
+            foreach (var (t, v, _) in all) if (o.Count == 0 || o[^1].Item2 != v) o.Add((t, v));
+            return o;
+        }
+        if (FlpReaderMutants.On(FlpReaderMutants.KnobsIgnored)) levels = null;
+        c.Cc7 = Merge(levels != null ? [(0, ClampI(Rnd(levels[1] / 12800.0 * 127), 0, 127))] : [], auto?.Cc7);
+        c.Cc10 = Merge(levels != null ? [(0, ClampI(Rnd(levels[0] / 12800.0 * 127), 0, 127))] : [], auto?.Cc10);
+        c.Bend = Merge([], auto?.Bend);
+        return c;
+    }
+
+    private static List<RawNote> Timeline(FlpSongModel song, Dictionary<int, RawPattern> patterns, List<RawPattern> created, List<RawArr> arrs, out List<RawItem> autos)
     {
         var notes = new List<RawNote>();
+        autos = new List<RawItem>();
         var arr = arrs.FirstOrDefault(a => a.Items.Count > 0);
         int songEnd = 0;
         if (arr != null)
@@ -204,7 +366,12 @@ public static class FlpSong
             if (arrs.Count(a => a.Items.Count > 0) > 1) song.Caveats.Add($"{arrs.Count} arrangements: only \"{arr.Name}\" (the first with clips) is read");
             foreach (var it in arr.Items)
             {
-                if (it.Pattern <= 0) { song.Caveats.Add($"playlist clip at tick {it.Pos} is an audio/automation clip of channel {it.Channel}: not read"); continue; }
+                if (it.Pattern <= 0)
+                {
+                    if ((it.Flags & 0x1000) != 0) song.Caveats.Add($"playlist clip at tick {it.Pos} (channel {it.Channel}) is muted: skipped");
+                    else autos.Add(it);
+                    continue;
+                }
                 if ((it.Flags & 0x1000) != 0) { song.Caveats.Add($"playlist clip at tick {it.Pos} (pattern {it.Pattern}) is muted: skipped"); continue; }
                 if (!patterns.TryGetValue(it.Pattern, out var pat)) continue;
                 long from = it.Start >= 0 ? it.Start : 0, to = from + (long)(uint)it.Len;
@@ -330,6 +497,16 @@ public static class FlpSong
         Key("source"); w.Append('{'); Key("fl"); Str(s.FlVersion); w.Append(','); Key("title"); Str(s.Title); w.Append(','); Key("ppq"); w.Append(s.Ppq); w.Append(',');
         Key("tempoMilli"); w.Append(s.TempoMilli); w.Append(','); Key("bytes"); w.Append(s.Bytes); w.Append(','); Key("sha256"); Str(s.Sha256); w.Append("},");
         Key("timeline"); w.Append('{'); Key("mode"); Str(s.TimelineMode); w.Append(','); Key("arrangement"); Str(s.Arrangement); w.Append(','); Key("end"); w.Append(s.End); w.Append("},");
+        Key("tempo"); w.Append('['); for (int i = 0; i < s.TempoMap.Count; i++) { if (i > 0) w.Append(','); Ints([s.TempoMap[i].Tick, s.TempoMap[i].Milli]); } w.Append("],");
+        Key("automation"); w.Append('[');
+        for (int i = 0; i < s.Automation.Count; i++)
+        {
+            var a = s.Automation[i];
+            if (i > 0) w.Append(',');
+            w.Append('{'); Key("rack"); w.Append(a.Rack); w.Append(','); Key("target"); Str(a.Target); w.Append(','); Key("of"); w.Append(a.Of); w.Append(',');
+            Key("param"); w.Append(a.Param); w.Append(','); Key("clips"); w.Append(a.Clips); w.Append('}');
+        }
+        w.Append("],");
         Key("noteFields"); w.Append('['); w.Append(string.Join(",", NoteFields.Select(f => "\"" + f + "\""))); w.Append("],");
         Key("instruments"); w.Append('[');
         for (int i = 0; i < s.Instruments.Count; i++)
@@ -338,6 +515,7 @@ public static class FlpSong
             if (i > 0) w.Append(',');
             w.Append('{'); Key("rack"); w.Append(ins.Rack); w.Append(','); Key("name"); Str(ins.Name); w.Append(','); Key("plugin"); Str(ins.Plugin); w.Append(',');
             Key("type"); w.Append(ins.Type); w.Append(','); Key("levels"); if (ins.Levels == null) w.Append("null"); else Ints(ins.Levels); w.Append(',');
+            Key("layer"); Ints(ins.Layer); w.Append(',');
             Key("bn2");
             if (ins.Bn2 is not { } b) w.Append("null");
             else
@@ -373,7 +551,14 @@ public static class FlpSong
                 if (k > 0) w.Append(',');
                 Ints([n.Start, n.End, n.Key, n.Fine, n.Velocity, n.Pan, n.Colour, n.Slide ? 1 : 0, n.Pattern]);
             }
-            w.Append("]}");
+            w.Append("],"); Key("controls");
+            if (ins.Controls is not { } ct) w.Append("null");
+            else
+            {
+                void Pairs(List<(int Tick, int Value)> l) { w.Append('['); for (int k = 0; k < l.Count; k++) { if (k > 0) w.Append(','); Ints([l[k].Tick, l[k].Value]); } w.Append(']'); }
+                w.Append('{'); Key("cc7"); Pairs(ct.Cc7); w.Append(','); Key("cc10"); Pairs(ct.Cc10); w.Append(','); Key("bend"); Pairs(ct.Bend); w.Append('}');
+            }
+            w.Append('}');
         }
         w.Append("],"); Key("caveats"); w.Append('[');
         for (int i = 0; i < s.Caveats.Count; i++) { if (i > 0) w.Append(','); Str(s.Caveats[i]); }

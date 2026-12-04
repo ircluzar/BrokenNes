@@ -12,19 +12,24 @@
 import crypto from 'node:crypto';
 
 export const SLIDE_FLAG = 0x08;
-export const MODEL_FORMAT = 'brokennes-song', MODEL_VERSION = 1;
+export const MODEL_FORMAT = 'brokennes-song', MODEL_VERSION = 2;   // 2 (2026-12-03): tempo map, layers placed on their children, controls (channel knobs + automation clips), automation summary
 
 // ---------------------------------------------------------------- the raw project ----------------------------------------------------------------
 //   "FLhd" u32 6, u16 format, u16 channel count, u16 PPQ;   then "FLdt" u32 length, and a flat stream of events.
 //   An event is one id byte, then by id: 0-63 one byte, 64-127 a u16, 128-191 a u32, 192-255 a 7-bit varint length and that many bytes.
 //   Events belong to the last "new" event before them: 64 = a channel (generator) of the channel rack, 65 = a pattern, 99 = an arrangement.
-//   project  156 tempo x 1000, 199 FL version, 194 title
-//   channel  21 type (0 sampler, 2 generator plugin, 4 layer, 5 automation clip ...), 201 the plugin's own name ("BrokenNes2"), 203 the name on the rack,
-//            213 the plugin's saved state (a native Fruity plugin: exactly what its SaveRestoreState wrote), 219 levels (pan, volume, pitch knob)
+//   project  156 tempo x 1000 (FL 11.5+; FL 10: 66 whole BPM, 93 fine), 199 FL version, 194 title, 227 an automation clip's link (u16 at 2 = the clip's rack channel,
+//            u32 at 8 = its target: 0x40000005 the main tempo, else rack channel << 16 | 0 volume, 1 pan, 4 pitch knob)
+//   channel  21 type (0 sampler, 2 generator plugin, 3 layer, 5 automation clip ...), 201 the plugin's own name ("BrokenNes2"), 203 the name on the rack (FL 10: 192, 8-bit),
+//            213 the plugin's saved state (a native Fruity plugin: exactly what its SaveRestoreState wrote), 219 levels (pan, volume, pitch knob; 12 bytes read, FL 10 and FL 2026 write 24),
+//            94 a layer's child (one event per child), 234 an automation clip's points (u32 1, u32 64, u8, u32, u32, u32 count, then count x {f64 delta beats, f64 value 0..1,
+//            f32 tension, u32}). The channel's events end at the next 64 / 65 / 99, or at the playlist / mixer (233, 235, 236): FL 10 writes no 99, so the mixer slots' plugins
+//            (an Edison in the album's template) followed the last channel and were read as its own (fixed 2026-12-03)
 //   pattern  224 notes, 24 bytes each: u32 position, u16 flags (bit 3 = slide note), u16 rack channel, u32 length, u16 key (60 = C5), u16 group,
 //            u8 fine pitch (120 = none), u8 -, u8 release, u8 colour (MIDI channel), u8 pan (64 = centre), u8 velocity (0-128, 100 default), u8 mod X, u8 mod Y
 //            223 pattern controller events (recorded automation), 193 name
-//   arrangement 241 name, 233 playlist items (FL 21+: 88 bytes; older FL: 32 or 60)
+//   arrangement 241 name, 233 playlist items (FL 21+: 88 bytes; FL 12-20: 60; FL before 12: 32). The size is chosen by the FL version and checked on the items (each item's
+//            u16 at 4 is the same "pattern base"): the old guess (the first of 88 / 60 / 32 that divides the event) misread FL 10 playlists of 15, 30, 45, 55 or 75 items
 // FL 26 quirk: event 172 in the project header is not always 4 bytes (3 and 5 seen in the user's FL 26.1 projects): the length after which a text event follows.
 
 export function parseFlp(buf) {
@@ -38,7 +43,7 @@ export function parseFlp(buf) {
   p += 8;
   const end = Math.min(b.length, p + dlen);
 
-  const proj = { ppq, tempo: 120, tempoMilli: 120000, version: '', title: '', channels: [], patterns: new Map(), arrangements: [], events: [], warnings: [] };
+  const proj = { ppq, tempo: 120, tempoMilli: 120000, tempoSource: '', tempoFine: 0, version: '', title: '', channels: [], patterns: new Map(), arrangements: [], links: [], events: [], warnings: [] };
   let ch = null, pat = null, arr = null;
   const patOf = (n) => { if (!proj.patterns.has(n)) proj.patterns.set(n, { index: n, name: '', notes: [], controllers: [] }); return proj.patterns.get(n); };
   const utf16 = (d) => d.toString('utf16le').replace(/\0+$/, '');
@@ -60,11 +65,18 @@ export function parseFlp(buf) {
     proj.events.push({ at, id, value, data });
 
     switch (id) {
-      case 64: ch = { index: value, type: -1, pluginName: '', name: '', state: null, levels: null, nameRaw: null, pluginRaw: null }; proj.channels.push(ch); pat = null; break;
+      case 64: ch = { index: value, type: -1, pluginName: '', name: '', state: null, levels: null, nameRaw: null, name8: null, pluginRaw: null, layer: [], automation: null }; proj.channels.push(ch); pat = null; break;
       case 21: if (ch) ch.type = value; break;
       case 65: pat = patOf(value); ch = null; break;
       case 99: arr = { index: value, name: '', items: [] }; proj.arrangements.push(arr); ch = null; pat = null; break;
-      case 156: proj.tempo = value / 1000; proj.tempoMilli = value; break;
+      case 235: case 236: ch = null; pat = null; break;
+      case 156: proj.tempo = value / 1000; proj.tempoMilli = value; proj.tempoSource = '156'; break;
+      case 66: if (!ch && !pat && proj.tempoSource !== '156') { proj.tempo = value; proj.tempoMilli = value * 1000; proj.tempoSource = '66'; } break;
+      case 93: if (!ch && !pat) proj.tempoFine = value; break;
+      case 192: if (ch) ch.name8 = Buffer.from(data); break;
+      case 94: if (ch) ch.layer.push(value); break;
+      case 234: if (ch) ch.automation = automationOf(data); break;
+      case 227: if (data.length >= 12) proj.links.push({ channel: data.readUInt16LE(2), target: data.readUInt32LE(8) }); break;
       case 199: proj.version = data.toString('latin1').replace(/\0+$/, ''); break;
       case 194: proj.title = utf16(data); proj.titleRaw = Buffer.from(data); break;
       case 201: if (ch) { ch.pluginName = utf16(data); ch.pluginRaw = Buffer.from(data); } break;
@@ -84,8 +96,9 @@ export function parseFlp(buf) {
         break;
       }
       case 233: {
+        ch = null; pat = null;
         if (!arr) { arr = { index: 0, name: '', items: [] }; proj.arrangements.push(arr); }
-        const size = [88, 60, 32].find(s => data.length % s === 0) ?? 32;
+        const size = playlistItemSize(data, proj.version);
         for (let k = 0; k + size <= data.length; k += size) {
           const base = data.readUInt16LE(k + 4), idx = data.readUInt16LE(k + 6);
           arr.items.push({
@@ -100,6 +113,27 @@ export function parseFlp(buf) {
   }
   if (p !== end) proj.warnings.push(`the event stream ended ${p - end} bytes off its declared length: a part of the file was not understood`);
   return proj;
+}
+
+// the playlist item size: by the FL version (before 12: 32 bytes; else 88, 60 or 32), the first that divides the event AND reads as items (every item's pattern base, u16 at 4,
+// the same and its track field, u16 at 12, at most 499); none plausible -> the first that divides (the old rule), else 32
+export function playlistItemSize(data, version) {
+  const m = /^(\d+)/.exec(version || ''), major = m ? +m[1] : 0;
+  const fits = (major > 0 && major < 12 ? [32] : [88, 60, 32]).filter(s => data.length % s === 0);
+  for (const s of fits) {
+    let ok = data.length > 0;
+    for (let k = 0; ok && k + s <= data.length; k += s) ok = data.readUInt16LE(k + 4) === data.readUInt16LE(4) && data.readUInt16LE(k + 12) <= 499;
+    if (ok) return s;
+  }
+  return fits[0] ?? 32;
+}
+
+// an automation clip's points (234): delta beats from the clip's start, value 0..1 (no points: null)
+function automationOf(d) {
+  if (!d || d.length < 21) return null;
+  const count = d.readUInt32LE(17), points = [];
+  for (let i = 0, o = 21; i < count && o + 24 <= d.length; i++, o += 24) points.push({ beat: d.readDoubleLE(o), value: d.readDoubleLE(o + 8) });
+  return points;
 }
 
 // ---- the BrokenNes2 plugin's saved state (Plugin/BrokenNes.Fruity/FruityPluginBase.cs + Plugin/BrokenNes2.Plugin/Bn2Plugin.cs SaveRestoreState) ----
@@ -170,13 +204,17 @@ function presetOf(data) {
 
 // the timeline: the playlist's first arrangement with clips, else the patterns one after another (each rounded up to whole 4/4 bars) -- what FL plays and what flp2nano always did
 function timeline(proj, caveats) {
-  const notes = [];
+  const notes = [], autos = [];
   const arr = proj.arrangements.find(a => a.items.length) ?? null;
   let mode = 'playlist', songEnd = 0;
   if (arr) {
     if (proj.arrangements.filter(a => a.items.length).length > 1) caveats.push(`${proj.arrangements.length} arrangements: only "${arr.name}" (the first with clips) is read`);
     for (const it of arr.items) {
-      if (it.pattern <= 0) { caveats.push(`playlist clip at tick ${it.pos} is an audio/automation clip of channel ${it.channel}: not read`); continue; }
+      if (it.pattern <= 0) {
+        if (it.flags & 0x1000) caveats.push(`playlist clip at tick ${it.pos} (channel ${it.channel}) is muted: skipped`);
+        else autos.push(it);
+        continue;
+      }
       if (it.flags & 0x1000) { caveats.push(`playlist clip at tick ${it.pos} (pattern ${it.pattern}) is muted: skipped`); continue; }
       const pat = proj.patterns.get(it.pattern);
       if (!pat) continue;
@@ -205,7 +243,81 @@ function timeline(proj, caveats) {
   // stable: by start, then rack channel, then the order FL stored them
   notes.forEach((n, i) => { n.seq = i; });
   notes.sort((a, b) => a.start - b.start || a.channel - b.channel || a.seq - b.seq);
-  return { notes, songEnd, mode, arrangement: arr ? arr.name : '' };
+  return { notes, songEnd, mode, arrangement: arr ? arr.name : '', autos };
+}
+
+// ---- automation: tempo map and channel controls (the rules of the SNES album's FL 10 path, SNES_Album_dev tools/flp/flp2mid.py, so both paths give the same song) ----
+//   a clip's points are delta beats from the playlist clip's start; points past the clip's end are dropped; FL interpolates linearly between points (tension not read):
+//   ramps are sampled every 1/4 beat for the tempo, 1/16 beat for the channel knobs. Tempo = 60 + 120 x value BPM (FL's default tempo range), clamped to 10..522.
+//   Channel knobs as MIDI: volume 0..12800 -> CC 7 = value x 127 (knob position / 12800 x 127), pan -> CC 10 (6400 = 64), pitch automation -> bend (value - 0.5) x 2 x 8192.
+//   Every number is rounded half up (floor(x + 0.5)) in both twins.
+export const TEMPO_TARGET = 0x40000005;
+const rnd = (x) => Math.floor(x + 0.5);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+function clipCurve(points, it, ppq) {
+  const out = []; let b = 0;
+  const end = it.pos + it.len;
+  for (const p of points) { b += p.beat; const t = it.pos + b * ppq; if (t <= end + 1e-6) out.push([t, p.value]); }
+  return out;
+}
+function sampleCurve(curve, step) {
+  const res = [];
+  for (let i = 0; i + 1 < curve.length; i++) {
+    const [t0, v0] = curve[i], [t1, v1] = curve[i + 1];
+    res.push([t0, v0]);
+    if (t1 > t0 && v1 !== v0) for (let t = t0 + step; t < t1 - 1e-6; t += step) res.push([t, v0 + (v1 - v0) * (t - t0) / (t1 - t0)]);
+  }
+  if (curve.length) res.push(curve[curve.length - 1]);
+  return res;
+}
+const KNOBS = { 0: 'volume', 1: 'pan', 4: 'pitch' };
+function automate(proj, autos, byRack, caveats) {
+  const chans = new Map(proj.channels.map(c => [c.index, c]));
+  const links = new Map(proj.links.map(l => [l.channel, l.target]));
+  const tempoPts = [], ctl = new Map(), used = new Map();
+  const ctlOf = (r) => { if (!ctl.has(r)) ctl.set(r, { cc7: [], cc10: [], bend: [] }); return ctl.get(r); };
+  for (const it of autos) {
+    const c = chans.get(it.channel);
+    if (!c || !c.automation) { caveats.push(`playlist clip at tick ${it.pos} is an audio/automation clip of channel ${it.channel}: not read`); continue; }
+    const tgt = links.has(it.channel) ? links.get(it.channel) : -1, of = tgt >= 0 && tgt !== TEMPO_TARGET ? tgt >>> 16 : -1, knob = tgt >= 0 ? KNOBS[tgt & 0xFFFF] : undefined;
+    const kind = tgt === TEMPO_TARGET ? 'tempo' : of >= 0 && byRack.has(of) && knob ? knob : 'other';
+    const u = used.get(it.channel) ?? { rack: it.channel, target: kind, of: kind === 'tempo' ? -1 : of, param: tgt >= 0 && kind !== 'tempo' ? tgt & 0xFFFF : -1, clips: 0 };
+    u.clips++; used.set(it.channel, u);
+    const curve = clipCurve(c.automation, it, proj.ppq);
+    if (kind === 'tempo') for (const [t, v] of sampleCurve(curve, proj.ppq / 4)) tempoPts.push([t, 60 + 120 * v]);
+    else if (kind === 'volume') for (const [t, v] of sampleCurve(curve, proj.ppq / 16)) ctlOf(of).cc7.push([rnd(t), clamp(rnd(v * 127), 0, 127)]);
+    else if (kind === 'pan') for (const [t, v] of sampleCurve(curve, proj.ppq / 16)) ctlOf(of).cc10.push([rnd(t), clamp(rnd(v * 127), 0, 127)]);
+    else if (kind === 'pitch') for (const [t, v] of sampleCurve(curve, proj.ppq / 16)) ctlOf(of).bend.push([rnd(t), clamp(rnd((v - 0.5) * 2 * 8192), -8192, 8191)]);
+  }
+  for (const u of used.values()) if (u.target === 'other') {
+    const c = chans.get(u.rack);
+    caveats.push(`automation clip channel ${u.rack} "${u16text(c.nameRaw ?? c.name8)}" moves ${links.has(u.rack) ? '0x' + links.get(u.rack).toString(16) : 'a target the project does not link'}: not read`);
+  }
+  // the tempo map: [tick, BPM x 1000]
+  let tmap = [[0, proj.tempoMilli]];
+  tempoPts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const [t, bpm] of tempoPts) {
+    const milli = rnd(clamp(bpm, 10, 522) * 1000);
+    if (t <= 0) tmap = [[0, milli], ...tmap.filter(x => x[0] > 0)];
+    else if (milli !== tmap[tmap.length - 1][1]) tmap.push([rnd(t), milli]);
+  }
+  const tempo = [];
+  for (const x of tmap) {
+    if (tempo.length && tempo[tempo.length - 1][0] === x[0]) tempo[tempo.length - 1] = x;
+    else if (!tempo.length || tempo[tempo.length - 1][1] !== x[1]) tempo.push(x);
+  }
+  return { tempo, ctl, automation: [...used.values()].sort((a, b) => a.rack - b.rack) };
+}
+
+// the channel's controls: its knobs at tick 0 (when FL wrote them), then its automation, by tick (stable), a value equal to the one before dropped
+function controlsOf(levels, auto) {
+  const c = { cc7: levels ? [[0, clamp(rnd(levels.volume / 12800 * 127), 0, 127)]] : [], cc10: levels ? [[0, clamp(rnd(levels.pan / 12800 * 127), 0, 127)]] : [], bend: [] };
+  for (const k of ['cc7', 'cc10', 'bend']) {
+    const all = [...c[k], ...(auto ? auto[k] : [])].map((x, i) => [x[0], x[1], i]).sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+    c[k] = [];
+    for (const [t, v] of all) if (!c[k].length || c[k][c[k].length - 1][1] !== v) c[k].push([t, v]);
+  }
+  return c;
 }
 
 export function songFromFlp(buf) {
@@ -214,9 +326,10 @@ export function songFromFlp(buf) {
   ansiText = preUnicodeFl(proj.version);
   const caveats = [...proj.warnings];
   const tl = timeline(proj, caveats);
+  if (proj.tempoFine) caveats.push(`FL 10 fine tempo ${proj.tempoFine}: not read`);
   const instruments = [];
   for (const c of proj.channels) {
-    const ins = { rack: c.index, name: u16text(c.nameRaw), plugin: u16text(c.pluginRaw), type: c.type, levels: c.levels ? [c.levels.pan, c.levels.volume, c.levels.pitch] : null, bn2: null, notes: [] };
+    const ins = { rack: c.index, name: u16text(c.nameRaw ?? c.name8), plugin: u16text(c.pluginRaw), type: c.type, levels: c.levels ? [c.levels.pan, c.levels.volume, c.levels.pitch] : null, layer: [...c.layer], bn2: null, notes: [], controls: null };
     if (/^BrokenNes2$/i.test(ins.plugin)) {
       const st = parseBn2State(c.state);
       if (!st) { caveats.push(`channel ${c.index} "${ins.name}": BrokenNes2 with no readable state (another version?)`); }
@@ -235,19 +348,32 @@ export function songFromFlp(buf) {
           mode: P.mode === 1 ? 'rom' : 'direct', channel: resolved, emulator: st.placeEmu, romPath: st.romPath, sections, preset,
         };
       }
-    } else if (c.type === 5) caveats.push(`channel ${c.index} "${ins.name}" is an automation clip: automation is not read`);
+    } else if (c.type === 5 && !c.automation) caveats.push(`channel ${c.index} "${ins.name}" is an automation clip with no points: not read`);
     instruments.push(ins);
   }
   const byRack = new Map(instruments.map(i => [i.rack, i]));
-  for (const n of tl.notes) {
-    const ins = byRack.get(n.channel);
-    if (!ins) { caveats.push(`a note at tick ${n.start} is on rack channel ${n.channel}, which the project does not have: not read`); continue; }
+  // a note on a layer channel plays on each of its children (as FL does), not on the layer
+  const layered = new Map();
+  const place = (rack, n, depth) => {
+    const ins = byRack.get(rack);
+    if (!ins) { caveats.push(`a note at tick ${n.start} is on rack channel ${rack}, which the project does not have: not read`); return; }
+    if (ins.layer.length) {
+      if (depth >= 8) { caveats.push(`a note at tick ${n.start}: layer channel ${rack} nests deeper than 8 layers: not read`); return; }
+      layered.set(rack, (layered.get(rack) ?? 0) + 1);
+      for (const k of ins.layer) place(k, n, depth + 1);
+      return;
+    }
     ins.notes.push([n.start, n.end, n.key, n.fine, n.velocity, n.pan, n.colour, n.flags & SLIDE_FLAG ? 1 : 0, n.pattern]);
-  }
+  };
+  for (const n of tl.notes) place(n.channel, n, 0);
+  for (const [r, k] of layered) caveats.push(`layer channel ${r} "${byRack.get(r).name}": its ${k} notes play on its children ${byRack.get(r).layer.join(', ')}`);
+  const au = automate(proj, tl.autos, byRack, caveats);
+  for (const c of proj.channels) byRack.get(c.index).controls = controlsOf(c.levels, au.ctl.get(c.index));
   return {
     format: MODEL_FORMAT, version: MODEL_VERSION,
     source: { fl: proj.version, title: u16text(proj.titleRaw), ppq: proj.ppq, tempoMilli: proj.tempoMilli, bytes: b.length, sha256: sha(b) },
     timeline: { mode: tl.mode, arrangement: tl.arrangement, end: tl.songEnd },
+    tempo: au.tempo, automation: au.automation,
     noteFields: ['start', 'end', 'key', 'fine', 'velocity', 'pan', 'colour', 'slide', 'pattern'],
     instruments, caveats,
   };

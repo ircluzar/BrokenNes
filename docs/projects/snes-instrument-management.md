@@ -105,6 +105,7 @@ Name, folder (default: the game title), user tags (free text with the library's 
 - **Roots**: today one folder (`%APPDATA%\BrokenNes\Presets` or `BROKENNES_PRESETS_DIR`). Add a list of **extra read-only roots** in the plugin settings, so the album's `release\flp\presets` (and any other folder) shows in every project's Presets tab without copying. Loading from a read-only root copies the preset into the project (PRS1) as loading always did. Writes (rename, tags) only in the main root; a "copy into my library" action for the rest.
 - **Presets tab**: a tag editor (add/remove user tags, multi-select), rename (exists), folder move, favourite, **audition at any key** with the zone strip shown, a "duplicates" filter that lists 2.4 groups with "keep one, delete the rest" (deletion goes to the Windows recycle bin, never a hard delete), and sort by game / name / date / tag.
 - **Drag and drop in**: the plugin window accepts a dropped `.bn2preset` (`DragAcceptFiles` + `WM_DROPFILES` on the editor's HWND; FL lets a plugin window take file drops). Dropping loads it into this instance and offers to add it to the library. `DragOut.cs` already drags out.
+- **Export** (user, 2026-12-03): the plugin exports an instrument as `.bn2preset`, `.wav` and `.brr` into a folder the user picks (a file dialog), and by drag-out. The library stays in `%APPDATA%\BrokenNes\Presets` (user: "perfect, i was going to ask for appdata"); tests use `BROKENNES_PRESETS_DIR` on a scratch folder, never the real one.
 - **One-time cleanup** of the user's current 51 files: a "merge duplicates" run proposes the 19 distinct instruments with new names; the user confirms in the tab. Never automatic.
 
 ---
@@ -160,6 +161,8 @@ Flags a song instrument cannot have (noise, pitch modulation) are reported and d
 
 Today the album is built from the user's **FL 10** projects (`source\incmprhnsbl\NN. name.flp`, MIDI Out to a MIDINES and an MT-32). The `_bn2.flp` projects are **derived** from the ROM. If the user reworks a song in FL 2026 (`<name>_bn2.flp` saved under a new name), the build must read that project, or the rework never reaches the ROM.
 
+**The user's FL projects live outside git** (user, 2026-12-03): FL projects that use ripped game samples are the "source code" of the user's compositions and stay in the user's personal archive. The album builder reads them from a configurable folder outside the repo (album setting / environment variable / a per-album json key; no default path is invented: the build asks for it and fails clearly without it; tests use a scratch folder). Only the generated Colombo/MNES projects stay in `releaselp`.
+
 Two modes, chosen per track in its fragment (`"source": "flp10"` default, or `"source": { "flp": "<path to the user's FL 2026 project>" }`):
 
 - **Instruments only** (`"instruments_from": "<FL 2026 project>"` with `"source": "flp10"`): notes, tempo and levels still come from the FL 10 project; only the presets of the matching BrokenNes2 channels are taken. Smallest change, no new note reader risk. Good for "this instrument is wrong".
@@ -175,6 +178,20 @@ The shared reader `flpsong.mjs` (and its C# twin `FlpSong.cs`) already reads Bro
 4. **Channel volume / pan knobs (event 219) and volume / pan / pitch automation clips**: the FL 10 path turns them into CC 7 / CC 10 / pitch bend; the FL 2026 path does the same. The `_bn2` projects were generated with every volume knob at FL's default and the level inside the preset, so a knob the user moved is a real change, applied as CC 7.
 5. **Mapping channels to album parts**: the generated projects replaced MIDI Out channels, whose MIDI channel number was in the MIDI Out state and is now gone. So `make_bn2_flp.py` writes a sidecar `<name>_bn2.parts.json` (rack index, rack name, album part, MIDI channel), committed with the project's `.sha256`. The reader matches the user's project by rack name, then by index; a channel the user **added** becomes a new MT-32 part on a free channel (2-9; the build fails with a clear message when there is none); a channel the user **deleted** is a part with no notes. The plugin's "Channel" parameter is not used for this (it means the emulator channel, not the album part).
 6. **Voices**: FL plays every note; the ROM has 8 voices. The FL 2026 path runs the existing fence (`FlpFence.cs` rules for SNES: 8 voices, SNESMOD range) and the album's own dropped-note report, so the user learns what the ROM will drop.
+
+**Built in phase F1 (BrokenNes branch snes-instr-f1, 2026-12-03)**, in both twins (`flpsong.mjs`, `FlpSong.cs`; model version 2, byte-identical JSON):
+
+- the channel's events end at the playlist and the mixer (233, 235, 236): the Edison after the last channel no longer replaces its plugin and state (all 22 FL 10 sources and the 21 `_bn2` projects in FL 10 layout had it; three of them on an automation clip channel);
+- the playlist item size comes from the FL version (before 12: 32 bytes) and is checked on the items (same pattern base, track field <= 499): stn, tmpl, sphr, hs, brk now read every note;
+- FL 10 text: tempo (event 66), channel names (192), the C# twin's 8-bit text (it never switched before: FL 10 names came out as UTF-16 garbage);
+- `tempo`: the tempo map `[tick, BPM x 1000]` from the project tempo and tempo automation clips (227 link 0x40000005, FL's 60..180 BPM range, ramps every 1/4 beat), same rules as flp2mid;
+- `layer` per channel, and a layer's notes placed on its children (FL plays them there);
+- `controls` per channel: the volume / pan knobs (219) as CC 7 / CC 10 at tick 0, volume / pan / pitch automation clips as CC 7 / CC 10 / pitch bend (every 1/16 beat);
+- `automation`: which clip channel moves what.
+
+Checks (FruityHost `flp-test`): `album-notes` (the 22 sources + 44 `_bn2` projects against flp2mid's map.json counts, tempo maps, and its MIDI note for note, CC 7 and bends on 97 MT-32 parts), `album-fl2026` (the user's drn save), `reader-automation` (a generated project: two tempo steps + a ramp, volume / pan / pitch clips, a layer, 15 / 30 / 55-item FL 10 playlists, an Edison after the last channel, and the JS twin alike); five deliberate reader bugs (`FlpReaderMutants`), each caught. The parts sidecar `<name>_bn2.parts.json` (point 5) is written by `make_bn2_flp.py --parts-only` for all 22 projects (album branch fl2026-parts).
+
+What the user's FL 2026 save `drn_bn2.flp` (FL 26.1.0.5530) gives: every note of the FL 10 source (2081 placed, the layer "TRTI+MT32 04" on TRI and MT32 04), except one: FL 2026 stored the pattern clip at tick 2448 as 6528 ticks (FL 10: 6144), so the PULSE 01 note at 8536 is no longer cut at 8592 and ends at 8593 (what FL 2026 plays). Tempo 56 BPM, 107 from tick 2448. MT-32 knobs 7648-7744 (59.8-60.5 %, CC 7 76-77), MIDINES 10000 (CC 7 99), pan centre. A readable preset on each of the 7 playing channels. FL 2026 events the reader does not interpret: see `album-fl2026`'s notes (mixer, arrangement tracks 238/43, channel display and sampler settings; none of them holds notes, tempo or levels as far as known). Not known: FL 2026's own tempo automation range setting (60..180 assumed, as in FL 10; drn's clips came from FL 10).
 
 `flp2mid.py` gets an FL 2026 mode that produces the same MIDI + config layout from the model's JSON (`flpsong-cli.mjs`), so mt32it and everything after it is shared by both modes.
 
@@ -256,6 +273,7 @@ Album against FL (crstl MIDI ch 3 = FL rack 6, 48 notes, a ripped preset in a fr
 ## 9. Open questions for the user (one at a time)
 
 1. **Edit loop**: after you rework a song in FL 2026, should the ROM be built from that FL 2026 project (notes, tempo, levels and instruments), or do you keep writing notes in the FL 10 projects and use FL 2026 only to choose instruments? (The design supports both per track; the answer sets what is built first.)
+   **Answered 2026-12-03:** "build from the fl 2026 project. i dont use fl10 anymore". The ROM is built from the user's FL 2026 project (notes, tempo, levels, instruments). The FL 10 projects are only the historical starting point; "whole song from FL 2026" (6.1) is the main path, "instruments only" a side mode.
 2. **Zones**: when a game plays one instrument over several samples, should the rip build the zoned preset by itself (you can still drag the splits), or should you pick the samples and key ranges by hand every time?
 3. **First rip targets**: which games do you want to rip from first? On this PC: Super Mario World, A Link to the Past, Wario's Woods.
 4. **Album instruments**: should a ripped preset replace an instrument for one track only, or become an album-wide instrument (every track using that MT-32 program gets it)?
