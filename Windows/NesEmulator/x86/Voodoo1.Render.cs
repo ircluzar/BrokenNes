@@ -536,6 +536,13 @@ public sealed partial class Voodoo1
         var vb = new Raster3D.Vertex((short)Reg[RVertexBx] * (1.0f / 16.0f), (short)Reg[RVertexBy] * (1.0f / 16.0f));
         var vc = new Raster3D.Vertex((short)Reg[RVertexCx] * (1.0f / 16.0f), (short)Reg[RVertexCy] * (1.0f / 16.0f));
 
+        if (!OldPixelLoop)
+        {
+            // the same pixels without the closure (Voodoo1.Fast.cs); X86_VDOOLD=1 keeps the reference loop below
+            TriangleFast(dest, ax, ay, startr, startg, startb, starta, startz, startw, drdx, dgdx, dbdx, dadx, dzdx, drdy, dgdy, dbdy, dady, dzdy, dwdx, dwdy,
+                         fbz, cp, texOn, sendConfig, tmode, s0, t0, w0, ds0dx, dt0dx, dw0dx, ds0dy, dt0dy, dw0dy, lodbase0, va, vb, vc);
+            return;
+        }
         Pixels += Raster3D.Triangle(va, vb, vc, (y, startx, stopx) =>
         {
             int scry = (fbz & (1 << 17)) != 0 ? yorigin - y : y;
