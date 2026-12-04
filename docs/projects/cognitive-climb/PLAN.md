@@ -157,6 +157,11 @@ The questions and the user's answers are recorded in `climb/questions` and in th
 
 The user closed the interview with "we gotta get this rolling".
 
+Kickoff answers (2026-12-04, second dialog):
+12. **Old ZIRCON dispatcher:** "Yes, stop it (Recommended)": the s13abz `fleetq.py` process (pid 24668) is stopped; its job and state files are kept.
+13. **n64-systemtest:** "Install Rust and build it": rustup and the toolchain go to a folder on C: (recorded, sha256), and the ROM is built on the dev PC.
+14. **Weekly all-models stop:** "Raise to 95%" for this workline. Fable keeps no stop (answer 6).
+
 ## ROM store (built 2026-12-04)
 
 - `C:/BrokenNes-work/romstore`: 234 files, 181 MB (210 copied from the NAS one at a time, 24 SMS files unpacked locally); 51 more files (895 MB, mostly N64 keepers) are indexed in place. Nothing referenced is lost. `index.json` (sha256), `missing.json`, `README.txt`, `REMAP.md`.
