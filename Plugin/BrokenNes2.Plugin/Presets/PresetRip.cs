@@ -131,9 +131,9 @@ public static class PresetRip
         // the game's balance (what it was heard with, else what the instrument had from the game's state): the rip details keep it, the preset is centred (2026-12-03: "centre them, i can pan in fl")
         var (gl, gr) = f.WeightsHeard ? (f.GameL, f.GameR) : (clean.Get("vol.l"), clean.Get("vol.r"));
         SnesRip.Apply(clean, f);
-        int cl = clean.Get("vol.l"), cr = clean.Get("vol.r");
         var h2 = new InstrumentHistory(clean);
         foreach (var op in hist.Operations.Take(hist.Cursor)) h2.Do(op);
+        int cl = h2.Current.Get("vol.l"), cr = h2.Current.Get("vol.r");          // (what the preset plays: a left / right edit the user made in the Instruments tab wins, and the notes say so)
         d.Clean = InstrumentCodec.Pack(h2.Clean);
         d.Instrument = InstrumentCodec.Pack(h2.Current);
         d.History = h2.Serialize();
@@ -162,6 +162,6 @@ public static class PresetRip
         return PresetFile.Validate(d);
     }
 
-    /// <summary>The balance in words for the dialog and the notes: "centred (game: 127/0)", or the weights as they are when they are not centred (an older plan, a deliberate bug).</summary>
+    /// <summary>The balance in words for the dialog and the notes: "centred (game: 127/0)", or the preset's weights as they are when they are not centred (the user's own left / right edit from the Instruments tab, which wins; a deliberate bug).</summary>
     public static string BalanceText(int l, int r, int gameL, int gameR) => (l == r && l >= 0 ? "centred" : $"{l}/{r}") + $" (game: {gameL}/{gameR})";
 }

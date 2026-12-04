@@ -314,6 +314,37 @@ internal static partial class RipChecks
             var ui = d == null ? null : InstrumentCodec.Unpack(d.Instrument, out _);
             r.Expect(problem == null && ui != null && ui.Get("vol.l") == 100 && ui.Get("vol.r") == 100 && d!.Rip?.GameVol is [40, -100],
                 $"a sample the game was not heard with, its copy at 40 / -100: rip balance {ui?.Get("vol.l")}/{ui?.Get("vol.r")}, game [{string.Join(", ", d?.Rip?.GameVol ?? [])}], expected 100/100 and 40/-100 ({problem})");
+            // the user's own left / right edit in the Instruments tab wins over the centring, and the dialog / notes say the preset's real balance (not "centred")
+            var h3 = new InstrumentHistory(ci);
+            h3.Do(new InstrumentOp(OpKind.Set, "vol.l", 90, 0, 0, 0, null));
+            h3.Do(new InstrumentOp(OpKind.Set, "vol.r", 20, 0, 0, 0, null));
+            var d3 = PresetMaker.Make(ci.Name, ci.Name, g0.Name, g0.Sha1, "", PresetFixtures.Created, InstrumentCodec.Pack(h3.Current), InstrumentCodec.Pack(h3.Clean), h3.Serialize(), PresetContext.Of(g0.Snap, h3.Current), out why);
+            var p3 = f == null ? null : RipPlan.From(f, g0.Name, "user pan", 30);
+            string? problem3 = d3 == null || p3 == null ? why : PresetRip.Apply(d3, p3, g0.Sha1, g0.Frame);
+            var u3 = d3 == null ? null : InstrumentCodec.Unpack(d3.Instrument, out _);
+            r.Expect(problem3 == null && u3 != null && u3.Get("vol.l") == 90 && u3.Get("vol.r") == 20 && p3!.Balance.StartsWith("90/20 (game: 40/-100)", StringComparison.Ordinal) && d3!.Notes.Contains("Balance: 90/20 (game: 40/-100)."),
+                $"the user's own pan 90/20 over a 40/-100 copy: preset {u3?.Get("vol.l")}/{u3?.Get("vol.r")}, dialog '{p3?.Balance}' ({problem3})");
+        }
+        // heard with a surround (negative, phase-inverted) volume: no game on this PC was heard doing it, so the first heard sample's summary is given one (-127 / 64, the louder side inverted)
+        var gs = games.FirstOrDefault(x => x.Listen.Any(n => !n.Recipe.Held));
+        if (gs != null)
+        {
+            var uses = SnesRip.Summarise(gs.Listen);
+            var su = uses.Values.Where(u => u.Balances.Count > 0).OrderBy(u => u.Srcn).Select(u => (SrcnUse?)u).FirstOrDefault(u => SnesRip.Analyse(gs.Snap, u!.Srcn, u, out _) != null);
+            if (su == null) r.Fail.Add("no heard sample to try a surround volume on");
+            else
+            {
+                su.Balances.Clear(); su.Balances[(-127 + 128) << 8 | (64 + 128)] = su.Notes;
+                var sf = SnesRip.Analyse(gs.Snap, su.Srcn, su, out string? swhy);
+                r.Expect(sf != null && sf.WeightsHeard && (sf.WeightL, sf.WeightR) == (127, 127) && (sf.GameL, sf.GameR) == (-127, 64),
+                    $"{gs.Name} #{su.Srcn} heard at -127 / 64 (surround): weights {sf?.WeightL}/{sf?.WeightR}, game {sf?.GameL}/{sf?.GameR}, expected 127/127 and -127/64 ({swhy})");
+                var sd = sf == null ? null : SnesRip.MakePreset(gs.Snap, sf, "surround", gs.Name, gs.Sha1, PresetFixtures.Created, gs.Frame, 30, out swhy);
+                var si = sd == null ? null : InstrumentCodec.Unpack(sd.Instrument, out _);
+                r.Expect(si != null && si.Get("vol.l") == 127 && si.Get("vol.r") == 127 && sd!.Rip?.GameVol is [-127, 64] && PresetFile.TryWrite(sd, out _) is { } sb && PresetFile.Read(sb).Data?.Rip?.GameVol is [-127, 64],
+                    $"{gs.Name} #{su.Srcn} surround (direct rip): balance {si?.Get("vol.l")}/{si?.Get("vol.r")}, game [{string.Join(", ", sd?.Rip?.GameVol ?? [])}] ({swhy})");
+                r.Expect(SnesRip.Centre(-128, 0) == (127, 127) && SnesRip.Centre(0, 0) == (0, 0) && SnesRip.Centre(-40, -90) == (90, 90), "SnesRip.Centre: -128 / 0, 0 / 0 or -40 / -90 not centred on the magnitude");
+                if (sf != null) r.Note.Add($"surround (heard -127/64, made up on {gs.Name} #{su.Srcn}) -> {sf.WeightL}/{sf.WeightR}");
+            }
         }
         r.Note.Add($"{judged} samples ripped, {panned} of them panned by the game, all centred at the louder side's level");
         r.Expect(panned > 0, "no sample the game pans: the balance check proved nothing");
