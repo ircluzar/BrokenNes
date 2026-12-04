@@ -206,7 +206,13 @@ public sealed class BOARD_GB : IGbCpuBus
         {
             DoubleSpeed = !DoubleSpeed;
             key1 = 0;
-            for (int i = 0; i < 2050; i++) Cycle();   // the switch stalls the CPU for ~2050 M-cycles
+            // The switch stalls the CPU for ~2050 M-cycles, and an OAM DMA transfer stands still with it, with the same lag as
+            // for HALT: it moves for two M-cycles after the STOP opcode fetch (the operand fetch and one more) and again from
+            // the second M-cycle after the stall. (gambatte oamdmasrcC0_speedchange_readC000: the read right after the switch
+            // conflicts with byte $11; oamdma_late_speedchange_stat_1 / _2: a transfer two cycles from its end at STOP does end.)
+            dmaStalled = true; dmaHalted = 1; dmaAwake = 0;
+            for (int i = 0; i < 2050; i++) Cycle();
+            dmaStalled = false;
             return true;
         }
         return false;
@@ -406,7 +412,7 @@ public sealed class BOARD_GB : IGbCpuBus
     // the current M-cycle ($FE = idle, $FF = the cycle before byte 0); dmaStartPos is where a restart takes over.
     // (mooneye oam_dma_start / oam_dma_restart; gambatte oamdma busyread_1..4, srcchange.)
     private const int DmaIdle = 0xFE;
-    private bool dmaRunning, dmaHeld;
+    private bool dmaRunning, dmaHeld, dmaStalled;
     private int dmaHalted, dmaAwake;   // M-cycles the CPU has been halted / running, counted while a transfer runs
     private int dmaPos = DmaIdle, dmaStartPos;
     private byte dmaReg;
@@ -476,7 +482,7 @@ public sealed class BOARD_GB : IGbCpuBus
         // (gambatte oamdmasrc80_halt_lycirq_read8000 / halt_m2irq_read8000: 12 NOPs, HALT, wake-up one frame later, 15 NOPs,
         // and the conflicting read still gets byte $1F of the transfer; oamdma_late_halt_stat_2: a transfer two cycles from its
         // end when HALT is fetched does end.)
-        if (Core.Halted) { dmaAwake = 0; if (dmaHalted < 3) dmaHalted++; if (dmaHalted > 2) dmaHeld = true; }
+        if (Core.Halted || dmaStalled) { dmaAwake = 0; if (dmaHalted < 3) dmaHalted++; if (dmaHalted > 2) dmaHeld = true; }
         else { dmaHalted = 0; if (dmaAwake < 2) dmaAwake++; if (dmaAwake > 1) dmaHeld = false; }
         if (dmaHeld) return;
         dmaPos = (dmaPos + 1) & 0xFF;
