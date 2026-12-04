@@ -245,19 +245,25 @@ public sealed class CPU_GB : IGbCpu
             PC = (ushort)(0x40 + b * 8);
             return;
         }
+        // Five M-cycles: three without a bus access, then the two pushes (gambatte oamdma_src0000_busyint0002: the OAM DMA
+        // bus conflict shows the high byte going out in the 4th cycle and the low byte in the 5th; busyrst0002 has RST's in
+        // its 3rd and 4th).
         Ime = false;
+        bus.Idle();
         bus.Idle();
         bus.Idle();
         SP--; bus.Write(SP, (byte)(PC >> 8));
         // The vector is chosen after the high byte is pushed: if that push overwrote IE (SP was $0000),
         // the interrupt can be cancelled and the CPU jumps to $0000 (Mooneye ie_push).
         byte pending = bus.PendingInterrupts;
-        SP--; bus.Write(SP, (byte)PC);
-        if (pending == 0) { PC = 0x0000; bus.Idle(); return; }
-        int bit = System.Numerics.BitOperations.TrailingZeroCount(pending);
-        bus.AcknowledgeInterrupt(bit);
-        PC = (ushort)(0x40 + bit * 8);
-        bus.Idle();
+        ushort ret = PC;
+        int bit = pending == 0 ? -1 : System.Numerics.BitOperations.TrailingZeroCount(pending);
+        PC = bit < 0 ? (ushort)0x0000 : (ushort)(0x40 + bit * 8);
+        SP--;
+        // The IF bit is cleared before what the last cycle brings in (an interrupt source that fires again in it stays
+        // set: gambatte *_late_retrigger), but after the low byte when that push itself lands on IF (irq_precedence late_if_via_sp_if).
+        if (SP == 0xFF0F) { bus.Write(SP, (byte)ret); if (bit >= 0) bus.AcknowledgeInterrupt(bit); }
+        else { if (bit >= 0) bus.AcknowledgeInterrupt(bit); bus.Write(SP, (byte)ret); }
     }
 
     private void Execute(byte op)

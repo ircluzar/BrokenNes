@@ -98,7 +98,7 @@ public sealed class BOARD_GB : IGbCpuBus
         if (Model == GbModel.Dmg && Cart.Rom.Length >= 0x134) Ppu.LoadBootLogo(Cart.Rom.AsSpan(0x104, 48));
         if (Ppu.CompatMode) GbCompatPalettes.Apply(Ppu, Cart);
         Apu.ResetPostBoot();
-        Array.Clear(wram); Array.Clear(hram);
+        Array.Clear(wram); Array.Clear(hram); Array.Clear(Ppu.OamHigh);
         // P1 after the boot ROM: a Color with a monochrome cartridge leaves both select lines high (mooneye misc/boot_hwio-C: $FF00 = $FF).
         ie = 0; iflag = 0xE1; wramBank = 1; joypSelect = Model == GbModel.Cgb && !cgbGame ? (byte)0x30 : (byte)0x00;
         io72 = io73 = io74 = io75 = 0;
@@ -111,7 +111,7 @@ public sealed class BOARD_GB : IGbCpuBus
         tima = 0; tma = 0; tac = 0xF8; timaState = 0;
         sb = 0; sc = 0x7E; serialBits = 0; serialCounter = 0;
         // $FF46 before any OAM DMA: $FF on a monochrome Game Boy, $00 on a Color (wilbertpol misc/boot_hwio-C).
-        dmaActive = false; dmaPendingCycles = 0; dmaIndex = 0; dmaSource = 0; dmaReg = Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF;
+        dmaRunning = false; dmaPos = DmaIdle; dmaStartPos = 0; dmaReg = Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF; dmaHeld = false; dmaHalted = 0; dmaAwake = 2;
         hdmaActive = false; hdmaRequest = false; hdmaBlocks = 0; hdmaSrc = 0; hdmaDst = 0;
         key1 = 0; DoubleSpeed = false;
         CycleCount = 0; clockAccumulator = 0;
@@ -170,7 +170,7 @@ public sealed class BOARD_GB : IGbCpuBus
     public byte DebugIe => ie;
     public byte DebugIf => (byte)(iflag | 0xE0);
     /// <summary>For the hardware checks (D4): an OAM DMA is copying (the CPU may only use HRAM), KEY1's armed speed switch, JOYP's select bits.</summary>
-    public bool DebugOamDmaActive => dmaActive;
+    public bool DebugOamDmaActive => dmaPos < 0xA0;
     public byte DebugKey1 => key1;
     public byte DebugJoypSelect => joypSelect;
 
@@ -227,7 +227,13 @@ public sealed class BOARD_GB : IGbCpuBus
         {
             DoubleSpeed = !DoubleSpeed;
             key1 = 0;
-            for (int i = 0; i < 2050; i++) Cycle();   // the switch stalls the CPU for ~2050 M-cycles
+            // The switch stalls the CPU for ~2050 M-cycles, and an OAM DMA transfer stands still with it, with the same lag as
+            // for HALT: it moves for two M-cycles after the STOP opcode fetch (the operand fetch and one more) and again from
+            // the second M-cycle after the stall. (gambatte oamdmasrcC0_speedchange_readC000: the read right after the switch
+            // conflicts with byte $11; oamdma_late_speedchange_stat_1 / _2: a transfer two cycles from its end at STOP does end.)
+            dmaStalled = true; dmaHalted = 1; dmaAwake = 0;
+            for (int i = 0; i < 2050; i++) Cycle();
+            dmaStalled = false;
             return true;
         }
         return false;
@@ -241,7 +247,7 @@ public sealed class BOARD_GB : IGbCpuBus
 
     private byte ReadBus(ushort a, bool cpu)
     {
-        if (cpu && dmaActive && a < 0xFF80 && a >= 0xFE00 && a < 0xFEA0) return 0xFF;
+        if (cpu && dmaPos < 0xA0 && a < 0xFE00 && DmaConflict(a)) return DmaConflictRead(a);
         switch (a >> 12)
         {
             case 0x0: case 0x1: case 0x2: case 0x3: case 0x4: case 0x5: case 0x6: case 0x7:
@@ -253,7 +259,7 @@ public sealed class BOARD_GB : IGbCpuBus
             case 0xE: return wram[a & 0x0FFF];
             default:
                 if (a < 0xFE00) return wram[(wramBank << 12) | (a & 0x0FFF)];
-                if (a < 0xFF00) return dmaActive && cpu ? (byte)0xFF : Ppu.ReadOam(a);
+                if (a < 0xFF00) return dmaPos < 0xA0 && cpu ? (byte)0xFF : Ppu.ReadOam(a);
                 if (a >= 0xFF80 && a < 0xFFFF) return hram[a - 0xFF80];
                 if (a == 0xFFFF) return ie;
                 return ReadIo(a & 0xFF);
@@ -262,6 +268,7 @@ public sealed class BOARD_GB : IGbCpuBus
 
     private void WriteBus(ushort a, byte v)
     {
+        if (dmaPos < 0xA0 && a < 0xFE00 && DmaConflict(a)) { DmaConflictWrite(a, v); return; }
         switch (a >> 12)
         {
             case 0x0: case 0x1: case 0x2: case 0x3: case 0x4: case 0x5: case 0x6: case 0x7:
@@ -274,7 +281,7 @@ public sealed class BOARD_GB : IGbCpuBus
             case 0xE: wram[a & 0x0FFF] = v; return;
             default:
                 if (a < 0xFE00) { wram[(wramBank << 12) | (a & 0x0FFF)] = v; return; }
-                if (a < 0xFF00) { if (!dmaActive) Ppu.WriteOam(a, v); return; }
+                if (a < 0xFF00) { if (dmaPos >= 0xA0) Ppu.WriteOam(a, v); return; }
                 if (a >= 0xFF80 && a < 0xFFFF) { hram[a - 0xFF80] = v; return; }
                 if (a == 0xFFFF) { ie = v; return; }
                 WriteIo(a & 0xFF, v); return;
@@ -333,7 +340,7 @@ public sealed class BOARD_GB : IGbCpuBus
                 return;
             }
             case 0x0F: iflag = (byte)(v & 0x1F | irqNew); return;
-            case 0x46: dmaReg = v; dmaSource = (ushort)(v << 8); dmaPendingCycles = 2; return;
+            case 0x46: dmaReg = v; dmaStartPos = (dmaPos + 2) & 0xFF; dmaRunning = true; dmaHeld = false; dmaHalted = 0; dmaAwake = 2; return;
             case 0x4D: if (Model == GbModel.Cgb) key1 = (byte)(v & 1); return;
             case 0x51: if (CgbMode) hdmaSrc = (ushort)((hdmaSrc & 0x00F0) | v << 8); return;
             case 0x52: if (CgbMode) hdmaSrc = (ushort)((hdmaSrc & 0xFF00) | (v & 0xF0)); return;
@@ -434,10 +441,66 @@ public sealed class BOARD_GB : IGbCpuBus
     }
 
     // =================================================================================== OAM DMA
-    private bool dmaActive;
-    private int dmaPendingCycles, dmaIndex;
-    private ushort dmaSource;
+    // A write to $FF46 at M-cycle N: byte n goes to OAM in M-cycle N+2+n, and OAM is the DMA's (the CPU reads $FF,
+    // its writes are dropped) from N+2 to N+161. A write while a transfer runs lets the old one go on for one more
+    // cycle (already reading the new source page), then the new one starts at byte 0. dmaPos is the byte moved in
+    // the current M-cycle ($FE = idle, $FF = the cycle before byte 0); dmaStartPos is where a restart takes over.
+    // (mooneye oam_dma_start / oam_dma_restart; gambatte oamdma busyread_1..4, srcchange.)
+    private const int DmaIdle = 0xFE;
+    private bool dmaRunning, dmaHeld, dmaStalled;
+    private int dmaHalted, dmaAwake;   // M-cycles the CPU has been halted / running, counted while a transfer runs
+    private int dmaPos = DmaIdle, dmaStartPos;
     private byte dmaReg;
+
+    // The bus the transfer reads from. While it runs, a CPU access to the same bus does not get through:
+    // a read returns the byte the DMA is moving in that M-cycle, a write lands in the OAM byte being written
+    // instead of in memory. DMG: cartridge ROM, cartridge RAM, work RAM and its echo are one bus, video RAM is the
+    // other. CGB: work RAM has a bus of its own. (gambatte oamdma_src*_busypop / busypush / busyread, whose DMG and
+    // CGB expectations differ exactly there, e.g. src0000_busypopBFFF dmg08_out65766576 cgb04c_out657665AA.)
+    // Source pages $E0-$FF: the DMG reads the work RAM echo; the CGB reads nothing there (every byte is $FF) while the
+    // transfer still sits on the cartridge bus. (gambatte srcE000 / srcEF00 / srcF000 / srcFE00 / srcFF00: the dmg08
+    // expectations equal the srcC000 / srcDF00 ones, every cgb04c one has FF in OAM, e.g. srcE000_readFE00 dmg08_out2 cgb04c_out0.)
+    private const int DmaSrcRom = 0, DmaSrcSram = 1, DmaSrcVram = 2, DmaSrcWram = 3, DmaSrcNone = 4;
+    private int DmaSrcKind => dmaReg < 0x80 ? DmaSrcRom : dmaReg < 0xA0 ? DmaSrcVram : dmaReg < 0xC0 ? DmaSrcSram
+        : dmaReg >= 0xE0 && Model == GbModel.Cgb ? DmaSrcNone : DmaSrcWram;
+
+    private bool DmaConflict(ushort a)
+    {
+        bool vram = a >= 0x8000 && a < 0xA000;
+        int kind = DmaSrcKind;
+        if (kind == DmaSrcVram) return vram;
+        if (Model == GbModel.Cgb && kind == DmaSrcWram) return a >= 0xC000;
+        return !vram;
+    }
+
+    // CGB, transfer on the cartridge bus, CPU on the work RAM bus: the access does reach work RAM, but the bank
+    // line is the DMA source's (bit 4 of $FF46) and not the CPU address's (gambatte src0000_busypopDFFF cgb04c_out657655AA,
+    // src7F00_busypopDFFF: the $DFFF and $E000 reads come from $CFFF/$C000 or $DFFF/$D000 by the source page).
+    private int DmaWramIndex(ushort a) => ((dmaReg & 0x10) != 0 ? wramBank << 12 : 0) | (a & 0x0FFF);
+
+    private byte DmaConflictRead(ushort a)
+    {
+        if (Model == GbModel.Cgb)
+        {
+            int kind = DmaSrcKind;
+            if (kind != DmaSrcWram && a >= 0xC000) return wram[DmaWramIndex(a)];
+            byte r = Ppu.Oam[dmaPos];
+            if (kind == DmaSrcVram) Ppu.Oam[dmaPos] = 0;
+            return r;
+        }
+        return Ppu.Oam[dmaPos];
+    }
+
+    private void DmaConflictWrite(ushort a, byte v)
+    {
+        int kind = DmaSrcKind;
+        if (Model == GbModel.Cgb)
+        {
+            if (a < 0xC000) Ppu.Oam[dmaPos] = kind != DmaSrcVram ? v : (byte)0;
+            else if (kind != DmaSrcWram) wram[DmaWramIndex(a)] = v;
+        }
+        else Ppu.Oam[dmaPos] = kind == DmaSrcWram ? (byte)(Ppu.Oam[dmaPos] & v) : v;
+    }
 
     /// <summary>Butchering mode (corruption/Butcher.cs): sprite and sound filters. Null when off.</summary>
     public Butcher? Butcher;
@@ -448,23 +511,37 @@ public sealed class BOARD_GB : IGbCpuBus
 
     private void TickOamDma()
     {
-        if (dmaActive)
+        if (!dmaRunning) return;
+        // HALT holds the transfer: it goes on for two M-cycles after the HALT opcode was fetched, stands still (OAM stays
+        // the DMA's) while the CPU is halted, and moves again from the second M-cycle after the CPU has left HALT.
+        // (gambatte oamdmasrc80_halt_lycirq_read8000 / halt_m2irq_read8000: 12 NOPs, HALT, wake-up one frame later, 15 NOPs,
+        // and the conflicting read still gets byte $1F of the transfer; oamdma_late_halt_stat_2: a transfer two cycles from its
+        // end when HALT is fetched does end.)
+        if (Core.Halted || dmaStalled) { dmaAwake = 0; if (dmaHalted < 3) dmaHalted++; if (dmaHalted > 2) dmaHeld = true; }
+        else { dmaHalted = 0; if (dmaAwake < 2) dmaAwake++; if (dmaAwake > 1) dmaHeld = false; }
+        if (dmaHeld) return;
+        dmaPos = (dmaPos + 1) & 0xFF;
+        if (dmaPos == dmaStartPos)
         {
-            ushort src = (ushort)(dmaSource + dmaIndex);
-            if (src >= 0xE000) src -= 0x2000;                  // $E0-$FF sources read the WRAM echo
-            byte v = Butcher?.Dma != null ? Butcher.DmaRead8(src, x => ReadBus((ushort)x, cpu: false)) : ReadBus(src, cpu: false);   // Butchering mode: the OAM DMA source bus
-            if (DebugTap is { } tap) { tap.OnRead((ushort)(dmaSource + dmaIndex), v, GbBusSource.OamDma); tap.OnWrite((ushort)(0xFE00 + dmaIndex), v, GbBusSource.OamDma); }
-            if (dmaIndex == 0 && Butcher is { SpritesActive: true } bs) bs.BeforeOamDma(Ppu.Oam);
-            Ppu.Oam[dmaIndex] = v;
-            if (++dmaIndex == 0xA0)
-            {
-                dmaActive = false;
-                if (Butcher is { } bb) { if (bb.SpritesActive) bb.AfterOamDma(Ppu.Oam); bb.NoteDmaRamPage(dmaSource >= 0xC000 && dmaSource < 0xE000 ? (dmaSource - 0xC000) >> 8 : -1); }
-            }
+            dmaPos = 0; dmaStartPos = 0;
+            Ppu.SetOamHidden(true);
+            if (Butcher is { SpritesActive: true } bs) bs.BeforeOamDma(Ppu.Oam);
         }
-        if (dmaPendingCycles > 0 && --dmaPendingCycles == 0)
+        if (dmaPos < 0xA0)
         {
-            dmaActive = true; dmaIndex = 0;
+            ushort shown = (ushort)(dmaReg << 8 | dmaPos), src = shown;
+            if (src >= 0xE000) src -= 0x2000;                  // $E0-$FF sources read the WRAM echo
+            byte v = DmaSrcKind == DmaSrcNone ? (byte)0xFF
+                : Butcher?.Dma != null ? Butcher.DmaRead8(src, x => ReadBus((ushort)x, cpu: false)) : ReadBus(src, cpu: false);   // Butchering mode: the OAM DMA source bus
+            if (DebugTap is { } tap) { tap.OnRead(shown, v, GbBusSource.OamDma); tap.OnWrite((ushort)(0xFE00 + dmaPos), v, GbBusSource.OamDma); }
+            Ppu.Oam[dmaPos] = v;
+        }
+        else if (dmaPos == 0xA0)
+        {
+            Ppu.SetOamHidden(false);
+            if (dmaStartPos != 0) return;   // a restart is about to take over
+            dmaPos = DmaIdle; dmaRunning = false;
+            if (Butcher is { } bb) { if (bb.SpritesActive) bb.AfterOamDma(Ppu.Oam); bb.NoteDmaRamPage(dmaReg >= 0xC0 && dmaReg < 0xE0 ? dmaReg - 0xC0 : -1); }
         }
     }
 
@@ -532,22 +609,32 @@ public sealed class BOARD_GB : IGbCpuBus
             Cart.Rtc.ImportTrailer(data, Cart.Ram.Length, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     }
 
+    // Board state version. 1: first. 2: + the picture (frames the LCD does not fully draw keep earlier pixels, so a load must bring
+    // them back). 3: + dotAcc. 8 (GB-TESTROMS round 1, one step for three merged work lines): + $FF72-$FF75; the OAM DMA fields
+    // changed meaning (position of the byte in transfer; see LoadState); + the CGB memory at $FEA0-$FEFF; + the PPU's OAM scan
+    // state; + OAM DMA held by HALT. Versions 4-7 existed only on the unmerged work branches (each with a different layout) and
+    // are refused. Versions 1-3 load.
+    private const int StateVersion = 8;
+
     public byte[] SaveState()
     {
         using var ms = new MemoryStream();
         using (var w = new BinaryWriter(ms))
         {
-            w.Write("GBST"u8); w.Write(4);   // 4: + $FF72-$FF75; 2: + the picture (frames the LCD does not fully draw keep earlier pixels, so a load must bring them back); 3: + dotAcc
+            w.Write("GBST"u8); w.Write(StateVersion);
             Core.SaveState(w); Ppu.SaveState(w); Apu.SaveState(w); Cart.SaveState(w);
             w.Write(wram); w.Write(hram); w.Write(ie); w.Write(iflag); w.Write(wramBank); w.Write(joypSelect);
             w.Write(divCounter); w.Write(tima); w.Write(tma); w.Write(tac); w.Write(timaState);
             w.Write(sb); w.Write(sc); w.Write(serialBits); w.Write(serialCounter);
-            w.Write(dmaActive); w.Write(dmaPendingCycles); w.Write(dmaIndex); w.Write(dmaSource); w.Write(dmaReg);
+            w.Write(dmaRunning); w.Write(dmaStartPos); w.Write(dmaPos); w.Write((ushort)(dmaReg << 8)); w.Write(dmaReg);
             w.Write(key1); w.Write(hdmaActive); w.Write(hdmaRequest); w.Write(hdmaBlocks); w.Write(hdmaSrc); w.Write(hdmaDst);
             w.Write(DoubleSpeed); w.Write(CycleCount);
             w.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Ppu.FrameBuffer.AsSpan())); w.Write(Ppu.ShadeBuffer);
             w.Write(io72); w.Write(io73); w.Write(io74); w.Write(io75);
             w.Write(dotAcc);   // the clock-variant CPUs' (GB-NESCLOCK, GB-SNESCLOCK, GB-HALF...) fraction of a dot: left out, a load kept the live one and the picture drifted (bfuzz undo-mismatch)
+            w.Write(Ppu.OamHigh);
+            Ppu.SaveScanState(w);
+            w.Write(dmaHeld); w.Write(dmaHalted); w.Write(dmaAwake);
         }
         return ms.ToArray();
     }
@@ -557,13 +644,23 @@ public sealed class BOARD_GB : IGbCpuBus
         using var r = new BinaryReader(new MemoryStream(state));
         if (r.ReadUInt32() != 0x54534247) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         int version = r.ReadInt32();
-        if (version is not (1 or 2 or 3 or 4)) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
+        if (version is not (1 or 2 or 3 or StateVersion)) throw new InvalidDataException(version is >= 4 and <= 7 ? "A Game Boy state written by an unmerged work branch (version " + version + "): not supported." : "Not a BrokenNes Game Boy state.");
         Core.LoadState(r); Ppu.LoadState(r); Apu.LoadState(r); Cart.LoadState(r);
         r.ReadBytes(wram.Length).CopyTo(wram, 0); r.ReadBytes(hram.Length).CopyTo(hram, 0);
         ie = r.ReadByte(); iflag = r.ReadByte(); wramBank = r.ReadInt32(); joypSelect = r.ReadByte();
         divCounter = r.ReadUInt16(); tima = r.ReadByte(); tma = r.ReadByte(); tac = r.ReadByte(); timaState = r.ReadInt32();
         sb = r.ReadByte(); sc = r.ReadByte(); serialBits = r.ReadInt32(); serialCounter = r.ReadInt32();
-        dmaActive = r.ReadBoolean(); dmaPendingCycles = r.ReadInt32(); dmaIndex = r.ReadInt32(); dmaSource = r.ReadUInt16(); dmaReg = r.ReadByte();
+        {
+            bool f0 = r.ReadBoolean(); int f1 = r.ReadInt32(), f2 = r.ReadInt32(); r.ReadUInt16(); dmaReg = r.ReadByte();
+            if (version >= StateVersion) { dmaRunning = f0; dmaStartPos = f1; dmaPos = f2; }
+            else
+            {
+                // Up to version 3: active flag, cycles until the (re)start, index of the next byte.
+                dmaRunning = f0 || f1 > 0;
+                dmaPos = f0 ? (f2 - 1) & 0xFF : f1 == 1 ? 0xFF : DmaIdle;
+                dmaStartPos = f0 && f1 > 0 ? (dmaPos + f1) & 0xFF : 0;
+            }
+        }
         key1 = r.ReadByte(); hdmaActive = r.ReadBoolean(); hdmaRequest = r.ReadBoolean(); hdmaBlocks = r.ReadInt32(); hdmaSrc = r.ReadUInt16(); hdmaDst = r.ReadUInt16();
         DoubleSpeed = r.ReadBoolean(); CycleCount = r.ReadInt64();
         if (version >= 2)
@@ -571,8 +668,11 @@ public sealed class BOARD_GB : IGbCpuBus
             r.ReadBytes(Ppu.FrameBuffer.Length * 4).CopyTo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Ppu.FrameBuffer.AsSpan()));
             r.ReadBytes(Ppu.ShadeBuffer.Length).CopyTo(Ppu.ShadeBuffer, 0);
         }
-        if (version >= 4) { io72 = r.ReadByte(); io73 = r.ReadByte(); io74 = r.ReadByte(); io75 = r.ReadByte(); }
+        if (version >= StateVersion) { io72 = r.ReadByte(); io73 = r.ReadByte(); io74 = r.ReadByte(); io75 = r.ReadByte(); }
         else io72 = io73 = io74 = io75 = 0;
         dotAcc = version >= 3 ? r.ReadDouble() : 0;
+        if (version >= StateVersion) r.ReadBytes(Ppu.OamHigh.Length).CopyTo(Ppu.OamHigh, 0); else Array.Clear(Ppu.OamHigh);
+        if (version >= StateVersion) Ppu.LoadScanState(r); else Ppu.ResetScanState(dmaPos < 0xA0);
+        if (version >= StateVersion) { dmaHeld = r.ReadBoolean(); dmaHalted = r.ReadInt32(); dmaAwake = r.ReadInt32(); } else { dmaHeld = false; dmaHalted = 0; dmaAwake = 2; }
     }
 }
