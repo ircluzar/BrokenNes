@@ -1,9 +1,13 @@
 """Dev side: run a session to its verdict, chunk by chunk.
 
 --local   chunks run on this PC (the caller already holds a coglock heavy slot; none is claimed here).
---pc PC   chunks run as fleet jobs on one exclusively leased PC (lease token checked and renewed each chunk).
-          NOT YET RUN ON A REAL PC (written 2026-12-04 from E:/fleet/jobs.py; the first fleet session must prove it).
-          Its pure parts (the verified pull-back, the job numbering, the infra reasons) are tested by selftest.py.
+--pc PC   chunks run as fleet jobs on one exclusively leased PC (a 'timed' lease, checked and renewed each chunk).
+          Its pure parts (the verified pull-back, the job numbering, the infra reasons, the watcher's answer, the
+          SSH retry) are tested by selftest.py; the rest was first proven on QUARTZ (cell x86-sc98@QUARTZ, 2026-12-04).
+
+While a chunk runs on the PC the driver holds ONE SSH session open (a sleeping loop that ends when the job's .rc
+file appears) and starts nothing else there: every SSH command is a new powershell.exe on the PC (the fleet's SSH
+shell), which the idle check would count as a foreign workload and as busy time in a 5 s load sample.
 """
 import hashlib, json, os, shutil, subprocess, sys, time
 import audit
@@ -61,6 +65,9 @@ def write_verdict(sdir, cells_dir, out=None, override=None, now=None, detail=Non
         raise E.Refused("session.json changed after its first leg (session.sha256 differs)")
     bp = os.path.join(sdir, "blocks.jsonl")
     lines = E.read_blocks(bp)
+    if lines and read_log(sdir) is None:
+        # The chunk log is what shows lines cut from the end of blocks.jsonl; without it the lines cannot be trusted.
+        raise E.Refused("blocks.jsonl holds %d lines but chunk_log.jsonl is missing: no verdict without the chunk log" % len(lines))
     cert, csha, cfile = load_cert(session, cells_dir)
     v = E.judge(session, lines, cert, csha, sha, cfile if cert else None,
                 now or datetime.datetime.now().isoformat(timespec="seconds"), chunk_log=read_log(sdir),
@@ -161,10 +168,64 @@ def drive_local(sdir, cells_dir, budget_s=None, max_chunks=200, log=print):
 
 # ---------------------------------------------------------------- fleet (untested on a PC, see the module docstring)
 
-def check_lease(pc, token):
-    r = subprocess.run([sys.executable, "-I", LEASE, "renew", pc, token], capture_output=True, text=True)
+def lease_mode(leases, pc, token):
+    """The mode ('timed' / 'shared') of the live lease on `pc` held with `token` in a leases.json dict, or None."""
+    for l in ((leases.get("pcs") or {}).get(pc.upper()) or {}).get("leases") or []:
+        if l.get("token") == token:
+            return l.get("mode")
+    return None
+
+
+def check_lease(pc, token, lease_py=None, hours=8):
+    """Renew the lease and require it to be a TIMED (exclusive) one: a timing session on a shared PC is refused."""
+    lease_py = lease_py or os.environ.get("COGRIG_LEASE_PY") or LEASE
+    r = subprocess.run([sys.executable, "-I", lease_py, "renew", pc, token, "--hours", str(hours)], capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit("cogrig drive: lease on %s is not held with this token: %s" % (pc, (r.stdout + r.stderr).strip()))
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(lease_py)), "leases.json"), encoding="utf-8") as fh:
+            mode = lease_mode(json.load(fh), pc, token)
+    except (OSError, ValueError) as e:
+        raise SystemExit("cogrig drive: cannot read the lease file beside %s: %s" % (lease_py, e))
+    if mode != "timed":
+        raise SystemExit("cogrig drive: the lease on %s is '%s', a timing session needs a 'timed' (exclusive) lease" % (pc, mode))
+
+
+TRANSIENT_RC = (255, 124)          # ssh: connection failed / lost; fleet.run: timeout
+
+
+def retry_ssh(call, tries=6, wait_s=20.0, sleep=time.sleep, log=None):
+    """call() -> (rc, out, err). A transient SSH failure (rc 255: no connection, connection lost; rc 124: the call
+    timed out) is retried up to `tries` times with a growing pause; any other rc is returned at once."""
+    rc, out, err = call()
+    k = 1
+    while rc in TRANSIENT_RC and k < tries:
+        if log:
+            log("cogrig drive: SSH failure (rc %s: %s); try %d of %d in %.0f s" % (rc, (err or out or "").strip()[-120:], k + 1, tries, wait_s * k))
+        sleep(wait_s * k)
+        rc, out, err = call()
+        k += 1
+    return rc, out, err
+
+
+def watch_script(jid, max_s):
+    """PowerShell for the ONE SSH session held while job `jid` runs: sleep until its .rc file is there (or max_s)."""
+    return (r"$rc='C:\fleet\jobs\%s.rc'; $t=[Diagnostics.Stopwatch]::StartNew(); "
+            r"while (-not (Test-Path $rc) -and $t.Elapsed.TotalSeconds -lt %d) { Start-Sleep -Seconds 5 }; "
+            r"if (Test-Path $rc) { Start-Sleep -Milliseconds 300; 'COGRIG-JOB ' + (Get-Content $rc -Raw).Trim() } else { 'COGRIG-JOB RUN' }; "
+            r"'COGRIG-BOOT ' + (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToFileTimeUtc()") % (jid, int(max_s))
+
+
+def parse_watch(out):
+    """The watcher's answer -> (rc int, or None while the job runs / when nothing was said; boot id or None)."""
+    rc, boot = None, None
+    for ln in (out or "").splitlines():
+        p = ln.split()
+        if len(p) == 2 and p[0] == "COGRIG-JOB" and p[1].lstrip("-").isdigit():
+            rc = int(p[1])
+        elif len(p) == 2 and p[0] == "COGRIG-BOOT":
+            boot = p[1]
+    return rc, boot
 
 
 def next_job_number(names):
@@ -219,10 +280,14 @@ def drive_pc(sdir, cells_dir, pc, token, log=print):
     rdir = REMOTE_RIG + "\\" + tag
 
     def remote(ps, timeout=120):
-        rc, out, err = run(box, enc(ps), timeout)
+        rc, out, err = retry_ssh(lambda: run(box, enc(ps), timeout), log=log)
         if rc:
             raise SystemExit("cogrig drive: command failed on %s (rc %s): %s" % (pc, rc, (err or out)[-300:]))
         return out
+
+    def spush(src, dst):
+        rc, _, err = retry_ssh(lambda: (lambda r: (r[0], "", r[1]))(push(box, src, dst)), log=log)
+        return rc, err
 
     def tool(args, timeout=300):
         return remote("& '%s' -I '%s\\cogrig.py' %s" % (REMOTE_PY, REMOTE_TOOL, args), timeout)
@@ -236,9 +301,12 @@ def drive_pc(sdir, cells_dir, pc, token, log=print):
     out = remote(r"New-Item -ItemType Directory '%s','%s' -Force | Out-Null; if (Test-Path '%s\manifest.sha') { Get-Content '%s\manifest.sha' } else { 'none' }"
                  % (REMOTE_TOOL, rdir, REMOTE_TOOL, REMOTE_TOOL), 60)
     if out.strip().splitlines()[-1:] != [msha]:
+        # a clean copy: a file that left the rig here must not stay in the PC's copy (it would change the rig_sha there)
+        remote("if (Test-Path '%s') { Remove-Item '%s' -Recurse -Force }; New-Item -ItemType Directory '%s' -Force | Out-Null; 'x'"
+               % (REMOTE_TOOL, REMOTE_TOOL, REMOTE_TOOL), 120)
         for item in os.listdir(HERE):
             if item != "__pycache__":
-                prc, perr = push(box, os.path.join(HERE, item), REMOTE_TOOL.replace("\\", "/") + "/")
+                prc, perr = spush(os.path.join(HERE, item), REMOTE_TOOL.replace("\\", "/") + "/")
                 if prc:
                     raise SystemExit("cogrig drive: push failed: %s" % perr)
         remote("Set-Content '%s\\manifest.sha' '%s'; 'x'" % (REMOTE_TOOL, msha), 60)
@@ -265,35 +333,45 @@ def drive_pc(sdir, cells_dir, pc, token, log=print):
     if changed:
         audit.save_json_atomic(sp, session)
         log("cogrig drive: build hashes filled in from %s; session sha256 is now %s" % (pc, E.sha256_file(sp)))
-    prc, perr = push(box, sp, rdir.replace("\\", "/") + "/session.json")
+    prc, perr = spush(sp, rdir.replace("\\", "/") + "/session.json")
     if prc:
         raise SystemExit("cogrig drive: session push failed: %s" % perr)
     limit = int(session.get("chunk_limit_s", 1200))
     trail = ChunkTrail()
 
-    def wait(jid):
-        """-> the job's rc, 'reboot' when the PC restarted under it, or None after the limit."""
-        t0, k = time.time(), 0
-        while time.time() - t0 < limit + 120:
-            time.sleep(20)
-            rc, _tail = poll(box, jid, 2)
-            if rc is not None:
-                return rc
-            k += 1
-            if k % 3 == 0:
-                try:
-                    up = float(remote("[int]((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds", 60).strip().splitlines()[-1])
-                except (SystemExit, ValueError, IndexError):
-                    continue
-                if up + 30 < time.time() - t0:
-                    return "reboot"
-        return None
+    def wait(jid, boot0):
+        """-> the job's rc, 'reboot' when the PC restarted under it, or None after the limit.
+        One SSH session sleeps on the PC until the job's .rc file appears: no polling, so no powershell.exe starts
+        while quads run (see the module docstring). The boot id and the CIM call come only after the job has ended.
+        A lost connection is the one case that starts a second session (logged: it can cost one idle sample)."""
+        t0 = time.time()
+        while True:
+            left = limit + 120 - (time.time() - t0)
+            if left <= 0:
+                return None
+            rc, out, err = run(box, enc(watch_script(jid, left)), int(left) + 90)
+            jrc, boot = parse_watch(out)
+            if boot0 and boot and boot != boot0:
+                return "reboot"
+            if jrc is not None:
+                poll(box, jid, 1)          # the job has ended: this only ends and deletes its scheduled task
+                return jrc
+            if rc in TRANSIENT_RC or boot is None:
+                log("cogrig drive: the watching SSH session on %s ended (rc %s: %s); a new one in 60 s" % (pc, rc, (err or "").strip()[-120:]))
+                time.sleep(60)
 
     def pull_back():
         man = json.loads(tool("pack --session \"%s\"" % rdir).strip().splitlines()[-1].split(" ", 1)[1])
         tmp = os.path.join(sdir, ".pull_tmp")
         shutil.rmtree(tmp, ignore_errors=True)
-        prc, msg = pull(box, rdir, tmp)
+        prc, msg = 1, ""
+        for k in range(4):                         # a failed transfer is repeated; a pulled copy that does not verify is not
+            shutil.rmtree(tmp, ignore_errors=True)
+            prc, msg = pull(box, rdir, tmp)
+            if not prc:
+                break
+            log("cogrig drive: pull from %s failed (rc %s: %s); try %d of 4" % (pc, prc, msg, k + 2))
+            time.sleep(20 * (k + 1))
         if prc:
             raise audit.PullError("pull from %s failed (rc %s): %s" % (pc, prc, msg))
         n = adopt_pull(tmp, sdir, man)
@@ -304,8 +382,10 @@ def drive_pc(sdir, cells_dir, pc, token, log=print):
         check_lease(pc, token)
         before = len(E.read_blocks(bp))
         # a chunk of this session may still be running from an earlier drive: wait for it, never start a second
-        out = remote(r"Get-ChildItem 'C:\fleet\jobs\cog_%s_c*.cmd' -ErrorAction SilentlyContinue | ForEach-Object { $_.BaseName + ' ' + (Test-Path ($_.FullName -replace '\.cmd$','.rc')) }; 'x'" % tag, 60)
+        out = remote(r"Get-ChildItem 'C:\fleet\jobs\cog_%s_c*.cmd' -ErrorAction SilentlyContinue | ForEach-Object { $_.BaseName + ' ' + (Test-Path ($_.FullName -replace '\.cmd$','.rc')) }; "
+                     r"'COGRIG-BOOT ' + (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToFileTimeUtc()" % tag, 60)
         names = [(p.split()[0], p.split()[1] == "True") for p in out.splitlines() if p.startswith("cog_") and len(p.split()) == 2]
+        boot0 = parse_watch(out)[1]
         n, running = next_job_number(names)
         if running:
             jid = running
@@ -317,7 +397,7 @@ def drive_pc(sdir, cells_dir, pc, token, log=print):
             # (a scheduled task starts at BelowNormal by default), and every leg gets an explicit priority flag.
             if not job(box, jid, cmd, cwd=rdir, env=None, limit=limit, low=False):
                 raise SystemExit("cogrig drive: job %s did not start on %s" % (jid, pc))
-        rc = wait(jid)
+        rc = wait(jid, boot0)
         after = pull_back()
         log("cogrig drive: %s job %s rc=%s lines %d -> %d" % (pc, jid, rc, before, after))
         if rc == 0:

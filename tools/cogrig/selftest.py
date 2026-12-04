@@ -210,6 +210,11 @@ def sim_fast(model, sd, gain, rng, orders=None, primer=True, want_flags=False):
         order = orders[quads] if orders else ("ABBA" if rng.random() < 0.5 else "BAAB")
         quads += 1
         noise, d = nz.quad()
+        if want_flags:
+            # the cross-check path: the same numbers the judge sees (leg ms as written to a block line, the block
+            # value through E.quad_value), so a diagnostic flag at its threshold cannot differ by float rounding
+            ms = [1000.0 * math.exp(x - (g if c == "B" else 0.0)) for c, x in zip(order, noise)]
+            return order, ms, E.quad_value(order, ms), d
         return order, noise, quad_y(order, noise, g), d
 
     def look():
@@ -220,8 +225,7 @@ def sim_fast(model, sd, gain, rng, orders=None, primer=True, want_flags=False):
             if v:
                 fl = ()
                 if want_flags:
-                    q = [(o, [math.exp(x - (g if c == "B" else 0.0)) for c, x in zip(o, nn)]) for o, nn in legs]
-                    fl = tuple(E.noise_diag(q, th, DELTA)["flags"])
+                    fl = tuple(E.noise_diag(legs, th, DELTA)["flags"])
                 return ("keep" if v == "keep" else r if v == "revert" else "unclear"), fl
         return None
 
@@ -802,6 +806,68 @@ def part_unit(rep, log):
         h3 = audit.build_sha(bd)
         rec("build hash: exe/dll/json of the folder, None when the path is not on this PC",
             h1 == h2 and h3 != h1 and audit.build_sha(os.path.join(root, "nope")) is None)
+        # ---- fix round 3 (2026-12-04): lease mode, SSH retry, the watcher's answer, no verdict without the chunk log
+        ld = os.path.join(root, "lease")
+        os.makedirs(ld)
+        open(os.path.join(ld, "lease.py"), "w").write("import sys\nsys.exit(0 if sys.argv[3] in ('tokT', 'tokS') else 1)\n")
+        json.dump({"pcs": {"FAKEPC": {"leases": [{"mode": "timed", "token": "tokT"}]}, "OTHER": {"leases": [{"mode": "shared", "token": "tokS"}]}}},
+                  open(os.path.join(ld, "leases.json"), "w"))
+
+        def lease_ok(pc, tok):
+            try:
+                drive.check_lease(pc, tok, os.path.join(ld, "lease.py"))
+                return True, ""
+            except SystemExit as e:
+                return False, str(e)
+        l1, l2, l3 = lease_ok("FAKEPC", "tokT"), lease_ok("OTHER", "tokS"), lease_ok("FAKEPC", "nope")
+        rec("check_lease: a timed lease passes, a shared lease and an unknown token are refused",
+            l1[0] and not l2[0] and "'timed'" in l2[1] and not l3[0] and "not held" in l3[1], "%s | %s" % (l2[1][-60:], l3[1][-50:]))
+
+        def seq(rcs):
+            it = iter(rcs)
+            calls, slept = [], []
+            out = drive.retry_ssh(lambda: (calls.append(1), (next(it), "o", "e"))[1], tries=4, wait_s=1.0, sleep=slept.append)
+            return out[0], len(calls), slept
+        r1, r2, r3, r4 = seq([255, 124, 0]), seq([1]), seq([255] * 9), seq([0])
+        rec("retry_ssh: transient SSH failures (rc 255, 124) are retried with a growing pause, other results are not",
+            r1 == (0, 3, [1.0, 2.0]) and r2 == (1, 1, []) and r3 == (255, 4, [1.0, 2.0, 3.0]) and r4 == (0, 1, []), "%s %s %s" % (r1, r2, r3))
+        pw = drive.parse_watch
+        rec("the watcher's answer: rc and boot id, RUN and noise give no rc",
+            pw("COGRIG-JOB 11\nCOGRIG-BOOT 1337\n") == (11, "1337") and pw("COGRIG-JOB RUN\nCOGRIG-BOOT 5") == (None, "5")
+            and pw("") == (None, None) and pw("banner\nCOGRIG-JOB 0 \n") == (0, None) and "nojob.rc" in drive.watch_script("nojob", 30))
+        vd = os.path.join(root, "nolog")
+        os.makedirs(vd)
+        json.dump({"cell": "x@Y", "session": "s"}, open(os.path.join(vd, "session.json"), "w"))
+        open(os.path.join(vd, "blocks.jsonl"), "w").write('{"quad":0}\n')
+        try:
+            drive.write_verdict(vd, root)
+            nolog = "no error"
+        except E.Refused as e:
+            nolog = str(e)
+        rec("no verdict when blocks.jsonl has lines and chunk_log.jsonl is missing", "chunk_log.jsonl is missing" in nolog, nolog[:90])
+        A = {"build": "b1", "env": {"K": "1"}}
+        rcp = {"mode": "switch", "runner": "r", "presets": ["p"], "weights": [1.0], "q": 1, "warm_units": 600, "timed_units": 1200,
+               "clock": "wall", "profile": "ship", "priority": "normal", "affinity": None, "quad_primer": True}
+        old = {"session": "c/cert/aa_s", "cell": "c@P", "rule_id": E.RULE["rule_id"], "arms": {"A": dict(A, exe_sha256="x"), "B": dict(A, exe_sha256="x")},
+               "fixed": 48, "expect": "identical", "mode": "switch", "recipe": dict(rcp, expected_leg_s=50.0)}
+        ss = certify.same_session
+        rec("certify adopts only the session it would make itself (id, cell, arms, plan, timed window)",
+            ss(old, "c/cert/aa_s", "c@P", A, A, "identical", 48, rcp) == []
+            and ss(old, "c/cert/aa_t", "c@P", A, A, "identical", 48, rcp)
+            and ss(old, "c/cert/aa_s", "c@P", A, dict(A, env={"K": "2"}), "identical", 48, rcp)
+            and ss(old, "c/cert/aa_s", "c@P", A, dict(A, build="b2"), "identical", 48, rcp)
+            and ss(old, "c/cert/aa_s", "c@P", A, A, "identical", 16, rcp)
+            and ss(old, "c/cert/aa_s", "c@P", A, A, "identical", 48, dict(rcp, warm_units=100)))
+        # the x86 runner's framelog reading: 6 columns (plant off) and 7 (planted run)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cogrig_x86_runner", os.path.join(HERE, "runners", "x86.py"))
+        xr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(xr)
+        tb = xr.load_presets(None, "fleet")
+        rec("fleet preset table: sc98 and aoe, every path under the fleet data folder, no dev-PC path",
+            set(tb) == {"sc98", "aoe"} and all(x.lower().startswith("c:" + chr(92) + "brokennes" + chr(92) + "x86" + chr(92) + "data" + chr(92))
+                                               for k in tb for x in [tb[k]["state"]] + tb[k]["args"][5::2])
+            and tb["sc98"]["state"].endswith("st_sbingame2.bin") and tb["aoe"]["state"].endswith("st_a23.bin"), sorted(tb))
         # one real leg on Windows: explicit NORMAL priority even under a below-normal parent, and the fallback CPU
         # accounting (system busy minus the runner's cpu_ms) when the job object is not available
         if audit.WIN:
@@ -1307,6 +1373,33 @@ def part_e2e(rep, seed, log, with_cert=True):
                     [rp.returncode, ra.returncode, rn.returncode, rl.returncode, rf.returncode], cj["status"], cj["cdc"], cj["s"] or 0,
                     [(p["dose"], p["verdict"], round(p["theta"], 5), round(p["truth"], 5)) for p in cj["plant"]],
                     cj.get("plant_notes"), errs[:2]) + "".join(" | " + (x.stdout + x.stderr).strip()[-200:] for x in (rp, ra, rn, rl, rf) if x.returncode))
+            # an interrupted certification step is resumed by the same command: its folder is adopted, a finished
+            # session is not run again, and a different session under the same stamp is refused
+            import certify
+            c5 = cell("fakeresume")
+            env5 = dict(kv.split("=", 1) for kv in envs.split(","))
+            arm5 = {"build": build, "exe_sha256": audit.build_sha(build), "env": env5}
+            sd5 = os.path.join(cells, c5 + ".cert", "null_rs")
+            os.environ["COGRIG_PROBE"] = "fake:" + script
+            try:
+                certify.open_session(cells, c5, sd5, "%s/cert/null_rs" % c5, arm5, dict(arm5, env=dict(env5, COGRIG_NULL="1")), "identical", 16, log=lambda *_: None)
+            finally:
+                os.environ.pop("COGRIG_PROBE", None)
+            rk = chunk(sd5, ["--max-quads", "2"])
+            n_cut = len(blocks(sd5))
+            base5 = ["certify", "--cell", c5, "--local", "--build", build, "--env", envs, "--stamp", "rs", "--step", "null"]
+            rr1 = run(base5)
+            cj5 = json.load(open(os.path.join(cells, c5 + ".json")))
+            n_done = len(blocks(sd5))
+            rr2 = run(base5)
+            rr3 = run(["certify", "--cell", c5, "--local", "--build", build, "--env", envs + ",COGRIG_FAKE_GAIN=0.01", "--stamp", "rs", "--step", "null"])
+            rec("certify resumes an interrupted step (adopts the folder), re-uses a finished session, refuses another session under the same stamp",
+                rk.returncode == 11 and n_cut == 2 and rr1.returncode == 0 and "adopting the interrupted session" in rr1.stdout
+                and "(2 lines" in rr1.stdout and n_done == 16 and (cj5["null_switch"] or {}).get("pass") is True
+                and os.path.normcase(os.path.abspath(cj5["null_switch"]["session"])) == os.path.normcase(os.path.abspath(sd5))
+                and rr2.returncode == 0 and "nothing is run again" in rr2.stdout and len(blocks(sd5)) == 16
+                and rr3.returncode == 2 and "another session" in rr3.stderr,
+                "chunk rc %s lines %d -> %d, rcs %s %s %s %s" % (rk.returncode, n_cut, n_done, rr1.returncode, rr2.returncode, rr3.returncode, (rr1.stderr + rr3.stderr).strip()[-160:]))
             # a session on the certified cell is no longer provisional
             sdir = session(c3, "certified", sd, sd + ",COGRIG_FAKE_GAIN=0.02")
             rc, v, r = drive(sdir)

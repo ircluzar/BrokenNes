@@ -15,6 +15,8 @@
     <AssemblyName>BrokenNes.Workshop</AssemblyName>
 
     <NoWarn>$(NoWarn);CA1416;CS8602;CS8618</NoWarn>
+    <!-- cogrig cross-build null (RIG-TIMING C2): -p:CogRigDead=1 compiles one extra method that nothing calls (tools/cogrig/plant/CogPlant.cs). -->
+    <DefineConstants Condition="'$(CogRigDead)' == '1'">$(DefineConstants);COGRIG_DEAD</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -95,6 +97,8 @@
     <Compile Include="$(NesRoot)md\**\*.cs"     LinkBase="NesEmulator\md" />
     <!-- x86 console (pool card P3): an isolated system, the i386 core ported from tiny386. -->
     <Compile Include="$(NesRoot)x86\**\*.cs"    LinkBase="NesEmulator\x86" />
+    <!-- cogrig (RIG-TIMING): planted work and the true-null switch for the timing rig's certification, called from X86\X86BootCli.cs Frame(). Off unless COGRIG_PLANT=1. -->
+    <Compile Include="..\tools\cogrig\plant\CogPlant.cs" Link="CogRig\CogPlant.cs" />
     <!-- Nintendo 64: the adapter (NesEmulator\n64), the core cor64 (cer64plus, MIT) as a project reference from $(Cor64Root) (docs/projects/n64-cor64.md). -->
     <Compile Include="$(NesRoot)n64\**\*.cs"    LinkBase="NesEmulator\n64" />
     <Compile Include="$(NesRoot)corruption\**\*.cs" LinkBase="NesEmulator\corruption" />

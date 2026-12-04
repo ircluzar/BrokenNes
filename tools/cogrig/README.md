@@ -154,7 +154,9 @@ noise carries a flag in 1.9 to 4.8% of sessions (limit 7%). Honest limits of the
 ## Audit: who measured what
 
 Every `blocks.jsonl` line carries a `rig` record written where the legs ran: `host` (COMPUTERNAME), `probe`
-(real or fake), `rig_sha` (sha256 over this folder's files), `python`, `priority`, `dotnet_env`, `build_sha` per arm.
+(real or fake), `rig_sha` (sha256 over this folder's files: code, `rule.json`, schemas, the preset tables and
+`plant/CogPlant.cs`; `*.md` files are documentation and are not hashed), `python`, `priority`, `dotnet_env`,
+`build_sha` per arm.
 Each leg carries its own `priority`, `head_ms` and the source of its foreign-CPU number.
 
 | Check | Where | Result |
@@ -199,10 +201,10 @@ it): the pilot uses it to see warm-up leaking into the window. `hash=none` means
 
 | Adapter | Use |
 |---|---|
-| `runners/x86.py` | Workshop `--x86boot --loadstate --framelog`; window = frames [warm, warm+timed). Presets from `tools/x86bench/x86bench.py`, else `runners/x86_presets.json` (11 presets, written by `--export-presets`), or `--presets-json`; `--states` / `--work` re-root the dev-PC paths |
+| `runners/x86.py` | Workshop `--x86boot --loadstate --framelog`; window = frames [warm, warm+timed). `--table fleet` = `runners/x86_presets_fleet.json` (sc98 and aoe as they are on a fleet PC under `C:\brokennes\x86\data`, real file names and sha256 from `fleet/x86_manifest.json`; covered by `rig_sha`). `--table dev` (default) = `tools/x86bench/x86bench.py`, else `runners/x86_presets.json` (11 presets, written by `--export-presets`). `--presets-json FILE` = any other table (not hashed). **Warm window: `--warm-units 600 --timed-units 1200`**; the presets' own 600 frames from the state are the cold window (35% slower, `C:/BrokenNes-work/cog/X86-JIT/MODEL.md`) |
 | `runners/generic_cmd.py` | times any command as a whole (no warm-up split) |
 | `runners/fake.py` | synthetic, for the self-test |
-| `plant/CogPlant.cs` | planted work (`COGRIG_PLANT_ITERS`) and true null switch (`COGRIG_NULL`); **not linked into any project yet** |
+| `plant/CogPlant.cs` | planted work (`COGRIG_PLANT=1 COGRIG_PLANT_ITERS=N`) and true null switch (`COGRIG_NULL=1`). Linked into Workshop: `X86BootCli.Frame()` calls `Burn()` inside the frame's timed span; the framelog gets a 7th column (plant ms of the frame) and `x86.py` prints `plant_ms=`. Without `COGRIG_PLANT=1` it is off: 400 frames of sc98 gave the same frame hashes and instruction counts as main build m4d7b66, with `COGRIG_PLANT_ITERS` alone, with `COGRIG_NULL=1`, and in the `-p:CogRigDead=1` build (one extra method nothing calls: the cross-build null). cor64 does not link it |
 
 Modes: `switch` (default: one exe, two environments) and `build` (two exes).
 
@@ -239,14 +241,19 @@ Cell fields `busy_max`, `foreign_max`, `canary_tol`, `foreign_names` exist so a 
 
 ## Certifying a cell
 
-Per PC name and recipe, on an exclusive `timed` lease (`C:/BrokenNes-work/cog/lease.py`; the rig records the token,
-it does not check the lease itself). Never on a shared PC.
+Per PC name and recipe, on an exclusive `timed` lease (`C:/BrokenNes-work/cog/lease.py`): `drive --pc` renews the
+lease before every chunk and refuses a token whose lease is not `timed`. Never on a shared PC.
+
+A step that was interrupted (driver killed, dev PC restarted, SSH gone for good) is resumed by the same command
+with the same `--stamp`: the session folder is adopted when it is the session the step would make (same id, cell,
+arms, plan, timed window), a running job on the PC is waited for, a finished session's verdict is used without
+running anything, and the cell is updated at the end. A different session under the same stamp is refused.
 
 | Step | `certify --step` | Runs | Pass |
 |---|---|---|---|
 | C0 | `pilot` | 8 A/A blocks; 12 fixed blocks W vs 2W warm-up | leg time fits the chunk budget; the first tenth of the timed window costs at most 0.5 x CDC more than the rest (`head_ms`); W vs 2W is not keep or slower (without `head_ms` it must be `below_cdc`) |
 | C1 | `aa` | 48 fixed A/A blocks | mean within 2.6 SE of 0; fair-sign p > 0.01; heavy-tail gate; replay gives the CDC; at most 1 alarm in the 3 real 16-block segments |
-| C2 | `null` | `COGRIG_NULL=1` on vs off, 16 fixed | not keep, not slower, abs(theta) < phi/2 |
+| C2 | `null` | `COGRIG_NULL=1` on vs off, 16 fixed. With `--null-build DIR`: the base build against a build of the same source plus one dead method (`-p:CogRigDead=1`), 16 fixed, in build mode | not keep, not slower, abs(theta) < phi/2; hashes identical |
 | C3 | `builds` (`build` mode) | 6 dead-code builds, 12 fixed each (`--variants v1=DIR,..`) | hash-identical; none alarms with the final `tau`; C1 replay repeated with `tau` |
 | C4 | `plant` | arm A planted (`--plant-iters N` = the iterations that cost 1.0 delta): 4 sequential at 1.0, 1 at 2.0, 16 fixed at 0.5 | keep in >= 3 of 4; keep by the second look; estimates match the measured truth |
 | C5 | `pairs` | a known pair (`--a --b --pair-name`) | recorded; the caller gates it |
@@ -264,8 +271,11 @@ Changes made in the fix round, with the reason for each:
   certificates came out one grid step too small (true keep rate at the CDC 88.8% instead of >= 90%). Raising the
   margin alone (0.93 or 0.95) left 4 of 40. The replay now also multiplies the A/A values by 1.10 (`cert_s_inflate`)
   before replaying: the size of the noise is known only to about 10% from 48 blocks. Measured after the change, 40
-  draws per model: no certificate with a true keep rate under 90% on M1, M2, F4 and P1 (lowest 96.7 / 91.7 / 96.8 /
-  90.1%). The cost: 8 of 40 clean cells certify at 1.5% instead of 1%.
+  draws per model, three seeds: **a few certificates still have a true keep rate under 90%, none under 85%.**
+  Seed 20261204: none under 90% (lowest 96.7 / 91.7 / 96.8 / 90.1% on M1, M2, F4, P1). Seeds 31337 and 90210777
+  (second skeptic): M1 3 of 37 and 1 of 38 certificates under 90% (lowest 87.6%), P1 2 of 39 and 2 of 40 (lowest
+  88.7%). So "keep >= 90% at the CDC" holds for about 19 certificates in 20, and the worst seen is 87.6%.
+  The cost: 8 of 40 clean cells certify at 1.5% instead of 1%.
 - **Heavy-tail gate.** A cell whose A/A blocks have robust-SD ratio (SD / 1.4826 MAD) over 1.5, or a block further
   than 5 robust SD from the median, is refused: the replay overstated detection on such cells (outlier model O1:
   true 81% where the replay promised 90%). O1 is refused in 40 of 40 draws. The gate also refuses 9 of 40 student-t3
@@ -380,19 +390,21 @@ was about 0.7% in the skeptic's run and is not a self-test row).
 
 ## Not built or not proven yet
 
-- `drive --pc` (fleet jobs through `E:/fleet/jobs.py`) is written, and its pull-back, numbering and host checks are
-  unit-tested with a stand-in, but it **has never run on a fleet PC**. It starts jobs with `low=False`; the legs set
-  their own priority either way.
+- `drive --pc` (fleet jobs through `E:/fleet/jobs.py`) starts jobs with `low=False`; the legs set their own
+  priority either way. While a chunk runs it holds one sleeping SSH session on the PC and starts nothing else
+  there (every SSH command is a new `powershell.exe`, a foreign workload name). Transient SSH failures (rc 255,
+  timeouts) are retried; a failed pull is repeated; a pulled copy that does not verify is never adopted.
+  First run on a fleet PC: cell `x86-sc98@QUARTZ` (see "First real cell").
 - `certify` was exercised only through the fake runner (pilot, aa, null, plant, finish). `builds` and `pairs` have
   no end-to-end test (the tau arithmetic is tested). The nightly A/A sentinel and the certificate lapse on sentinel
   alarms or fingerprint change are not built (only the 14-day expiry and the certified canaries are checked).
   The fingerprint is gathered for `--local` only.
 - The heavy-tail gate and the diagnostic thresholds have seen simulated noise only.
-- `CogPlant.cs` is not linked into Workshop or cor64, so no real bench prints `plant_ms` and C2/C4 cannot run on a
-  real cell yet. N64, SNES, Sega, NES and GB adapters are their climbs' work.
-- `runners/x86.py` prints `head_ms` from the framelog; this path was not run against a real Workshop build in the
-  fix round. On a fleet PC it needs the `--states` re-root.
+- `CogPlant.cs` is linked into Workshop only (x86 frame loop). cor64 and the N64, SNES, Sega, NES and GB adapters
+  are their climbs' work.
 - The process-tree CPU accounting (job object) worked on the dev PC as a normal user. As the fleet SSH job user it
   is untested; the fallback exists for that case. Defender (`MsMpEng`) CPU was unreadable on the dev PC without
   admin rights.
-- The lease is not verified by the rig: `--lease` is recorded, `lease.py` does the bookkeeping.
+- A verdict needs `chunk_log.jsonl`: `verdict` and `chunk` refuse a folder whose `blocks.jsonl` has lines and
+  whose chunk log is missing. Lines cut from `blocks.jsonl` together with the matching chunk-log lines are still
+  not detectable from the folder alone; the dev-side copy (which a pull may only extend) is the guard.

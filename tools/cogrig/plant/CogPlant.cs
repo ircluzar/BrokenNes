@@ -1,13 +1,22 @@
 // cogrig planted work and true-null switch (RIG-TIMING, certification steps C2 and C4).
 //
-// NOT LINKED INTO ANY PROJECT YET (2026-12-04). To use it, a bench host (Workshop --x86boot frame loop,
-// cor64 SessionProbe, ...) adds this file to its project, calls CogPlant.Burn() once per frame INSIDE its timed
-// span, and prints CogPlant.PlantMs as plant_ms= on its COGRIG v1 line.
+// Linked into Workshop (BrokenNes.Workshop.csproj) since 2026-12-04: Workshop/X86/X86BootCli.cs Frame() calls
+// CogPlant.Burn() once per frame INSIDE the frame's timed span, and --framelog then writes a 7th column (the ms
+// the plant burned inside that frame) plus "plant_ms <total>" on its "# end" line. tools/cogrig/runners/x86.py
+// sums the column over the timed window and prints plant_ms= on its COGRIG v1 line.
+// cor64 (SessionProbe) does not link it yet.
 //
-//   COGRIG_PLANT_ITERS=N   Burn() runs a register-only xorshift loop of N iterations (0 or unset: nothing).
-//   COGRIG_NULL=1          read once and does nothing: the true null switch (an A/B that must show no effect).
+//   COGRIG_PLANT=1 COGRIG_PLANT_ITERS=N   Burn() runs a register-only xorshift loop of N iterations per frame.
+//                                         Without COGRIG_PLANT=1 the plant is off whatever COGRIG_PLANT_ITERS says:
+//                                         the frame loop tests one static readonly bool, the framelog keeps its
+//                                         6 columns, and frame hashes, instruction counts and output are unchanged.
+//   COGRIG_NULL=1                         read once and does nothing: the true null switch (an A/B that must show
+//                                         no effect). The framelog's "# end" line says "cogrig_null 1" (proof it was read).
 //
-// Both are read once into static readonly fields, so the JIT sees constants after tiering.
+// All are read once into static readonly fields, so the JIT sees constants after tiering.
+//
+// Cross-build null: `dotnet publish -p:CogRigDead=1` defines COGRIG_DEAD and compiles DeadMethod below, which
+// nothing calls: a second build whose exe/dll bytes differ and whose behaviour must not.
 using System;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -16,12 +25,13 @@ namespace BrokenNes.CogRig
 {
     public static class CogPlant
     {
-        static readonly long Iters = ReadLong("COGRIG_PLANT_ITERS");
+        static readonly long Iters = Environment.GetEnvironmentVariable("COGRIG_PLANT") == "1" ? ReadLong("COGRIG_PLANT_ITERS") : 0;
         static readonly bool Null = Environment.GetEnvironmentVariable("COGRIG_NULL") == "1";
+        static readonly bool On = Iters > 0;
         static long _ticks;
         static ulong _sink = 0x9E3779B97F4A7C15UL;
 
-        public static bool Active => Iters > 0;
+        public static bool Active => On;
         public static bool NullSwitch => Null;
 
         /// <summary>Milliseconds spent in Burn() so far (the stopwatch sum the certificate's truth is computed from).</summary>
@@ -46,9 +56,24 @@ namespace BrokenNes.CogRig
             _ticks += Stopwatch.GetTimestamp() - t0;
         }
 
+#if COGRIG_DEAD
+        /// <summary>Never called (the cross-build null of the timing rig): only its presence changes the build.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static ulong DeadMethod(ulong seed, int rounds)
+        {
+            ulong x = seed | 1;
+            for (int i = 0; i < rounds; i++)
+            {
+                x = x * 6364136223846793005UL + 1442695040888963407UL;
+                x ^= x >> 29;
+            }
+            return x ^ _sink;
+        }
+#endif
+
         static long ReadLong(string name)
         {
-            string s = Environment.GetEnvironmentVariable(name);
+            string? s = Environment.GetEnvironmentVariable(name);
             return long.TryParse(s, out long v) && v > 0 ? v : 0;
         }
     }

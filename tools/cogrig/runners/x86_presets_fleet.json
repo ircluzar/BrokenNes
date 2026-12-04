@@ -1,0 +1,51 @@
+{
+ "_about": "x86 presets as they are on a fleet PC (C:/brokennes/x86/data, copied and sha-checked by fleet/x86sync.py). Used by x86.py --table fleet. This file is part of the rig code, so rig_sha covers it. 'files' = the sha256 of every input, from fleet/x86_manifest.json on 2026-12-04: information for the audit (x86sync.py is what verifies the copies on a PC).",
+ "aoe": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--apu",
+   "SB16_D072",
+   "--hdd",
+   "C:\\brokennes\\x86\\data\\aoe\\hd_aoeC.img",
+   "--hdd2",
+   "C:\\brokennes\\x86\\data\\aoe\\hd_aoeD.img",
+   "--cd",
+   "C:\\brokennes\\x86\\data\\aoe\\age_of_empires.iso"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "files": {
+   "aoe/age_of_empires.iso": "386AFF273297FA759752AC0D3D14E936BC3CF08EC008BC4F4501711E20F8FB75",
+   "aoe/hd_aoeC.img": "4C88E753C967B3BDA203E103013EC182DF48492E4B35C4E2518ED52D26639331",
+   "aoe/hd_aoeD.img": "34A4E38BE8A7DB8A337AB3B6E3FEF24B0E4FBBB6753A57D74CB74D18C929E68D",
+   "aoe/st_a23.bin": "CAFA724EB58F6AB9F3894772C2EEAACBF2BA3DA20C2F42F4CAB19A3986514689"
+  },
+  "state": "C:\\brokennes\\x86\\data\\aoe\\st_a23.bin"
+ },
+ "sc98": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--apu",
+   "SB16_D072",
+   "--hdd",
+   "C:\\brokennes\\x86\\data\\sc98\\hd_scpairC_256.img",
+   "--hdd2",
+   "C:\\brokennes\\x86\\data\\sc98\\hd_scpairD.img",
+   "--cd",
+   "C:\\brokennes\\x86\\data\\sc98\\starcraft_xp_cd1.iso"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "files": {
+   "sc98/hd_scpairC_256.img": "4C88E753C967B3BDA203E103013EC182DF48492E4B35C4E2518ED52D26639331",
+   "sc98/hd_scpairD.img": "34A4E38BE8A7DB8A337AB3B6E3FEF24B0E4FBBB6753A57D74CB74D18C929E68D",
+   "sc98/st_sbingame2.bin": "B2678CA98BCDAA25D5D1B1510972B4FC8A984F1B6FFF988CDDA15D3B3F2CAA4D",
+   "sc98/starcraft_xp_cd1.iso": "EC60D43DCAA3A3393CE07233624D4EAADC543138179BE0C2CF244CEAF682B5D0"
+  },
+  "state": "C:\\brokennes\\x86\\data\\sc98\\st_sbingame2.bin"
+ }
+}

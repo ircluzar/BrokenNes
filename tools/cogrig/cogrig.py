@@ -349,6 +349,7 @@ def main(argv=None):
     p.add_argument("--build", help="the base build (path on the PC)"); p.add_argument("--env", help="K=V,K=V for both arms")
     p.add_argument("--variants", help="builds step: comma list name=DIR of the dead-code builds")
     p.add_argument("--plant-iters", type=int, help="plant step: COGRIG_PLANT_ITERS that costs 1.0 x delta")
+    p.add_argument("--null-build", dest="null_build", help="null step: a second build with one dead method (the cross-build null) instead of COGRIG_NULL=1")
     p.add_argument("--a"); p.add_argument("--b"); p.add_argument("--pair-name")
     p.add_argument("--stamp", help="name suffix of the certification sessions (default: the time)")
     p.add_argument("--work", help="folder for the certification sessions (default <cells>/<cell>.cert)")

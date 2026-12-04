@@ -592,7 +592,7 @@ internal static class X86BootCli
         Console.WriteLine("---- screen ----");
         Console.WriteLine(Screen(m).TrimEnd());
         Console.WriteLine("----------------");
-        if (_frameLog != null) { using var pr = Process.GetCurrentProcess(); _frameLog.WriteLine($"# end frames {_flIdx} peak_ws_mb {pr.PeakWorkingSet64 >> 20} private_mb {pr.PrivateMemorySize64 >> 20} gc_heap_mb {GC.GetGCMemoryInfo().HeapSizeBytes >> 20} allocated_mb {GC.GetTotalAllocatedBytes() >> 20} gc012 {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}"); _frameLog.Dispose(); _frameLog = null; }
+        if (_frameLog != null) { using var pr = Process.GetCurrentProcess(); _frameLog.WriteLine($"# end frames {_flIdx} peak_ws_mb {pr.PeakWorkingSet64 >> 20} private_mb {pr.PrivateMemorySize64 >> 20} gc_heap_mb {GC.GetGCMemoryInfo().HeapSizeBytes >> 20} allocated_mb {GC.GetTotalAllocatedBytes() >> 20} gc012 {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}{(BrokenNes.CogRig.CogPlant.Active ? $" plant_ms {BrokenNes.CogRig.CogPlant.PlantMs:F3}" : "")}{(BrokenNes.CogRig.CogPlant.NullSwitch ? " cogrig_null 1" : "")}"); _frameLog.Dispose(); _frameLog = null; }
         if (shot != null) X86Shots.SavePng(m.Vga, shot);
         if (_partner != null)
         {
@@ -656,12 +656,14 @@ internal static class X86BootCli
         return $"framewin {w0}-{w1}: mean {sum / a.Length:F2} ms, p50 {a[a.Length / 2]:F2}, p99 {a[Math.Min(a.Length - 1, (int)(.99 * a.Length))]:F2}, over 50 ms {a.Count(v => v > 50)}, over 100 ms {a.Count(v => v > 100)}, total {sum / 1000:F2} s";
     }
     /// <summary>--framelog / --frameshots (tools/x86bench): per-frame record, kept out of the frame's timed span.</summary>
-    private static StreamWriter? _frameLog; private static string? _frameShots; private static HashSet<int>? _frameShotList; private static int _flIdx; private static long _flCycle = -1;
+    private static StreamWriter? _frameLog; private static string? _frameShots; private static HashSet<int>? _frameShotList; private static int _flIdx; private static long _flCycle = -1; private static double _flPlant;
     private static void FrameRecord(PcMachine m)
     {
         var v = m.Vga; int px = Math.Min(v.Frame.Length, v.Width * v.Height);
         ulong h = 14695981039346656037UL; var f = v.Frame; for (int i = 0; i < px; i++) { h ^= (uint)f[i]; h *= 1099511628211UL; }
         long cyc = m.Cpu.Cycle, d = _flCycle < 0 ? 0 : cyc - _flCycle; _flCycle = cyc;
+        if (BrokenNes.CogRig.CogPlant.Active) { double pm = BrokenNes.CogRig.CogPlant.PlantMs; _frameLog?.WriteLine($"{_flIdx} {_frameMs[^1]:F3} {d} {h:X16} {v.Width} {v.Height} {pm - _flPlant:F4}"); _flPlant = pm; }   // planted run: a 7th column, the ms the plant burned inside this frame (tools/cogrig/runners/x86.py sums it over the timed window as plant_ms)
+        else
         _frameLog?.WriteLine($"{_flIdx} {_frameMs[^1]:F3} {d} {h:X16} {v.Width} {v.Height}");
         if (_frameShots != null && (_frameShotList == null || _frameShotList.Contains(_flIdx))) X86Shots.SavePng(v, Path.Combine(_frameShots, $"f{_flIdx:D5}.png"));
         _flIdx++;
@@ -723,6 +725,7 @@ internal static class X86BootCli
     {
         _frameSw.Restart();
         bool r = m.RunFrame();
+        if (BrokenNes.CogRig.CogPlant.Active) BrokenNes.CogRig.CogPlant.Burn();   // cogrig planted work (RIG-TIMING C4): only with COGRIG_PLANT=1 and COGRIG_PLANT_ITERS=N, inside the frame's timed span; off = one static readonly test
         System.Threading.Interlocked.Increment(ref _framesRun);
         if (_partner != null && m != _partner) _partner.RunFrame();
         if (_capEvery > 0 && ++_capFrame % _capEvery == 0) CaptureTick(m);

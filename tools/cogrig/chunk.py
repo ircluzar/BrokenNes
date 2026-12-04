@@ -119,6 +119,9 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
         return 3
     recipe = session["recipe"]
     budget_s = budget_s or session.get("budget_s", 1020)
+    if lines and not os.path.exists(logp):
+        say("blocks.jsonl holds %d lines but chunk_log.jsonl is missing: refused" % len(lines))
+        return 3
     plog = read_log(logp)
     chunk_no = 1 + max([l.get("chunk", -1) for l in lines] + [p.get("chunk", -1) for p in plog] + [-1])
     t_start = time.time()

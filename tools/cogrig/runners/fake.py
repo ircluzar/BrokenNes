@@ -8,7 +8,7 @@
   COGRIG_FAKE_HASH      the hash to report (default 'feedbeef')
   COGRIG_FAKE_NONDET    1 = a different hash every leg
   COGRIG_FAKE_FAIL      exit 1 when this text is in the output folder name
-  COGRIG_FAKE_PLANT_MS_PER_ITER  with COGRIG_PLANT_ITERS: planted work, reported as plant_ms
+  COGRIG_FAKE_PLANT_MS_PER_ITER  with COGRIG_PLANT=1 and COGRIG_PLANT_ITERS (as plant/CogPlant.cs): planted work, reported as plant_ms
   COGRIG_FAKE_HEAD_EXCESS  warm-up leak: this fraction of the window is added to its first COGRIG_HEAD_UNITS units
   COGRIG_FAKE_NO_HEAD   1 = do not report head_ms
   COGRIG_FAKE_FIRST_SLOW  this fraction is added to the first process of each quad (the quad primer leg when the
@@ -29,7 +29,7 @@ def main():
     rng = random.Random(hashlib.sha256((e.get("COGRIG_FAKE_SEED", "0") + "|" + e.get("COGRIG_SESSION", "") + "|" + os.path.basename(out)).encode()).hexdigest())
     ms = float(e.get("COGRIG_FAKE_BASE_MS", "1000")) * (1.0 - float(e.get("COGRIG_FAKE_GAIN", "0")))
     plant = None
-    if e.get("COGRIG_FAKE_PLANT_MS_PER_ITER") and int(e.get("COGRIG_PLANT_ITERS", "0")):
+    if e.get("COGRIG_FAKE_PLANT_MS_PER_ITER") and e.get("COGRIG_PLANT") == "1" and int(e.get("COGRIG_PLANT_ITERS", "0")):
         plant = float(e["COGRIG_FAKE_PLANT_MS_PER_ITER"]) * int(e["COGRIG_PLANT_ITERS"])
         ms += plant
     ms *= math.exp(rng.gauss(0.0, float(e.get("COGRIG_FAKE_SD", "0"))))

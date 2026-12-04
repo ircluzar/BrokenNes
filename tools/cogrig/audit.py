@@ -13,6 +13,7 @@ PRIORITY_FLAGS = {"normal": 0x20, "high": 0x80}
 BUILD_EXT = (".exe", ".dll", ".json")
 SKIP_RIG = ("__pycache__",)
 SKIP_RIG_FILES = ("manifest.sha",)
+RIG_TEXT = (".py", ".json", ".cs", ".txt")
 
 
 class PullError(Exception):
@@ -54,10 +55,16 @@ def rig_manifest(folder=HERE):
     for root, dirs, files in os.walk(folder):
         dirs[:] = [d for d in dirs if d not in SKIP_RIG]
         for f in files:
-            if f in SKIP_RIG_FILES or f.endswith((".pyc", ".tmp")):
+            if f in SKIP_RIG_FILES or f.endswith((".pyc", ".tmp", ".md")):       # .md = documentation, not rig code
                 continue
             p = os.path.join(root, f)
-            m[os.path.relpath(p, folder).replace("\\", "/")] = sha256_file(p)
+            # Text files are hashed with LF line ends: a git checkout with autocrlf (CRLF here, LF there) is the
+            # same rig code, and must give the same rig_sha on the dev PC and on a fleet PC.
+            with open(p, "rb") as fh:
+                data = fh.read()
+            if f.endswith(RIG_TEXT):
+                data = data.replace(b"\r\n", b"\n")
+            m[os.path.relpath(p, folder).replace("\\", "/")] = hashlib.sha256(data).hexdigest()
     return m
 
 

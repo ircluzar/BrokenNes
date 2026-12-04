@@ -191,6 +191,61 @@ def decide_status(cell):
     return "certified"
 
 
+# ---------------------------------------------------------------- sessions of a step: made once, adopted on a re-run
+
+def same_session(old, sid, cell_name, arm_a, arm_b, expect, fixed, rec):
+    """Reasons an existing session.json is NOT the session this step would make now (empty list: adopt it).
+    Compared: the id, the cell, both arms (build and environment), the plan (fixed, expect, mode) and the timed
+    window. Build hashes are not compared here: the drive and the chunk check them where the legs run."""
+    why = []
+    if old.get("session") != sid:
+        why.append("session id %r, wanted %r" % (old.get("session"), sid))
+    if old.get("cell") != cell_name:
+        why.append("cell %r" % old.get("cell"))
+    if old.get("rule_id") != RULE["rule_id"]:
+        why.append("rule %r" % old.get("rule_id"))
+    for nm, want in (("A", arm_a), ("B", arm_b)):
+        got = (old.get("arms") or {}).get(nm) or {}
+        if got.get("build") != want["build"] or (got.get("env") or {}) != (want.get("env") or {}):
+            why.append("arm %s is %s %s, wanted %s %s" % (nm, got.get("build"), got.get("env"), want["build"], want.get("env")))
+    if old.get("fixed") != fixed or old.get("expect") != expect or old.get("mode") != rec["mode"]:
+        why.append("plan differs (fixed %r expect %r mode %r)" % (old.get("fixed"), old.get("expect"), old.get("mode")))
+    orec = old.get("recipe") or {}
+    for k in ("runner", "presets", "weights", "q", "warm_units", "timed_units", "clock", "profile", "priority", "affinity", "quad_primer"):
+        if orec.get(k) != rec.get(k):
+            why.append("recipe %s is %r, the cell says %r" % (k, orec.get(k), rec.get(k)))
+    return why
+
+
+def open_session(cells, cell_name, sdir, sid, arm_a, arm_b, expect=None, fixed=None, recipe_over=None, log=print):
+    """Make the session of a certification step, or ADOPT the folder when an interrupted run of the same step
+    (same --stamp) left it there. -> the verdict already in the folder when the session is finished, else None."""
+    import cogrig
+    sp = os.path.join(sdir, "session.json")
+    if not os.path.exists(sp):
+        cogrig.make_session(cells, cell_name, sdir, sid, arm_a, arm_b, expect, False, fixed, recipe_over)
+        return None
+    with open(sp, encoding="utf-8") as fh:
+        old = json.load(fh)
+    cell, _ = cogrig.load_cell(cells, cell_name)
+    why = same_session(old, sid, cell_name, arm_a, arm_b, expect, fixed, dict(cell["recipe"], **(recipe_over or {})))
+    if why:
+        cogrig.die("%s holds another session than this step would make (%s): use a new --stamp" % (sdir, "; ".join(why)))
+    vp = os.path.join(sdir, "verdict.json")
+    if os.path.exists(vp):
+        try:
+            with open(vp, encoding="utf-8") as fh:
+                v = json.load(fh)
+        except ValueError:
+            v = None
+        if v and v.get("status") == "final" and not v.get("infra") and v.get("session_sha256") == E.sha256_file(sp):
+            log("certify: %s is finished (%s): its verdict is used, nothing is run again" % (sdir, v.get("reason")))
+            return v
+    n = len(E.read_blocks(os.path.join(sdir, "blocks.jsonl")))
+    log("certify: adopting the interrupted session %s (%d lines so far)" % (sdir, n))
+    return None
+
+
 # ---------------------------------------------------------------- steps
 
 def main(a):
@@ -209,10 +264,13 @@ def main(a):
         b = build or a.build
         return {"build": b, "exe_sha256": cogrig.build_sha(b), "env": dict(base_env, **{k: str(v) for k, v in env.items()})}
 
+    print("certify %s: stamp %s (an interrupted step is resumed by the same command with --stamp %s)" % (a.step, stamp, stamp))
+
     def run(name, arm_a, arm_b, fixed=None, expect=None, recipe_over=None):
         sdir = os.path.join(work, "%s_%s" % (name, stamp))
-        cogrig.make_session(a.cells, a.cell, sdir, "%s/cert/%s_%s" % (a.cell, name, stamp), arm_a, arm_b, expect, False, fixed, recipe_over)
-        v = drive.drive_local(sdir, a.cells) if a.local else drive.drive_pc(sdir, a.cells, pc, a.lease)
+        v = open_session(a.cells, a.cell, sdir, "%s/cert/%s_%s" % (a.cell, name, stamp), arm_a, arm_b, expect, fixed, recipe_over)
+        if v is None:
+            v = drive.drive_local(sdir, a.cells) if a.local else drive.drive_pc(sdir, a.cells, pc, a.lease)
         lines = E.read_blocks(os.path.join(sdir, "blocks.jsonl"))
         with open(os.path.join(sdir, "session.json"), encoding="utf-8") as fh:
             session = json.load(fh)
@@ -282,10 +340,22 @@ def main(a):
         return 0 if st["aa"]["pass"] else 3
 
     if a.step == "null":
-        v, ys, _, sdir = run("null", arm(), arm(COGRIG_NULL=1), fixed=16, expect="identical")
+        # Two true nulls. Default: the same build with COGRIG_NULL=1 (a switch the build reads and ignores).
+        # --null-build DIR: a second build of the same source plus one method nothing calls (the cross-build null):
+        # its bytes differ, its behaviour must not. That one session runs in build mode whatever the cell's mode.
+        nb = getattr(a, "null_build", None)
+        if nb:
+            v, ys, _, sdir = run("nullx", arm(), arm(build=nb), fixed=16, expect="identical", recipe_over={"mode": "build"})
+        else:
+            v, ys, _, sdir = run("null", arm(), arm(COGRIG_NULL=1), fixed=16, expect="identical")
         th = theta_of(v)
         ok = v["verdict"] != "keep" and v["reason"] != "slower" and th is not None and abs(th) < E.phi_of(cell["cdc"]) / 2
-        cell["null_switch"] = {"verdict": v["verdict"], "reason": v["reason"], "theta": th, "pass": ok, "session": sdir}
+        iv = v.get("log") or {}
+        cell["null_switch"] = {"kind": "cross_build" if nb else "env_switch", "build_b": nb, "verdict": v["verdict"], "reason": v["reason"],
+                               "theta": th, "L": iv.get("L"), "U": iv.get("U"), "s_session": iv.get("s_session"),
+                               "blocks": len(ys), "pass": ok, "session": sdir}
+        print("null (%s): theta %s [%s, %s], limit |theta| < %.5f: %s" % (cell["null_switch"]["kind"], th, iv.get("L"), iv.get("U"),
+              E.phi_of(cell["cdc"]) / 2, "pass" if ok else "FAIL"))
         cell["status"] = decide_status(cell)
         save()
         return 0 if ok else 3
@@ -337,10 +407,13 @@ def main(a):
             global_stamp = "%s_%d" % (stamp, i)
             sdir_name = "plant_%g_%s" % (dose, global_stamp)
             sdir = os.path.join(work, sdir_name)
-            cogrig.make_session(a.cells, a.cell, sdir, "%s/cert/%s" % (a.cell, sdir_name),
-                                arm(COGRIG_PLANT_ITERS=int(round(dose * a.plant_iters))), arm(), None, False, fixed)
-            v = drive.drive_local(sdir, a.cells) if a.local else drive.drive_pc(sdir, a.cells, pc, a.lease)
+            v = open_session(a.cells, a.cell, sdir, "%s/cert/%s" % (a.cell, sdir_name),
+                             arm(COGRIG_PLANT=1, COGRIG_PLANT_ITERS=int(round(dose * a.plant_iters))), arm(), None, fixed)
+            if v is None:
+                v = drive.drive_local(sdir, a.cells) if a.local else drive.drive_pc(sdir, a.cells, pc, a.lease)
             print(drive.summary(v))
+            if v["infra"]:
+                cogrig.die("certify plant: infra result %s in %s; nothing recorded (repeat with the same --stamp to go on)" % (v["reason"], sdir), 30)
             lines = E.read_blocks(os.path.join(sdir, "blocks.jsonl"))
             rows.append({"dose": dose, "truth": plant_truth(lines, "A"), "theta": theta_of(v), "verdict": v["verdict"],
                          "reason": v["reason"], "look": v["look"], "s": (v.get("log") or {}).get("s_session"),
