@@ -38,8 +38,7 @@ Output: a ranked list of steps with expected gains, in this doc.
 ## Phase R results (2026-12-03)
 
 Measured on the fleet (one job per idle PC, EventPipe sample profiles + X86_TIMEPROBE / X86_JITSTAT runs) and on the dev PC under a heavylock slot.
-Raw data: C:\BrokenNes-work	rickle (profiles, bucket.py) and C:\BrokenNes-workfleet
-esults	r1203w0..w3.
+Raw data: C:\BrokenNes-work\trickle (profiles, bucket.py) and C:\BrokenNes-work\x86fleet\results\tr1203w0..w3.
 
 ### Presets (tools/x86bench, `x86bench presets`)
 
@@ -51,7 +50,7 @@ esults	r1203w0..w3.
 | qdos | VGA mode 13h, P166 MMX | qdos_p166_f4500.bin (Quake 1.06 timedemo, FreeDOS) | CPU + x87 only |
 | qdos_386 / qdos_486 / qdos_dx4 / qdos_p2 / qdos_p3 | same disk, other CPU models | qdos_386_s30000 / qdos_486dx2_s9000 / qdos_486dx4_s6000 / qdos_p2_s701 / qdos_p3_s301 | a state records its CPU model, so each model has its own state (all in the timedemo) |
 
-Missing: **ViRGE 3D**. The old ViRGE disks/states in C:\BrokenNes-workirge were scratch and are gone. A new one needs a cold Win98 boot, the S3V driver install, a restart and a D3D test: not cheap, so not made. test386 / SST are correctness loops, not speed loops: not used as presets (Quake DOS covers the CPU + x87 side).
+Missing: **ViRGE 3D**. The old ViRGE disks/states in C:\BrokenNes-work\virge were scratch and are gone. A new one needs a cold Win98 boot, the S3V driver install, a restart and a D3D test: not cheap, so not made. test386 / SST are correctness loops, not speed loops: not used as presets (Quake DOS covers the CPU + x87 side).
 
 ### Where the time goes
 
