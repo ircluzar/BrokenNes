@@ -108,6 +108,7 @@ public sealed class BOARD_GB : IGbCpuBus
         // loads the compatibility palettes): mooneye misc/boot_div-cgbABCDE reads 27 28 28 29 2A 2C in M-cycles 35, 99, 162, 226,
         // 290 and 355, which leaves one value.
         divCounter = Model == GbModel.Dmg ? (ushort)0xABC8 : cgbGame ? (ushort)0x1E9C : (ushort)0x2674;
+        Apu.DivLevel((divCounter >> 12 & 1) != 0);   // the sound unit learns the DIV bit's level from edges; here there was none
         tima = 0; tma = 0; tac = 0xF8; timaState = 0;
         sb = 0; sc = 0x7E; serialBits = 0; serialCounter = 0;
         // $FF46 before any OAM DMA: $FF on a monochrome Game Boy, $00 on a Color (wilbertpol misc/boot_hwio-C).
@@ -222,7 +223,9 @@ public sealed class BOARD_GB : IGbCpuBus
 
     public bool Stop()
     {
-        divCounter = 0;   // STOP resets DIV
+        // STOP resets DIV, and like a write to $FF04 the timer and the sound unit see the falling edge. (Without the timer's
+        // edge 13 of the gambatte speedchange*_tima0x ROMs that pass with it read one count low.)
+        SetDiv(0);
         if (Model == GbModel.Cgb && (key1 & 1) != 0)
         {
             DoubleSpeed = !DoubleSpeed;
@@ -230,9 +233,19 @@ public sealed class BOARD_GB : IGbCpuBus
             // The switch stalls the CPU for ~2050 M-cycles, and an OAM DMA transfer stands still with it, with the same lag as
             // for HALT: it moves for two M-cycles after the STOP opcode fetch (the operand fetch and one more) and again from
             // the second M-cycle after the stall. (gambatte oamdmasrcC0_speedchange_readC000: the read right after the switch
-            // conflicts with byte $11; oamdma_late_speedchange_stat_1 / _2: a transfer two cycles from its end at STOP does end.)
+            // conflicts with byte $11. The lag is calibrated on that one ROM; oamdma_late_speedchange_stat_1 passed before
+            // and after, _2 fails before and after.)
             dmaStalled = true; dmaHalted = 1; dmaAwake = 0;
+            // DIV does not count during the stall: it is still 0 when the CPU resumes (Pan Docs, CGB speed switch: "DIV does
+            // not tick, so some audio events are not processed"). Tests: gambatte speedchange_div_1/_2, speedchange_div_nop_1/_2
+            // and their speedchange2 twins read 00 then 01 one M-cycle apart; age speed-switch/spsw-div-cgbBCE;
+            // gambatte sound/ch2_late_div_write_nr52_ds_1a/_2a write DIV 2,047 / 2,048 M-cycles after the switch and expect
+            // the DIV-APU bit to rise exactly between them. A DIV that counts for even the last cycle of the stall fails
+            // 21 ROMs. The stall length itself (2,050 M-cycles) and what the picture chip does in it are not settled:
+            // most gambatte speedchange*_ly / _stat ROMs still fail.
+            divFrozen = true;
             for (int i = 0; i < 2050; i++) Cycle();
+            divFrozen = false;
             dmaStalled = false;
             return true;
         }
@@ -244,6 +257,9 @@ public sealed class BOARD_GB : IGbCpuBus
     public byte Peek(ushort a) => ReadBus(a, cpu: false);
     /// <summary>A CPU write that takes no time (the gnuboy dispatch option on CPU_GB: <see cref="CPU_GB.FreeDispatch"/>).</summary>
     public void WriteUntimed(ushort a, byte v) => WriteBus(a, v);
+    /// <summary>A host's poke into the work RAM the CPU sees at $C000-$DFFF (offset 0-$1FFF): no time passes and a running
+    /// OAM DMA does not redirect it (a CPU write in that window would land in OAM instead).</summary>
+    public void PokeWorkRam(int offset, byte v) => wram[(offset & 0x1000) != 0 ? (wramBank << 12) | (offset & 0x0FFF) : offset & 0x0FFF] = v;
 
     private byte ReadBus(ushort a, bool cpu)
     {
@@ -307,12 +323,13 @@ public sealed class BOARD_GB : IGbCpuBus
             case 0x55: return CgbMode ? (byte)((hdmaActive ? 0 : 0x80) | ((hdmaBlocks - 1) & 0x7F)) : (byte)0xFF;
             case 0x70: return CgbMode ? (byte)(0xF8 | wramBank) : (byte)0xFF;
             // The Color's undocumented registers: $FF72 and $FF73 hold 8 bits, $FF74 holds 8 bits in Color mode only,
-            // $FF75 holds bits 4-6. $FF76 / $FF77 (PCM12 / PCM34, the channels' digital outputs) read 0 here: silence.
+            // $FF75 holds bits 4-6. $FF76 / $FF77 are PCM12 / PCM34, the channels' digital outputs (0 while they are silent;
+            // readable in compatibility mode too: mooneye misc/boot_hwio-C).
             case 0x72: return Model == GbModel.Cgb ? io72 : (byte)0xFF;
             case 0x73: return Model == GbModel.Cgb ? io73 : (byte)0xFF;
             case 0x74: return CgbMode ? io74 : (byte)0xFF;
             case 0x75: return Model == GbModel.Cgb ? (byte)(0x8F | io75) : (byte)0xFF;
-            case 0x76: case 0x77: return Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF;
+            case 0x76: case 0x77: return Model == GbModel.Cgb ? Apu.ReadPcm(r) : (byte)0xFF;
         }
         if (r >= 0x10 && r <= 0x3F) return Apu.ReadRegister(r);
         if (r >= 0x40 && r <= 0x4B || r == 0x4F || r >= 0x68 && r <= 0x6C) return Ppu.ReadRegister(r);
@@ -358,6 +375,11 @@ public sealed class BOARD_GB : IGbCpuBus
         {
             if (Butcher?.SoundBus != null) { var (r2, v2) = Butcher.SoundBusBend(r - 0x10, v, 6); if (r2 + 0x10 <= 0x3F) r = r2 + 0x10; v = v2; }
             if (Butcher is { SoundActive: true } bs) v = bs.FilterApuWrite((ushort)r, v);
+            // Switching the sound unit on while the DIV-APU bit is high skips its first event. The write lands at the end of
+            // its M-cycle, where DIV is already one step on (this board ticks DIV at the start of the cycle and is 4 behind
+            // there, see Reset): gambatte sound/ch2_init_reset_env_counter_timing_7 (cgb04c) switches on in the M-cycle
+            // before DIV reaches $3000 and expects the skip; looking 8 ahead instead fails 4 ROMs.
+            if (r == 0x26) Apu.DivLevel(((divCounter + 4) >> ApuBit & 1) != 0);
             Apu.WriteRegister(r, v); return;
         }
         if (r >= 0x40 && r <= 0x4B && Butcher?.VideoBusFaults != null) { var (r2, v2) = Butcher.VideoBusBend(r - 0x40, v, 4); if (r2 <= 0x0B) r = r2 + 0x40; v = (byte)v2; }
@@ -400,8 +422,11 @@ public sealed class BOARD_GB : IGbCpuBus
     {
         if (timaState == 1) { tima = tma; iflag |= 0x04; timaState = 2; }
         else if (timaState == 2) timaState = 0;
-        SetDiv((ushort)(divCounter + 4));
+        if (!divFrozen) SetDiv((ushort)(divCounter + 4));
     }
+
+    // DIV stands still while the CPU is stalled by a speed switch (see Stop). Only ever true inside Stop(), so it is not state.
+    private bool divFrozen;
 
     private void SetDiv(ushort value)
     {
@@ -409,7 +434,9 @@ public sealed class BOARD_GB : IGbCpuBus
         bool apuBefore = (divCounter >> ApuBit & 1) != 0;
         divCounter = value;
         if (before && !TimerInput()) IncrementTima();
-        if (apuBefore && (divCounter >> ApuBit & 1) == 0) Apu.FrameSequencerStep();
+        bool apuAfter = (divCounter >> ApuBit & 1) != 0;
+        if (apuBefore && !apuAfter) Apu.FrameSequencerStep();
+        else if (!apuBefore && apuAfter) Apu.FrameSequencerRise();
     }
 
     private void IncrementTima()
@@ -515,8 +542,8 @@ public sealed class BOARD_GB : IGbCpuBus
         // HALT holds the transfer: it goes on for two M-cycles after the HALT opcode was fetched, stands still (OAM stays
         // the DMA's) while the CPU is halted, and moves again from the second M-cycle after the CPU has left HALT.
         // (gambatte oamdmasrc80_halt_lycirq_read8000 / halt_m2irq_read8000: 12 NOPs, HALT, wake-up one frame later, 15 NOPs,
-        // and the conflicting read still gets byte $1F of the transfer; oamdma_late_halt_stat_2: a transfer two cycles from its
-        // end when HALT is fetched does end.)
+        // and the conflicting read still gets byte $1F of the transfer. Those two ROMs are what changed with this rule;
+        // oamdma_late_halt_stat_2 passed before it too and oamdma_late_halt_stat_1 still fails.)
         if (Core.Halted || dmaStalled) { dmaAwake = 0; if (dmaHalted < 3) dmaHalted++; if (dmaHalted > 2) dmaHeld = true; }
         else { dmaHalted = 0; if (dmaAwake < 2) dmaAwake++; if (dmaAwake > 1) dmaHeld = false; }
         if (dmaHeld) return;
@@ -673,6 +700,7 @@ public sealed class BOARD_GB : IGbCpuBus
         dotAcc = version >= 3 ? r.ReadDouble() : 0;
         if (version >= StateVersion) r.ReadBytes(Ppu.OamHigh.Length).CopyTo(Ppu.OamHigh, 0); else Array.Clear(Ppu.OamHigh);
         if (version >= StateVersion) Ppu.LoadScanState(r); else Ppu.ResetScanState(dmaPos < 0xA0);
+        if (version < StateVersion) Apu.DivLevel((divCounter >> ApuBit & 1) != 0);   // older states: the sound unit never stored the DIV bit's level
         if (version >= StateVersion) { dmaHeld = r.ReadBoolean(); dmaHalted = r.ReadInt32(); dmaAwake = r.ReadInt32(); } else { dmaHeld = false; dmaHalted = 0; dmaAwake = 2; }
     }
 }

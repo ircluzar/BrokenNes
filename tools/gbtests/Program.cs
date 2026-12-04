@@ -430,8 +430,11 @@ internal static class Program
         public void ResetPostBoot() => Inner.ResetPostBoot();
         public void Tick(int tCycles) { T += tCycles; Inner.Tick(tCycles); }
         public void FrameSequencerStep() => Inner.FrameSequencerStep();
+        public void FrameSequencerRise() => Inner.FrameSequencerRise();
+        public void DivLevel(bool high) => Inner.DivLevel(high);
         public byte ReadRegister(int reg) => Inner.ReadRegister(reg);
         public void WriteRegister(int reg, byte v) => Inner.WriteRegister(reg, v);
+        public byte ReadPcm(int reg) => Inner.ReadPcm(reg);
         public int SampleRate => Inner.SampleRate;
         public int ReadSamples(short[] buffer) => Inner.ReadSamples(buffer);
         public void SaveState(BinaryWriter w) => Inner.SaveState(w);

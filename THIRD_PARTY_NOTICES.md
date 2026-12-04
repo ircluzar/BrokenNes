@@ -117,6 +117,8 @@ Rebuilt from the donors' sources, which were read, not copied: each is a schedul
 Mesen 2 (GPL-3.0), BizHawk's native cores, BlastEm (GPL-3.0), Genesis Plus GX (non-commercial), jgenesis (GPL-3.0), the Nuked-OPN2 / OPLL / MD / PSG cores; the Nuked-OPN2 / OPLL / MD / PSG cores
 (LGPL-2.1 / GPL-2.0), Emulicious. They are run, and their output is compared; none of their source is included. Where a ledger says a source was read, the entry says so.; the entry says so.
 ; 
+Game Boy accuracy work (GB-TESTROMS round 1, `gb/APU_GB.cs`, `gb/BOARD_GB.cs`): the 2 MHz sound-channel timing model follows the behaviour SameBoy's `Core/apu.c` documents (SameBoy, (C) 2015-2024 Lior Halphon, Expat/MIT license), written from memory of its structure and fitted to the SameSuite and blargg tests; no SameBoy source was downloaded or copied. The OAM DMA bus-conflict rules have the same shape as Gambatte's memory code (Gambatte, (C) 2007-2019 Sindre Aamås, GPL-2.0), derived here from the expectations of Gambatte's own hardware test ROMs; no Gambatte source was downloaded or copied.
+
 ## 5. Packages that ship with the programs; ## 5. Packages that ship with the programs
 ; 
 | Package | Used by | License |; | Package | Used by | License |

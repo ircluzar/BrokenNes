@@ -14,9 +14,18 @@ public interface IGbApu
     void Tick(int tCycles);
     /// <summary>512 Hz frame-sequencer step (falling edge of DIV bit 4, bit 5 at double speed).</summary>
     void FrameSequencerStep();
+    /// <summary>Rising edge of the same DIV bit (half a period later, unless DIV was written). Optional: a sound chip that is not told
+    /// times it itself.</summary>
+    void FrameSequencerRise() { }
+    /// <summary>The board states the level of that DIV bit where no edge tells it: after a reset, and after loading a state that does
+    /// not carry it. (Switching the unit on while the bit is high skips the first DIV-APU event.) Optional.</summary>
+    void DivLevel(bool high) { }
     /// <summary>Registers $FF10-$FF3F by their low byte.</summary>
     byte ReadRegister(int reg);
     void WriteRegister(int reg, byte v);
+    /// <summary>CGB only: PCM12 ($76: channel 2 high nibble, channel 1 low) and PCM34 ($77: channel 4 high, channel 3 low), the channels'
+    /// digital outputs. A sound chip that does not expose them reads $FF (the default: the foreign units keep what they always read).</summary>
+    byte ReadPcm(int reg) => 0xFF;
     int SampleRate { get; }
     /// <summary>Interleaved stereo 16-bit samples; returns the number of shorts written.</summary>
     int ReadSamples(short[] buffer);

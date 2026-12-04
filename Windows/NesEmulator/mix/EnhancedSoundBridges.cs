@@ -241,6 +241,9 @@ namespace NesEmulator.Mix
         public int SampleRate => chip.SampleRate;
         public void ResetPostBoot() => front.ResetPostBoot();
         public void FrameSequencerStep() => front.FrameSequencerStep();
+        public void FrameSequencerRise() => front.FrameSequencerRise();
+        public void DivLevel(bool high) => front.DivLevel(high);
+        public byte ReadPcm(int reg) => front.ReadPcm(reg);
         public byte ReadRegister(int reg) => front.ReadRegister(reg);
         public void WriteRegister(int reg, byte v) => front.WriteRegister(reg, v);
         public void SaveState(BinaryWriter w) => front.SaveState(w);
