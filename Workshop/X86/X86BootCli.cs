@@ -523,6 +523,7 @@ internal static class X86BootCli
             Console.WriteLine($"linmap {a0:X8}: " + string.Join(" ", Enumerable.Range(0, np).Select(k => { uint p = LinPhys(m, a0 + (uint)k * 4096); return p == 0xffffffff ? "--" : (p >> 12).ToString("X"); })) + $" | {LinBytes(m, a0, 16)}");
         }
         CaptureReport();
+        CensusPrint(m);
         if (args.Contains("--frametimes")) Console.WriteLine(FrameTimeReport());
         if (args.Contains("--frametimes")) foreach (var (w0, w1) in new[] { (0, 600), (600, 1800), (0, 1800) }) if (_frameMs.Count >= w1) Console.WriteLine(FrameWinReport(w0, w1));   // (after a load: the warm-up window first)
         if (args.Contains("--dacdump")) for (int r = 0; r < 256; r += 16) Console.WriteLine($"dac {r:X2}: " + string.Join(" ", Enumerable.Range(r, 16).Select(i => $"{m.Vga.Palette[i * 3]:X2}{m.Vga.Palette[i * 3 + 1]:X2}{m.Vga.Palette[i * 3 + 2]:X2}")));
@@ -776,9 +777,28 @@ internal static class X86BootCli
         if (NesEmulator.X86.PcProbe.Mark2D(_probeK, m.S3?.LfbWrites ?? 0, last) is { } l2) { Console.WriteLine(l2); SessionReport(_probeK); }
         if (!last) _probeK++;
     }
+    /// <summary>X86_JITCENSUS: counter snapshots at the frame-window bounds (X86_CENSUSWIN=A-B, default 600-1800: the warm window).</summary>
+    private static readonly int[] CensusWin = CensusWinParse();
+    private static int[] CensusWinParse()
+    {
+        var p = (Environment.GetEnvironmentVariable("X86_CENSUSWIN") ?? "600-1800").Split('-');
+        return p.Length == 2 && int.TryParse(p[0], out int a) && int.TryParse(p[1], out int b) && a >= 0 && b > a ? new[] { 0, a, b } : new[] { 0, 600, 1800 };
+    }
+    private static readonly Dictionary<int, long[]> _censusSnap = new();
+    private static void CensusPrint(PcMachine m)
+    {
+        if (!NesEmulator.X86.I386.Census) return;
+        _censusSnap[_frameMs.Count] = m.Cpu.CensusSnapshot();
+        int[] w = CensusWin;
+        void Win(int a, int b) { if (b > a && _censusSnap.TryGetValue(a, out var sa) && _censusSnap.TryGetValue(b, out var sb)) foreach (var l in NesEmulator.X86.I386.CensusReport(sa, sb, b - a, $"{a}-{b}")) Console.WriteLine(l); }
+        Win(w[0], w[1]); Win(w[1], w[2]);
+        if (!_censusSnap.ContainsKey(w[2])) Win(_censusSnap.ContainsKey(w[1]) ? w[1] : w[0], _frameMs.Count);   // (a shorter run: what there is)
+    }
+
     private static bool Frame(PcMachine m)
     {
         if (NesEmulator.X86.PcProbe.On || NesEmulator.X86.PcProbe.On2D) ProbeMark(m, false);
+        if (NesEmulator.X86.I386.Census && Array.IndexOf(CensusWin, _frameMs.Count) >= 0) _censusSnap[_frameMs.Count] = m.Cpu.CensusSnapshot();
         _frameSw.Restart();
         bool r = m.RunFrame();
         if (SessionWork) SessionFrame(m);

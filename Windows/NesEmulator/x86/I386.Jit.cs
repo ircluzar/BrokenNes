@@ -161,19 +161,19 @@ public sealed partial class I386
                     if (SuperTier && code.Want) { SuperAsk(code, en.K); code = _jcd[ji]!; }   // (X86_JITSYNC: the superblock may be here already)
                     _jitCur = code;
                     if (PcMachine.TimeProbe) return JitRunTimed(code, en.K);
-                    if (!JitStats) return code.Fn(this, en.K);
-                    return JitRunCounted(code, en.K);
+                    if (!JitRunSlow) return code.Fn(this, en.K);
+                    return JitStats ? JitRunCounted(code, en.K) : JitRunCensus(code, en.K);
                 }
-                if (PcMachine.TimeProbe) _jtWhy = 1;
+                if (JtWhyOn) _jtWhy = 1;
                 return JitInvalidated(ref en, ji);
             }
             if (en.Pending && JitHotQ) en.Visits++;   // (X86_JITHOTQ: the queue compiles the most-run waiting region first)
-            if (en.Failed || en.Pending) { if (PcMachine.TimeProbe) _jtWhy = en.Failed ? 2 : 3; return JIT_DECLINE; }
-            if (++en.Visits >= (JitHotPg > 0 && _jitPgCode != null && (paddr >> 12) < (uint)_jitPgCode.Length && _jitPgCode[paddr >> 12] ? Math.Min(JitHotPg, _jitHotNow) : _jitHotNow)) { if (PcMachine.TimeProbe) _jtWhy = 4; JitCompile(ref en); }
-            else { if (PcMachine.TimeProbe) _jtWhy = 5; _seqArm = true; }
+            if (en.Failed || en.Pending) { if (JtWhyOn) _jtWhy = en.Failed ? 2 : 3; return JIT_DECLINE; }
+            if (++en.Visits >= (JitHotPg > 0 && _jitPgCode != null && (paddr >> 12) < (uint)_jitPgCode.Length && _jitPgCode[paddr >> 12] ? Math.Min(JitHotPg, _jitHotNow) : _jitHotNow)) { if (JtWhyOn) _jtWhy = 4; JitCompile(ref en); }
+            else { if (JtWhyOn) _jtWhy = 5; _seqArm = true; }
             return JIT_DECLINE;
         }
-        if (PcMachine.TimeProbe) _jtWhy = 6;
+        if (JtWhyOn) _jtWhy = 6;
         _seqArm = true;
         return JitVisit(paddr);
     }
@@ -215,6 +215,7 @@ public sealed partial class I386
         if (rc == OK) code.Retired += s0 - _steps + 1;   // (steps the block and the blocks it linked to retired; a skipped spin counts once)
         code.Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         JitRuns++; code.Runs++; code.Instrs += Cycle - c0;
+        if (Census) CenRun(code, rc, Cycle - c0);
         if (rc == JIT_DECLINE)
         {
             JitDeclines++; DeclineWhy[Math.Min(63, _declWhy)]++; _declWhy = 0;
@@ -249,7 +250,7 @@ public sealed partial class I386
             JitRegister(v);
             int j2 = JitIndex(en.Start);
             ref var e2 = ref _je[j2];
-            if (e2.Used && _jcd[j2] == v) { _jitCur = v; return v.Fn(this, e2.K); }
+            if (e2.Used && _jcd[j2] == v) { _jitCur = v; if (Census) CenS(CS_INVVARIANT); return v.Fn(this, e2.K); }
         }
         _jcd[ji] = null; en.Visits = 0; en.Failed = false; en.Pending = false;
         return JIT_DECLINE;
@@ -271,14 +272,14 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private bool JRam(uint la) => IsRam(la);
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint JRdSlow(int bits, uint la)
-    {
+    { if (Census) CenH(CH_RDSLOW);
         if (JitStats && _jitCur != null) _jitCur.NSlow++;
         var r = new OptAddr { A1 = la };
         return bits == 8 ? Load8Slow(ref r) : bits == 16 ? Load16Slow(ref r) : Load32Slow(ref r);
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void JWrSlow(int bits, uint la, uint v)
-    {
+    { if (Census) CenH(CH_WRSLOW);
         if (JitStats && _jitCur != null) _jitCur.NSlow++;
         var r = new OptAddr { A1 = la };
         if (bits == 8) Store8Slow(ref r, v); else if (bits == 16) Store16Slow(ref r, v); else Store32Slow(ref r, v);
@@ -304,7 +305,7 @@ public sealed partial class I386
     private static readonly bool NoSegLoad = Environment.GetEnvironmentVariable("X86_NOSEGLOAD") != null;
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void JSegLoad(int mask)
-    {   // memo (X86_NOSEGMEMO: off): every value below depends only on the segment registers (any real change bumps SegGen), PE and VM,
+    { if (Census) CenH(CH_SEGLOAD);   // memo (X86_NOSEGMEMO: off): every value below depends only on the segment registers (any real change bumps SegGen), PE and VM,
         // so while those are unchanged the last computation (made for all six segments) still holds
         uint mode = ((Flags >> 16) & 2) | (Cr0 & 1);
         if (SegGen == _jsGen && mode == _jsMode && !NoSegMemo) return;
@@ -385,10 +386,10 @@ public sealed partial class I386
     private readonly HashSet<ulong> _segSpecOff = new();   // blocks whose specialization failed once: compiled without it from then on
     public long JitSpecFails;
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private bool JSSame(int s, uint b, uint span, uint lo) => (_jsOk >> s & 1) != 0 && _jsBase[s] == b && _jsSpan[s] == span && _jsLo[s] == lo;
-    [MethodImpl(MethodImplOptions.NoInlining)] private bool JSSameLive(int s, uint b, uint span, uint lo) => JSegOk(s) && SegBase[s] == b && JSegSpan(s) == span && JSegLo(s) == lo;
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JSSameLive(int s, uint b, uint span, uint lo) { if (Census) CenH(CH_SSLIVE); return JSegOk(s) && SegBase[s] == b && JSegSpan(s) == span && JSegLo(s) == lo; }
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void JSpecFail(int entry)
-    {   // (entry -1: the compile's own trial call, not a real run)
+    { if (Census) CenH(CH_SPECFAIL);   // (entry -1: the compile's own trial call, not a real run)
         if (entry < 0 || _jitCur == null) return;
         JitSpecFails++;
         _jitCur.SpecFail = true;
@@ -405,35 +406,35 @@ public sealed partial class I386
         return sp.Mask == 0 ? null : sp;
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSegBase(int seg) => SegBase[seg];
-    [MethodImpl(MethodImplOptions.AggressiveInlining)] private bool JCond(uint c) { if (JitStats) { JCondOps[(_ccOp & 31) * 16 + (c & 15)]++; if (_jitCur != null) _jitCur.NCond++; } return Cond(c); }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] private bool JCond(uint c) { if (Census) CenH(CH_COND); if (JitStats) { JCondOps[(_ccOp & 31) * 16 + (c & 15)]++; if (_jitCur != null) _jitCur.NCond++; } return Cond(c); }
     /// <summary>JITSTAT: the condition tests compiled code made through Cond, by lazy-flag op and condition.</summary>
     public readonly long[] JCondOps = new long[32 * 16];
-    [MethodImpl(MethodImplOptions.NoInlining)] private uint JAlu(int op, int bits, uint a, uint b) => Alu(op, bits, a, b);
+    [MethodImpl(MethodImplOptions.NoInlining)] private uint JAlu(int op, int bits, uint a, uint b) { if (Census) CenH(CH_ALU); return Alu(op, bits, a, b); }
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private void JIncDec(int bits, int reg, bool dec) => IncDecReg(bits, reg, dec);
-    [MethodImpl(MethodImplOptions.NoInlining)] private int JGetCF() => GetCF();
+    [MethodImpl(MethodImplOptions.NoInlining)] private int JGetCF() { if (Census) CenH(CH_GETCF); return GetCF(); }
     /// <summary>X86_NOINCINLINE: INC / DEC r through the JIncDec call again (A/B).</summary>
     private static readonly bool NoIncInline = Environment.GetEnvironmentVariable("X86_NOINCINLINE") != null;
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JNextIp() => NextIp;
 
     /// <summary>The decode state an out-of-line handler reads (what Exec1's fetch and DecodeModrm would have left).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)] private void JPrep(uint ip, uint nextIp, uint ifp, bool o16, bool a16, int curSeg, int mod, int reg, int rm, uint addr)
-    {
+    { if (Census) CenH(CH_PREP);
         Ip = ip; NextIp = nextIp; _ifPaddr = ifp; _opsz16 = o16; _adsz16 = a16; _rep = 0; _curSeg = curSeg;
         _mod = mod; _reg = reg; _rm = rm; _addr = addr;
     }
     [MethodImpl(MethodImplOptions.NoInlining)] private bool JGrp2(int bits, int op, uint count)
-    {
+    { if (Census) CenH(CH_GRP2);
         if (!TranslateE(bits, 3)) return false;
         if (bits == 32) DGrp2_32(op, count); else if (bits == 16) DGrp2_16(op, count); else DGrp2_8(op, count);
         return true;
     }
-    [MethodImpl(MethodImplOptions.NoInlining)] private bool JGrp3(int bits) => Grp3Body(bits);
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JGrp3(int bits) { if (Census) CenH(CH_GRP3); return Grp3Body(bits); }
     /// <summary>FE / FF: INC / DEC Eb / Ev, CALL / JMP / PUSH Ev (after JPrep; the far forms are never compiled). False = a fault.</summary>
     private static readonly bool CmOne = Environment.GetEnvironmentVariable("X86_CMONE") != null;
     private static readonly bool NoGrp5Inl = Environment.GetEnvironmentVariable("X86_NOGRP5INL") != null;
     private static bool Grp5Inline(in DEntry e) => !NoGrp5Inl && e.Reg is 2 or 4 or 6 && e.Bits != 8;
     [MethodImpl(MethodImplOptions.NoInlining)] private bool JGrp5(int bits)
-    {
+    { if (Census) CenH(CH_GRP5);
         if (_reg < 2) { if (!TranslateE(bits, 3)) return false; IncDec(bits, _reg == 1); return true; }
         if (!TranslateE(bits, 1)) return false;
         uint v = ReadE(bits);
@@ -441,12 +442,12 @@ public sealed partial class I386
         if (_reg == 4) { NextIp = v; return true; }
         return Push(bits, v);
     }
-    [MethodImpl(MethodImplOptions.NoInlining)] private bool JLeave() => Leave();
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JLeave() { if (Census) CenH(CH_LEAVE); return Leave(); }
     /// <summary>MOV Sw, Ew (after JPrep): the interpreter's checked segment load. False = a fault (raised).</summary>
     /// <summary>CMC / CLC / STC / CLI / CLD / STD, exactly as the interpreter (CLI with IOPL &lt; CPL: #GP, false).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool JFlagOp(int op)
-    {
+    { if (Census) CenH(CH_FLAGOP);
         switch (op)
         {
             case 0xf5: { int cf = GetCF(); _ccMask &= ~CF; Flags = SetBit(Flags, cf == 0, CF); return true; }
@@ -460,26 +461,26 @@ public sealed partial class I386
     }
     /// <summary>PUSHF / PUSHA / POPA / PUSH Sreg through the interpreter's own code (after JPrep: the operand size); false = a fault.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool JStk(int op) => op switch
+    private bool JStk(int op) { if (Census) CenH(CH_STK); return op switch
     {
         0x9c => PushF(), 0x60 => Pusha(), 0x61 => Popa(),
         0x06 => PushSeg(SEG_ES), 0x0e => PushSeg(SEG_CS), 0x16 => PushSeg(SEG_SS), 0x1e => PushSeg(SEG_DS),
         0xf0 => PushSeg(SEG_FS), _ => PushSeg(SEG_GS),
-    };
-    [MethodImpl(MethodImplOptions.NoInlining)] private bool JMovSeg(int seg, uint v) => LoadSegChecked(seg, v);
+    }; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JMovSeg(int seg, uint v) { if (Census) CenH(CH_MOVSEG); return LoadSegChecked(seg, v); }
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSegSel(int seg) => SegSel[seg];
     /// <summary>A REP / REPNE string instruction (after JPrep), the interpreter's own loop (it charges the iterations to Cycle). False = a fault.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool JRepStr(int opc, int bits, int rep, long cyc)
-    {
+    { if (Census) CenH(CH_REPSTR);
         Cycle = cyc; _rep = rep;
         return opc switch { 0xa4 or 0xa5 => Movs(bits), 0xa6 or 0xa7 => Cmps(bits), 0xaa or 0xab => Stos(bits), 0xac or 0xad => Lods(bits), _ => Scas(bits) };
     }
     /// <summary>After a store the compiled code cannot see (REP MOVS / STOS): is the running block's code unchanged?</summary>
-    [MethodImpl(MethodImplOptions.NoInlining)] private bool JCodeSame() => JitSame(_jitCur!);
-    [MethodImpl(MethodImplOptions.NoInlining)] private void JImul2(int bits, int reg, uint a, uint b) => Imul2(bits, reg, a, b);
-    [MethodImpl(MethodImplOptions.NoInlining)] private bool JCall(uint rel) => CallNear(rel, true);
-    [MethodImpl(MethodImplOptions.NoInlining)] private bool JRet(int n) => K(Ret((uint)n)) != FAIL;
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JCodeSame() { if (Census) CenH(CH_CODESAME); return JitSame(_jitCur!); }
+    [MethodImpl(MethodImplOptions.NoInlining)] private void JImul2(int bits, int reg, uint a, uint b) { if (Census) CenH(CH_IMUL2); Imul2(bits, reg, a, b); }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JCall(uint rel) { if (Census) CenH(CH_CALL); return CallNear(rel, true); }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JRet(int n) { if (Census) CenH(CH_RET); return K(Ret((uint)n)) != FAIL; }
 
     /// <summary>An out-of-line instruction: exactly one iteration of Exec1's loop (without the compiled code), from Ip <paramref name="ip"/>.</summary>
     /// <summary>JITSTAT: out-of-line instructions by physical address (the top ones, disassembled by the caller from memory).</summary>
@@ -489,6 +490,7 @@ public sealed partial class I386
     private int JInterp(uint ip, long cyc, int st)
     {
         Cycle = cyc; _steps = st; NextIp = ip;
+        if (Census) CenOol(ip);
         uint opa = 0xffffffff;
         if (JitStats && _jitCur != null) _jitCur.NOol++;
         if (JitStats && _jitCur != null) { uint pa = ((uint)_ifLaddr ^ _ifXaddr) & ~0xfffu | ((SegBase[SEG_CS] + ip) & 0xfff); if (pa + 2 < MemSize) { _oolOps[Mem[pa] << 8 | Mem[pa + 1]]++; JitOolAt(pa); opa = pa; } }   // (the cached fetch page is the instruction's own)
@@ -507,7 +509,7 @@ public sealed partial class I386
     /// on this code page, every segment it uses still usable)? Leaves _spm as Exec1's next iteration would.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool JStill(bool c16, bool pg, uint pa, int segs, bool wrote)
-    {
+    { if (Census) CenH(CH_STILL);
         _c16 = Code16; _spm = SpMask;
         // (the fetch page: the physical page of the cached linear one; the same address with paging off)
         if (_c16 != c16 || ((Cr0 & CR0_PG) != 0) != pg || _ifLaddr == ulong.MaxValue || (((uint)_ifLaddr ^ _ifXaddr) & ~4095u) != (pa & ~4095u)) return false;
@@ -525,6 +527,7 @@ public sealed partial class I386
     private bool JXlat(uint la, int rwm, int size)
     {
         if (JitStats && _jitCur != null) _jitCur.NXlat++;
+        if (Census) { CenH(CH_XLAT); if (_tlbLpgno[TlbIdx(la >> 12)] == la >> 12) CenS(CS_XLAT_TLBHIT); }
         var r = new OptAddr();
         if (!TranslateLaddr(ref r, rwm, la, size, Cpl)) return false;
         _jpa = r.Two ? 0xffffffff : r.A1;
@@ -534,7 +537,7 @@ public sealed partial class I386
     /// <summary>A load / store not on plain RAM (or split over two pages), from its linear address (translated already: no fault).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint JRdLin(int bits, uint la)
-    {
+    { if (Census) CenH(CH_RDLIN);
         if (JitStats && _jitCur != null) _jitCur.NSlow++;
         var r = new OptAddr();
         if (!TranslateLaddr(ref r, 1, la, bits / 8, Cpl)) return 0;
@@ -542,7 +545,7 @@ public sealed partial class I386
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void JWrLin(int bits, uint la, uint v)
-    {
+    { if (Census) CenH(CH_WRLIN);
         if (JitStats && _jitCur != null) _jitCur.NSlow++;
         var r = new OptAddr();
         if (!TranslateLaddr(ref r, 2, la, bits / 8, Cpl)) return;
@@ -551,7 +554,7 @@ public sealed partial class I386
     /// <summary>The physical address a helper's access just used (its TLB entry), FFFFFFFF if not one page / not cached.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint JPhys(uint la, int size)
-    {
+    { if (Census) CenH(CH_PHYS);
         uint lp = la >> 12; int e = TlbIdx(lp);
         if (_tlbLpgno[e] != lp || (la & 0xfff) > 4096 - size) return 0xffffffff;
         return _tlbXaddr[e] ^ la;
@@ -559,7 +562,7 @@ public sealed partial class I386
     /// <summary>The spin skip's plain-RAM test (TryJcc8E) for a paged operand.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool JSpinRam(uint la, int size)
-    {
+    { if (Census) CenH(CH_SPINRAM);
         var r = new OptAddr();
         if (!TranslateLaddr(ref r, 1, la, size, Cpl)) return false;
         return IsRam(r.A1) && (!r.Two || IsRam(r.A2));
@@ -589,6 +592,7 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.NoInlining)]
     private int JExitLink(uint ip, uint nextIp, long cyc, int st)
     {
+        if (Census) return JExitLinkCensus(ip, nextIp, cyc, st);
         Ip = ip; NextIp = nextIp; Cycle = cyc; _steps = st + 1;
         if (st <= 0 || !JitLink || _linkDepth >= 64) { if (JitStats) LinkWhy[st <= 0 ? 0 : 1]++; return OK; }   // (each link nests a call: at most 64 deep)
         _steps = st;   // (Exec1's loop step for the block that just ran)
@@ -625,9 +629,9 @@ public sealed partial class I386
     /// <summary>Block linking: on by default since X86-02 round 4 (A/B Win98 boot: mean 36.7 -> 34.3 ms/frame, p99 170 -> 148 ms; on dhry it had
     /// measured no faster). X86_NOLINK turns it off.</summary>
     private static readonly bool JitLink = Environment.GetEnvironmentVariable("X86_NOLINK") == null;
-    [MethodImpl(MethodImplOptions.NoInlining)] private int JExitOk(uint ip, uint nextIp, long cyc, int st) { Ip = ip; NextIp = nextIp; Cycle = cyc; _steps = st + 1; return OK; }
-    [MethodImpl(MethodImplOptions.NoInlining)] private int JExitFail(uint ip, long cyc, int st) { Ip = ip; Cycle = cyc; _steps = st; return FAIL; }
-    [MethodImpl(MethodImplOptions.NoInlining)] private bool JLimitFault(int seg) => LimitFault(seg);
+    [MethodImpl(MethodImplOptions.NoInlining)] private int JExitOk(uint ip, uint nextIp, long cyc, int st) { if (Census) CenS(CS_EXITOK); Ip = ip; NextIp = nextIp; Cycle = cyc; _steps = st + 1; return OK; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private int JExitFail(uint ip, long cyc, int st) { if (Census) CenS(CS_EXITFAIL); Ip = ip; Cycle = cyc; _steps = st; return FAIL; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JLimitFault(int seg) { if (Census) CenH(CH_LIMFAULT); return LimitFault(seg); }
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private long JCycle() => Cycle;
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private int JSteps() => _steps;
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JIp() => Ip;

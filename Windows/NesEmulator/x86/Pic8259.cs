@@ -26,6 +26,8 @@ public sealed class Pic8259
     public byte SlaveImr => _p[1].Imr;
     /// <summary>The master's request register (tests: which IRQs a device raised).</summary>
     public byte MasterIrr => _p[0].Irr;
+    /// <summary>X86_JITCENSUS: the request state of both chips (did a device poll raise or drop a line?).</summary>
+    public uint IrqSig => (uint)(_p[0].Irr | _p[0].LastIrr << 8 | _p[1].Irr << 16 | _p[1].LastIrr << 24);
 
     private static void SetIrq1(Chip s, int irq, int level)
     {

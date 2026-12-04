@@ -368,7 +368,7 @@ public sealed partial class I386
     }
     /// <summary>The compiled code's ESC (after JPrep: the ModR/M and the address are set): FpuExec past the decode. False = a fault.</summary>
     private bool JFpu(int b1)
-    {
+    { if (Census) CenH(CH_FPU);
         if ((Cr0 & 0xc) != 0) { K(Throw0(EX_NM)); return false; }
         if (JitStats) FpuOps[128 | (_mod == 3 ? 64 : 0) | b1 << 3 | _reg]++;
         return FpuBody((uint)(0xd8 | b1), Ip) != FAIL;

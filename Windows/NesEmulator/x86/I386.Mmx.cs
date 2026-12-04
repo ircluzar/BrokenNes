@@ -53,7 +53,7 @@ public sealed partial class I386
     /// <summary>A compiled MMX instruction (DK_MMX, after JPrep: the ModRM already decoded): the interpreter's own checks and body.</summary>
     private int _jMmxImm = -1;
     private bool JMmx(int b1, int imm)
-    {
+    { if (Census) CenH(CH_MMX);
         if ((Cr0 & 4) != 0) { K(Throw0(EX_UD)); return false; }
         if ((Cr0 & 8) != 0) { K(Throw0(EX_NM)); return false; }
         if ((_fsw & FSW_ES) != 0 && (Cr0 & 0x20) != 0) { K(Throw0(EX_MF)); return false; }

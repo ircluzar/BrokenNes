@@ -523,6 +523,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     {
         Batches++;
         if (PcProbe.On || PcProbe.Planted) return RunBatchProbed();
+        if (I386.Census) return RunBatchCensus();
         if (TimeProbe && _tp0 == 0) _tp0 = System.Diagnostics.Stopwatch.GetTimestamp();
         long a0 = AllocProbe ? GC.GetAllocatedBytesForCurrentThread() : 0;
         if (TimeProbe) { long c0 = System.Diagnostics.Stopwatch.GetTimestamp(); Card?.Advance(); TicksCard += System.Diagnostics.Stopwatch.GetTimestamp() - c0; }
@@ -554,6 +555,28 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Kbc.Pump();
         if (PcProbe.On) { PcProbe.CardTicks += t1 - t0; PcProbe.DevTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PcProbe.CpuBatches++; }
         if (PcProbe.PlantCpu != 0) PcProbe.Burn(PcProbe.PlantCpu);
+        return RunBatchCpu();
+    }
+
+    /// <summary>X86_JITCENSUS: RunBatch's device polls in the same order, counting the batches in which a poll changed the interrupt
+    /// request state (PIC request / line latches, the CPU's INTR): 0 batches, 1 any poll, 2 sound card, 3 GeForce, 4 network, 5 floppy, 6 timer, 7 keyboard.
+    /// State a device keeps to itself (a byte moved inside the keyboard controller, a sound buffer filled) is not seen here.</summary>
+    private bool RunBatchCensus()
+    {
+        Cpu.CenPoll(0);
+        uint s0 = Pic.IrqSig; bool i0 = Cpu.Intr; bool any = false;
+        void Chk(int k) { uint s = Pic.IrqSig; bool i = Cpu.Intr; if (s != s0 || i != i0) { Cpu.CenPoll(k); any = true; s0 = s; i0 = i; } }
+        Card?.Advance(); Chk(2);
+        if (Nv is { GpuTiming: true } nv) nv.GpuAdvance(NanosNow);
+        Chk(3);
+        Nic?.Poll(); Chk(4);
+        Fdc?.Poll(); Chk(5);
+        if (_ataLatency) PollAta();
+        Pit.UpdateIrq(); Chk(6);
+        if (Cmos.Interrupts) Cmos.Poll();
+        Kbc.Pump(); Chk(7);
+        if (any) Cpu.CenPoll(1);
+        if (Cpu.Halt) Cpu.CenPoll(8);
         return RunBatchCpu();
     }
 

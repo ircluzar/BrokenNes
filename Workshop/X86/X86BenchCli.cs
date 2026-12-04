@@ -13,6 +13,7 @@ internal static class X86BenchCli
 {
     public static int Run(string[] args)
     {
+        if (Array.IndexOf(args, "--exits") >= 0) return X86ExitBenchCli.Run(args);   // the cost of a transfer between compiled blocks (X86-JIT climb, M0)
         int n = 30;
         for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--n") n = int.Parse(args[i + 1]);
         bool tight = Array.IndexOf(args, "--tight") >= 0;   // just DEC ECX / JNZ: the per-instruction overhead

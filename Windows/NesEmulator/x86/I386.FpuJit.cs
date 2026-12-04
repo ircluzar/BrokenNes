@@ -74,7 +74,7 @@ public sealed partial class I386
     /// addressing: already masked), ip0 its Ip. False = not taken, nothing changed (the caller runs JPrep + JFpu).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool JFxMem(int code, int modrm, int seg, bool a16, uint ip0, uint ea)
-    {
+    { if (Census) CenH(CH_FXMEM);
         if ((Cr0 & 0xc) != 0 || (_fsw & FSW_ES) != 0) { if (JitStats) FpuFastBack++; return false; }
         int esc = code >> 3, reg = code & 7;
         int size = FxMemSize(esc, reg);
@@ -138,7 +138,7 @@ public sealed partial class I386
     /// <summary>A register-form ESC instruction (FxRegForm): code = ESC &lt;&lt; 6 | reg &lt;&lt; 3 | rm. False = not taken, nothing changed.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool JFxReg(int code, uint ip0)
-    {
+    { if (Census) CenH(CH_FXREG);
         if ((Cr0 & 0xc) != 0 || (_fsw & FSW_ES) != 0) { if (JitStats) FpuFastBack++; return false; }
         int esc = code >> 6, reg = code >> 3 & 7, i = code & 7;
         if (JitStats) { FpuFastRan++; FpuOps[128 | 64 | esc << 3 | reg]++; }

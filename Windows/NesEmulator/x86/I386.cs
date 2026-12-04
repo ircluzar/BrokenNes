@@ -216,7 +216,7 @@ public sealed partial class I386
     /// <summary>A store of <paramref name="n"/> bytes at RAM address <paramref name="a"/> touched a code line: its page(s) move to a new generation.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void CodeWrite(uint a, uint n)
-    {
+    { if (Census) CenH(CH_CODEWRITE);
         if (a >= MemSize) return;
         if (n == 4 && JitLiveImmOn) SmcNote(a);
         _pgGen[a >> 12]++;
@@ -379,8 +379,10 @@ public sealed partial class I386
         int e = TlbIdx(lpgno);
         if (_tlbLpgno[e] != lpgno)
         {
+            if (Census) CenS(CS_TLBREFILL);
             if (!TlbRefill(e, lpgno))
             {
+                if (Census) CenS(CS_TLBFAULT);
                 Cr2 = laddr; Excno = EX_PF; Excerr = 0;
                 if ((rwm & 2) != 0) Excerr |= 2;
                 if (cpl == 3) Excerr |= 4;
@@ -389,6 +391,7 @@ public sealed partial class I386
         }
         if (PteLookup[_tlbLookup[e] * 4 + (cpl == 3 ? 2 : 0) + (rwm > 1 ? 1 : 0)] != 0)
         {
+            if (Census) CenS(CS_TLBFAULT);
             Cr2 = laddr; Excno = EX_PF; Excerr = 1;
             if ((rwm & 2) != 0) Excerr |= 2;
             if (cpl == 3) Excerr |= 4;
@@ -485,7 +488,7 @@ public sealed partial class I386
         {
             uint lpgno = laddr >> 12;
             int e = TlbIdx(lpgno);
-            if (_tlbLpgno[e] != lpgno && !TlbRefill(e, lpgno))
+            if (_tlbLpgno[e] != lpgno && !(Census ? TlbRefillCensus(e, lpgno) : TlbRefill(e, lpgno)))
             {
                 Cr2 = laddr; Excno = EX_PF; Excerr = Cpl == 3 ? 4u : 0u;
                 return false;
@@ -970,6 +973,7 @@ public sealed partial class I386
         if ((Flags & IF) != 0 && Intr)
         {
             Intr = false; Halt = false;
+            if (Census) CenS(CS_IRQ);
             int no = _bus.AckIrq();
             Ip = NextIp;
             Debug?.Int(this, no, 1, 0);

@@ -54,11 +54,11 @@ public sealed partial class I386
         _steps = stepcount;
         for (; _steps > 0; _steps--)
         {
-            if (JitStats) Step1Calls++;
+            if (JitStats && !PcMachine.TimeProbe && !Census) Step1Calls++;   // (Step1Timed / Step1Census count their own: was counted twice with X86_TIMEPROBE)
             int r;
             if (IdleProf) { uint la0 = SegBase[SEG_CS] + NextIp; long c0 = Cycle; _profPa = 0; r = Step1(true); ProfStep(la0, c0); }
             else if (_pq != null) r = PqStep1(true);   // 8088 / 8086 / V20 / V30 / 286: the prefetch queue (I386.Queue.cs)
-            else r = PcMachine.TimeProbe ? Step1Timed() : Step1(true);
+            else r = PcMachine.TimeProbe ? Step1Timed() : Census ? Step1Census() : Step1(true);
             if (r == OK) continue;
             if (r == FAIL) return false;
             return true;
