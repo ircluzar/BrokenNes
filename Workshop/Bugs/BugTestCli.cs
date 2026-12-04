@@ -412,9 +412,9 @@ internal static class BugTestCli
         string home = Environment.GetEnvironmentVariable("BROKENDEV_HOME") is { Length: > 0 } e ? e : @"T:\BrokenDev\env";
         foreach (var (name, rom, console, frames) in new[]
         {
-            ("VRUN", Path.Combine(home, "out", "vrun-nes", "vrun_game.nes"), "nes", 2400L),
-            ("Super VRUN", Path.Combine(home, "out", "supervrun", "supervrun.sfc"), "snes", 2400L),
-            ("VRUN: Vaults of Obsolete Code", Path.Combine(home, "out", "vrun-voc", "vrun_voc.gbc"), "gbc", 2400L),
+            ("VRUN", RomStore.Map(Path.Combine(home, "out", "vrun-nes", "vrun_game.nes")), "nes", 2400L),
+            ("Super VRUN", RomStore.Map(Path.Combine(home, "out", "supervrun", "supervrun.sfc")), "snes", 2400L),
+            ("VRUN: Vaults of Obsolete Code", RomStore.Map(Path.Combine(home, "out", "vrun-voc", "vrun_voc.gbc")), "gbc", 2400L),
         })
         {
             if (!File.Exists(rom)) { NotRun($"{name}: a capture replays exactly", $"{rom} is not built here"); continue; }
@@ -434,7 +434,7 @@ internal static class BugTestCli
     {
         string home = Environment.GetEnvironmentVariable("BROKENDEV_HOME") is { Length: > 0 } e ? e : @"T:\BrokenDev\env";
         var roms = new List<(string, string, string)> { ("the planted NES game", nes, "nes") };
-        string vrun = Path.Combine(home, "out", "vrun-nes", "vrun_game.nes"), sv = Path.Combine(home, "out", "supervrun", "supervrun.sfc");
+        string vrun = RomStore.Map(Path.Combine(home, "out", "vrun-nes", "vrun_game.nes")), sv = RomStore.Map(Path.Combine(home, "out", "supervrun", "supervrun.sfc"));
         if (File.Exists(vrun)) roms.Add(("VRUN", vrun, "nes")); else NotRun("VRUN: speed", "not built here");
         if (File.Exists(sv)) roms.Add(("Super VRUN", sv, "snes")); else NotRun("Super VRUN: speed", "not built here");
         foreach (var (name, rom, console) in roms)

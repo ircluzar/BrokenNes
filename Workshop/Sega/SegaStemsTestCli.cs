@@ -42,9 +42,9 @@ internal static class SegaStemsTestCli
     {
         verbose = args.Contains("--verbose", StringComparer.OrdinalIgnoreCase);
         string? mdRom = Arg(args, "--md-rom") ?? Environment.GetEnvironmentVariable("BROKENNES_MD_ROM");
-        if (string.IsNullOrEmpty(mdRom)) { const string sonic = @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"; if (File.Exists(sonic)) mdRom = sonic; }
+        if (string.IsNullOrEmpty(mdRom)) { string sonic = RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"); if (File.Exists(sonic)) mdRom = sonic; }
         string? ggRom = Arg(args, "--gg-rom");
-        if (string.IsNullOrEmpty(ggRom) && Directory.Exists(@"X:\EMULATION\Sega Game Gear")) ggRom = Directory.EnumerateFiles(@"X:\EMULATION\Sega Game Gear", "*.gg").OrderBy(f => f).Skip(6).FirstOrDefault();
+        if (string.IsNullOrEmpty(ggRom) && Directory.Exists(RomStore.Dir(@"X:\EMULATION\Sega Game Gear"))) ggRom = Directory.EnumerateFiles(RomStore.Dir(@"X:\EMULATION\Sega Game Gear"), "*.gg").OrderBy(f => f).Skip(6).FirstOrDefault();
         string only = Arg(args, "--only") ?? "";
         bool Want(string s) => only.Length == 0 || only.Equals(s, StringComparison.OrdinalIgnoreCase);
 

@@ -511,7 +511,7 @@ internal static class GoldenSuite
 
     public static string? RomDir(string[] args)
     {
-        string? d = SmsTestCli.Opt(args, "roms") ?? Environment.GetEnvironmentVariable("BROKENNES_SMS_ROMS");
+        string? d = SmsTestCli.Opt(args, "roms") ?? Environment.GetEnvironmentVariable("BROKENNES_SMS_ROMS") ?? RomStore.Roster;   // the local ROM store has the roster layout (sms\ and gg\)
         return d != null && Directory.Exists(d) ? d : null;
     }
 

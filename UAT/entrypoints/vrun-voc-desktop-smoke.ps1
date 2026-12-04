@@ -28,6 +28,7 @@ param(
     [string]$Rom = 'T:\BrokenDev\env\out\vrun-voc-v0\vrun_voc.gbc',   # the frozen V0 hello world (powershell -File BrokenDev\tests\voc-v0.ps1)
     [string]$WorkDir = (Join-Path $(if ($env:BROKENNES_WORK) { $env:BROKENNES_WORK } else { 'C:\BrokenNes-work' }) 'uat_vrun_voc_desktop')
 )
+. (Join-Path $PSScriptRoot '..\lib\RomStore.ps1'); if (-not $PSBoundParameters.ContainsKey('Rom')) { $Rom = Resolve-RomStorePath $Rom }   # a default names the local ROM store's copy (BROKENNES_ROMSTORE); a path given by hand is used as given
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $checks = [ordered]@{}

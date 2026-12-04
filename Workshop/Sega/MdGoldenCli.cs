@@ -20,7 +20,7 @@ namespace BrokenNes.Workshop.Sega;
 /// </summary>
 internal static class MdGoldenCli
 {
-    private const string DefaultGames = @"X:\EMULATION\Sega Genesis", DefaultTests = @"C:\BrokenNes-tools\sega\test-sets\md-roms";
+    private static readonly string DefaultGames = RomStore.Dir(@"X:\EMULATION\Sega Genesis"); private const string DefaultTests = @"C:\BrokenNes-tools\sega\test-sets\md-roms";
 
     public static ulong PictureHash(uint[] frame, int width, int height, bool poison = false)
     {

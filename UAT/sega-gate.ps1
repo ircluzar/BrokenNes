@@ -67,11 +67,13 @@ if ($newest -and $newest.LastWriteTimeUtc -gt $built.AddSeconds(2)) {
 
 # ---------------------------------------------------------------------------------------------------- the steps
 # the roster folder for the smstest suites that play real games (see the description); none: those suites skip and say so
+. (Join-Path $PSScriptRoot 'lib\RomStore.ps1')
 function Test-RosterDir($d) { $d -and (Test-Path -LiteralPath (Join-Path $d 'sms')) -and (Test-Path -LiteralPath (Join-Path $d 'gg')) }
 $romDir = $null
 $wantsSmstest = (-not $Only) -or ($Only -contains 'smstest') -or ($Only -contains 'smstest-prove')
 if ($Roms) { if (-not (Test-RosterDir $Roms)) { Write-Host "-Roms $Roms has no sms\ and gg\ folders" -ForegroundColor Red; exit 2 }; $romDir = $Roms }
 elseif ($env:BROKENNES_SMS_ROMS -and (Test-RosterDir $env:BROKENNES_SMS_ROMS)) { $romDir = $env:BROKENNES_SMS_ROMS }
+elseif ((Get-RomStoreRoot) -and (Test-RosterDir (Get-RomStoreRoot))) { $romDir = Get-RomStoreRoot }   # the local ROM store has the roster layout (sms\ and gg\ with the roster names)
 elseif ($wantsSmstest) {
     $default = Join-Path $work 'sega_roster'
     if (-not (Test-RosterDir $default) -or -not (Test-Path (Join-Path $default 'sms\*'))) { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'lib\Prepare-SegaRoster.ps1') -Out $default | Out-Null }
@@ -80,7 +82,7 @@ elseif ($wantsSmstest) {
 $romArgs = if ($romDir) { @('--roms', $romDir) } else { @() }
 
 $z80Vectors = Join-Path $tools 'test-sets\singlesteptests-z80\v1'
-$libMd = 'X:\EMULATION\Sega Genesis'
+$libMd = Resolve-RomStoreDir 'X:\EMULATION\Sega Genesis'   # the local ROM store's mirror of the library first
 $steps = @(
     @{ n = 'sega-test';            a = @('--sega-test') },
     @{ n = 'sega-chips-test';      a = @('--sega-chips-test') },

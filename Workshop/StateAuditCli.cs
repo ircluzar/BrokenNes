@@ -20,12 +20,12 @@ internal static class StateAuditCli
 
     private static IEnumerable<Rom> Roms()
     {
-        string snes = @"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc";
-        string gb = @"X:\EMULATION\GameBoy\Super Mario Land (W) (V1.1) [!].zip";
-        string gbc = @"X:\EMULATION\GameBoy Color\1942 (USA).gbc";
-        string sms = System.IO.Path.Combine((Environment.GetEnvironmentVariable("BROKENNES_WORK") ?? @"C:\BrokenNes-work"), @"sega_roms\sms\alexkidd.sms");
-        string gg = @"X:\EMULATION\Sega Game Gear\Columns (U) [!].gg";
-        string md = @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin";
+        string snes = RomStore.Map(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc");
+        string gb = RomStore.Map(@"X:\EMULATION\GameBoy\Super Mario Land (W) (V1.1) [!].zip");
+        string gbc = RomStore.Map(@"X:\EMULATION\GameBoy Color\1942 (USA).gbc");
+        string sms = RomStore.Map(System.IO.Path.Combine((Environment.GetEnvironmentVariable("BROKENNES_WORK") ?? @"C:\BrokenNes-work"), @"sega_roms\sms\alexkidd.sms"));
+        string gg = RomStore.Map(@"X:\EMULATION\Sega Game Gear\Columns (U) [!].gg");
+        string md = RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin");
         yield return new(ConsoleKind.Snes, "snes", snes, "Super Mario World");
         yield return new(ConsoleKind.GameBoy, "gb", gb, "Super Mario Land");
         yield return new(ConsoleKind.GameBoyColor, "gbc", gbc, "1942");

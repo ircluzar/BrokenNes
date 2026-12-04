@@ -31,10 +31,10 @@ internal static class EnhancedShotsCli
         string local = (Environment.GetEnvironmentVariable("BROKENNES_WORK") ?? @"C:\BrokenNes-work");
         var games = new List<Game>
         {
-            new("snes-smw", ConsoleKind.Snes, Opt("snes", @"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc"), 700, ""),
-            new("md-sonic", ConsoleKind.Genesis, Opt("md", @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"), 900, "450:Start,460:"),
-            new("sms-sonic", ConsoleKind.MasterSystem, Opt("sms", System.IO.Path.Combine(local, @"sega_roster\sms\Sonic The Hedgehog (USA, Europe).sms")), 900, "300:A,310:"),
-            new("nes-smb", ConsoleKind.Nes, Opt("nes", @"X:\EMULATION\Nintendo Entertainment System\Super Mario Bros. (JU) (PRG0) [!].nes"), 400, "100:Start,106:"),
+            new("snes-smw", ConsoleKind.Snes, Opt("snes", RomStore.Map(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc")), 700, ""),
+            new("md-sonic", ConsoleKind.Genesis, Opt("md", RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin")), 900, "450:Start,460:"),
+            new("sms-sonic", ConsoleKind.MasterSystem, Opt("sms", RomStore.Map(System.IO.Path.Combine(local, @"sega_roster\sms\Sonic The Hedgehog (USA, Europe).sms"))), 900, "300:A,310:"),
+            new("nes-smb", ConsoleKind.Nes, Opt("nes", RomStore.Map(@"X:\EMULATION\Nintendo Entertainment System\Super Mario Bros. (JU) (PRG0) [!].nes")), 400, "100:Start,106:"),
         };
         var only = Opt("only", "").Split(',', StringSplitOptions.RemoveEmptyEntries);
         int made = 0, failed = 0;
@@ -115,11 +115,11 @@ internal static class EnhancedShotsCli
             .Where(r => EnhancedChips.IsRoute(r.Route)).ToArray();
         var games = new List<Game>
         {
-            new("nes-smb", ConsoleKind.Nes, Opt("nes", @"X:\EMULATION\Nintendo Entertainment System\Super Mario Bros. (JU) (PRG0) [!].nes"), 400, "100:Start,106:"),
-            new("snes-smw", ConsoleKind.Snes, Opt("snes", @"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc"), 700, ""),
-            new("gb-kirby", ConsoleKind.GameBoy, Opt("gb", @"X:\EMULATION\GameBoy\Kirby's Dream Land (UE) [!].zip"), 500, "200:Start,210:,300:Start,310:"),
-            new("sms-sonic", ConsoleKind.MasterSystem, Opt("sms", System.IO.Path.Combine(local, @"sega_roster\sms\Sonic The Hedgehog (USA, Europe).sms")), 900, "300:A,310:"),
-            new("md-sonic", ConsoleKind.Genesis, Opt("md", @"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin"), 900, "450:Start,460:"),
+            new("nes-smb", ConsoleKind.Nes, Opt("nes", RomStore.Map(@"X:\EMULATION\Nintendo Entertainment System\Super Mario Bros. (JU) (PRG0) [!].nes")), 400, "100:Start,106:"),
+            new("snes-smw", ConsoleKind.Snes, Opt("snes", RomStore.Map(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)\Super Mario World (U) [!].smc")), 700, ""),
+            new("gb-kirby", ConsoleKind.GameBoy, Opt("gb", RomStore.Map(@"X:\EMULATION\GameBoy\Kirby's Dream Land (UE) [!].zip")), 500, "200:Start,210:,300:Start,310:"),
+            new("sms-sonic", ConsoleKind.MasterSystem, Opt("sms", RomStore.Map(System.IO.Path.Combine(local, @"sega_roster\sms\Sonic The Hedgehog (USA, Europe).sms"))), 900, "300:A,310:"),
+            new("md-sonic", ConsoleKind.Genesis, Opt("md", RomStore.Map(@"X:\EMULATION\Sega Genesis\Sonic the Hedgehog (JUE) [!].bin")), 900, "450:Start,460:"),
         };
         int made = 0, failed = 0;
         foreach (var g in games)

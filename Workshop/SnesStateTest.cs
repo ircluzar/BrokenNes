@@ -44,7 +44,7 @@ internal static class SnesStateTest
     //  The roster: the games of the Classic mini and the other cartridges the chips need
     // ---------------------------------------------------------------------------------------------------------------------
 
-    private static string RomDir => Environment.GetEnvironmentVariable("BROKENNES_SNES_ROMS") is { Length: > 0 } e ? e : @"X:\EMULATION\Super Nintendo\Super Nintendo (U)";
+    private static string RomDir => Environment.GetEnvironmentVariable("BROKENNES_SNES_ROMS") is { Length: > 0 } e ? e : RomStore.Dir(@"X:\EMULATION\Super Nintendo\Super Nintendo (U)");
 
     private sealed record Game(string Key, string Short, string File, string Chip, string Script, int[] Points)
     {
@@ -624,7 +624,7 @@ internal static class SnesStateTest
 
     private static byte[]? TryOtherConsoleState(ConsoleKind kind)
     {
-        string dir = Environment.GetEnvironmentVariable("BROKENNES_GB_ROMS") is { Length: > 0 } e ? e : @"X:\EMULATION\GameBoy";
+        string dir = Environment.GetEnvironmentVariable("BROKENNES_GB_ROMS") is { Length: > 0 } e ? e : RomStore.Dir(@"X:\EMULATION\GameBoy");
         var f = Directory.Exists(dir) ? Directory.EnumerateFiles(dir, "*.zip").FirstOrDefault() : null;
         if (f == null) return null;
         try
