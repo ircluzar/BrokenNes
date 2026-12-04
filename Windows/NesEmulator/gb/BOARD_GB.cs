@@ -99,7 +99,7 @@ public sealed class BOARD_GB : IGbCpuBus
         Apu.ResetPostBoot();
         Array.Clear(wram); Array.Clear(hram);
         ie = 0; iflag = 0xE1; wramBank = 1; joypSelect = 0x00;
-        divCounter = Model == GbModel.Cgb ? (ushort)0x1EA0 : (ushort)0xABC8;
+        divCounter = Model == GbModel.Cgb ? (ushort)0x1E9C : (ushort)0xABC8;
         tima = 0; tma = 0; tac = 0xF8; timaState = 0;
         sb = 0; sc = 0x7E; serialBits = 0; serialCounter = 0;
         dmaActive = false; dmaPendingCycles = 0; dmaIndex = 0; dmaSource = 0; dmaReg = 0xFF;
