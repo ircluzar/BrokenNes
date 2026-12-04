@@ -280,7 +280,9 @@ public sealed unsafe partial class SelfTest
 
         foreach (var w in t.Warnings) Console.WriteLine("WARN: " + w);
         foreach (var f in t.Failures) Console.WriteLine("FAIL: " + f);
-        Console.WriteLine(t.Failures.Count == 0 ? $"rip: PASS ({rips.Count} instruments, {t.Warnings.Count} warnings)" : $"rip: {t.Failures.Count} FAILED");
+        // nothing ripped (the game keyed no sample in the window: a silent intro, a game waiting for a button) is NOT a pass: it proved nothing
+        bool nothing = t.Failures.Count == 0 && rips.Count == 0;
+        Console.WriteLine(nothing ? "rip: NOT RUN (no sample was ripped: the game keyed none in the listening window; try more --frames)" : t.Failures.Count == 0 ? $"rip: PASS ({rips.Count} instruments, {t.Warnings.Count} warnings)" : $"rip: {t.Failures.Count} FAILED");
         report["game"] = Path.GetFileName(path);
         report["frames"] = frames;
         report["listened"] = stats.ToString();
@@ -290,7 +292,7 @@ public sealed unsafe partial class SelfTest
         report["warnings"] = t.Warnings;
         report["info"] = t.Info;
         if (O("--json") is { } jp) File.WriteAllText(jp, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals }));
-        return t.Failures.Count == 0 ? 0 : 1;
+        return nothing ? 2 : t.Failures.Count == 0 ? 0 : 1;
     }
 
     /// <summary>True when two presets play FL key <paramref name="key"/> (the game note's length, then its release) to the same samples (within 1e-6): a deliberate bug that changes nothing audible.</summary>

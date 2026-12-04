@@ -318,6 +318,8 @@ Tests on this branch (scratch folders only):
 
 Left: I2 (zone suggester, key strip, kits, NOTE v7), the "merge duplicates" pass, and the open questions in 9.
 
+Independent check of the merge (2026-12-03, scratch only): the tests above re-run with the same results; old 11-30 DLL loads rips of 4 more games; 17 rips exported and checked by a separate BRR decoder (.wav = the S-DSP decode, smpl loop and root, .brr SHA-1 = the album reader's); export -> import twice -> one copy. New games with `rip --dll`: Out to Lunch and Knights of the Round PASS; Lemmings 2 (one-shot hits: the sample's period is not the note the game plays, a 14-semitone miss on #2) and Radical Rex (#5: the key check's spectral cents disagree with its own Hz reading; #20 drum waveform) fail the same way on main. Fixed: `SnesInstruments` keeps `ListenSeconds` through an edit; `rip` says NOT RUN (exit 2) when the game keyed no sample (Dragon Quest 5 at 1800 and 5400 frames). Gaps: the octave rule never fires on any tested game (switching it off passes every check); a hardware-curve GAIN ramp (Out to Lunch) is not measured, so those rips keep the first GAIN value (31-61 % envelope difference, said as warnings).
+
 ## 9. Open questions for the user (one at a time)
 
 1. ~~**Edit loop**~~ ANSWERED 2026-12-03: "build from the fl 2026 project. i dont use fl10 anymore" (6.1: whole song from the FL 2026 project, read from a configurable personal-archive folder).
