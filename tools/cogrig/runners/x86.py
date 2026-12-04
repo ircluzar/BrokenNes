@@ -5,10 +5,13 @@
 The timed window is frames [COGRIG_WARM_UNITS, COGRIG_WARM_UNITS + COGRIG_TIMED_UNITS) after --loadstate.
 ms    = the sum of the framelog's per-frame host ms over the window (a stopwatch inside Workshop: clock=wall);
 hash  = sha256 over the window's frame hashes; work = the window's guest instructions;
-cpu_ms = CPU time of the whole Workshop process (load and warm-up included: information only).
+cpu_ms = CPU time of the whole Workshop process (load and warm-up included: information only);
+head_ms = the ms of the first COGRIG_HEAD_UNITS frames of the window (the pilot's warm-up leak check).
 
-Presets come from tools/x86bench/x86bench.py (dev PC paths) unless --presets-json names a file
-{"<preset>": {"state": "..", "args": [..], "env": {..}}}; --states / --work re-root the dev-PC paths for a fleet PC.
+Presets: --presets-json FILE {"<preset>": {"state": "..", "args": [..], "env": {..}}}, else tools/x86bench/x86bench.py
+when it sits beside tools/cogrig (dev PC), else x86_presets.json beside this file (a copy of that table, pushed to
+a fleet PC with the rig: regenerate it with `python -I x86.py --export-presets`). All hold dev-PC paths;
+--states / --work re-root them for a fleet PC. The fleet path has not run on a PC yet.
 It never claims a heavy slot: on the dev PC the caller holds a coglock slot.
 """
 import argparse, hashlib, json, os, subprocess, sys, time
@@ -25,10 +28,24 @@ def load_presets(path):
             return json.load(fh)
     xb = os.path.join(os.path.dirname(os.path.dirname(HERE)), "x86bench")
     if not os.path.exists(os.path.join(xb, "x86bench.py")):
-        raise SystemExit("x86 runner: no tools/x86bench/x86bench.py beside tools/cogrig; give --presets-json")
+        local = os.path.join(HERE, "x86_presets.json")
+        if os.path.exists(local):
+            with open(local, encoding="utf-8") as fh:
+                return json.load(fh)
+        raise SystemExit("x86 runner: no tools/x86bench/x86bench.py beside tools/cogrig and no x86_presets.json; give --presets-json")
     sys.path.insert(0, xb)
+    sys.dont_write_bytecode = True
     import x86bench
     return x86bench.PRESETS
+
+
+def export_presets():
+    pr = load_presets(None)
+    out = {k: {"state": v["state"], "args": v["args"], "env": v.get("env") or {}} for k, v in sorted(pr.items())}
+    with open(os.path.join(HERE, "x86_presets.json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(out, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    return len(out)
 
 
 def reroot(s, states, work):
@@ -40,6 +57,9 @@ def reroot(s, states, work):
 
 
 def main():
+    if "--export-presets" in sys.argv:
+        print("x86_presets.json: %d presets" % export_presets())
+        return 0
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", required=True, help="BrokenNes.Workshop.exe or the folder holding it")
     ap.add_argument("--preset", required=True)
@@ -57,6 +77,7 @@ def main():
     pr = presets[a.preset]
     warm = int(os.environ.get("COGRIG_WARM_UNITS", "0") or 0)
     timed = int(os.environ.get("COGRIG_TIMED_UNITS", "0") or 0)
+    head_n = int(os.environ.get("COGRIG_HEAD_UNITS", "0") or 0)
     if timed <= 0:
         raise SystemExit("x86 runner: COGRIG_TIMED_UNITS must be > 0")
     os.makedirs(a.out, exist_ok=True)
@@ -83,7 +104,7 @@ def main():
     if rc != 0 or not os.path.exists(flog):
         sys.stderr.write("x86 runner: Workshop rc %s, framelog %s (see %s)\n" % (rc, os.path.exists(flog), a.out))
         return rc or 1
-    ms = warm_ms = 0.0
+    ms = warm_ms = head_ms = 0.0
     work = n = 0
     h = hashlib.sha256()
     gc = None
@@ -102,15 +123,18 @@ def main():
                 warm_ms += float(fms)
             elif i < warm + timed:
                 ms += float(fms)
+                if i < warm + head_n:
+                    head_ms += float(fms)
                 work += int(ins)
                 h.update((fh_ + "\n").encode())
                 n += 1
     if n != timed:
         sys.stderr.write("x86 runner: the window has %d frames, wanted %d\n" % (n, timed))
         return 1
-    print("COGRIG v1 key=%s ms=%.4f clock=wall units=%d hash=%s work=%d wall_ms=%.1f warm_ms=%.3f%s%s" % (
+    print("COGRIG v1 key=%s ms=%.4f clock=wall units=%d hash=%s work=%d wall_ms=%.1f warm_ms=%.3f%s%s%s" % (
         a.preset, ms, n, h.hexdigest()[:32], work, wall, warm_ms,
-        "" if cpu is None else " cpu_ms=%.1f" % cpu, "" if not gc else " gc=%s" % gc))
+        "" if cpu is None else " cpu_ms=%.1f" % cpu, "" if not gc else " gc=%s" % gc,
+        "" if not 0 < head_n < timed else " head_ms=%.4f" % head_ms))
     return 0
 
 

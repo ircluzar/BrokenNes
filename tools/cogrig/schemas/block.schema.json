@@ -14,7 +14,9 @@
   "twin_spread",
   "dirty",
   "reasons",
-  "y"
+  "y",
+  "rig",
+  "primer"
  ],
  "properties": {
   "quad": {
@@ -143,6 +145,24 @@
      ],
      "error": {
       "type": "string"
+     },
+     "priority": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "head_ms": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "foreign_src": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     }
    }
@@ -226,6 +246,57 @@
   ],
   "replaces": {
    "type": "integer"
+  },
+  "rig": {
+   "type": "object",
+   "required": [
+    "host",
+    "probe",
+    "rig_sha",
+    "python",
+    "priority",
+    "dotnet_env",
+    "build_sha"
+   ],
+   "properties": {
+    "host": {
+     "type": "string"
+    },
+    "probe": {
+     "enum": [
+      "real",
+      "fake"
+     ]
+    },
+    "rig_sha": {
+     "type": "string"
+    },
+    "python": {
+     "type": "string"
+    },
+    "priority": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "dotnet_env": {
+     "type": "object"
+    },
+    "build_sha": {
+     "type": "object",
+     "required": [
+      "A",
+      "B"
+     ]
+    }
+   }
+  },
+  "primer": {
+   "type": [
+    "object",
+    "null"
+   ]
   }
  },
  "title": "cogrig blocks.jsonl: one line per quad (a dirty quad may hold fewer than 4 legs)",

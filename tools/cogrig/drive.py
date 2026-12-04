@@ -3,8 +3,10 @@
 --local   chunks run on this PC (the caller already holds a coglock heavy slot; none is claimed here).
 --pc PC   chunks run as fleet jobs on one exclusively leased PC (lease token checked and renewed each chunk).
           NOT YET RUN ON A REAL PC (written 2026-12-04 from E:/fleet/jobs.py; the first fleet session must prove it).
+          Its pure parts (the verified pull-back, the job numbering, the infra reasons) are tested by selftest.py.
 """
-import hashlib, json, os, subprocess, sys, time
+import hashlib, json, os, shutil, subprocess, sys, time
+import audit
 import estimator as E
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -13,6 +15,7 @@ FLEET = "E:/fleet"
 REMOTE_TOOL = r"C:\brokennes\cog\cogrig"
 REMOTE_RIG = r"C:\brokennes\cog\rig"
 REMOTE_PY = r"C:\brokennes\kit\py\python.exe"
+NOT_IDLE = ("not_idle", "not_idle_budget")
 
 
 def load_cert(session, cells_dir):
@@ -24,8 +27,30 @@ def load_cert(session, cells_dir):
     return cell, E.cert_core_sha(cell), p
 
 
-def write_verdict(sdir, cells_dir, out=None, override=None, now=None):
-    """Compute the verdict from the files and write verdict.json. override = (verdict, reason) for a driver-level infra result."""
+def read_log(sdir):
+    p = os.path.join(sdir, "chunk_log.jsonl")
+    if not os.path.exists(p):
+        return None
+    out = []
+    with open(p, encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            try:
+                out.append(json.loads(raw))
+            except ValueError:
+                pass
+    return out
+
+
+def judge_info():
+    """Who computed the verdict (the dev side): recorded next to what the chunks recorded on the PC."""
+    import socket
+    return {"host": (os.environ.get("COMPUTERNAME") or socket.gethostname() or "?").upper(), "rig_sha": audit.rig_sha(),
+            "python": audit.python_version(), "priority": audit.priority_class()}
+
+
+def write_verdict(sdir, cells_dir, out=None, override=None, now=None, detail=None):
+    """Compute the verdict from the files and write verdict.json through a temporary file and os.replace (a reader
+    never sees a torn verdict). override = reason of a driver-level infra result; detail = what led to it."""
     import datetime
     sp = os.path.join(sdir, "session.json")
     with open(sp, encoding="utf-8") as fh:
@@ -34,14 +59,15 @@ def write_verdict(sdir, cells_dir, out=None, override=None, now=None):
     shap = os.path.join(sdir, "session.sha256")
     if os.path.exists(shap) and open(shap).read().strip() != sha:
         raise E.Refused("session.json changed after its first leg (session.sha256 differs)")
-    lines = E.read_blocks(os.path.join(sdir, "blocks.jsonl"))
+    bp = os.path.join(sdir, "blocks.jsonl")
+    lines = E.read_blocks(bp)
     cert, csha, cfile = load_cert(session, cells_dir)
     v = E.judge(session, lines, cert, csha, sha, cfile if cert else None,
-                now or datetime.datetime.now().isoformat(timespec="seconds"))
+                now or datetime.datetime.now().isoformat(timespec="seconds"), chunk_log=read_log(sdir),
+                blocks_sha=E.sha256_file(bp) if os.path.exists(bp) else None, judge_info=judge_info())
     if override and v["status"] != "final":
-        v.update(status="final", verdict="unclear", reason=override, infra=True)
-    with open(out or os.path.join(sdir, "verdict.json"), "w", encoding="utf-8") as fh:
-        json.dump(v, fh, indent=1)
+        v.update(status="final", verdict="unclear", reason=override, infra=True, reason_detail=detail)
+    audit.save_json_atomic(out or os.path.join(sdir, "verdict.json"), v)
     return v
 
 
@@ -54,49 +80,125 @@ def summary(v):
         iv = v["interval"]
         s += "  ratio B/A %.4f [%s, %s]  gain %+.2f%%  look %d  blocks %d  dirty %d" % (
             v["ratio"], iv["ratio_lo"], iv["ratio_hi"], 100 * v["gain"], v["look"], v["blocks"].get("used", 0), v["blocks"]["quads_dirty"])
+    s += "  host %s" % v.get("host")
+    if v.get("reason_detail"):
+        s += "\n  detail: %s" % v["reason_detail"]
     return s
 
 
+def last_end(sdir):
+    """The last 'end' event of chunk_log.jsonl: (reason, why list)."""
+    ends = [e for e in (read_log(sdir) or []) if e.get("event") == "end"]
+    if not ends:
+        return None, None
+    return ends[-1].get("reason"), ends[-1].get("why")
+
+
+def infra_reason(reasons):
+    """The driver-level infra reason for three chunks in a row that added nothing: it names the cause."""
+    last = [r for r in reasons[-3:] if r]
+    if last and all(r in NOT_IDLE for r in last):
+        return "rig_not_idle"
+    if last and all(r == "primer_failed" for r in last):
+        return "rig_primer_failed"
+    return "rig_chunk_fail"
+
+
+class ChunkTrail:
+    """Counts chunks that added nothing and remembers why each ended."""
+
+    def __init__(self):
+        self.fails, self.reasons, self.whys = 0, [], []
+
+    def note(self, sdir, added):
+        reason, why = last_end(sdir)
+        self.reasons.append(reason)
+        self.whys.append(why)
+        self.fails = self.fails + 1 if not added else 0
+
+    def detail(self):
+        return "chunks ended: %s; last cause: %s" % (", ".join(str(r) for r in self.reasons[-3:]),
+                                                     "; ".join(self.whys[-1]) if self.whys and self.whys[-1] else "-")
+
+
+def finish(sdir, cells_dir):
+    v = write_verdict(sdir, cells_dir)
+    if v["status"] != "final":
+        v = write_verdict(sdir, cells_dir, override="rig_plan_exhausted",
+                          detail="the plan and its replacement quads ran out before a planned look decided")
+    return v
+
+
 def drive_local(sdir, cells_dir, budget_s=None, max_chunks=200, log=print):
-    fails = 0
+    import idle
+    with open(os.path.join(sdir, "session.json"), encoding="utf-8") as fh:
+        session = json.load(fh)
+    pc, host = E.pc_of(session), idle.host_name()
+    if not pc or pc.upper() != host:
+        raise E.Refused("this PC is %s, the session's cell %s is on %s: a session is measured on its cell's PC only" % (host, session["cell"], pc))
+    trail = ChunkTrail()
+    bp = os.path.join(sdir, "blocks.jsonl")
     for _ in range(max_chunks):
-        before = len(E.read_blocks(os.path.join(sdir, "blocks.jsonl")))
+        before = len(E.read_blocks(bp))
         cmd = [sys.executable, "-I", os.path.join(HERE, "cogrig.py"), "chunk", "--session", sdir]
         if budget_s:
             cmd += ["--budget-s", str(budget_s)]
         rc = subprocess.run(cmd).returncode
-        after = len(E.read_blocks(os.path.join(sdir, "blocks.jsonl")))
+        after = len(E.read_blocks(bp))
         if rc == 0:
             break
         if rc == 3:
-            raise SystemExit("cogrig drive: chunk refused the session (rc 3)")
+            raise SystemExit("cogrig drive: chunk refused the session (rc 3; see its output and chunk_log.jsonl)")
+        if rc == 13:
+            raise SystemExit("cogrig drive: another chunk of this session is running (chunk.lock); nothing started")
+        trail.note(sdir, after - before)
         if rc == 12:
-            return write_verdict(sdir, cells_dir, override="foreign_job")
-        fails = fails + 1 if after == before else 0
-        if fails >= 3:
-            return write_verdict(sdir, cells_dir, override="rig_chunk_fail")
-    v = write_verdict(sdir, cells_dir)
-    if v["status"] != "final":
-        v = write_verdict(sdir, cells_dir, override="rig_plan_exhausted")
-    return v
+            return write_verdict(sdir, cells_dir, override="foreign_job", detail=trail.detail())
+        if trail.fails >= 3:
+            return write_verdict(sdir, cells_dir, override=infra_reason(trail.reasons), detail=trail.detail())
+    return finish(sdir, cells_dir)
 
 
-# ---------------------------------------------------------------- fleet (untested, see the module docstring)
-
-def _manifest(folder):
-    m = {}
-    for root, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if d != "__pycache__"]
-        for f in files:
-            p = os.path.join(root, f)
-            m[os.path.relpath(p, folder).replace("\\", "/")] = E.sha256_file(p)
-    return m
-
+# ---------------------------------------------------------------- fleet (untested on a PC, see the module docstring)
 
 def check_lease(pc, token):
     r = subprocess.run([sys.executable, "-I", LEASE, "renew", pc, token], capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit("cogrig drive: lease on %s is not held with this token: %s" % (pc, (r.stdout + r.stderr).strip()))
+
+
+def next_job_number(names):
+    """names = [(job id, finished?)] of this session's jobs on the PC -> (next number, id of a job still running or None)."""
+    top, running = -1, None
+    for jid, done in names:
+        try:
+            k = int(jid.rsplit("_c", 1)[1])
+        except (IndexError, ValueError):
+            continue
+        top = max(top, k)
+        if not done:
+            running = jid
+    return top + 1, running
+
+
+def adopt_pull(tmp, sdir, manifest):
+    """Check a pulled copy of the PC's session folder against the PC's own manifest, then take it over.
+    Raises audit.PullError / E.Refused: nothing is copied unless every file matches and no line is lost."""
+    audit.verify_pack(tmp, manifest)
+    if audit.sha256_file(os.path.join(tmp, "session.json")) != audit.sha256_file(os.path.join(sdir, "session.json")):
+        raise audit.PullError("the PC's session.json differs from the local one")
+    new = E.read_blocks(os.path.join(tmp, "blocks.jsonl"))
+    old = E.read_blocks(os.path.join(sdir, "blocks.jsonl"))
+    if len(new) < len(old) or new[:len(old)] != old:
+        raise audit.PullError("the PC's blocks.jsonl (%d lines) does not extend the local one (%d lines)" % (len(new), len(old)))
+    for rel in sorted(manifest):
+        if rel == "session.json":
+            continue
+        dst = os.path.join(sdir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(tmp, rel), dst + ".tmp")
+        os.replace(dst + ".tmp", dst)
+    return len(new)
 
 
 def drive_pc(sdir, cells_dir, pc, token, log=print):
@@ -105,64 +207,130 @@ def drive_pc(sdir, cells_dir, pc, token, log=print):
     sys.path.insert(0, FLEET)
     from fleet import boxes, enc, push, run          # noqa: E402  (the fleet stick's own tooling)
     from jobs import job, poll                       # noqa: E402
-    with open(os.path.join(sdir, "session.json"), encoding="utf-8") as fh:
+    from pull import pull                            # noqa: E402
+    sp = os.path.join(sdir, "session.json")
+    with open(sp, encoding="utf-8") as fh:
         session = json.load(fh)
-    if not session["cell"].endswith("@" + pc):
+    if (E.pc_of(session) or "").upper() != pc.upper():
         raise SystemExit("cogrig drive: session cell %s is not on %s" % (session["cell"], pc))
     box = boxes([pc])[pc]
     check_lease(pc, token)
     tag = hashlib.sha256(session["session"].encode()).hexdigest()[:12]
     rdir = REMOTE_RIG + "\\" + tag
-    # push the tool when its manifest differs, and the session file
-    man = _manifest(HERE)
-    msha = hashlib.sha256(json.dumps(man, sort_keys=True).encode()).hexdigest()
-    rc, out, err = run(box, enc(r"New-Item -ItemType Directory '%s','%s' -Force | Out-Null; if (Test-Path '%s\manifest.sha') { Get-Content '%s\manifest.sha' } else { 'none' }"
-                                % (REMOTE_TOOL, rdir, REMOTE_TOOL, REMOTE_TOOL)), 60)
-    if rc:
-        raise SystemExit("cogrig drive: cannot reach %s: %s" % (pc, err))
+
+    def remote(ps, timeout=120):
+        rc, out, err = run(box, enc(ps), timeout)
+        if rc:
+            raise SystemExit("cogrig drive: command failed on %s (rc %s): %s" % (pc, rc, (err or out)[-300:]))
+        return out
+
+    def tool(args, timeout=300):
+        return remote("& '%s' -I '%s\\cogrig.py' %s" % (REMOTE_PY, REMOTE_TOOL, args), timeout)
+
+    # the measured identity of the PC, before anything is pushed
+    name = remote("$env:COMPUTERNAME").strip().splitlines()[-1].strip().upper()
+    if name != pc.upper():
+        raise SystemExit("cogrig drive: the box called %s answers as %s" % (pc, name))
+    # push the tool when its manifest differs
+    msha = audit.rig_sha()
+    out = remote(r"New-Item -ItemType Directory '%s','%s' -Force | Out-Null; if (Test-Path '%s\manifest.sha') { Get-Content '%s\manifest.sha' } else { 'none' }"
+                 % (REMOTE_TOOL, rdir, REMOTE_TOOL, REMOTE_TOOL), 60)
     if out.strip().splitlines()[-1:] != [msha]:
         for item in os.listdir(HERE):
             if item != "__pycache__":
                 prc, perr = push(box, os.path.join(HERE, item), REMOTE_TOOL.replace("\\", "/") + "/")
                 if prc:
                     raise SystemExit("cogrig drive: push failed: %s" % perr)
-        run(box, enc("Set-Content '%s\\manifest.sha' '%s'; 'x'" % (REMOTE_TOOL, msha)), 60)
-    prc, perr = push(box, os.path.join(sdir, "session.json"), rdir.replace("\\", "/") + "/session.json")
+        remote("Set-Content '%s\\manifest.sha' '%s'; 'x'" % (REMOTE_TOOL, msha), 60)
+        got = tool("rigsha").strip().splitlines()[-1].split()[-1]
+        if got != msha:
+            raise SystemExit("cogrig drive: the rig code on %s has sha %s.., pushed %s.." % (pc, got[:12], msha[:12]))
+    # the build hashes come from the PC, before the first leg
+    bp = os.path.join(sdir, "blocks.jsonl")
+    fresh = not os.path.exists(bp) and not os.path.exists(os.path.join(sdir, "session.sha256"))
+    changed = False
+    for arm in ("A", "B"):
+        a = session["arms"][arm]
+        got = tool("buildsha \"%s\"" % a["build"]).strip().splitlines()[-1].split()[-1]
+        if got in ("none", ""):
+            raise SystemExit("cogrig drive: arm %s build %s is not on %s" % (arm, a["build"], pc))
+        if not a.get("exe_sha256"):
+            if not fresh:
+                raise SystemExit("cogrig drive: the session has legs but no registered build hash for arm %s" % arm)
+            a["exe_sha256"] = got
+            changed = True
+        elif a["exe_sha256"] != got:
+            raise SystemExit("cogrig drive: arm %s build %s on %s has sha256 %s.., the session registered %s..: stale build"
+                             % (arm, a["build"], pc, got[:12], a["exe_sha256"][:12]))
+    if changed:
+        audit.save_json_atomic(sp, session)
+        log("cogrig drive: build hashes filled in from %s; session sha256 is now %s" % (pc, E.sha256_file(sp)))
+    prc, perr = push(box, sp, rdir.replace("\\", "/") + "/session.json")
     if prc:
         raise SystemExit("cogrig drive: session push failed: %s" % perr)
     limit = int(session.get("chunk_limit_s", 1200))
-    fails, n = 0, 0
-    bpath = os.path.join(sdir, "blocks.jsonl")
+    trail = ChunkTrail()
+
+    def wait(jid):
+        """-> the job's rc, 'reboot' when the PC restarted under it, or None after the limit."""
+        t0, k = time.time(), 0
+        while time.time() - t0 < limit + 120:
+            time.sleep(20)
+            rc, _tail = poll(box, jid, 2)
+            if rc is not None:
+                return rc
+            k += 1
+            if k % 3 == 0:
+                try:
+                    up = float(remote("[int]((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds", 60).strip().splitlines()[-1])
+                except (SystemExit, ValueError, IndexError):
+                    continue
+                if up + 30 < time.time() - t0:
+                    return "reboot"
+        return None
+
+    def pull_back():
+        man = json.loads(tool("pack --session \"%s\"" % rdir).strip().splitlines()[-1].split(" ", 1)[1])
+        tmp = os.path.join(sdir, ".pull_tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        prc, msg = pull(box, rdir, tmp)
+        if prc:
+            raise audit.PullError("pull from %s failed (rc %s): %s" % (pc, prc, msg))
+        n = adopt_pull(tmp, sdir, man)
+        shutil.rmtree(tmp, ignore_errors=True)
+        return n
+
     while True:
         check_lease(pc, token)
-        before = len(E.read_blocks(bpath))
-        jid = "cog_%s_c%03d" % (tag, n)
-        cmd = "%s -I %s\\cogrig.py chunk --session %s --budget-s %d" % (REMOTE_PY, REMOTE_TOOL, rdir, int(session.get("budget_s", limit - 180)))
-        # low=False: the fleet's default BelowNormal priority would add noise to a timed run
-        if not job(box, jid, cmd, cwd=rdir, env=None, limit=limit, low=False):
-            raise SystemExit("cogrig drive: job %s did not start on %s" % (jid, pc))
-        t0, rc = time.time(), None
-        while rc is None and time.time() - t0 < limit + 120:
-            time.sleep(20)
-            rc, tail = poll(box, jid, 2)
-        prc, text, perr = run(box, enc("Get-Content -Raw '%s\\blocks.jsonl' -ErrorAction SilentlyContinue" % rdir), 120)
-        if text.strip():
-            with open(bpath + ".tmp", "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text.replace("\r\n", "\n").strip() + "\n")
-            os.replace(bpath + ".tmp", bpath)
-        after = len(E.read_blocks(bpath))
-        log("cogrig drive: %s chunk %d rc=%s lines %d -> %d" % (pc, n, rc, before, after))
-        n += 1
+        before = len(E.read_blocks(bp))
+        # a chunk of this session may still be running from an earlier drive: wait for it, never start a second
+        out = remote(r"Get-ChildItem 'C:\fleet\jobs\cog_%s_c*.cmd' -ErrorAction SilentlyContinue | ForEach-Object { $_.BaseName + ' ' + (Test-Path ($_.FullName -replace '\.cmd$','.rc')) }; 'x'" % tag, 60)
+        names = [(p.split()[0], p.split()[1] == "True") for p in out.splitlines() if p.startswith("cog_") and len(p.split()) == 2]
+        n, running = next_job_number(names)
+        if running:
+            jid = running
+            log("cogrig drive: job %s of this session is still on %s: waiting for it" % (jid, pc))
+        else:
+            jid = "cog_%s_c%03d" % (tag, n)
+            cmd = "%s -I %s\\cogrig.py chunk --session %s --budget-s %d" % (REMOTE_PY, REMOTE_TOOL, rdir, int(session.get("budget_s", limit - 180)))
+            # low=False keeps jobs.py from setting BelowNormal; the chunk then sets its own priority class and logs it
+            # (a scheduled task starts at BelowNormal by default), and every leg gets an explicit priority flag.
+            if not job(box, jid, cmd, cwd=rdir, env=None, limit=limit, low=False):
+                raise SystemExit("cogrig drive: job %s did not start on %s" % (jid, pc))
+        rc = wait(jid)
+        after = pull_back()
+        log("cogrig drive: %s job %s rc=%s lines %d -> %d" % (pc, jid, rc, before, after))
         if rc == 0:
             break
         if rc == 3:
-            raise SystemExit("cogrig drive: chunk refused the session on %s" % pc)
+            raise SystemExit("cogrig drive: chunk refused the session on %s (see chunk_log.jsonl)" % pc)
+        if rc == 13:
+            raise SystemExit("cogrig drive: another chunk of this session holds the lock on %s" % pc)
+        trail.note(sdir, after - before)
+        if rc in ("reboot", None):
+            trail.reasons[-1] = "pc_rebooted" if rc == "reboot" else "job_lost"
         if rc == 12:
-            return write_verdict(sdir, cells_dir, override="foreign_job")
-        fails = fails + 1 if after == before else 0
-        if fails >= 3:
-            return write_verdict(sdir, cells_dir, override="rig_chunk_fail")
-    v = write_verdict(sdir, cells_dir)
-    if v["status"] != "final":
-        v = write_verdict(sdir, cells_dir, override="rig_plan_exhausted")
-    return v
+            return write_verdict(sdir, cells_dir, override="foreign_job", detail=trail.detail())
+        if trail.fails >= 3:
+            return write_verdict(sdir, cells_dir, override=infra_reason(trail.reasons), detail=trail.detail())
+    return finish(sdir, cells_dir)

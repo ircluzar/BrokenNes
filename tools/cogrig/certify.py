@@ -51,21 +51,63 @@ def aa_stats(ys, tau=0.0, sessions=2000, seed=1):
             r = E.sequential(ys[16 * k:16 * k + 16], d, ph, tau)
             if r["verdict"] == "keep" or r["reason"] == "slower":
                 alarms += 1
-    flags = {"mean_within_2se": abs(mean) <= 2 * se, "sign_p_ok": sign_p > 0.05, "r1_flag": abs(r1) > 0.3,
+    # Heavy-tail gate: 48 blocks cannot certify a rig with frequent outlier blocks (the replay then claims a
+    # detection rate the rig does not have). SD / robust SD is 1.0 for normal noise; a block more than 5 robust
+    # SDs from the median is an outlier block.
+    s = E.mad_sd(ys)
+    med = E.median(ys)
+    tail_ratio = sd / s if s else float("inf")
+    max_dev = max(abs(y - med) for y in ys) / s if s else float("inf")
+    flags = {"mean_ok": abs(mean) <= RULE["cert_mean_se"] * se, "sign_p_ok": sign_p > RULE["cert_sign_p"],
+             "r1_flag": abs(r1) > 0.3, "tail_ok": tail_ratio <= RULE["cert_tail_ratio"] and max_dev <= RULE["cert_tail_block_s"],
              "cdc_found": cdc is not None, "segments_ok": alarms is not None and alarms <= 1}
     rec = {"blocks": n, "mean": mean, "se": se, "y": ys, "replay_alarm": row and row["alarm"],
            "replay_keep_at_cdc": row and row["keep_at_cdc"], "replay_keep_at_2cdc": row and row["keep_at_2cdc"],
            "unclear": row and row["unclear"], "segment_alarms": alarms, "table": table, "flags": flags,
-           "pass": bool(flags["mean_within_2se"] and flags["sign_p_ok"] and flags["cdc_found"] and flags["segments_ok"])}
-    return {"aa": rec, "s": E.mad_sd(ys), "s_sd": sd, "r1": r1, "sign_p": sign_p, "cdc": cdc}
+           "tail_ratio": tail_ratio, "max_block_dev_s": max_dev,
+           "pass": bool(flags["mean_ok"] and flags["sign_p_ok"] and flags["tail_ok"] and flags["cdc_found"] and flags["segments_ok"])}
+    return {"aa": rec, "s": s, "s_sd": sd, "r1": r1, "sign_p": sign_p, "cdc": cdc}
 
 
 def tau_from_builds(rows):
-    """rows = [{theta, s, n}] of the dead-code builds. tau^2 = max(0, mean(theta^2) - mean(se^2)), se = s/sqrt(0.955 n)."""
-    for r in rows:
-        r["se"] = r["s"] / math.sqrt(0.955 * r["n"])
-    t2 = sum(r["theta"] ** 2 for r in rows) / len(rows) - sum(r["se"] ** 2 for r in rows) / len(rows)
-    return math.sqrt(max(0.0, t2))
+    """rows = [{theta, s, n}] of the six dead-code builds -> (tau point estimate, tau upper 80% bound).
+    See estimator.tau_estimates: the interval of a build-mode session uses the upper bound."""
+    return E.tau_estimates(rows)
+
+
+def head_leak(lines, recipe):
+    """Warm-up leaking into the timed window, from the runner's head_ms (time of the first tenth of the window).
+    Per leg: (head_ms - what the head would cost at the rate of the rest) / ms. -> dict or None without head_ms."""
+    import legrun
+    tu = int(recipe.get("timed_units") or 0)
+    hu = legrun.head_units(recipe)
+    vals = []
+    for ln in lines:
+        for l in ln.get("legs") or []:
+            if l.get("rc") == 0 and l.get("head_ms") and tu > hu and l["ms"] > l["head_ms"]:
+                rest_rate = (l["ms"] - l["head_ms"]) / (tu - hu)
+                vals.append((l["head_ms"] - rest_rate * hu) / l["ms"])
+    if not vals:
+        return None
+    return {"legs": len(vals), "median": E.median(vals), "sd": E.mad_sd(vals), "max": max(vals), "head_units": hu}
+
+
+def warm_verdict(head, w2w_verdict, w2w_reason, cdc):
+    """(pass, note) of the warm-up check C0.
+    The W vs 2W session must not be keep or slower. On top of that:
+      with head_ms: the median leak must be at most head_leak_frac_of_cdc x CDC of the timed window;
+      without it:   W vs 2W must END as below_cdc (its whole interval under the CDC). 'unclear' no longer passes:
+                    a noisy cell used to pass exactly because it was noisy."""
+    if w2w_verdict == "keep" or w2w_reason == "slower":
+        return False, "W vs 2W shows a difference (%s): the warm-up is too short" % (w2w_reason,)
+    if head is not None:
+        lim = RULE["head_leak_frac_of_cdc"] * cdc
+        if head["median"] > lim:
+            return False, "the first tenth of the timed window costs %.2f%% of the window more than the rest (limit %.2f%%): warm-up leaks into it" % (100 * head["median"], 100 * lim)
+        return True, "head leak %.3f%% of the window (limit %.2f%%)" % (100 * head["median"], 100 * lim)
+    if w2w_reason != "below_cdc":
+        return False, "the runner reports no head_ms and W vs 2W ended %s, not below_cdc: no evidence that the warm-up is long enough" % w2w_reason
+    return True, "no head_ms; W vs 2W below the CDC"
 
 
 def plant_truth(lines, arm="A"):
@@ -78,13 +120,15 @@ def plant_truth(lines, arm="A"):
     return E.median(vals) if vals else None
 
 
-def plant_check(rows, delta):
+def plant_check(rows, delta, s_cert=None):
     """rows = [{dose, truth, theta, verdict, look, s, n}]. Returns (pass, notes).
     Accuracy is judged per dose on the mean theta of its sessions, with tolerance
     max(0.25 delta, 15% of truth, 2.5 standard errors): the spec's fixed tolerance alone is about one standard
-    error of a 6-block session at s = 0.6 delta, so it would fail a correct rig about one time in three."""
+    error of a 6-block session at s = 0.6 delta, so it would fail a correct rig about one time in three.
+    The standard error uses the cell's certified s (48 A/A blocks) when given: the MAD of one 6-block session is
+    too noisy and failed a perfect rig about one time in five."""
     def se_of(group):
-        v = [(r["s"] or 0.0) ** 2 / (0.955 * r["n"]) for r in group if r.get("n")]
+        v = [(s_cert or r["s"] or 0.0) ** 2 / (0.955 * r["n"]) for r in group if r.get("n")]
         return math.sqrt(sum(v)) / len(group) if v else 0.0
     notes, ok = [], True
     d1 = [r for r in rows if r["dose"] == 1.0]
@@ -117,8 +161,23 @@ def plant_check(rows, delta):
     return ok, notes
 
 
+def loosened(cell):
+    """Idle limits of the cell that are looser than the rule's: such a cell is never certified."""
+    idl, base, out = cell.get("idle") or {}, RULE["idle"], []
+    for k in ("busy_max", "foreign_max", "canary_tol"):
+        if idl.get(k, base[k]) > base[k] * (1 + 1e-9):
+            out.append("%s %s > %s" % (k, idl[k], base[k]))
+    if "foreign_names" in idl and not set(n.lower() for n in base["foreign_names"]) <= set(n.lower() for n in idl["foreign_names"]):
+        out.append("foreign_names shortened")
+    if idl.get("min_uptime_s", base["min_uptime_s"]) < base["min_uptime_s"]:
+        out.append("min_uptime_s lowered")
+    return out
+
+
 def decide_status(cell):
     """certified / tau-provisional / provisional / none from the recorded steps."""
+    if loosened(cell):
+        return "none"
     aa = cell.get("aa") or {}
     warm = cell.get("warm_check") or {}
     if not aa.get("pass") or not warm.get("pass"):
@@ -173,9 +232,14 @@ def main(a):
         v, ys, lines, sdir = run("pilot_aa", arm(), arm(), fixed=8, expect="identical")
         legs = [l["wall_s"] for ln in lines for l in ln["legs"] if l.get("rc") == 0]
         leg_s = E.median(legs)
-        cell["pilot"] = {"leg_s": leg_s, "s": E.mad_sd(ys), "blocks": len(ys), "session": sdir}
         rec = cell["recipe"]
-        need = 6 * leg_s + 2 * RULE["idle"]["sample_s"] + 30
+        denv = dict((v.get("audit") or {}).get("dotnet_env") or {}, **{k: x for k, x in base_env.items() if k.upper().startswith(("DOTNET_", "COMPLUS_"))})
+        head = head_leak(lines, rec)
+        cell["pilot"] = {"leg_s": leg_s, "s": E.mad_sd(ys), "blocks": len(ys), "session": sdir, "head": head,
+                         "noise": v.get("noise"), "dotnet_env": denv,
+                         "tiered_compilation": denv.get("DOTNET_TieredCompilation", denv.get("COMPlus_TieredCompilation",
+                                                        "0 (profile quiet)" if rec.get("profile") == "quiet" else "unset (runtime default: on)"))}
+        need = cogrig.chunk_need(leg_s, 5 if rec.get("quad_primer") else 4)
         if need > rec.get("budget_s", rec["chunk_limit_s"] - 180):
             cell["pilot"]["rejected"] = "primer plus one quad needs %.0f s, over the chunk budget" % need
             save()
@@ -185,20 +249,28 @@ def main(a):
         save()
         W = rec["warm_units"]
         v2, ys2, _, sdir2 = run("pilot_warm", arm(), arm(COGRIG_WARM_UNITS=2 * W), fixed=12)
-        bad = v2["verdict"] == "keep" or v2["reason"] == "slower"
+        okw, note = warm_verdict(head, v2["verdict"], v2["reason"], cell["target"])
+        bad = not okw
         cell["warm_check"] = {"verdict": v2["verdict"], "reason": v2["reason"], "theta": theta_of(v2), "warm_units": W,
-                              "pass": not bad, "session": sdir2}
+                              "head": head, "note": note, "pass": okw, "session": sdir2}
         save()
-        print("pilot: leg %.1f s, first s %.5f; W vs 2W: %s" % (leg_s, cell["pilot"]["s"],
-              "FAIL - double --warm-units (cell new --force) and repeat the pilot" if bad else "pass"))
+        flags = (cell["pilot"]["noise"] or {}).get("flags") or []
+        print("pilot: leg %.1f s, first s %.5f; tiered compilation: %s; noise flags: %s; warm-up: %s (%s)" % (
+              leg_s, cell["pilot"]["s"], cell["pilot"]["tiered_compilation"], flags or "none",
+              "FAIL - double --warm-units (cell new --force) and repeat the pilot" if bad else "pass", note))
         return 3 if bad else 0
 
     if a.step == "aa":
         v, ys, lines, sdir = run("aa", arm(), arm(), fixed=48, expect="identical")
-        st = aa_stats(ys, cell.get("tau") or 0.0)
+        st = aa_stats(ys, cogrig.tau_of(cell))
         st["aa"]["session"] = sdir
+        cell["aa_attempts"] = cell.get("aa_attempts", 0) + 1      # a C1 that is repeated until it passes is visible
         for k in ("aa", "s", "s_sd", "r1", "sign_p"):
             cell[k] = st[k]
+        refs = [e for e in (drive.read_log(sdir) or []) if e.get("event") == "reference" and e.get("session_ref")]
+        if refs:
+            # the certified canaries: every later session's reference must agree with them within canary_tol
+            cell["canary"] = {"canary_ms": refs[0]["canary_ms"], "mem_canary_ms": refs[0]["mem_canary_ms"], "session": sdir}
         if st["cdc"] is not None:
             cell["cdc"] = st["cdc"]
             cell["target_missed"] = st["cdc"] > cell["target"]
@@ -229,18 +301,18 @@ def main(a):
             v, ys, _, sdir = run("build_" + name, arm(), arm(build=d), fixed=12, expect="identical")
             rows.append({"variant": name, "theta": theta_of(v), "s": E.mad_sd(ys), "n": len(ys), "y": ys,
                          "identical": v["reason"] != "exactness", "session": sdir})
-        tau = tau_from_builds(rows)
+        tau, tau_u = tau_from_builds(rows)
         d_, ph = E.delta_of(cell["cdc"]), E.phi_of(cell["cdc"])
         T = E.fixed_T(12)
         for r in rows:
-            vv, rr, _, _, _ = E.decide(r["y"], T, d_, ph, tau, final=True)
+            vv, rr, _, _, _ = E.decide(r["y"], T, d_, ph, tau_u, final=True)
             r["alarm_with_tau"] = vv == "keep" or rr == "slower"
         cell["builds"] = rows
         cell["tau"] = tau
-        cell["tau_upper80"] = None      # the spec names the field but gives no formula
+        cell["tau_upper80"] = tau_u     # this one goes into every build-mode interval of the cell
         ok = all(r["identical"] and not r["alarm_with_tau"] for r in rows)
         if (cell.get("aa") or {}).get("y"):
-            st = aa_stats(cell["aa"]["y"], tau)
+            st = aa_stats(cell["aa"]["y"], tau_u)
             st["aa"]["session"] = cell["aa"].get("session")
             cell["aa"] = st["aa"]
             if st["cdc"] is not None:
@@ -251,7 +323,7 @@ def main(a):
         cell["builds_pass"] = ok
         cell["status"] = decide_status(cell)
         save()
-        print("builds: tau %.5f  %s" % (tau, "pass" if ok else "FAIL"))
+        print("builds: tau %.5f  upper80 %.5f (used)  cdc %s  %s" % (tau, tau_u, cell["cdc"], "pass" if ok else "FAIL"))
         return 0 if ok else 3
 
     if a.step == "plant":
@@ -273,7 +345,7 @@ def main(a):
             rows.append({"dose": dose, "truth": plant_truth(lines, "A"), "theta": theta_of(v), "verdict": v["verdict"],
                          "reason": v["reason"], "look": v["look"], "s": (v.get("log") or {}).get("s_session"),
                          "n": v["blocks"].get("used"), "session": sdir})
-        ok, notes = plant_check(rows, d_)
+        ok, notes = plant_check(rows, d_, cell.get("s"))
         cell["plant"] = rows
         cell["plant_pass"] = ok
         cell["plant_notes"] = notes
@@ -293,6 +365,8 @@ def main(a):
 
     if a.step == "finish":
         cell["status"] = decide_status(cell)
+        if loosened(cell):
+            print("%s has loosened idle limits (%s): it is never certified" % (a.cell, "; ".join(loosened(cell))))
         if a.local:
             cell["fingerprint"] = fingerprint_local()
         if cell["status"] in ("certified", "tau-provisional", "provisional"):

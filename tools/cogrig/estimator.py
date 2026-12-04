@@ -176,24 +176,31 @@ def sha256_file(path):
 def cert_core_sha(cell):
     """Hash of the parts of a cell file a verdict depends on (the recipe, the idle limits, the certified numbers).
     Sentinel counters and notes may change without touching it."""
-    core = {k: cell.get(k) for k in ("cell", "pc", "rule_id", "recipe", "idle", "cdc", "tau", "s", "status", "certified")}
+    core = {k: cell.get(k) for k in ("cell", "pc", "rule_id", "recipe", "idle", "cdc", "tau", "tau_upper80", "s", "canary",
+                                     "status", "certified")}
     return hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def read_blocks(path):
+    """The lines of blocks.jsonl. A line that does not parse is tolerated only as the LAST line (the torn tail of a
+    killed chunk: lines are written whole and fsynced, so only the tail can be torn). Anywhere else it raises
+    Refused: a damaged file must never be judged as if it were a shorter one."""
     lines = []
     if not os.path.exists(path):
         return lines
-    with open(path, encoding="utf-8") as fh:
-        for raw in fh:
-            raw = raw.strip()
-            if not raw:
-                continue
-            try:
-                lines.append(json.loads(raw))
-            except ValueError:
-                # a torn last line from a killed chunk: lines are written whole and fsynced, so only the tail can be torn
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        raws = [r.strip() for r in fh]
+    raws = [(i, r) for i, r in enumerate(raws) if r]
+    for k, (i, raw) in enumerate(raws):
+        try:
+            obj = json.loads(raw)
+            if not isinstance(obj, dict):
+                raise ValueError("not an object")
+        except ValueError:
+            if k == len(raws) - 1:
                 break
+            raise Refused("blocks.jsonl line %d does not parse and is not the last line: the file is damaged" % (i + 1))
+        lines.append(obj)
     return lines
 
 
@@ -217,6 +224,68 @@ def check_session(session):
         raise Refused("session delta/phi do not follow from its cdc")
 
 
+def pc_of(session):
+    return session["cell"].split("@")[-1] if "@" in session["cell"] else None
+
+
+def audit_lines(session, lines, session_sha):
+    """Who measured what, read from the blocks lines themselves. Raises Refused when a line lacks the session hash
+    or the rig record, when the host is not the cell's PC, or when hosts, build hashes, rig code or the inherited
+    runtime variables are mixed inside one session."""
+    if not session_sha:
+        raise Refused("no session hash given: a verdict needs the sha256 of session.json")
+    pc = pc_of(session)
+    hosts, builds, rigs, envs, pys, prios, probes, legprio = [], [], [], [], [], [], [], []
+
+    def add(lst, v):
+        if v not in lst:
+            lst.append(v)
+    for idx, ln in enumerate(lines):
+        sh = ln.get("session_sha256")
+        if not sh:
+            raise Refused("blocks line %d has no session_sha256: it cannot be tied to this session.json" % idx)
+        if sh != session_sha:
+            raise Refused("blocks line %d was measured under another session.json (hash differs)" % idx)
+        rig = ln.get("rig")
+        if not isinstance(rig, dict) or not rig.get("host"):
+            raise Refused("blocks line %d has no measured host (rig record missing)" % idx)
+        if not pc or str(rig["host"]).upper() != pc.upper():
+            raise Refused("blocks line %d was measured on %s, the cell is on %s" % (idx, rig["host"], pc))
+        bs = rig.get("build_sha")
+        if not isinstance(bs, dict) or not bs.get("A") or not bs.get("B"):
+            raise Refused("blocks line %d has no build hashes measured on the PC" % idx)
+        add(hosts, str(rig["host"]).upper())
+        add(builds, {"A": bs["A"], "B": bs["B"]})
+        add(rigs, rig.get("rig_sha"))
+        add(envs, rig.get("dotnet_env") or {})
+        add(pys, rig.get("python"))
+        add(prios, rig.get("priority"))
+        add(probes, rig.get("probe"))
+        for l in ln.get("legs") or []:
+            add(legprio, l.get("priority"))
+    if len(hosts) > 1:
+        raise Refused("mixed hosts in one session: %s" % ", ".join(hosts))
+    if len(builds) > 1:
+        raise Refused("the build hashes changed during the session (a build was replaced under the same name)")
+    if len(rigs) > 1:
+        raise Refused("the rig code changed during the session (rig_sha differs between lines)")
+    if len(envs) > 1:
+        raise Refused("the inherited DOTNET_*/COMPlus_* variables changed during the session")
+    arms = {}
+    for arm in ("A", "B"):
+        a = session["arms"][arm]
+        measured = builds[0][arm] if builds else None
+        reg = a.get("exe_sha256")
+        if reg and measured and reg != measured:
+            raise Refused("arm %s: the build measured on the PC (sha256 %s..) is not the registered one (%s..): stale or "
+                          "replaced build %s" % (arm, measured[:12], reg[:12], a["build"]))
+        arms[arm] = {"build": a["build"], "exe_sha256": measured, "registered_sha256": reg, "env": a.get("env") or {}}
+    return {"host": hosts[0] if hosts else None, "arms": arms, "rig_sha_chunk": rigs[0] if rigs else None,
+            "dotnet_env": envs[0] if envs else None, "python_chunk": pys, "priority_chunk": prios,
+            "priority_legs": legprio, "probe": probes[0] if len(probes) == 1 else (probes or None),
+            "hash_registered": all(session["arms"][x].get("exe_sha256") for x in ("A", "B"))}
+
+
 def assemble(session, lines, session_sha=None):
     """Validate blocks.jsonl against the schedule and build the clean blocks in completion order."""
     sched = {q["quad"]: q for q in session["schedule"]}
@@ -232,8 +301,9 @@ def assemble(session, lines, session_sha=None):
         if qi in seen:
             raise Refused("blocks line %d: quad %d appears twice" % (idx, qi))
         seen.add(qi)
-        if session_sha and ln.get("session_sha256") and ln["session_sha256"] != session_sha:
-            raise Refused("blocks line %d was measured under another session.json (hash differs)" % idx)
+        if session_sha and ln.get("session_sha256") != session_sha:
+            raise Refused("blocks line %d %s" % (idx, "has no session_sha256" if not ln.get("session_sha256") else
+                                                 "was measured under another session.json (hash differs)"))
         sq = sched[qi]
         if ln.get("order") != sq["order"]:
             raise Refused("blocks line %d: order %r is not the scheduled %r" % (idx, ln.get("order"), sq["order"]))
@@ -283,16 +353,24 @@ def assemble(session, lines, session_sha=None):
             "replaced_by": replaced_by, "next_repl": next_repl, "by_quad": by_quad}
 
 
+NO_HASH = (None, "", "none", "None")
+
+
 def identity(lines):
-    """Per arm and preset: the set of (hash, work, units). Returns (nondeterministic detail or None, a_hash, b_hash, same)."""
+    """Per arm and preset: the set of (hash, work, units).
+    Returns (nondeterministic detail or None, a_hash, b_hash, same, evidence). A runner that reports hash=none gives
+    NO evidence of identity: `same` is then None and `evidence` False."""
     sets = {}
+    nohash = False
     for ln in lines:
         for l in ln.get("legs") or []:
-            if l.get("rc") == 0 and l.get("hash") is not None:
+            if l.get("rc") == 0:
+                if l.get("hash") in NO_HASH:
+                    nohash = True
                 sets.setdefault((l["arm"], ln["preset"]), set()).add((str(l.get("hash")), l.get("work"), l.get("units")))
     for (arm, preset), s in sorted(sets.items()):
         if len(s) > 1:
-            return "arm %s preset %s gave %d different (hash, work, units)" % (arm, preset, len(s)), None, None, None
+            return "arm %s preset %s gave %d different (hash, work, units)" % (arm, preset, len(s)), None, None, None, not nohash
 
     def comb(arm):
         items = sorted("%s:%s" % (p, next(iter(s))[0]) for (a, p), s in sets.items() if a == arm)
@@ -302,7 +380,51 @@ def identity(lines):
     a, b = comb("A"), comb("B")
     presets = {p for (_, p) in sets}
     same = all(sets.get(("A", p)) is not None and sets.get(("A", p)) == sets.get(("B", p)) for p in presets) if presets else None
-    return None, a, b, same
+    if nohash:
+        return None, a, b, None, False
+    return None, a, b, same, bool(presets)
+
+
+def noise_diag(quads, theta, delta):
+    """Arm-blind noise diagnostics of the clean quads. quads = [(order, [ms of the 4 legs in run order])].
+
+    They never drop a quad and never change keep / revert: they say WHY a session is unclear or weak.
+      first_leg   leg 0 against leg 3 (the same arm in ABBA and BAAB): a slow first leg after the pause.
+      pattern     outer legs against inner legs with the session's gain removed: a pattern locked to the quad.
+      twin        the same-arm differences (leg 0 - leg 3, leg 1 - leg 2): values far outside their robust
+                  spread are outlier legs or a second timing mode of the PC.
+    Flags: first_leg_slow, first_leg_fast, quad_pattern, leg_outliers."""
+    n = len(quads)
+    out = {"quads": n, "first_leg": None, "pattern": None, "twin": None, "flags": []}
+    if n < 6:
+        return out
+    cfg = RULE["diag"]
+    T = fixed_T(n)
+    lg = [[math.log(m) for m in ms] for _, ms in quads]
+    d03 = [l[0] - l[3] for l in lg]
+    d12 = [l[1] - l[2] for l in lg]
+    sgn = [1.0 if o == "ABBA" else -1.0 for o, _ in quads]
+    pat = [0.5 * (l[0] + l[3]) - 0.5 * (l[1] + l[2]) - s * theta for l, s in zip(lg, sgn)]
+    floor = cfg["effect_frac_of_delta"] * delta
+    th, L, U, _, _ = interval(d03, T)
+    out["first_leg"] = {"theta": th, "L": L, "U": U}
+    if L > 0 and th >= floor:
+        out["flags"].append("first_leg_slow")
+    elif U < 0 and th <= -floor:
+        out["flags"].append("first_leg_fast")
+    th, L, U, _, _ = interval(pat, T)
+    out["pattern"] = {"theta": th, "L": L, "U": U}
+    if (L > 0 or U < 0) and abs(th) >= floor:
+        out["flags"].append("quad_pattern")
+    m03, m12 = median(d03), median(d12)
+    dev = [d - m03 for d in d03] + [d - m12 for d in d12]
+    sig = 1.4826 * median([abs(x) for x in dev])
+    if sig > 0:
+        far = sum(1 for x in dev if abs(x) > cfg["twin_k"] * sig)
+        out["twin"] = {"sigma": sig, "outliers": far, "of": len(dev), "max_sigma": max(abs(x) for x in dev) / sig}
+        if far >= cfg["twin_min"]:
+            out["flags"].append("leg_outliers")
+    return out
 
 
 def certificate_status(session, cert, cert_sha, now=None):
@@ -323,25 +445,68 @@ def certificate_status(session, cert, cert_sha, now=None):
     return st, False, None
 
 
-def judge(session, lines, cert=None, cert_sha=None, session_sha=None, cert_file=None, now=None):
-    """The verdict: a pure function of session.json, blocks.jsonl and the cell certificate.
-    Returns the verdict dict; key 'status' is 'final' or 'continue' (more blocks needed)."""
+def quad_starts(chunk_log, lines):
+    """What chunk_log.jsonl says was started against what blocks.jsonl holds: quads started and absent (a killed
+    chunk, a budget cut - or a tail that was cut off), and quads started more than once."""
+    if chunk_log is None:
+        return None
+    have = {ln.get("quad") for ln in lines}
+    cnt = {}
+    for ev in chunk_log:
+        if ev.get("event") == "quad_start":
+            cnt[ev.get("quad")] = cnt.get(ev.get("quad"), 0) + 1
+    peak = max([ev.get("total", 0) for ev in chunk_log if ev.get("event") in ("quad_done", "end")] + [0])
+    return {"started": sum(cnt.values()), "started_not_recorded": sorted(q for q in cnt if q not in have),
+            "started_more_than_once": {str(q): c for q, c in sorted(cnt.items()) if c > 1},
+            "lines_peak_logged": peak, "lines_lost": max(0, peak - len(lines))}
+
+
+def _fin(x):
+    return None if x is None or (isinstance(x, float) and math.isinf(x)) else x
+
+
+def coverage_text(fixed):
+    if fixed:
+        return "single look: exact one-sided error <= 2.5% (two-sided >= 95%)"
+    return ("repeated looks: one-sided any-look error 2.40% for iid noise, at most 2.81% (1843/65536) in the worst case "
+            "(noise growing over the session); two-sided >= 94.4%")
+
+
+def judge(session, lines, cert=None, cert_sha=None, session_sha=None, cert_file=None, now=None, chunk_log=None,
+          blocks_sha=None, judge_info=None):
+    """The verdict: a pure function of session.json, blocks.jsonl and the cell certificate (chunk_log.jsonl only
+    adds the report of started quads). Returns the verdict dict; 'status' is 'final' or 'continue'.
+    Raises Refused when the lines cannot be tied to this session, this PC and these builds (see audit_lines)."""
     check_session(session)
+    aud = audit_lines(session, lines, session_sha)
     asm = assemble(session, lines, session_sha)
     delta, phi, tau = session["delta"], session["phi"], session.get("tau", 0.0) or 0.0
     plan = list(zip(session["looks"], session["T"]))
     blocks = asm["blocks"]
     ys = [b["y"] for b in blocks]
     st, provisional, cnote = certificate_status(session, cert, cert_sha, now)
-    out = {"schema": 1, "rule_id": RULE["rule_id"], "session": session["session"], "session_sha256": session_sha,
-           "cell": session["cell"], "pc": session["cell"].split("@")[-1] if "@" in session["cell"] else None,
+    if lines and not aud["hash_registered"]:
+        provisional, cnote = True, (cnote + "; " if cnote else "") + "a build hash was not registered before the first leg"
+    if aud["probe"] not in (None, "real") and (pc_of(session) or "").upper() != "FAKE":
+        provisional, cnote = True, (cnote + "; " if cnote else "") + "measured with a scripted (fake) idle probe"
+    qs = quad_starts(chunk_log, lines)
+    if qs and qs["lines_lost"]:
+        raise Refused("blocks.jsonl holds %d lines but chunk_log.jsonl recorded %d: lines were removed" % (len(lines), qs["lines_peak_logged"]))
+    out = {"schema": 2, "rule_id": RULE["rule_id"], "session": session["session"], "session_sha256": session_sha,
+           "cell": session["cell"], "pc": pc_of(session), "host": aud["host"],
            "status": "continue", "verdict": None, "reason": None, "infra": False, "regression": False,
            "provisional": provisional, "look": None,
            "blocks": {"clean": len(blocks), "quads_run": asm["quads_run"], "quads_dirty": asm["n_dirty"]},
            "dirty_dropped": asm["dirty"], "ratio": None, "gain": None, "speedup": None, "interval": None, "log": None,
-           "ratio_all_quads": None, "per_preset": [], "guard_fail": [], "identity": None,
+           "ratio_all_quads": None, "per_preset": [], "guard_fail": [], "identity": None, "noise": None, "reason_detail": None,
            "mode": session["mode"], "clock": session.get("clock"), "guard": bool(session.get("guard")),
            "fixed": session.get("fixed"),
+           "arms": aud["arms"], "runner": session.get("runner"),
+           "audit": {"blocks_sha256": blocks_sha, "block_values": None, "rig_sha_chunk": aud["rig_sha_chunk"],
+                     "python_chunk": aud["python_chunk"], "priority_chunk": aud["priority_chunk"],
+                     "priority_legs": aud["priority_legs"], "priority_recipe": (session.get("recipe") or {}).get("priority"),
+                     "dotnet_env": aud["dotnet_env"], "probe": aud["probe"], "quad_starts": qs,
+                     "judge": judge_info},
            "certificate": {"file": cert_file, "sha256": cert_sha, "status": st, "cdc": session["cdc"], "note": cnote},
            "wall_minutes": None, "when": now}
     t0s = [l["t0"] for ln in lines for l in ln.get("legs") or [] if l.get("t0")]
@@ -356,18 +521,24 @@ def judge(session, lines, cert=None, cert_sha=None, session_sha=None, cert_file=
     if allq:
         out["ratio_all_quads"] = round(math.exp(-hodges_lehmann(allq)), 6)
 
-    def final(verdict, reason, infra=False):
+    def final(verdict, reason, infra=False, detail=None):
         out.update(status="final", verdict=verdict, reason=reason, infra=infra)
+        if detail:
+            out["reason_detail"] = detail
         return out
 
     # rows 1 and 2: checked after every quad (they do not depend on the timings)
-    nondet, ah, bh, same = identity(lines)
-    out["identity"] = {"a_hash": ah, "b_hash": bh, "same": same}
+    nondet, ah, bh, same, evidence = identity(lines)
+    out["identity"] = {"a_hash": ah, "b_hash": bh, "same": same, "evidence": evidence}
     if nondet:
         out["identity"]["detail"] = nondet
         return final("unclear", "nondeterministic", infra=True)
-    if session.get("expect") == "identical" and same is False:
-        return final("revert", "exactness")
+    if session.get("expect") == "identical":
+        if lines and not evidence:
+            return final("unclear", "no_hash", infra=True,
+                         detail="expect=identical but the runner reports no output hash (hash=none): nothing shows the arms are identical")
+        if same is False:
+            return final("revert", "exactness")
     lim = max(RULE["dirty_min"], int(math.ceil(RULE["dirty_frac"] * asm["n_planned"])))
     if asm["n_dirty"] > lim:
         return final("unclear", "rig_dirty", infra=True)
@@ -396,31 +567,38 @@ def judge(session, lines, cert=None, cert_sha=None, session_sha=None, cert_file=
     if res is None:
         return out
     i, n, T, v, r, th, L, U, rows, fail = res
-
-    def fin(x):
-        return None if x is None or (isinstance(x, float) and math.isinf(x)) else x
     s_sess = mad_sd(ys[:n])
     s_cert = cert.get("s") if cert else None
     out["look"] = i
     out["blocks"]["used"] = n
+    out["audit"]["block_values"] = ys[:n]
     out["ratio"] = round(math.exp(-th), 6)
     out["gain"] = round(1 - math.exp(-th), 6)
     out["speedup"] = round(math.exp(th), 6)
     out["interval"] = {"ratio_lo": None if math.isinf(U) else round(math.exp(-U), 6),
                        "ratio_hi": None if math.isinf(L) else round(math.exp(-L), 6),
-                       "method": "signed-rank/Walsh",
-                       "coverage": "single look, >= 95% two-sided" if session.get("fixed") else "repeated, >= 95% two-sided overall",
+                       "method": "signed-rank/Walsh", "coverage": coverage_text(session.get("fixed")),
                        "includes_tau": bool(tau), "T": T}
-    out["log"] = {"theta": th, "L": fin(L), "U": fin(U), "delta": delta, "phi": phi, "tau": tau,
+    out["log"] = {"theta": th, "L": _fin(L), "U": _fin(U), "delta": delta, "phi": phi, "tau": tau,
                   "s_session": s_sess, "s_certified": s_cert}
-    out["per_preset"] = [{k: fin(x) for k, x in row.items()} for row in rows]
+    out["per_preset"] = [{k: _fin(x) for k, x in row.items()} for row in rows]
     out["guard_fail"] = fail
     out["regression"] = bool(U < 0 and th <= -phi)
+    used = {b["block"] for b in blocks[:n]}
+    cq = [(ln["order"], [l["ms"] for l in ln["legs"]]) for ln in lines if not ln.get("dirty") and _legs_ok(ln) and ln.get("block") in used]
+    nd = noise_diag(cq, th, delta)
+    for k in ("first_leg", "pattern"):
+        if nd[k]:
+            nd[k] = {a: _fin(b) for a, b in nd[k].items()}
+    out["noise"] = nd
     if not v:
         return out
     if n >= RULE["drift_min_n"] and s_cert and s_sess is not None and s_sess > RULE["drift_factor"] * s_cert:
         return final("unclear", "rig_drift", infra=True)
-    return final(v, r)
+    detail = None
+    if nd["flags"] and v != "keep":
+        detail = "noise: " + ", ".join(nd["flags"]) + (" (the session lost power to this noise; see README 'Noise the rule cannot remove')" if v == "unclear" else "")
+    return final(v, r, detail=detail)
 
 
 EXIT = {"keep": 0, "revert": 10, "unclear": 20}
@@ -456,15 +634,42 @@ def replay(ys, cdc, sessions=2000, tau=0.0, shift=0.0, seed=1, plan=None):
 
 
 def certify_cdc(ys, tau=0.0, sessions=2000, seed=1, grid=None):
-    """Smallest CDC on the grid that passes the four C1 replay conditions. Returns (cdc or None, table)."""
+    """Smallest CDC on the grid that passes the C1 replay conditions. Returns (cdc or None, table).
+
+    Conditions: keep with +delta >= cert_keep_at_cdc (0.93: the 3-point margin over the claimed 90% covers the
+    replay's own optimism, measured at about 1 point on clean cells), keep with +2 delta >= 0.99, unclear at 0 <= 10%.
+    The alarm rate at 0 (keep + slower) is reported but is NOT a condition: with fresh random signs it is below
+    5% for any data whatever, so it proves nothing.
+
+    The A/A values are replayed multiplied by cert_s_inflate (1.10): 48 blocks give the noise size only to about
+    +-10%, and a draw that happens to look quiet would otherwise get a CDC one grid step too small (measured on a
+    clean cell: 6-11 of 40 certificates one step low without it, 2-4 of 40 with it)."""
+    k = RULE.get("cert_s_inflate", 1.0)
+    ys = [y * k for y in ys]
     table, found = [], None
     for cdc in (grid or RULE["cdc_grid"]):
         r0 = replay(ys, cdc, sessions, tau, 0.0, seed)
         r1 = replay(ys, cdc, sessions, tau, 1.0, seed + 1)
         r2 = replay(ys, cdc, sessions, tau, 2.0, seed + 2)
-        ok = (r0["keep"] + r0["slower"] <= 0.05 and r1["keep"] >= 0.90 and r2["keep"] >= 0.99 and r0["unclear"] <= 0.10)
+        ok = (r1["keep"] >= RULE["cert_keep_at_cdc"] and r2["keep"] >= RULE["cert_keep_at_2cdc"]
+              and r0["unclear"] <= RULE["cert_unclear_max"])
         table.append({"cdc": cdc, "alarm": r0["keep"] + r0["slower"], "keep_at_cdc": r1["keep"], "keep_at_2cdc": r2["keep"],
                       "unclear": r0["unclear"], "mean_blocks_null": r0["mean_blocks"], "pass": ok})
         if ok and found is None:
             found = cdc
     return found, table
+
+
+def tau_estimates(rows):
+    """rows = [{theta, s, n}] of the six dead-code builds -> (tau point estimate, tau upper 80% bound).
+    se_m = s_m / sqrt(0.955 n_m).  point: sqrt(max(0, mean(theta^2) - mean(se^2))).
+    upper80: sqrt(max(0, sum(theta^2) / chi2_{0.20, df=k} - mean(se^2))); for k = 6 builds the divisor is 3.0701.
+    The interval uses the UPPER bound: the point estimate is 0 in a fifth of certifications of a cell whose true
+    tau is 0.2%, and gave 2.9-3.5% false keeps at tau 0.4-0.7%."""
+    if len(rows) != 6:
+        raise ValueError("the tau bound is defined for exactly 6 builds (chi-square 20th percentile, 6 df)")
+    for r in rows:
+        r["se"] = r["s"] / math.sqrt(0.955 * r["n"])
+    ms = sum(r["se"] ** 2 for r in rows) / len(rows)
+    ss = sum(r["theta"] ** 2 for r in rows)
+    return math.sqrt(max(0.0, ss / len(rows) - ms)), math.sqrt(max(0.0, ss / RULE["tau_chi2_p20_df6"] - ms))

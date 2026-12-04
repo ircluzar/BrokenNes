@@ -27,12 +27,19 @@
   "mode",
   "certificate",
   "wall_minutes",
-  "when"
+  "when",
+  "pc",
+  "host",
+  "arms",
+  "runner",
+  "audit",
+  "noise",
+  "reason_detail"
  ],
  "properties": {
   "schema": {
    "enum": [
-    1
+    2
    ]
   },
   "rule_id": {
@@ -41,10 +48,9 @@
   "session": {
    "type": "string"
   },
-  "session_sha256": [
-   "string",
-   "null"
-  ],
+  "session_sha256": {
+   "type": "string"
+  },
   "cell": {
    "type": "string"
   },
@@ -75,9 +81,12 @@
     "real_below_floor",
     "straddles",
     "nondeterministic",
+    "no_hash",
     "rig_dirty",
     "rig_drift",
     "foreign_job",
+    "rig_not_idle",
+    "rig_primer_failed",
     "rig_chunk_fail",
     "rig_plan_exhausted",
     null
@@ -230,8 +239,162 @@
   "when": [
    "string",
    "null"
-  ]
+  ],
+  "host": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "arms": {
+   "type": "object",
+   "required": [
+    "A",
+    "B"
+   ],
+   "properties": {
+    "A": {
+     "type": "object",
+     "required": [
+      "build",
+      "exe_sha256",
+      "registered_sha256",
+      "env"
+     ],
+     "properties": {
+      "build": {
+       "type": "string"
+      },
+      "exe_sha256": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "registered_sha256": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "env": {
+       "type": "object"
+      }
+     }
+    },
+    "B": {
+     "type": "object",
+     "required": [
+      "build",
+      "exe_sha256",
+      "registered_sha256",
+      "env"
+     ],
+     "properties": {
+      "build": {
+       "type": "string"
+      },
+      "exe_sha256": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "registered_sha256": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "env": {
+       "type": "object"
+      }
+     }
+    }
+   }
+  },
+  "runner": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "audit": {
+   "type": "object",
+   "required": [
+    "blocks_sha256",
+    "block_values",
+    "rig_sha_chunk",
+    "python_chunk",
+    "priority_chunk",
+    "priority_legs",
+    "priority_recipe",
+    "dotnet_env",
+    "probe",
+    "quad_starts",
+    "judge"
+   ],
+   "properties": {
+    "blocks_sha256": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "block_values": {
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "rig_sha_chunk": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "python_chunk": {
+     "type": "array"
+    },
+    "priority_chunk": {
+     "type": "array"
+    },
+    "priority_legs": {
+     "type": "array"
+    },
+    "dotnet_env": {
+     "type": [
+      "object",
+      "null"
+     ]
+    },
+    "quad_starts": {
+     "type": [
+      "object",
+      "null"
+     ]
+    },
+    "judge": {
+     "type": [
+      "object",
+      "null"
+     ]
+    }
+   }
+  },
+  "noise": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "reason_detail": {
+   "type": [
+    "string",
+    "null"
+   ]
+  }
  },
- "title": "cogrig verdict.json (status 'continue' = more blocks needed; exit codes 0 keep, 10 revert, 20 unclear, 30 infra, 11 continue)",
+ "title": "cogrig verdict.json, schema 2 (status 'continue' = more blocks needed; exit codes 0 keep, 10 revert, 20 unclear, 30 infra, 11 continue). host, arms.exe_sha256 and audit.* are what the chunks measured on the PC.",
  "$schema": "http://json-schema.org/draft-07/schema#"
 }

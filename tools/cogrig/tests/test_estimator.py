@@ -33,11 +33,39 @@ def main():
     # The four levels add up to 0.0327: a union bound does NOT give 2.5%. The looks are nested, so the true
     # any-look crossing rate is lower; selftest.py measures it (sign-only null, limit 0.027).
     print("info sum of the four one-sided levels (union bound) = %.5f" % tot_alpha)
+    # Exact any-look error over the 65,536 sign vectors. With block sizes that GROW over the session the rank of
+    # block i among the first n is i for every look, so "L > 0 at look (n, T)" is "sum of the negative ranks <= T".
+    # That ordering is the worst case (2026-12-04: 300 random orderings and 6 hill climbs over all 16! orderings
+    # never exceeded it); sizes that SHRINK give the best case. iid noise lies between (2.40%, measured).
+    plan = list(zip(E.RULE["looks"], E.RULE["T"]))
+
+    def any_look(rank_of):
+        hit = 0
+        for bits in range(1 << 16):
+            for n, T in plan:
+                v = 0
+                for i in range(n):
+                    if bits >> i & 1:
+                        v += rank_of(i, n)
+                        if v > T:
+                            break
+                if v <= T:
+                    hit += 1
+                    break
+        return hit
+    worst = any_look(lambda i, n: i + 1)
+    best = any_look(lambda i, n: n - i)
+    check("exact any-look error, noise growing (worst case) = 1843/65536", worst == 1843 and E.RULE["any_look_worst_one_sided"] == "1843/65536", "%d/65536 = %.5f" % (worst, worst / 65536.0))
+    check("exact any-look error, noise shrinking (best case) = 1168/65536", best == 1168, "%d/65536 = %.5f" % (best, best / 65536.0))
+    check("worst-case any-look error is below 2.82% one-sided", worst / 65536.0 < 0.0282)
+    print("info exact one-sided any-look error: worst case %.4f%%, best case %.4f%% (iid noise: 2.40%% measured)" % (100 * worst / 65536.0, 100 * best / 65536.0))
+    check("coverage text states the worst case", "2.81%" in E.coverage_text(None) and "2.40%" in E.coverage_text(None))
     for n in range(1, 9):
         for T in (0, 1, 2, 5, n * (n + 1) // 2):
             check("subset-sum n=%d T=%d" % (n, T), E.level(n, T)[0] == brute_level(n, T))
     check("subset-sum n=12 T=7 brute", brute_level(12, 7) == 19)
     check("subset-sum n=16 T=21 brute", brute_level(16, 21) == 429)
+    # limit 0.027 there is for iid noise; the worst case is the exact count below
     # brute force for n <= 8: the interval excludes 0 exactly when the signed-rank sum is <= T, and over all
     # sign vectors that happens exactly `level` times on each side
     rng = random.Random(7)

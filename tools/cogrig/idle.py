@@ -215,8 +215,26 @@ def mem_canary_ms(reps=9):
 
 # ---------------------------------------------------------------- probes
 
+def host_name():
+    """The measured identity of this PC: COMPUTERNAME (upper case). With COGRIG_PROBE=fake:<script> (tests only) the
+    script's "host" (default FAKE): a fake-probe line says so in its rig record and can never look like a real PC's."""
+    spec = os.environ.get("COGRIG_PROBE", "")
+    if spec.startswith("fake:"):
+        try:
+            with open(spec[5:], encoding="utf-8") as fh:
+                return str(json.load(fh).get("host", "FAKE")).upper()
+        except (OSError, ValueError):
+            return "FAKE"
+    import socket
+    return (os.environ.get("COMPUTERNAME") or socket.gethostname() or "?").upper()
+
+
 class RealProbe:
     fake = False
+    kind = "real"
+
+    def host(self):
+        return host_name()
 
     def __init__(self, idle_cfg):
         self.cfg = idle_cfg
@@ -280,6 +298,10 @@ class FakeProbe:
     {"busy":0.01, "free_mb":8000, "uptime_s":100000, "canary_ms":10.0, "mem_canary_ms":20.0,
      "events":[{"quad":3,"leg":1,"foreign_cpu":0.3}, {"quad":5,"reboot":true}, {"quad":7,"busy_post":0.5}]}"""
     fake = True
+    kind = "fake"
+
+    def host(self):
+        return str(self.s.get("host", "FAKE")).upper()
 
     def __init__(self, idle_cfg, script_path):
         self.cfg = idle_cfg
@@ -304,14 +326,17 @@ class FakeProbe:
         n = self.calls.get(("s", quad), 0)
         self.calls[("s", quad)] = n + 1
         busy = self.s.get("busy", 0.01)
-        if quad is not None and n >= 1:                         # the post-quad sample
+        if quad == "ref" and n < self.s.get("ref_busy", 0):       # the first samples of the reference guard are busy
+            busy = 0.5
+        if quad is not None and quad != "ref" and n >= 1:                         # the post-quad sample
             if self._ev(quad, "reboot") and self.rebooted_at is None:
                 self.rebooted_at = time.time()
             e = self._ev(quad, "busy_post")
             if e:
                 busy = e["busy_post"]
         return {"busy": busy, "free_mb": self.s.get("free_mb", 8000), "uptime_s": round(self._uptime(), 1),
-                "boot_id": "fake-%s" % ("b" if self.rebooted_at else "a"), "foreign_procs": []}
+                "boot_id": "fake-%s" % ("b" if self.rebooted_at else "a"),
+                "foreign_procs": list(self.s.get("foreign_procs", [])) if sum(c for (k, q), c in self.calls.items() if k == "s" and q is not None) <= self.s.get("foreign_tries", 10 ** 9) else []}
 
     def canaries(self, quad=None):
         return self.s.get("canary_ms", 10.0), self.s.get("mem_canary_ms", 20.0)
@@ -323,7 +348,8 @@ class FakeProbe:
         for e in self.s.get("events", []):
             if e.get("quad") == quad and e.get("leg", 0) == pos and "foreign_cpu" in e:
                 return e["foreign_cpu"], [{"name": "fake_burst.exe", "pid": 1, "cpu_s": e["foreign_cpu"]}]
-        return self.s.get("foreign_cpu", 0.0), []
+        fc = self.s.get("foreign_cpu", 0.0)
+        return (None if fc == "unknown" else fc), []
 
 
 def make_probe(idle_cfg):
@@ -336,8 +362,10 @@ def make_probe(idle_cfg):
 
 
 def pre_check(sample, canary, ref, cfg, min_free_mb):
-    """Reasons a quad may not start (empty list = idle)."""
+    """Reasons a quad may not start (empty list = idle). An active foreign workload process is one of them."""
     why = []
+    if sample.get("foreign_procs"):
+        why.append("foreign workload: " + ", ".join(sample["foreign_procs"]))
     if sample["busy"] > cfg["busy_max"]:
         why.append("busy %.3f > %.3f" % (sample["busy"], cfg["busy_max"]))
     if sample["free_mb"] < min_free_mb:

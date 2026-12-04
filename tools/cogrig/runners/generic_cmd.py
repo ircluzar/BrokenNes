@@ -5,6 +5,8 @@
 ms is the whole command (wall time, or the CPU time of the process with --clock cpu): there is no warm-up
 split, so use it only for benches whose start-up is small against the run, or that have no own timer.
 The hash is sha256 of --hash-file after the run, or of the command's stdout (--hash-stdout), or 'none'.
+hash=none is NO evidence of identical output: a session with --expect identical then ends as the infra result
+`no_hash`, and the nondeterminism check sees only work and units.
 """
 import argparse, hashlib, os, subprocess, sys, time
 

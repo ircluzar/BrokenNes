@@ -6,6 +6,7 @@ import argparse, datetime, hashlib, json, math, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import audit                   # noqa: E402
 import estimator as E          # noqa: E402
 import schedule as S           # noqa: E402
 
@@ -35,11 +36,7 @@ def load_cell(cells, name):
 
 
 def save_json(path, obj):
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(obj, fh, indent=1)
-    os.replace(tmp, path)
+    audit.save_json_atomic(path, obj)
 
 
 # ---------------------------------------------------------------- cell new
@@ -54,21 +51,24 @@ def cmd_cell_new(a):
     if len(weights) != len(presets) or abs(sum(weights) - 1) > 1e-6:
         die("--weights needs one weight per preset, summing to 1")
     budget = a.chunk_limit - 180
+    quad_legs = 4 if a.no_quad_primer else 5
     if a.leg_s:
-        need = 2 * a.leg_s + 4 * a.leg_s + 2 * RULE["idle"]["sample_s"] + 30
+        need = chunk_need(a.leg_s, quad_legs)
         if need > budget:
             die("rejected: the primer plus one quad needs about %.0f s, the chunk budget is %d s "
                 "(shorten the window or raise --chunk-limit)" % (need, budget), 3)
+    # Without --leg-s the pilot measures the leg and applies the same check; and a chunk never starts a leg that
+    # cannot end before the job's hard limit, so an over-long cell loses quads, never overruns the job.
     target = a.target if a.target else (0.02 if a.clock == "wall" and a.threaded else 0.01)
     cell = {"schema": 1, "cell": a.cell, "pc": a.pc, "cpu": a.cpu, "rule_id": RULE["rule_id"],
             "recipe": {"runner": a.runner, "runner_sha256": hashlib.sha256(a.runner.encode("utf-8")).hexdigest(),
                        "presets": presets, "weights": weights, "warm_units": a.warm_units, "timed_units": a.timed_units,
                        "clock": a.clock, "mode": a.mode, "profile": a.profile, "q": a.q, "priority": a.priority,
                        "affinity": a.affinity, "chunk_limit_s": a.chunk_limit, "budget_s": budget,
-                       "expected_leg_s": a.leg_s, "min_free_mb": a.min_free_mb},
+                       "expected_leg_s": a.leg_s, "min_free_mb": a.min_free_mb, "quad_primer": not a.no_quad_primer},
             "idle": {"busy_max": a.busy_max, "foreign_max": a.foreign_max, "min_free_mb": a.min_free_mb,
                      "canary_tol": a.canary_tol},
-            "s": None, "s_sd": None, "r1": None, "sign_p": None, "tau": 0.0, "tau_upper80": 0.0,
+            "s": None, "s_sd": None, "r1": None, "sign_p": None, "tau": 0.0, "tau_upper80": 0.0, "canary": None,
             "cdc": target, "target": target, "target_missed": False, "keep_floor": RULE["keep_floor_frac"] * E.delta_of(target),
             "aa": None, "warm_check": None, "null_switch": None, "builds": [], "plant": [], "pairs": [],
             "sentinel": {"n": 0, "alarms": 0}, "fingerprint": None,
@@ -105,16 +105,14 @@ def parse_arm(spec):
 
 
 def build_sha(build):
-    """sha256 of the build: the file itself, or the top-level .exe/.dll files of a folder. None if not on this PC."""
-    if os.path.isfile(build):
-        return E.sha256_file(build)
-    if os.path.isdir(build):
-        h = hashlib.sha256()
-        for f in sorted(os.listdir(build)):
-            if f.lower().endswith((".exe", ".dll")):
-                h.update(f.encode() + b"\0" + E.sha256_file(os.path.join(build, f)).encode())
-        return h.hexdigest()
-    return None
+    """sha256 of the build as it is on THIS PC (audit.build_sha), or None when the path is not here. For a fleet
+    session `drive --pc` fills it from the PC before the first leg; the chunk checks it again where the legs run."""
+    return audit.build_sha(build)
+
+
+def chunk_need(leg_s, quad_legs=5):
+    """Seconds a chunk needs for the two chunk primer legs and one quad."""
+    return 2 * leg_s + quad_legs * leg_s + 2 * RULE["idle"]["sample_s"] + 30
 
 
 def make_session(cells, cell_name, sdir, session_id, arm_a, arm_b, expect=None, guard=False, fixed=None,
@@ -136,7 +134,9 @@ def make_session(cells, cell_name, sdir, session_id, arm_a, arm_b, expect=None, 
                "presets": rec["presets"], "weights": rec["weights"], "q": rec["q"], "seed": seed, "schedule": sched,
                "looks": [p[0] for p in plan], "T": [p[1] for p in plan],
                "cdc": cdc, "delta": E.delta_of(cdc), "phi": E.phi_of(cdc),
-               "tau": (cell.get("tau") or 0.0) if mode == "build" else 0.0,
+               # build mode: the UPPER 80% bound of the build-layout term goes into the interval, not the point estimate
+               "tau": (cell.get("tau_upper80") or 0.0) if mode == "build" else 0.0,
+               "canary_ref": cell.get("canary"),
                "expect": expect, "guard": bool(guard), "fixed": fixed,
                "chunk_limit_s": rec["chunk_limit_s"], "budget_s": rec.get("budget_s", rec["chunk_limit_s"] - 180),
                "recipe": rec, "idle": cell["idle"], "created": now()}
@@ -161,7 +161,22 @@ def cmd_session(a):
 
 def cmd_chunk(a):
     import chunk
-    return chunk.run_chunk(a.session, a.budget_s)
+    return chunk.run_chunk(a.session, a.budget_s, max_quads=a.max_quads)
+
+
+def cmd_buildsha(a):
+    print("COGRIG-BUILDSHA %s" % (audit.build_sha(a.build) or "none"))
+    return 0
+
+
+def cmd_rigsha(a):
+    print("COGRIG-RIGSHA %s" % audit.rig_sha())
+    return 0
+
+
+def cmd_pack(a):
+    print("COGRIG-PACK " + json.dumps(audit.pack(a.session), separators=(",", ":"), sort_keys=True))
+    return 0
 
 
 def tsv_verdict(path, cdc, out):
@@ -214,7 +229,7 @@ def cmd_verdict(a):
         die("give --session DIR or --tsv FILE")
     try:
         v = drive.write_verdict(a.session, a.cells, a.out)
-    except E.Refused as e:
+    except (E.Refused, audit.PullError) as e:
         die("refused: %s" % e)
     print(drive.summary(v))
     return E.exit_code(v)
@@ -228,7 +243,7 @@ def cmd_drive(a):
         die("--pc needs --lease TOKEN (the conductor claims it with lease.py)")
     try:
         v = drive.drive_local(a.session, a.cells, a.budget_s) if a.local else drive.drive_pc(a.session, a.cells, a.pc, a.lease)
-    except E.Refused as e:
+    except (E.Refused, audit.PullError) as e:
         die("refused: %s" % e)
     print(drive.summary(v))
     return E.exit_code(v)
@@ -239,16 +254,20 @@ def cmd_certify(a):
     return certify.main(a)
 
 
+def tau_of(cell):
+    return (cell.get("tau_upper80") or 0.0) if cell["recipe"]["mode"] == "build" else 0.0
+
+
 def cmd_replay(a):
     cell, _ = load_cell(a.cells, a.cell)
     ys = (cell.get("aa") or {}).get("y")
     if not ys:
         die("cell %s has no stored A/A blocks (run certify --step aa)" % a.cell)
     if a.shift_cdc is not None:
-        r = E.replay(ys, a.cdc or cell["cdc"], 2000, cell.get("tau") or 0.0, a.shift_cdc)
+        r = E.replay(ys, a.cdc or cell["cdc"], 2000, tau_of(cell), a.shift_cdc)
         print(json.dumps(r, indent=1))
         return 0
-    cdc, table = E.certify_cdc(ys, cell.get("tau") or 0.0)
+    cdc, table = E.certify_cdc(ys, tau_of(cell))
     print(json.dumps({"cdc": cdc, "table": table}, indent=1))
     return 0
 
@@ -263,7 +282,7 @@ def cmd_idle(a):
     s = p.sample()
     c = p.canaries()
     s.update(canary_ms=c[0], mem_canary_ms=c[1], ncpu=idle.ncpu(),
-             ok=not idle.pre_check(s, None, None, dict(cfg), 0) and not s["foreign_procs"])
+             host=p.host(), priority=audit.priority_class(), ok=not idle.pre_check(s, None, None, dict(cfg), 0))
     print(json.dumps(s, indent=1))
     return 0 if s["ok"] else 1
 
@@ -299,6 +318,8 @@ def main(argv=None):
     p.add_argument("--retry-wait-s", dest="retry_wait_s", type=float); p.add_argument("--retries", type=int)
     p.add_argument("--sample-s", dest="sample_s", type=float); p.add_argument("--min-uptime-s", dest="min_uptime_s", type=float)
     p.add_argument("--force", action="store_true")
+    p.add_argument("--no-quad-primer", dest="no_quad_primer", action="store_true",
+                   help="no discarded leg before each quad (only for a cell whose pilot shows no first-leg effect)")
     p.set_defaults(fn=cmd_cell_new)
 
     p = sub.add_parser("session")
@@ -309,7 +330,13 @@ def main(argv=None):
     p.set_defaults(fn=cmd_session)
 
     p = sub.add_parser("chunk"); p.add_argument("--session", required=True); p.add_argument("--budget-s", type=int)
+    p.add_argument("--max-quads", type=int, help="stop after this many quads (it can only end a chunk earlier)")
     p.set_defaults(fn=cmd_chunk)
+    p = sub.add_parser("buildsha", help="sha256 of a build as it is on this PC"); p.add_argument("build")
+    p.set_defaults(fn=cmd_buildsha)
+    p = sub.add_parser("rigsha", help="version (manifest sha256) of this rig code"); p.set_defaults(fn=cmd_rigsha)
+    p = sub.add_parser("pack", help="manifest (sha256, bytes, lines) of a session folder, for the verified pull-back")
+    p.add_argument("--session", required=True); p.set_defaults(fn=cmd_pack)
     p = sub.add_parser("verdict"); p.add_argument("--session"); p.add_argument("--out"); p.add_argument("--tsv")
     p.add_argument("--cdc", type=float, default=0.01, help="CDC for --tsv input")
     p.set_defaults(fn=cmd_verdict)
@@ -332,7 +359,7 @@ def main(argv=None):
     p = sub.add_parser("idle"); p.add_argument("--survey", type=int)
     p.set_defaults(fn=cmd_idle)
     p = sub.add_parser("selftest"); p.add_argument("--quick", action="store_true"); p.add_argument("--full", action="store_true")
-    p.add_argument("--only", help="sim | null | exact | e2e | cert (comma list)"); p.add_argument("--out")
+    p.add_argument("--only", help="exact | cross | sim | null | tau | cert | unit | e2e (comma list)"); p.add_argument("--out")
     p.add_argument("--seed", type=int, default=20261204)
     p.set_defaults(fn=cmd_selftest)
     a = ap.parse_args(argv)

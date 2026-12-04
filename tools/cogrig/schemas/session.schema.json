@@ -27,7 +27,8 @@
   "budget_s",
   "recipe",
   "idle",
-  "created"
+  "created",
+  "canary_ref"
  ],
  "properties": {
   "schema": {
@@ -215,6 +216,12 @@
   },
   "created": {
    "type": "string"
+  },
+  "canary_ref": {
+   "type": [
+    "object",
+    "null"
+   ]
   }
  },
  "title": "cogrig session.json: the pre-registration; its sha256 goes in every blocks line and verdict",
