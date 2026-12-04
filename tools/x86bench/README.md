@@ -48,6 +48,11 @@ python -I tools/x86bench/x86bench.py presets
 |---|---|---|---|
 | `q2` | WIN98-P3-866, `--video fx5200`, `--mem 256`, SB16, X86_NONIC=1, C: = q2_win98_fx5200_2gb.img, D: = q2_game.n98d | states\q2_demostart.bin | Quake II 3.05 GL, demo1 timedemo, 640x480. The state is frame 12746 of q2perf's mkstateb.sh (Enter on START.BAT + 30 frames). The timedemo draws from about +5 to +145, so 120 frames are the bench window. |
 | `gf256` | WIN98-P166, `--video geforce` (GeForce 256 DDR, NVIDIA 5.32), SB16, C: = gf256_q2_c.img, CD = x86_cds\quake2.cue | states\gf256_q2_timedemo.bin | Quake II 3.05 GL demo1 timedemo on the GeForce 256, full screen. See "How the gf256 state was made". |
+| `sc98` | WIN98-P166 (S3 Trio64, SB16), C: = hd_scpairC_256.img, D: = hd_scpairD.img, CD = starcraft_xp_cd1.iso | states\sc98_st_sbingame2.bin | StarCraft in a game: the S3 2D + CPU case (trickle-down plan). |
+| `aoe` | WIN98-P166, C: = hd_aoeC.img, D: = hd_aoeD.img, CD = age_of_empires.iso | statesoe_st_a23.bin | Age of Empires in a game: CPU-heavy, S3 2D. |
+| `voodoo` | WIN98-P166-VOODOO (3dfx Voodoo 1), C: = voodoo_hd_q2.img, CD = quake2.cue | statesoodoo_st_q16.bin | Quake II demo on 3dfxgl (Glide): the Voodoo raster. |
+| `qdos` | WIN98-P166, C: = qdos_quakedos.img (FreeDOS) | states\qdos_p166_f4500.bin | Quake 1.06 timedemo in VGA mode 13h: CPU + x87 only. |
+| `qdos_386` `qdos_486` `qdos_dx4` `qdos_p2` `qdos_p3` | as qdos, `--cpu 386DX+387 / 486DX2 / 486DX4 / P2 / P3` | states\qdos_386_s30000 / qdos_486dx2_s9000 / qdos_486dx4_s6000 / qdos_p2_s701 / qdos_p3_s301 .bin | The same timedemo on the other CPU models (a state records its CPU model). |
 
 The states and disks are copies in `C:\BrokenNes-work\x86bench\states\`, so other agents' work cannot change them.
 `SHA256SUMS.txt` there lists them. Keep the disks with their states: a state only replays exactly on the disk it was saved with.
