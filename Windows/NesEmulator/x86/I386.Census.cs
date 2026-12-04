@@ -42,16 +42,18 @@ public sealed partial class I386
         "block entries from Exec1 at the same address as the previous entry", "interrupts delivered (at a batch start)" };
     // layout of the one counter array: scalars, why, helpers, exits, out-of-line by first opcode byte (256, 0F xx as 256 + xx)
     private const int C_SC = 0, C_WHY = C_SC + CS_N, C_HELP = C_WHY + 16, C_EXIT = C_HELP + CH_N, C_OOL = C_EXIT + CX_N, C_POLL = C_OOL + 512, C_CYCLE = C_POLL + 16, C_TOTAL = C_CYCLE + 1;
-    private readonly long[] _cen = Census ? new long[C_TOTAL] : Array.Empty<long>();
-    private readonly Dictionary<ulong, uint> _cenLast = new();
-    private uint _cenPrevEntry;
+    // static on purpose: no instance field is added to I386, so its field layout (and with it the machine code of every method, switch off)
+    // is the same as without this file. One census per process: two machines in one process (pair runs) add up.
+    private static readonly long[] _cen = Census ? new long[C_TOTAL] : Array.Empty<long>();
+    private static readonly Dictionary<ulong, uint> _cenLast = new();
+    private static uint _cenPrevEntry;
     public long[] CensusSnapshot() { var c = (long[])_cen.Clone(); if (c.Length > 0) c[C_CYCLE] = Cycle; return c; }
     public void CenPoll(int k) => _cen[C_POLL + k]++;
     public static readonly string[] CenPollName = { "batches", "batches where a device poll changed the interrupt request state", "  sound card (Card.Advance)", "  GeForce timing", "  network card (Nic.Poll)", "  floppy (Fdc.Poll)", "  timer (Pit.UpdateIrq)", "  keyboard controller (Kbc.Pump)", "batches with the CPU halted" };
     private bool TlbRefillCensus(int e, uint lpgno) { CenS(CS_TLBREFILL); return TlbRefill(e, lpgno); }
 
-    [MethodImpl(MethodImplOptions.NoInlining)] private void CenH(int h) => _cen[C_HELP + h]++;
-    [MethodImpl(MethodImplOptions.NoInlining)] private void CenS(int s) => _cen[C_SC + s]++;
+    [MethodImpl(MethodImplOptions.NoInlining)] private static void CenH(int h) => _cen[C_HELP + h]++;
+    [MethodImpl(MethodImplOptions.NoInlining)] private static void CenS(int s) => _cen[C_SC + s]++;
 
     /// <summary>Exec1's step under the census: as Step1(true), counting the steps that ran no compiled block by JitTry's decline path.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]

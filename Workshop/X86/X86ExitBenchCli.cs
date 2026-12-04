@@ -104,7 +104,7 @@ internal static class X86ExitBenchCli
         {
             slope[v] = double.NaN;
             if (only != null && !only.Contains(v)) continue;
-            Time(cpu, v, 300000, paging, k, out _, out _);   // warm-up: the .NET JIT's own tiers, the guest regions compiled
+            Time(cpu, v, v == 6 ? (uint)Math.Max(300000, k * 20000) : 300000, paging, k, out _, out _);   // warm-up: the .NET JIT's own tiers, the guest regions compiled
             var xs = new List<double>(); var ys = new List<double>();
             string cen = "";
             foreach (uint n in counts)
