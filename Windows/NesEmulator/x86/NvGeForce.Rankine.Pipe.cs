@@ -476,6 +476,7 @@ public sealed partial class NvGeForce
         if (NoRaster) return;   // (X86_NVNORASTER: no vertex fetch either - it only reads memory)
         int nv = RankineVertices(inst, out var vin);
         if (nv == 0) return;
+        if (GpuTiming) GDrawBegin(nv, RVtxClk(inst));
         _rs.RtValid = false; _rs.ClipN = 0;   // (the CPU may have changed PRAMIN / VRAM since the last draw)
         float tx = F32(G(inst, 0xa20)), ty = F32(G(inst, 0xa24)), tz = F32(G(inst, 0xa28));
         float sx = F32(G(inst, 0xa30)), sy = F32(G(inst, 0xa34)), sz = F32(G(inst, 0xa38));
@@ -566,6 +567,7 @@ public sealed partial class NvGeForce
             case 4: for (int i = 0; i + 1 < n; i++) RLine(inst, vs[i], vs[i + 1]); break;                               // LINE_STRIP
             default: break;
         }
+        if (GpuTiming) GDrawEnd();
         _mt?.PublishOpen();
         if (DrawTrace && OpLog != null)
         {   // X86_NVDRAWTRACE=1: every draw in order, with the pixels it wrote and the colour at the screen centre after it
@@ -1034,6 +1036,7 @@ public sealed partial class NvGeForce
         s.St2 = G(inst, 0x348) != 0;
         for (int k = 0; k < 8; k++) { _rs.StF[k] = G(inst, 0x328 + k * 4); _rs.StB[k] = G(inst, 0x348 + k * 4); }
         for (int u = 0; u < 16; u++) { _rtex[u] = RTexUnit(inst, u); _rcube[u] = (G(inst, 0x1a04 + u * 32) & 4) != 0; TexResolve(ref _rtex[u], true); }
+        if (GpuTiming) RFragCost(s);
     }
 
     private void RTriIn(uint inst, RVert a, RVert b, RVert c)
@@ -1048,7 +1051,7 @@ public sealed partial class NvGeForce
             bool ccw = area < 0;                                       // (y grows downward on the screen)
             bool front = s.FrontWind == 0x900 ? !ccw : ccw;
             uint cf = s.CullFace;
-            if (cf == 0x408 || (cf == 0x405 && !front) || (cf == 0x404 && front)) { _dc[3]++; return; }
+            if (cf == 0x408 || (cf == 0x405 && !front) || (cf == 0x404 && front)) { _dc[3]++; if (GpuTiming) _dCull++; return; }
         }
         RankineTris++;
         if (NoRaster) return;
@@ -1064,6 +1067,7 @@ public sealed partial class NvGeForce
         if (sh == 0 && sv == 0) { cx0 = rx0; cx1 = rx0 + rw; cy0 = ry0; cy1 = ry0 + rh; }
         int x0 = Math.Max(cx0, (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)))), x1 = Math.Min(cx1 - 1, (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))));
         int y0 = Math.Max(cy0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)))), y1 = Math.Min(cy1 - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
+        if (GpuTiming) GTri(Covered(area, x0, x1, y0, y1), _rFragClkQ8, 4, _rFragBytesQ8);   // (counted on this thread before any worker sees it)
         if (x1 < x0 || y1 < y0 || (long)(x1 - x0 + 1) * (y1 - y0 + 1) > 4 << 20) { _dc[4]++; return; }
         int zbpp = z16 ? 2 : 4;
         // the texture DMA objects stay resolved unless this triangle's writes can reach PRAMIN: then per-texel lookups, and a new snapshot next time

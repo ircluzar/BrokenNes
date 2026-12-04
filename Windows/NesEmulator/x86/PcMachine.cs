@@ -69,6 +69,15 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Cpu.RebaseTsc(clk, InstructionsPerSecond, ips);
         _clkEpoch = clk; _pitEpoch = pit; InstructionsPerSecond = ips;
     }
+    /// <summary>Guest time in ns (the GPU timing model's clock, read at batch boundaries only).</summary>
+    private long NanosNow => _clkEpoch == 0 && _pitEpoch == 0 ? (long)((Int128)Clock * 1_000_000_000 / InstructionsPerSecond)
+        : (long)((Int128)_pitEpoch * 1_000_000_000 / Pit8254.Freq) + (long)((Int128)(Clock - _clkEpoch) * 1_000_000_000 / InstructionsPerSecond);
+    /// <summary>GPU timing for a new machine (NvGeForce.Timing.cs): on unless X86_NVTIMING=0. A loaded state overrides it.</summary>
+    public static bool DefaultGpuTiming = Environment.GetEnvironmentVariable("X86_NVTIMING") != "0";
+    /// <summary>The GeForce cards' GPU timing switch (no effect on other cards). Set before PowerOn; a loaded state sets it from its blob.</summary>
+    public bool GpuTiming { get => Nv?.GpuTiming ?? false; set { if (Nv != null) { Nv.GpuTiming = value; Nv.Reset(); } } }
+    /// <summary>Tests: turn GPU timing on in a machine loaded from a state saved with it off (X86_NVTIMING_FORCE=1); it stays on from here.</summary>
+    public void ForceGpuTimingOn() { Nv?.ForceTimingOn(NanosNow); }
     private long MicrosNow => _clkEpoch == 0 && _pitEpoch == 0 ? (long)((Int128)Clock * 1_000_000 / InstructionsPerSecond) : (long)((Int128)PitNow * 1_000_000 / Pit8254.Freq);
 
     /// <summary>What the board is built with (docs/projects/x86-modular-pc.md). Fixed for the machine's life: a change is a new machine.</summary>
@@ -114,6 +123,15 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Vga = new Vga(() => PitNow, video == PcVideo.S3Trio64, video switch { PcVideo.GeForce256 => NvChip.NV10, PcVideo.GeForceFx5200 => NvChip.NV34, _ => null }, video == PcVideo.VBoxVga, config.VramMB * 1024 * 1024, video == PcVideo.S3Virge);
         S3 = Vga.S3;
         Nv = Vga.Nv;
+        if (Nv != null)
+        {
+            Nv.GpuTiming = DefaultGpuTiming;
+            if (Environment.GetEnvironmentVariable("X86_NVTIMING_PROFILE") is string gp and not "") Nv.GpuProfile = NvGeForce.ParseGpuProfile(gp);
+            if (Environment.GetEnvironmentVariable("X86_NVTIMING_BUS") is string gb and not "") Nv.GpuBus = gb.Equals("pci", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            if (int.TryParse(Environment.GetEnvironmentVariable("X86_NVTIMING_SCALE"), out int gs) && gs > 0) Nv.GpuScaleQ8 = gs * 256 / 100;
+            if (int.TryParse(Environment.GetEnvironmentVariable("X86_NVTIMING_TABLE"), out int gt) && gt > 0) Nv.GpuTable = gt;
+            Nv.Reset();
+        }
         _vramNs = Cpu.Model.Legacy ? 0 : S3 != null || Nv != null ? 150 : Cpu.Model.Gen <= 3 ? 650 : 450;
         Speaker = new PcSpeaker(this);
         Opl = new Opl2(() => PitNow);
@@ -475,6 +493,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         long a0 = AllocProbe ? GC.GetAllocatedBytesForCurrentThread() : 0;
         if (TimeProbe) { long c0 = System.Diagnostics.Stopwatch.GetTimestamp(); Card?.Advance(); TicksCard += System.Diagnostics.Stopwatch.GetTimestamp() - c0; }
         else Card?.Advance();
+        if (Nv is { GpuTiming: true } nv) nv.GpuAdvance(NanosNow);
         Nic?.Poll();
         Fdc?.Poll();
         Pit.UpdateIrq();
@@ -497,6 +516,8 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
                 long nowPit = PitNow;
                 long sleepPit = nextPit == long.MaxValue ? 1000 : Math.Max(1, nextPit - nowPit);
                 long sleepInstr = Math.Max(1, (long)((Int128)sleepPit * InstructionsPerSecond / Pit8254.Freq));
+                if (Nv is { GpuWaiting: true } gw)   // (H6: wake at the boundary where the GPU is done, so an ISR waiting on it is on time)
+                    sleepInstr = Math.Min(sleepInstr, Math.Max(1, (long)((Int128)Math.Max(1, gw.GpuFreeNs - NanosNow) * InstructionsPerSecond / 1_000_000_000)));
                 _idle += Math.Min(sleepInstr, Batch * 16);
                 if (I386.IdleProf) I386.ProfHaltIdle += Math.Min(sleepInstr, Batch * 16);
                 if ((Cpu.Flags & I386.IF) == 0 && nextPit == long.MaxValue && !Kbc.HasPendingKeys) { }
@@ -515,7 +536,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     private void AdlibWait() => _idle += Math.Max(1, InstructionsPerSecond * 11 / 20_000_000);
 
     /// <summary>Headless tests: lets <paramref name="instr"/> instructions of machine time pass without running the CPU (as a halted CPU sleeps), the sound card caught up.</summary>
-    public void IdleFor(long instr) { _idle += instr; Card?.Advance(); Fdc?.Poll(); }
+    public void IdleFor(long instr) { _idle += instr; Card?.Advance(); if (Nv is { GpuTiming: true } nv) nv.GpuAdvance(NanosNow); Fdc?.Poll(); }
 
     // ================= power =================
 
