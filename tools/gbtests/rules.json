@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "collection": "c-sp/game-boy-test-roms v7.0 (Windows/Resources/gb-test-roms, git-excluded, never committed)",
+  "unit": "One ROM file = one unit of the denominator. A ROM is IN when at least one (model, sub-test) case applies to an emulated model and has a machine-checkable oracle. A ROM PASSES only when every one of its cases passes.",
+  "emulated_models": {
+    "dmg": { "what": "BOARD_GB GbModel.Dmg: post-boot state of a DMG-CPU B/C (A=$01), no boot ROM", "revision_target": "C",
+             "equals": ["gambatte dmg08", "age dmgC", "mealybug dmg_blob", "mooneye dmg / dmgABC / G", "gbmicrotest (DMG-CPU-08)", "blargg DMG-C"] },
+    "cgb": { "what": "BOARD_GB GbModel.Cgb: post-boot state of a CGB (A=$11), no boot ROM; CGB-mode for CGB carts, compatibility mode (ncm) for DMG carts", "revision_target": "C",
+             "equals": ["gambatte cgb04c", "age cgb*C* / ncm*C*", "mealybug cgb_c", "mooneye cgb / cgbABCDE / C", "same-suite untagged and -cgb*C*"] },
+    "not_emulated": ["dmg0", "mgb", "sgb", "sgb2", "cgb0", "cgb A/B/D/E-only", "agb", "ags"]
+  },
+  "std_refs": [
+    { "re": "[-_]dmg[-_]cgb|[-_]cgb[-_]dmg", "models": ["dmg", "cgb"] },
+    { "re": "[-_]dmg", "models": ["dmg"] },
+    { "re": "[-_]cgb", "models": ["cgb"] }
+  ],
+  "suites": [
+    {
+      "id": "blargg", "root": "blargg",
+      "signal": "Text protocol: 'Passed' / 'Failed' on the serial port, or the $A000 memory signature (DE B0 61 at $A001-3, status at $A000, text from $A004). halt_bug prints only to the screen: reference picture at the time cap.",
+      "hardware": "Verified on DMG-C, CGB-B, CGB-E (howto table). cgb_sound and interrupt_time are CGB-only, dmg_sound and oam_bug DMG-only, the rest run on both.",
+      "rules": [
+        { "match": "^cgb_sound/", "detector": "blargg", "models": ["cgb"], "seconds": 40 },
+        { "match": "^dmg_sound/", "detector": "blargg", "models": ["dmg"], "seconds": 40 },
+        { "match": "^oam_bug/", "detector": "blargg", "models": ["dmg"], "seconds": 25 },
+        { "match": "^interrupt_time/", "detector": "blargg", "models": ["cgb"], "seconds": 5, "image_fallback": true },
+        { "match": "^cpu_instrs/", "detector": "blargg", "models": ["dmg", "cgb"], "seconds": 60 },
+        { "match": "^halt_bug\\.gb$", "detector": "blargg", "models": ["dmg", "cgb"], "seconds": 4, "image_fallback": true },
+        { "match": "\\.gbc?$", "detector": "blargg", "models": ["dmg", "cgb"], "seconds": 10 }
+      ]
+    },
+    {
+      "id": "mooneye", "root": "mooneye-test-suite",
+      "signal": "Opcode $40 (LD B,B) with B,C,D,E,H,L = 3,5,8,13,21,34 = pass; all $42 = fail. Cap 120 emulated seconds (the suite's own runner).",
+      "hardware": "File-name tag after the last '-': dmg/mgb/sgb/sgb2/cgb/agb/ags with optional revisions, groups G=dmg+mgb, S=sgb+sgb2, C=cgb+agb+ags, A=agb+ags. No tag = every model.",
+      "rules": [
+        { "match": "^utils/", "exclude": "utility ROM (dumper), not a test" },
+        { "match": "^madness/", "exclude": "MGB-only, manual, no machine-checkable expectation for an emulated model" },
+        { "match": "^manual-only/", "detector": "image", "exit": "frames", "frames": 120, "models": "refs" },
+        { "match": "\\.gb$", "detector": "fib", "opcode": "40", "strict": false, "models": "mooneye", "seconds": 120 }
+      ]
+    },
+    {
+      "id": "mooneye-wilbertpol", "root": "mooneye-test-suite-wilbertpol",
+      "signal": "As Mooneye, but the 2016 exit: undefined opcode $ED with the Fibonacci registers = pass.",
+      "hardware": "Same file-name tags as Mooneye.",
+      "rules": [
+        { "match": "^utils/", "exclude": "utility ROM (dumper), not a test" },
+        { "match": "^madness/", "exclude": "MGB-only, manual, no machine-checkable expectation for an emulated model" },
+        { "match": "^logic-analysis/", "exclude": "made for a logic analyser on real hardware: no pass/fail signal" },
+        { "match": "^manual-only/", "detector": "image", "exit": "frames", "frames": 120, "models": "refs" },
+        { "match": "\\.gb$", "detector": "fib", "opcode": "ED", "strict": false, "models": "mooneye", "seconds": 120 }
+      ]
+    },
+    {
+      "id": "same-suite", "root": "same-suite",
+      "signal": "Opcode $40 (LD B,B) with the Fibonacci registers = pass, anything else = fail.",
+      "hardware": "CGB suite (the tests read the CGB-only PCM12/PCM34 registers). Tags -cgb<revs> limit revisions, -A = AGB. The howto says some APU tests only pass on CPU CGB E: those are still IN (untagged = claimed for every CGB) and flagged rev_sensitive.",
+      "rules": [
+        { "match": "^sgb/", "exclude": "Super Game Boy only (not emulated)" },
+        { "match": "\\.gb$", "detector": "fib", "opcode": "40", "strict": true, "models": "samesuite", "seconds": 30 }
+      ]
+    },
+    {
+      "id": "age", "root": "age-test-roms",
+      "signal": "Opcode $40 (LD B,B) with the Fibonacci registers = pass, anything else = fail. ROMs that come with reference pictures instead: the picture at LD B,B.",
+      "hardware": "File-name tags: dmgC, cgb<revs> (CGB mode), ncm<revs> (non-CGB mode on a CGB). Verified on DMG-C, CGB-B/C/E.",
+      "rules": [
+        { "match": "^(m3-bg-[a-z]+)/", "detector": "image", "exit": "ldbb", "seconds": 10, "models": "refs",
+          "refs": [ { "re": "-dmgC", "models": ["dmg"] }, { "re": "-(cgb|ncm)[A-E]*C[A-E]*", "models": ["cgb"] } ] },
+        { "match": "\\.gb$", "detector": "fib", "opcode": "40", "strict": true, "models": "age", "seconds": 30 }
+      ]
+    },
+    {
+      "id": "gbmicrotest", "root": "gbmicrotest",
+      "signal": "$FF82 = $01 pass, $FF fail ($FF80 actual, $FF81 expected). Polled every frame, cap 30 frames (the suite needs 2 frames, is_if_set_during_ime0 about 23).",
+      "hardware": "Checked on a DMG-CPU-08 (DMG B/C): DMG only.",
+      "rules": [
+        { "match": "\\.gb$", "exclude_unless_bytes": ["E082", "EA82FF"], "exclude": "the ROM never stores to $FF82 (no LDH ($82),A / LD ($FF82),A in the file): not self-judging (testbench or picture demo)",
+          "detector": "ff82", "models": ["dmg"], "frames": 30 }
+      ]
+    },
+    {
+      "id": "gambatte", "root": "gambatte",
+      "signal": "The suite's own runner (testrunner.cpp): run exactly 15 frames (15 x 70224 clocks) from the post-boot state, then: _out<HEX> = the first tile row shows these hex digits in the runner's 8x8 font, pure black on pure white; _outaudio0/1 = the last frame's sound output is constant (0) or not (1); a <name>_dmg08.png / _cgb04c.png / _dmg08_cgb04c.png beside the ROM = the whole frame equals the picture (gambatte's CGB colour formula).",
+      "hardware": "dmg08 = DMG-CPU-08, cgb04c = CPU CGB C, named per expectation in the file name.",
+      "rules": [
+        { "match": "\\.gbc?$", "detector": "gambatte", "models": "gambatte",
+          "exclude": "no expectation the suite's runner would use for an emulated model (dumper, hand-read test, 'xout' = result not confirmed, or a picture without a model name)" }
+      ]
+    },
+    {
+      "id": "mealybug", "root": "mealybug-tearoom-tests",
+      "signal": "Reference picture at LD B,B (opcode $40): <name>_dmg_blob.png for DMG, <name>_cgb_c.png for CGB.",
+      "hardware": "Pictures per device: dmg_blob (DMG-CPU B/C), dmg_b, cgb_c, cgb_d. Only dmg_blob and cgb_c are emulated.",
+      "rules": [
+        { "match": "\\.gb$", "detector": "image", "exit": "ldbb", "seconds": 10, "models": "refs",
+          "refs": [ { "re": "_dmg_blob", "models": ["dmg"] }, { "re": "_cgb_c", "models": ["cgb"] } ],
+          "exclude": "no reference picture for an emulated model in the collection" }
+      ]
+    },
+    { "id": "dmg-acid2", "root": "dmg-acid2", "signal": "Reference picture at LD B,B.", "hardware": "Any DMG; CGB in compatibility mode.",
+      "rules": [ { "match": "\\.gb$", "detector": "image", "exit": "ldbb", "seconds": 10, "models": "refs" } ] },
+    { "id": "cgb-acid2", "root": "cgb-acid2", "signal": "Reference picture at LD B,B.", "hardware": "Any CGB.",
+      "rules": [ { "match": "\\.gbc$", "detector": "image", "exit": "ldbb", "seconds": 10, "models": "refs", "plain_ref_models": ["cgb"] } ] },
+    { "id": "cgb-acid-hell", "root": "cgb-acid-hell", "signal": "Reference picture at LD B,B.", "hardware": "Any CGB (guess of the collection).",
+      "rules": [ { "match": "\\.gbc$", "detector": "image", "exit": "ldbb", "seconds": 10, "models": "refs", "plain_ref_models": ["cgb"] } ] },
+    { "id": "bully", "root": "bully", "signal": "Reference picture after 0.5 s.", "hardware": "The collection's howto: fails on a real DMG-C ('Bad Echo RAM Reads'), passes on CGB B/C/E: CGB only.",
+      "rules": [ { "match": "\\.gb$", "detector": "image", "exit": "frames", "frames": 60, "models": "refs", "plain_ref_models": ["cgb"], "ref_names": ["bully.png"] } ] },
+    { "id": "strikethrough", "root": "strikethrough", "signal": "Reference picture after 0.5 s.", "hardware": "DMG-C, CGB B/C/E.",
+      "rules": [ { "match": "\\.gb$", "detector": "image", "exit": "frames", "frames": 60, "models": "refs" } ] },
+    { "id": "turtle-tests", "root": "turtle-tests", "signal": "Reference picture after 0.5 s (one grey picture per test).", "hardware": "No hardware information; the single picture uses the DMG shades: DMG.",
+      "rules": [ { "match": "\\.gb$", "detector": "image", "exit": "frames", "frames": 60, "models": "refs", "plain_ref_models": ["dmg"] } ] },
+    { "id": "scribbltests", "root": "scribbltests", "signal": "Reference picture after 10 frames (statcount-auto: 270 frames).", "hardware": "MGB and CGB D by the author; pictures named dmg / cgb.",
+      "rules": [
+        { "match": "statcount-auto\\.gb$", "detector": "image", "exit": "frames", "frames": 300, "models": "refs" },
+        { "match": "\\.gb$", "detector": "image", "exit": "frames", "frames": 20, "models": "refs", "exclude": "no reference picture in the collection (fairylake, winpos, manual statcount)" }
+      ] },
+    { "id": "mbc3-tester", "root": "mbc3-tester", "signal": "Reference picture after 40 frames.", "hardware": "Cartridge test: any model.",
+      "rules": [ { "match": "\\.gb$", "detector": "image", "exit": "frames", "frames": 40, "models": "refs" } ] },
+    { "id": "little-things-gb", "root": "little-things-gb", "signal": "Reference picture. firstwhite: after 0.5 s. tellinglys: after every button was pressed once, plus 5 s.", "hardware": "Every model but the Super Game Boy.",
+      "rules": [
+        { "match": "firstwhite\\.gb$", "detector": "image", "exit": "frames", "frames": 60, "models": "refs" },
+        { "match": "tellinglys\\.gb$", "detector": "image", "exit": "frames", "frames": 700, "models": "refs",
+          "input": [ [60, 75, "A"], [90, 105, "B"], [120, 135, "Select"], [150, 165, "Start"], [180, 195, "Right"], [210, 225, "Left"], [240, 255, "Up"], [270, 285, "Down"] ] }
+      ] },
+    { "id": "rtc3test", "root": "rtc3test", "signal": "Three sub-tests chosen with the pad (A / Down,A / Down,Down,A), each a reference picture after its documented run time (13, 8, 26 s).", "hardware": "Cartridge clock test: any model.",
+      "rules": [
+        { "match": "\\.gb$", "detector": "image", "models": ["dmg", "cgb"], "subtests": [
+          { "name": "basic-tests", "frames": 1020, "input": [ [120, 126, "A"] ], "ref": "rtc3test-basic-tests-{model}.png" },
+          { "name": "range-tests", "frames": 720, "input": [ [120, 126, "Down"], [150, 156, "A"] ], "ref": "rtc3test-range-tests-{model}.png" },
+          { "name": "sub-second-writes", "frames": 1830, "input": [ [120, 126, "Down"], [150, 156, "Down"], [180, 186, "A"] ], "ref": "rtc3test-sub-second-writes-{model}.png" }
+        ] }
+      ] }
+  ],
+  "controls": "Planted at the start of every run (suite 'control' in results.jsonl), built in memory, no ROM file: for each detector one case that must say PASS and one that must say FAIL (a ROM that reports failure, or a deliberately wrong expectation). The run aborts with exit code 3 if any control gives the other answer."
+}

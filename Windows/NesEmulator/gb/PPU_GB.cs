@@ -94,13 +94,39 @@ public sealed class PPU_GB
     /// <summary>State right after the boot ROM hands over: line 153 of the last boot frame, 60 dots before line 0.</summary>
     public void ResetPostBoot()
     {
-        Lcdc = 0x91; Bgp = 0xFC; Obp0 = 0xFF; Obp1 = 0xFF; Scx = Scy = Wy = Wx = Lyc = 0; statEnable = 0;
+        Lcdc = 0x91; Bgp = 0xFC; Scx = Scy = Wy = Wx = Lyc = 0; statEnable = 0;
+        // OBP0 / OBP1 are never written by a boot ROM: they hold $FF on a monochrome Game Boy and $00 on a Color
+        // (wilbertpol misc/boot_hwio-C asserts $FF48 = $FF49 = $00).
+        Obp0 = Obp1 = Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF;
+        // A Color that found a monochrome cartridge: its boot ROM wrote one background and two object palettes through the
+        // auto-incrementing index registers and chose the monochrome object priority (mooneye misc/boot_hwio-C: BCPS reads $C8,
+        // OCPS $D0, OPRI $FF).
+        vbk = 0; bcps = (byte)(CompatMode ? 0x88 : 0); ocps = (byte)(CompatMode ? 0x90 : 0); opri = (byte)(CompatMode ? 1 : 0);
         ly = 153; dot = 396; visMode = 1; drawing = false; lyReadsZero = true; lyCmpVis = 0; lyCmpIrq = 0;
         src0 = false; src1 = true; src2 = false; statLine = false;
         windowLine = 0; windowYTriggered = false; firstLine = false; skipFrame = false; offDots = 0;
         phase = PhPreLine; nextEvent = 452;
         Array.Fill(FrameBuffer, DmgColors[0]);
         UpdateLyc(); UpdateStatLine();
+    }
+
+    /// <summary>
+    /// Move the post-boot state forward by <paramref name="dots"/> dots of a running LCD, with no side effect outside the chip:
+    /// no interrupt request, no frame counted, no pixel kept. The board uses it to hand over at the line and dot where the
+    /// emulated model's boot ROM jumps to the cartridge (a Game Boy Color hands over in line 144, not at the end of line 153).
+    /// Call it last in a reset: the lines it passes run their OAM scan and drawing on the memory as it is then.
+    /// </summary>
+    public void AdvancePostBoot(int dots)
+    {
+        if (dots <= 0) return;
+        var ri = RequestInterrupt; var hb = HBlankStarted; var ls = LineStarted; var to = TickObserver; var bu = Butcher;
+        RequestInterrupt = null; HBlankStarted = null; LineStarted = null; TickObserver = null; Butcher = null;
+        long frames = FrameCount;
+        var keepFrame = (uint[])FrameBuffer.Clone(); var keepShade = (byte[])ShadeBuffer.Clone();
+        for (int i = 0; i < dots; i++) Tick(1);
+        keepFrame.CopyTo(FrameBuffer, 0); keepShade.CopyTo(ShadeBuffer, 0);
+        FrameCount = frames;
+        RequestInterrupt = ri; HBlankStarted = hb; LineStarted = ls; TickObserver = to; Butcher = bu;
     }
 
     /// <summary>
@@ -694,9 +720,10 @@ public sealed class PPU_GB
             case 0x4B: return Wx;
             case 0x4F: return Model == GbModel.Cgb ? (byte)(0xFE | vbk) : (byte)0xFF;
             case 0x68: return Model == GbModel.Cgb ? (byte)(bcps | 0x40) : (byte)0xFF;
-            case 0x69: return Model == GbModel.Cgb ? (VramBlocked ? (byte)0xFF : BgPalRam[bcps & 0x3F]) : (byte)0xFF;
+            // With a monochrome cartridge the Color's palette data ports are closed: they read $FF and ignore writes (unused_hwio-C).
+            case 0x69: return Cgb ? (VramBlocked ? (byte)0xFF : BgPalRam[bcps & 0x3F]) : (byte)0xFF;
             case 0x6A: return Model == GbModel.Cgb ? (byte)(ocps | 0x40) : (byte)0xFF;
-            case 0x6B: return Model == GbModel.Cgb ? (VramBlocked ? (byte)0xFF : ObjPalRam[ocps & 0x3F]) : (byte)0xFF;
+            case 0x6B: return Cgb ? (VramBlocked ? (byte)0xFF : ObjPalRam[ocps & 0x3F]) : (byte)0xFF;
             case 0x6C: return Model == GbModel.Cgb ? (byte)(0xFE | opri) : (byte)0xFF;
             default: return 0xFF;
         }
@@ -752,17 +779,17 @@ public sealed class PPU_GB
             case 0x4F: if (Model == GbModel.Cgb) vbk = (byte)(v & 1); break;
             case 0x68: if (Model == GbModel.Cgb) bcps = (byte)(v & 0xBF); break;
             case 0x69:
-                if (Model != GbModel.Cgb) break;
+                if (!Cgb) break;
                 if (!VramBlocked) BgPalRam[bcps & 0x3F] = v;
                 if ((bcps & 0x80) != 0) bcps = (byte)(0x80 | ((bcps + 1) & 0x3F));
                 break;
             case 0x6A: if (Model == GbModel.Cgb) ocps = (byte)(v & 0xBF); break;
             case 0x6B:
-                if (Model != GbModel.Cgb) break;
+                if (!Cgb) break;
                 if (!VramBlocked) ObjPalRam[ocps & 0x3F] = v;
                 if ((ocps & 0x80) != 0) ocps = (byte)(0x80 | ((ocps + 1) & 0x3F));
                 break;
-            case 0x6C: if (Model == GbModel.Cgb) opri = (byte)(v & 1); break;
+            case 0x6C: if (Cgb) opri = (byte)(v & 1); break;
         }
     }
 
