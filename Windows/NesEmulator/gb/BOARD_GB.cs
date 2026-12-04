@@ -102,7 +102,7 @@ public sealed class BOARD_GB : IGbCpuBus
         divCounter = Model == GbModel.Cgb ? (ushort)0x1EA0 : (ushort)0xABC8;
         tima = 0; tma = 0; tac = 0xF8; timaState = 0;
         sb = 0; sc = 0x7E; serialBits = 0; serialCounter = 0;
-        dmaRunning = false; dmaPos = DmaIdle; dmaStartPos = 0; dmaReg = 0xFF;
+        dmaRunning = false; dmaPos = DmaIdle; dmaStartPos = 0; dmaReg = 0xFF; dmaHeld = false; dmaHalted = 0; dmaAwake = 2;
         hdmaActive = false; hdmaRequest = false; hdmaBlocks = 0; hdmaSrc = 0; hdmaDst = 0;
         key1 = 0; DoubleSpeed = false;
         CycleCount = 0; clockAccumulator = 0;
@@ -304,7 +304,7 @@ public sealed class BOARD_GB : IGbCpuBus
                 return;
             }
             case 0x0F: iflag = (byte)(v & 0x1F | irqNew); return;
-            case 0x46: dmaReg = v; dmaStartPos = (dmaPos + 2) & 0xFF; dmaRunning = true; return;
+            case 0x46: dmaReg = v; dmaStartPos = (dmaPos + 2) & 0xFF; dmaRunning = true; dmaHeld = false; dmaHalted = 0; dmaAwake = 2; return;
             case 0x4D: if (Model == GbModel.Cgb) key1 = (byte)(v & 1); return;
             case 0x51: hdmaSrc = (ushort)((hdmaSrc & 0x00F0) | v << 8); return;
             case 0x52: hdmaSrc = (ushort)((hdmaSrc & 0xFF00) | (v & 0xF0)); return;
@@ -406,7 +406,8 @@ public sealed class BOARD_GB : IGbCpuBus
     // the current M-cycle ($FE = idle, $FF = the cycle before byte 0); dmaStartPos is where a restart takes over.
     // (mooneye oam_dma_start / oam_dma_restart; gambatte oamdma busyread_1..4, srcchange.)
     private const int DmaIdle = 0xFE;
-    private bool dmaRunning;
+    private bool dmaRunning, dmaHeld;
+    private int dmaHalted, dmaAwake;   // M-cycles the CPU has been halted / running, counted while a transfer runs
     private int dmaPos = DmaIdle, dmaStartPos;
     private byte dmaReg;
 
@@ -470,6 +471,14 @@ public sealed class BOARD_GB : IGbCpuBus
     private void TickOamDma()
     {
         if (!dmaRunning) return;
+        // HALT holds the transfer: it goes on for two M-cycles after the HALT opcode was fetched, stands still (OAM stays
+        // the DMA's) while the CPU is halted, and moves again from the second M-cycle after the CPU has left HALT.
+        // (gambatte oamdmasrc80_halt_lycirq_read8000 / halt_m2irq_read8000: 12 NOPs, HALT, wake-up one frame later, 15 NOPs,
+        // and the conflicting read still gets byte $1F of the transfer; oamdma_late_halt_stat_2: a transfer two cycles from its
+        // end when HALT is fetched does end.)
+        if (Core.Halted) { dmaAwake = 0; if (dmaHalted < 3) dmaHalted++; if (dmaHalted > 2) dmaHeld = true; }
+        else { dmaHalted = 0; if (dmaAwake < 2) dmaAwake++; if (dmaAwake > 1) dmaHeld = false; }
+        if (dmaHeld) return;
         dmaPos = (dmaPos + 1) & 0xFF;
         if (dmaPos == dmaStartPos)
         {
@@ -564,7 +573,7 @@ public sealed class BOARD_GB : IGbCpuBus
         using var ms = new MemoryStream();
         using (var w = new BinaryWriter(ms))
         {
-            w.Write("GBST"u8); w.Write(6);   // 6: + the PPU's OAM scan state; 5: + the CGB memory at $FEA0-$FEFF; 4: the OAM DMA fields changed meaning (position of the byte in transfer; see LoadState). 2: + the picture (frames the LCD does not fully draw keep earlier pixels, so a load must bring them back); 3: + dotAcc
+            w.Write("GBST"u8); w.Write(7);   // 7: + OAM DMA held by HALT; 6: + the PPU's OAM scan state; 5: + the CGB memory at $FEA0-$FEFF; 4: the OAM DMA fields changed meaning (position of the byte in transfer; see LoadState). 2: + the picture (frames the LCD does not fully draw keep earlier pixels, so a load must bring them back); 3: + dotAcc
             Core.SaveState(w); Ppu.SaveState(w); Apu.SaveState(w); Cart.SaveState(w);
             w.Write(wram); w.Write(hram); w.Write(ie); w.Write(iflag); w.Write(wramBank); w.Write(joypSelect);
             w.Write(divCounter); w.Write(tima); w.Write(tma); w.Write(tac); w.Write(timaState);
@@ -576,6 +585,7 @@ public sealed class BOARD_GB : IGbCpuBus
             w.Write(dotAcc);   // the clock-variant CPUs' (GB-NESCLOCK, GB-SNESCLOCK, GB-HALF...) fraction of a dot: left out, a load kept the live one and the picture drifted (bfuzz undo-mismatch)
             w.Write(Ppu.OamHigh);
             Ppu.SaveScanState(w);
+            w.Write(dmaHeld); w.Write(dmaHalted); w.Write(dmaAwake);
         }
         return ms.ToArray();
     }
@@ -585,7 +595,7 @@ public sealed class BOARD_GB : IGbCpuBus
         using var r = new BinaryReader(new MemoryStream(state));
         if (r.ReadUInt32() != 0x54534247) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         int version = r.ReadInt32();
-        if (version is not (1 or 2 or 3 or 4 or 5 or 6)) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
+        if (version is not (>= 1 and <= 7)) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         Core.LoadState(r); Ppu.LoadState(r); Apu.LoadState(r); Cart.LoadState(r);
         r.ReadBytes(wram.Length).CopyTo(wram, 0); r.ReadBytes(hram.Length).CopyTo(hram, 0);
         ie = r.ReadByte(); iflag = r.ReadByte(); wramBank = r.ReadInt32(); joypSelect = r.ReadByte();
@@ -612,5 +622,6 @@ public sealed class BOARD_GB : IGbCpuBus
         dotAcc = version >= 3 ? r.ReadDouble() : 0;
         if (version >= 5) r.ReadBytes(Ppu.OamHigh.Length).CopyTo(Ppu.OamHigh, 0); else Array.Clear(Ppu.OamHigh);
         if (version >= 6) Ppu.LoadScanState(r); else Ppu.ResetScanState(dmaPos < 0xA0);
+        if (version >= 7) { dmaHeld = r.ReadBoolean(); dmaHalted = r.ReadInt32(); dmaAwake = r.ReadInt32(); } else { dmaHeld = false; dmaHalted = 0; dmaAwake = 2; }
     }
 }
