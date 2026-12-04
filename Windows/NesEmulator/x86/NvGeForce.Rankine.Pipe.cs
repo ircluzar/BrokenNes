@@ -336,10 +336,13 @@ public sealed partial class NvGeForce
                     if ((h0 & (1u << 15)) != 0 && !vecW) _vcc[c] = _vsr[c];
                 }
             }
+            if (_vpTrace) OpLog!($"rankine vptrace #{_dtIdx + 1} pc {pc} vop {vop:X} sop {sop:X} src ({a[0]:G5},{a[1]:G5},{a[2]:G5},{a[3]:G5}) ({a[4]:G5},{a[5]:G5},{a[6]:G5},{a[7]:G5}) ({a[8]:G5},{a[9]:G5},{a[10]:G5},{a[11]:G5}) -> v ({_vr[0]:G5},{_vr[1]:G5},{_vr[2]:G5},{_vr[3]:G5}) s {_vsr[0]:G5} tid {tid} oid {oid} vtm {vtm:X} vom {vom:X} stm {stm:X} som {som:X} s0 {s0:X} s1 {s1:X} s2 {s2:X} cidx {cidx} in {input}");
             if (last) return;
             pc++;
         }
     }
+    private bool _vpTrace;
+    private static readonly long[]? VpTrace = Environment.GetEnvironmentVariable("X86_NVVPTRACE")?.Split(',').Select(long.Parse).ToArray();   // (with X86_NVDRAWTRACE: vertex 0's program, instruction by instruction, for draws #A..#B)
 
     private void VpSrc(uint sr, bool abs, float[] vin, int input, int cidx, int pos)
     {
@@ -545,7 +548,9 @@ public sealed partial class NvGeForce
         {
             if ((G(inst, 0x1e94) & 2) != 0)
             {
+                _vpTrace = VpTrace != null && i == 0 && OpLog != null && _dtIdx + 1 >= VpTrace[0] && _dtIdx + 1 <= VpTrace[1];
                 RunVp(inst, vin[i], vout);
+                _vpTrace = false;
                 if (G(inst, 0x36c) != 0 && !VpRawFog)
                 {   // the fog unit sits after the vertex program too: the program's FOGC.x is the fog coordinate, and the hardware still
                     // applies FOG_MODE / FOG_EQUATION to it (the D3D9 driver sets LINEAR_ABS, k = 2, -1: factor = 1 - |oFog|; Far Cry's
