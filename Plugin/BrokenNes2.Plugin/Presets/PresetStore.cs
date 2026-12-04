@@ -10,8 +10,12 @@ namespace BrokenNes2.Presets;
 
 public sealed record StoreResult(bool Ok, string Message, string? Id = null);
 
-public sealed record StoreEntry(string Id, string Name, ConsoleId? Console, string Category, string Detail, string Game, string Sha1, string[] Tags, string Notes, int Fields, int Blobs, bool HasNoteBehaviour, bool Corrupted, string? Problem, long Size, uint Crc)
+public sealed record StoreEntry(string Id, string Name, ConsoleId? Console, string Category, string Detail, string Game, string Sha1, string[] Tags, string Notes, int Fields, int Blobs, bool HasNoteBehaviour, bool Corrupted, string? Problem, long Size, uint Crc,
+    string Identity = "", string SoundSha1 = "", double RootMidi = double.NaN, string[]? UserTags = null)
 {
+    /// <summary>The user's own tags (empty when none).</summary>
+    public string[] AllUserTags => UserTags ?? [];
+
     public string ConsoleName => Console is { } c ? PresetFile.ConsoleName(c) : "?";
 }
 
@@ -116,8 +120,29 @@ public sealed class PresetStore
         if (r.Data == null) return new StoreEntry(id, Path.GetFileNameWithoutExtension(path), null, category, "cannot be opened: " + r.Problem, "", "", [], "", 0, 0, false, false, r.Problem, fi.Length, 0);
         var d = r.Data;
         string detail = $"{(d.InstrumentName.Length > 0 ? d.InstrumentName : d.Kind.ToString())}{(d.Steps > 0 ? $", corrupted ({d.Steps})" : ", clean")}{(d.SourceGame.Length > 0 ? ", " + GameTitle(d.SourceGame) : "")}";
-        return new StoreEntry(id, d.Name, d.Console, category, detail, d.SourceGame, d.SourceSha1, d.Tags, d.Notes, d.FieldCount, d.BlobCount, d.HasNoteBehaviour, d.Steps > 0, null, fi.Length, PresetFile.Checksum(bytes));
+        // SNES instrument management (2026-12-03): "the same instrument" (sample bytes + loop + envelope + tuning) and "the same sound" (the sample's bytes), for every SNES sample preset, older ones included (from the instrument itself)
+        string identity = "", sound = "";
+        if (d.Console == ConsoleId.Snes && d.Kind == InstrumentKind.SnesSample && InstrumentCodec.Unpack(d.Instrument, out _) is { } inst)
+        {
+            identity = SnesRip.IdentityOf(inst) ?? "";
+            sound = inst.Blobs.Length > 0 ? SnesRip.Sha1Hex(inst.Blobs[0].Data) : "";
+        }
+        if (!double.IsNaN(d.RootMidi)) detail += ", root " + BrokenNes2.Record.RecRoot.NoteName(d.RootMidi);
+        return new StoreEntry(id, d.Name, d.Console, category, detail, d.SourceGame, d.SourceSha1, d.Tags, d.Notes, d.FieldCount, d.BlobCount, d.HasNoteBehaviour, d.Steps > 0, null, fi.Length, PresetFile.Checksum(bytes),
+            identity, sound, d.RootMidi, d.UserTags);
     }
+
+    /// <summary>A library preset that is the same instrument as <paramref name="identity"/> (<see cref="SnesRip.Identity"/>), or null.</summary>
+    public StoreEntry? Twin(string identity)
+    {
+        if (string.IsNullOrEmpty(identity)) return null;
+        Refresh(force: true);
+        return Entries.FirstOrDefault(e => e.Problem == null && string.Equals(e.Identity, identity, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Library presets that play the same sample bytes with another envelope or tuning (variants of one sound).</summary>
+    public IReadOnlyList<StoreEntry> Variants(string soundSha1, string identity) =>
+        string.IsNullOrEmpty(soundSha1) ? [] : Entries.Where(e => e.Problem == null && string.Equals(e.SoundSha1, soundSha1, StringComparison.OrdinalIgnoreCase) && !string.Equals(e.Identity, identity, StringComparison.OrdinalIgnoreCase)).ToList();
 
     private static string CategoryOfId(string id) { int i = id.LastIndexOf('/'); return i < 0 ? "Library" : id[..i]; }
 
@@ -136,7 +161,7 @@ public sealed class PresetStore
             {
                 bool hit = e.Name.Contains(w, StringComparison.OrdinalIgnoreCase) || e.Game.Contains(w, StringComparison.OrdinalIgnoreCase) || e.Category.Contains(w, StringComparison.OrdinalIgnoreCase)
                     || e.ConsoleName.Contains(w, StringComparison.OrdinalIgnoreCase) || e.Detail.Contains(w, StringComparison.OrdinalIgnoreCase)
-                    || !PresetMutants.On(PresetMutants.SearchIgnoresTags) && e.Tags.Any(t => t.Contains(w, StringComparison.OrdinalIgnoreCase));
+                    || !PresetMutants.On(PresetMutants.SearchIgnoresTags) && (e.Tags.Any(t => t.Contains(w, StringComparison.OrdinalIgnoreCase)) || e.AllUserTags.Any(t => t.Contains(w, StringComparison.OrdinalIgnoreCase)));
                 if (!hit) { all = false; break; }
             }
             if (all) list.Add(e);

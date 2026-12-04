@@ -71,6 +71,9 @@ switch (args[0])
     case "opl-fit-test":
         return OplFitChecks.Main(args);
 
+    case "rip":                 // rip <game.sfc> --out <scratch library> [--frames N] [--top K] [--srcn a,b] [--dll plugin.dll] [--json r.json]: rip a real SNES game's instruments, reopen, compare with the game (Rip.Checks.cs)
+        return SelfTest.RipCli(args, n => Opt(args, n));
+
     case "extract-roundtrip":   // extract-roundtrip <plugin.dll> <game.nes> --frame N --channel C [--out preset]: instrument extraction's round trip on a real game (SelfTest.Extract.cs)
         return SelfTest.ExtractRoundTripCli(args);
 

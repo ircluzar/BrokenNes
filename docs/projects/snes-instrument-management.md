@@ -228,6 +228,16 @@ I1 and A1 can run in parallel (A1 can start on the presets the plugin already wr
 
 ---
 
+## 8b. Status (2026-12-03, first build)
+
+Built (the must-have path, rip -> save -> library -> reload elsewhere -> album build):
+- **I1 (most of it)**: `Instruments/SnesRip.cs` (key-on summary per sample from the 30 s listen window, root = YIN on the BRR + the game notes' cents grid, envelope = the game's most used, naming, identity), header `root` / `userTags` / `rip` (format 1, optional fields), library identity / twin / variants (`PresetStore`), the Runaway tree's **Save as preset**, Send to Presets routed to the rip for clean SNES samples, test hooks 1200-1208, FruityHost `rip` (tests 1, 2, 3 and 5's reload part, with deliberate bugs: octave off, tuning not baked, game notes ignored, driver cents ignored).
+- **A1 (library mode)**: `tools/bn2preset.py`, mt32it preset parts, the `instruments` map with `lib:` + `brrSha1`, report, `tests/preset_part_check.py` (test 8 by sample / pitch / envelope on Mesen; test 9 byte for byte on all four albums).
+
+Not built yet (defaults kept, see section 9): the rip dialog with zones and kits, NOTE v7, GRC1/CAP1 (I2); extra library roots, drop-in, tag editor, audition at any key (I3); BRR passthrough and `"preset": "flp"` (A1); everything of F1 / A2. Capture's next-note root is unchanged.
+
+---
+
 ## 9. Open questions for the user (one at a time)
 
 1. **Edit loop**: after you rework a song in FL 2026, should the ROM be built from that FL 2026 project (notes, tempo, levels and instruments), or do you keep writing notes in the FL 10 projects and use FL 2026 only to choose instruments? (The design supports both per track; the answer sets what is built first.)

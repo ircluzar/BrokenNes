@@ -478,6 +478,9 @@ internal sealed class SessionGame : IGame, IGameStems
         if (spcLog == null) { snap.ListenNote = "this sound unit cannot be listened to"; return Instruments.SnesPusher.Carry(s, snap); }
         var recipes = SpcRecipes.Derive(spcLog, spc.SamplesProduced, (long)(ListenWindowSeconds * 32000), spc.Dsp.Regs, out var stats);
         snap.Recipes = recipes;
+        // (every key-on of the window per sample: what a rip's envelope and root are read from, SNES instrument management)
+        snap.Uses = Instruments.SnesRip.Summarise(SpcRecipes.Notes(spcLog, spc.SamplesProduced, (long)(ListenWindowSeconds * 32000), spc.Dsp.Regs, out _, out _));
+        snap.ListenSeconds = stats.WindowSeconds;
         snap.ListenNote = recipes.Length > 0 ? stats.Short() : stats.KeyOns == 0 ? $"The game played no notes in the {stats.WindowSeconds:0.#} s it was listened to: let it play, then switch Runaway on." : "Listened, but no voice could be learned: " + stats;
         return Instruments.SnesPusher.Carry(s, snap);     // (a game with instruments pushed into it hands the Runaway copy the same overrides)
     }

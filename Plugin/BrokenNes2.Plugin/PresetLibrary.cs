@@ -102,6 +102,10 @@ internal sealed class PresetLibrary : IPresetLibrary, IPresetCapture
     {
         if (draft.Payload is not InstrumentPayload pl) return ActionResult.Refused("This instrument was not packaged by the instrument model; it cannot be kept as a preset.");
         var host = PresetHost.Current;
+        // SNES instrument management (2026-12-03): a clean SNES sample of a frozen game is RIPPED (the game's envelope from its notes, a musical root, the game's balance, a name that says what it is; no duplicate kept twice)
+        if (pl.Console == ConsoleId.Snes && host?.Emulator is { } se && se.Snapshot != null && pl.HistoryBytes is { } hb && InstrumentHistory.Deserialize(hb, out _) is { } hh
+            && hh.Operations.Take(hh.Cursor).All(o => o.Kind is OpKind.Lock or OpKind.Unlock))
+            return Rip(se, pl.Index, null, out _);
         string sha = host?.Emulator?.SourceGameSha1() ?? "";
         string instrumentName = draft.Name.EndsWith(" (corrupted)", StringComparison.Ordinal) ? draft.Name[..^12] : draft.Name;
         var d = PresetMaker.Make(draft.Name.Trim(), instrumentName, draft.SourceGame, sha, draft.Notes, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), pl.Packed, pl.CleanPacked, pl.HistoryBytes, pl.Context, out string? problem);
@@ -111,6 +115,43 @@ internal sealed class PresetLibrary : IPresetLibrary, IPresetCapture
         Store.Refresh(force: true);
         return r.Ok ? ActionResult.Done(r.Message + ". Open the Presets tab to rename it or play it with no ROM.") : ActionResult.Refused(r.Message);
     }
+
+    // ---- SNES rips (SNES instrument management, 2026-12-03: Instruments/SnesRip.cs) ----
+
+    /// <summary>Rips sample <paramref name="srcn"/> of the frozen SNES game on <paramref name="emu"/> into the library: the game's envelope (from its notes in the listening window), a musical root baked into the tuning, the game's
+    /// balance and flags, the header facts (root, rip, the sample's SHA-1). <paramref name="userName"/>: a name (the Runaway tree's), else the rip's own. The same instrument already in the library is not written twice:
+    /// the answer says where it is (<paramref name="id"/> = that file).</summary>
+    internal ActionResult Rip(Emulator emu, int srcn, string? userName, out string? id)
+    {
+        id = null;
+        if (emu.Snapshot is not { } snap) return ActionResult.Refused("Switch Instrument Runaway on in a SNES game first: a rip takes a sample from the frozen game.");
+        var uses = snap.Uses ?? (snap.Recipes.Length > 0 ? SnesRip.FromRecipes(snap.Recipes) : null);
+        var f = SnesRip.Analyse(snap, srcn, uses != null && uses.TryGetValue(srcn, out var u) ? u : null, out string? why);
+        if (f == null) return ActionResult.Refused("Cannot rip: " + why + ".");
+        string game = emu.RomPath is { } p ? Path.GetFileName(p) : emu.RomDisplayName;
+        if (string.IsNullOrWhiteSpace(userName))
+        {
+            if (snap.SampleAt(srcn) is { } info && info.Blocks > 0) userName = emu.RunawayName(RunawayKey.Snes(snap, info));        // (the name the user gave the row in the Runaway tree, kept in the project)
+        }
+        string name = SnesRip.Name(game, f, userName);
+        var d = SnesRip.MakePreset(snap, f, name, game, emu.SourceGameSha1() ?? "", DateTimeOffset.UtcNow.ToUnixTimeSeconds(), emu.FramesRun, snap.ListenSeconds, out string? problem);
+        if (d == null) return ActionResult.Refused("This sample cannot be kept as a preset: " + problem);
+        if (snap.Recipes.Length > 0) PresetNote.Attach(d, snap.Recipes, d.Index);       // (the game voices of this sample, as Send to Presets always kept them)
+        var twin = Store.Twin(f.Identity);
+        if (twin != null) { id = twin.Id; LastRipFacts = f; return ActionResult.Done($"Already in the library as \"{twin.Name}\" ({twin.Id}): the same sample, loop, envelope and tuning. Nothing new was written."); }
+        var variants = Store.Variants(f.BrrSha1, f.Identity);
+        var r = Store.Add(d);
+        Store.Refresh(force: true);
+        id = r.Id;
+        LastRipFacts = f;
+        if (!r.Ok) return ActionResult.Refused(r.Message);
+        string more = $" {f.RootText}; envelope: {f.EnvelopeSource}.";
+        if (variants.Count > 0) more += $" The library has {variants.Count} other preset{(variants.Count == 1 ? "" : "s")} of the same sample with another envelope or tuning (\"{variants[0].Name}\").";
+        return ActionResult.Done(r.Message + "." + more);
+    }
+
+    /// <summary>What the last rip decided (tests and the Runaway tree's message).</summary>
+    internal SnesRipFacts? LastRipFacts { get; private set; }
 
     // ---- instrument extraction in ROM mode (Emulator.Extract.cs) ----
 

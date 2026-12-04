@@ -48,6 +48,17 @@ public sealed class PresetData
     /// <summary>Blobs this version does not know (tag, bytes), written back as they were.</summary>
     public List<(uint Tag, byte[] Data)> Unknown = new();
 
+    // ---- SNES instrument management (2026-12-03): optional header facts. A plugin made before them ignores them (and drops them when it rewrites the file); this one keeps them through a rename. ----
+    /// <summary>The MIDI note (fractional) the instrument's sample sounds at pitch $1000 (NaN: not known). The preset's tuning is set so that FL's key <c>k</c> sounds note <c>k</c>: see <see cref="PresetRip"/>.</summary>
+    public double RootMidi = double.NaN;
+    /// <summary>How the root was found: "yin" (the sample's own period), "yin+game-notes" (refined to the cents the game keyed its notes at), "user", "none" (a drum or noise: C5 = $1000 as before).</summary>
+    public string RootHow = "";
+    public double RootConfidence;
+    /// <summary>The user's own tags (the automatic ones stay in <see cref="Tags"/>); the library searches both.</summary>
+    public string[] UserTags = [];
+    /// <summary>Where a rip came from in the game (null: not a rip, or made before 2026-12-03).</summary>
+    public PresetRip? Rip;
+
     // derived by Read / Validate (not stored)
     public int FieldCount, BlobCount;
 
@@ -58,7 +69,26 @@ public sealed class PresetData
     {
         Name = Name, Notes = Notes, SourceGame = SourceGame, SourceSha1 = SourceSha1, InstrumentName = InstrumentName, Tags = (string[])Tags.Clone(), Console = Console, Kind = Kind, Index = Index, CreatedUnix = CreatedUnix, Steps = Steps,
         Instrument = Instrument, Clean = Clean, History = History, Context = Context, NoteVersion = NoteVersion, NoteBehaviour = NoteBehaviour, Unknown = new(Unknown), FieldCount = FieldCount, BlobCount = BlobCount,
+        RootMidi = RootMidi, RootHow = RootHow, RootConfidence = RootConfidence, UserTags = (string[])UserTags.Clone(), Rip = Rip?.Copy(),
     };
+}
+
+/// <summary>What a rip from a running game knew (header "rip"): the sample numbers and audio-RAM addresses, the SHA-1 of each sample's BRR bytes (the identity the library de-duplicates by), the frame, how many of the game's notes
+/// were heard for it and where on the keyboard they sat (sounding MIDI notes), where the envelope came from, and <see cref="Identity"/> (sound + loop + envelope + tuning).</summary>
+public sealed class PresetRip
+{
+    public int[] Srcn = [];
+    public int[] Aram = [];
+    public string[] BrrSha1 = [];
+    public long Frame;
+    public string Driver = "";
+    public double ListenSeconds;
+    public int Notes;
+    public string Envelope = "";
+    public double PlayedLo = double.NaN, PlayedHi = double.NaN;
+    public string Identity = "";
+
+    public PresetRip Copy() => new() { Srcn = (int[])Srcn.Clone(), Aram = (int[])Aram.Clone(), BrrSha1 = (string[])BrrSha1.Clone(), Frame = Frame, Driver = Driver, ListenSeconds = ListenSeconds, Notes = Notes, Envelope = Envelope, PlayedLo = PlayedLo, PlayedHi = PlayedHi, Identity = Identity };
 }
 
 /// <summary>What a failed read says: the reason, in words fit for the user.</summary>
@@ -137,6 +167,11 @@ public static class PresetFile
         if (d.SourceGame.Length > MaxGame) return "the source game's name is too long";
         if (d.SourceSha1.Length > MaxSha1 || d.SourceSha1.Any(ch => !Uri.IsHexDigit(ch))) return "the source SHA-1 is not hexadecimal";
         if (d.Tags.Length > MaxTags || d.Tags.Any(t => t.Length == 0 || t.Length > MaxTagLength)) return "too many tags, or a tag that is empty or too long";
+        if (d.UserTags.Length > MaxTags || d.UserTags.Any(t => t.Length == 0 || t.Length > MaxTagLength || HasControl(t))) return "too many user tags, or one that is empty, too long or holds a control character";
+        if (!double.IsNaN(d.RootMidi) && (d.RootMidi < -60 || d.RootMidi > 200)) return "the root key is out of range";
+        if (d.RootHow.Length > 32 || HasControl(d.RootHow)) return "the root's source is too long";
+        if (d.Rip is { } rp && (rp.Srcn.Length > 64 || rp.Srcn.Length != rp.BrrSha1.Length || rp.Aram.Length != rp.Srcn.Length || rp.BrrSha1.Any(h => h.Length != 40 || !h.All(Uri.IsHexDigit)) || rp.Identity.Length > 40 || !rp.Identity.All(Uri.IsHexDigit)
+            || rp.Envelope.Length > 200 || rp.Driver.Length > 40 || HasControl(rp.Envelope) || HasControl(rp.Driver))) return "the rip's facts are not consistent";
         if (HasControl(d.Name) || HasControl(d.SourceGame) || HasControl(d.InstrumentName) || d.Tags.Any(HasControl)) return "a text holds a control character";
         if ((int)d.Console >= ConsoleNames.Length) return "unknown console";
         if (d.NoteVersion is < 0 or > 0xFFFF) return "bad note-behaviour version";
@@ -170,6 +205,35 @@ public static class PresetFile
             w.WriteNumber("blobs", d.BlobCount);
             w.WriteNumber("steps", d.Steps);
             w.WriteNumber("noteBehaviour", d.NoteVersion);
+            if (!double.IsNaN(d.RootMidi) || d.RootHow.Length > 0)
+            {
+                w.WriteStartObject("root");
+                if (!double.IsNaN(d.RootMidi)) { w.WriteNumber("midi", Math.Round(d.RootMidi, 3)); w.WriteNumber("hz", Math.Round(440.0 * Math.Pow(2, (d.RootMidi - 69) / 12.0), 2)); }
+                w.WriteString("how", d.RootHow);
+                w.WriteNumber("confidence", Math.Round(d.RootConfidence, 3));
+                w.WriteEndObject();
+            }
+            if (d.UserTags.Length > 0)
+            {
+                w.WriteStartArray("userTags");
+                foreach (var t in d.UserTags) w.WriteStringValue(t);
+                w.WriteEndArray();
+            }
+            if (d.Rip is { } rip)
+            {
+                w.WriteStartObject("rip");
+                w.WriteStartArray("srcn"); foreach (var v in rip.Srcn) w.WriteNumberValue(v); w.WriteEndArray();
+                w.WriteStartArray("aram"); foreach (var v in rip.Aram) w.WriteNumberValue(v); w.WriteEndArray();
+                w.WriteStartArray("brrSha1"); foreach (var v in rip.BrrSha1) w.WriteStringValue(v.ToLowerInvariant()); w.WriteEndArray();
+                w.WriteNumber("frame", rip.Frame);
+                w.WriteString("driver", rip.Driver);
+                w.WriteNumber("listenSeconds", Math.Round(rip.ListenSeconds, 2));
+                w.WriteNumber("notes", rip.Notes);
+                w.WriteString("envelope", rip.Envelope);
+                if (!double.IsNaN(rip.PlayedLo)) { w.WriteNumber("playedLo", Math.Round(rip.PlayedLo, 2)); w.WriteNumber("playedHi", Math.Round(rip.PlayedHi, 2)); }
+                w.WriteString("identity", rip.Identity.ToLowerInvariant());
+                w.WriteEndObject();
+            }
             w.WriteEndObject();
         }
         return ms.ToArray();
@@ -292,9 +356,67 @@ public static class PresetFile
                 list.Add(s);
             }
             d.Tags = list.ToArray();
-            return null;
+            return ParseExtras(root, d);
         }
         catch (JsonException e) { return "the header is not JSON: " + e.Message; }
+    }
+
+    /// <summary>The optional facts of 2026-12-03 (root key, user tags, rip). Absent: defaults. Present with the wrong shape: the file is refused with the reason (a good writer never makes one).</summary>
+    private static string? ParseExtras(JsonElement root, PresetData d)
+    {
+        if (root.TryGetProperty("root", out var r))
+        {
+            if (r.ValueKind != JsonValueKind.Object) return "the root key";
+            if (r.TryGetProperty("midi", out var m)) { if (m.ValueKind != JsonValueKind.Number || !m.TryGetDouble(out d.RootMidi) || d.RootMidi < -60 || d.RootMidi > 200) return "the root key"; }
+            if (r.TryGetProperty("how", out var h)) { if (h.ValueKind != JsonValueKind.String || (h.GetString() ?? "").Length > 32) return "the root key's source"; d.RootHow = h.GetString() ?? ""; }
+            if (r.TryGetProperty("confidence", out var c)) { if (c.ValueKind != JsonValueKind.Number || !c.TryGetDouble(out d.RootConfidence)) return "the root key's confidence"; }
+        }
+        if (root.TryGetProperty("userTags", out var ut))
+        {
+            if (ut.ValueKind != JsonValueKind.Array || ut.GetArrayLength() > MaxTags) return "the user tags";
+            var l = new List<string>();
+            foreach (var t in ut.EnumerateArray())
+            {
+                string s = t.ValueKind == JsonValueKind.String ? t.GetString() ?? "" : "";
+                if (s.Length == 0 || s.Length > MaxTagLength) return "a user tag";
+                l.Add(s);
+            }
+            d.UserTags = l.ToArray();
+        }
+        if (root.TryGetProperty("rip", out var rp))
+        {
+            if (rp.ValueKind != JsonValueKind.Object) return "the rip's facts";
+            var rip = new PresetRip();
+            int[]? Ints(string name)
+            {
+                if (!rp.TryGetProperty(name, out var a)) return [];
+                if (a.ValueKind != JsonValueKind.Array || a.GetArrayLength() > 64) return null;
+                var o = new List<int>();
+                foreach (var e in a.EnumerateArray()) { if (e.ValueKind != JsonValueKind.Number || !e.TryGetInt32(out int v)) return null; o.Add(v); }
+                return o.ToArray();
+            }
+            var srcn = Ints("srcn"); var aram = Ints("aram");
+            if (srcn == null || aram == null) return "the rip's sample numbers";
+            rip.Srcn = srcn; rip.Aram = aram;
+            if (rp.TryGetProperty("brrSha1", out var bs))
+            {
+                if (bs.ValueKind != JsonValueKind.Array || bs.GetArrayLength() > 64) return "the rip's sample hashes";
+                var o = new List<string>();
+                foreach (var e in bs.EnumerateArray()) { string s = e.ValueKind == JsonValueKind.String ? e.GetString() ?? "" : ""; if (s.Length != 40 || !s.All(Uri.IsHexDigit)) return "a rip's sample hash"; o.Add(s); }
+                rip.BrrSha1 = o.ToArray();
+            }
+            if (rip.BrrSha1.Length != rip.Srcn.Length || rip.Aram.Length != rip.Srcn.Length) return "the rip's facts";
+            if (rp.TryGetProperty("frame", out var fr) && (fr.ValueKind != JsonValueKind.Number || !fr.TryGetInt64(out rip.Frame))) return "the rip's frame";
+            if (rp.TryGetProperty("notes", out var nn) && (nn.ValueKind != JsonValueKind.Number || !nn.TryGetInt32(out rip.Notes))) return "the rip's note count";
+            if (rp.TryGetProperty("listenSeconds", out var ls) && (ls.ValueKind != JsonValueKind.Number || !ls.TryGetDouble(out rip.ListenSeconds))) return "the rip's listening time";
+            if (rp.TryGetProperty("playedLo", out var lo) && (lo.ValueKind != JsonValueKind.Number || !lo.TryGetDouble(out rip.PlayedLo))) return "the rip's played range";
+            if (rp.TryGetProperty("playedHi", out var hi) && (hi.ValueKind != JsonValueKind.Number || !hi.TryGetDouble(out rip.PlayedHi))) return "the rip's played range";
+            if (!Str(rp, "driver", 40, out rip.Driver) && rp.TryGetProperty("driver", out _)) return "the rip's driver";
+            if (!Str(rp, "envelope", 200, out rip.Envelope) && rp.TryGetProperty("envelope", out _)) return "the rip's envelope note";
+            if (!Str(rp, "identity", 40, out rip.Identity) && rp.TryGetProperty("identity", out _) || !rip.Identity.All(Uri.IsHexDigit)) return "the rip's identity";
+            d.Rip = rip;
+        }
+        return null;
     }
 
     private static bool Int(JsonElement o, string name, out int v)

@@ -27,9 +27,14 @@ public sealed class SpcSnapshot
     public SpcRecipe[] Recipes { get; set; } = [];
     /// <summary>A line for the window: what the listening found (or why it found nothing).</summary>
     public string ListenNote { get; set; } = "";
+    /// <summary>SNES instrument management (2026-12-03): every key-on of the listening window per sample (pitch, envelope, balance, flags), for a rip's envelope and root (<see cref="Instruments.SnesRip"/>). Null when nothing was
+    /// listened to (a project reopened in Runaway: the rip then reads the game voices). Not saved with the project.</summary>
+    public IReadOnlyDictionary<int, Instruments.SrcnUse>? Uses { get; set; }
+    /// <summary>The seconds the listening window covered (0: not listened to).</summary>
+    public double ListenSeconds { get; set; }
 
     /// <summary>A copy with another overlay (null removes it); the sound memory is copied.</summary>
-    public SpcSnapshot WithOverlay(SnesOverlay? overlay) => new(Aram, Dsp, overlay) { Recipes = Recipes, ListenNote = ListenNote };
+    public SpcSnapshot WithOverlay(SnesOverlay? overlay) => new(Aram, Dsp, overlay) { Recipes = Recipes, ListenNote = ListenNote, Uses = Uses, ListenSeconds = ListenSeconds };
 
     /// <summary>Where the game's sample directory is (the DSP's DIR register is the page): 4 bytes per sample, start and loop address.</summary>
     public int DirectoryBase => Dsp[0x5D] * 0x100;
@@ -100,6 +105,17 @@ public sealed class SpcSnapshot
             a += 9;
         }
         return false;
+    }
+
+    /// <summary>The sample in one directory slot when it is well-formed (the rule of <see cref="Instruments"/>), whether or not the list reaches it: the list stops at the first slot that is not a sample, but a game can key
+    /// a sample past such a gap (A Link to the Past). Null when the slot holds no well-formed sample. (SNES instrument management, 2026-12-03: a rip of a sample the game played.)</summary>
+    public SampleInfo? SampleAt(int srcn)
+    {
+        foreach (var i in Instruments()) if (i.Slot == srcn) return i;
+        if (srcn is < 0 or > 255 || !TryParse(srcn, out int blocks, out bool loops)) return null;
+        bool sounding = false;
+        for (int v = 0; v < 8; v++) if (Dsp[v * 16 + 4] == srcn && Dsp[v * 16 + 8] != 0) sounding = true;
+        return new SampleInfo(srcn, SampleStart(srcn), SampleLoop(srcn), blocks, loops, sounding);
     }
 
     /// <summary>A slot that holds a sample (one of <see cref="Instruments"/>).</summary>
