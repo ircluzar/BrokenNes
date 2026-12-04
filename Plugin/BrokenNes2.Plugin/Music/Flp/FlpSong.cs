@@ -87,8 +87,10 @@ public static class FlpSong
     public static bool PreUnicodeFl(string version)
     {
         var m = System.Text.RegularExpressions.Regex.Match(version ?? "", @"^(\d+)\.(\d+)");
-        return m.Success && (int.Parse(m.Groups[1].Value) < 11 || (int.Parse(m.Groups[1].Value) == 11 && int.Parse(m.Groups[2].Value) < 5));
+        return m.Success && (VerNum(m.Groups[1].Value) < 11 || (VerNum(m.Groups[1].Value) == 11 && VerNum(m.Groups[2].Value) < 5));
     }
+    // A version number read as the JS twin reads it (+"digits": any length, no overflow). int.Parse threw on a version like "99999999999.0" (2026-12-03 verify) where JS read on.
+    private static double VerNum(string digits) => double.Parse(digits, System.Globalization.CultureInfo.InvariantCulture);
     private static string Utf16(byte[]? d)
     {
         if (d == null) return "";
@@ -244,7 +246,7 @@ public static class FlpSong
     public static int PlaylistItemSize(byte[] data, string version)
     {
         var m = System.Text.RegularExpressions.Regex.Match(version ?? "", @"^(\d+)");
-        int major = m.Success ? int.Parse(m.Groups[1].Value) : 0;
+        double major = m.Success ? VerNum(m.Groups[1].Value) : 0;
         int[] cands = major > 0 && major < 12 ? [32] : [88, 60, 32];
         var fits = cands.Where(z => data.Length % z == 0).ToList();
         if (FlpReaderMutants.On(FlpReaderMutants.ItemSizeGuessed)) return data.Length % 88 == 0 ? 88 : data.Length % 60 == 0 ? 60 : 32;   // the guess before 2026-12-03
