@@ -33,7 +33,7 @@
   "busy_max": 0.03,
   "foreign_max": 0.08,
   "foreign_scope": "the runner's frames span (fgn_cpu) when it reports one, else the whole leg",
-  "canary_note": "memory canary: median over 40 fresh blocks of the fastest of 5 copies of 64 MiB in a fixed layout (a fixed pair of buffers measures its own pages and its own distance); the tolerance is unchanged",
+  "canary_note": "memory canary: 16 MiB copies in a fixed layout inside 8 blocks the process keeps (locked), mean without the fastest and slowest block; fresh buffers measure the allocator; the tolerance is unchanged",
   "canary_tol": 0.01,
   "min_uptime_s": 600,
   "sample_s": 5,

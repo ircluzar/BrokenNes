@@ -284,7 +284,7 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
         return rc
     if sess_ref is None:
         sess_ref = got
-        log("reference", session_ref=True, canary_ms=got[0], mem_canary_ms=got[1])
+        log("reference", session_ref=True, canary_ms=got[0], mem_canary_ms=got[1], mem_locked=idle.MEM_LOCKED)
     else:
         log("reference_check", canary_ms=got[0], mem_canary_ms=got[1], session_canary_ms=sess_ref[0],
             session_mem_canary_ms=sess_ref[1])

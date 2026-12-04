@@ -197,43 +197,78 @@ def cpu_canary_ms(reps=9):
     return best * 1000.0
 
 
-_MWARM = False
+_MSET = None
+_MN, _MOFF, _MBLOCKS = 16 << 20, (20 << 20) + (1 << 17), 8
+MEM_LOCKED = None            # True/False once the canary's blocks exist: were their pages locked?
 
 
-def _mem_block_ms(reps=5):
-    """Fastest of `reps` 64 MiB copies inside ONE fresh block: source at offset 0, destination at 80 MiB + 128 KiB."""
-    n, off = 64 << 20, (80 << 20) + (1 << 17)
-    blk = bytearray(off + n)
-    blk[::4096] = b"\x01" * len(blk[::4096])
-    mv = memoryview(blk)
-    src, dst = mv[0:n], mv[off:off + n]
-    dst[:] = src
-    best = 1e9
-    for _ in range(reps):
-        t = time.perf_counter()
+def _mem_set():
+    """The memory canary's blocks: made once per process and kept (locked into memory when Windows allows it)."""
+    global _MSET, MEM_LOCKED
+    if _MSET is None:
+        for _ in range(4):                                   # the first blocks of a process are slower: not kept
+            b = bytearray(_MOFF + _MN)
+            b[::4096] = b"\x01" * len(b[::4096])
+            del b
+        blocks, locked = [], 0
+        if os.name == "nt":
+            try:
+                k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                k32.GetCurrentProcess.restype = ctypes.c_void_p
+                k32.SetProcessWorkingSetSizeEx.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_uint32]
+                k32.VirtualLock.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+                k32.SetProcessWorkingSetSizeEx(k32.GetCurrentProcess(), 400 << 20, 800 << 20, 0)
+            except Exception:
+                k32 = None
+        else:
+            k32 = None
+        for _ in range(_MBLOCKS):
+            b = bytearray(_MOFF + _MN)
+            b[::4096] = b"\x01" * len(b[::4096])
+            if k32 is not None:
+                try:
+                    locked += bool(k32.VirtualLock(ctypes.addressof((ctypes.c_char * 1).from_buffer(b)), len(b)))
+                except Exception:
+                    pass
+            blocks.append(b)
+        for _ in range(3):                                   # the first passes of a process are slower: not timed
+            for b in blocks:
+                mv = memoryview(b)
+                mv[_MOFF:_MOFF + _MN] = mv[0:_MN]
+                del mv
+        _MSET, MEM_LOCKED = blocks, locked == _MBLOCKS
+    return _MSET
+
+
+def mem_canary_ms(reps=7):
+    """Memory copy canary over pages the process KEEPS: 8 blocks made once (locked into memory), in each a 16 MiB
+    copy in a fixed layout (source at 0, destination at 20 MiB + 128 KiB); per block the fastest of `reps` copies
+    after one untimed pass; the value is the mean over the blocks without the fastest and the slowest block.
+    Why, measured on QUARTZ (C:/BrokenNes-work/cog/RIG-TIMING/diag/canarydiag2, 5, 6, 7, 10): the copy time of two
+    buffers depends on their distance in the address space (two separate bytearrays land at a random distance: 5.5
+    to 7.6 ms for 64 MiB) and on the pages they got (same layout, fresh blocks: 5.42 to 5.58 ms), and the pages a
+    fresh allocation gets change over minutes (median over 40 fresh blocks: 5.40 to 5.51 ms during one idle chunk).
+    A canary over fresh buffers therefore measures the allocator, not the PC. Kept blocks gave 1.317 to 1.329 ms
+    over two legs in one process and 1.329 to 1.338 ms in the next."""
+    blocks = _mem_set()
+    views = []
+    for b in blocks:
+        mv = memoryview(b)
+        views.append((mv[0:_MN], mv[_MOFF:_MOFF + _MN]))
+    for src, dst in views:
         dst[:] = src
-        best = min(best, time.perf_counter() - t)
-    del src, dst, mv, blk
-    return best * 1000.0
-
-
-def mem_canary_ms(blocks=40, reps=5):
-    """Median over `blocks` fresh blocks of the fastest of `reps` 64 MiB copies, in a FIXED layout.
-    Measured on QUARTZ (C:/BrokenNes-work/cog/RIG-TIMING/diag/canarydiag2, 5, 6): the copy time of two buffers
-    depends on (a) the distance between them in the address space (two separate bytearrays land 0x4004000 to
-    0x401c000 apart at random and gave 5.5 to 7.6 ms; inside one block a distance of 80 MiB gives 6.9 ms, 80 MiB +
-    64 KiB 5.5 ms), so the layout is fixed; and (b) the pages the block got (one layout over fresh blocks: 5.42 to
-    5.58 ms), so a reading is the median over many fresh blocks (24 blocks: 5.449 to 5.488 ms across four
-    processes). One fixed pair, as before, measured its own pages: 2% slower after a leg had made the system take
-    them back. The first blocks of a process are slower and are not timed."""
-    global _MWARM
-    if not _MWARM:
-        for _ in range(6):
-            _mem_block_ms(1)
-        _MWARM = True
-    v = sorted(_mem_block_ms(reps) for _ in range(blocks))
-    h = len(v) // 2
-    return v[h] if len(v) % 2 else 0.5 * (v[h - 1] + v[h])
+    out = []
+    for src, dst in views:
+        best = 1e9
+        for _ in range(reps):
+            t = time.perf_counter()
+            dst[:] = src
+            best = min(best, time.perf_counter() - t)
+        out.append(best * 1000.0)
+    del views
+    out.sort()
+    mid = out[1:-1] if len(out) > 2 else out
+    return sum(mid) / len(mid)
 
 
 # ---------------------------------------------------------------- probes

@@ -214,15 +214,16 @@ Load data only, never leg timings. Nothing is killed. Windows Update and Defende
 
 Before each quad (waits 30 s and retries up to 10 times, then the chunk ends; a quad that did not start is not dirty):
 busy <= 3% of all logical CPUs over 5 s; free RAM >= the cell's `min_free_mb`; uptime >= 10 minutes; CPU canary
-(sha256 of 16 MiB, minimum of 9) and memory canary (64 MiB copy in a fixed layout: the median over 40 fresh blocks of
-the fastest of 5 copies) within 1.0% of the chunk reference. Why this shape, measured on QUARTZ: the copy time of two
-buffers depends on their distance in the address space (two separate buffers land at a random distance: 5.5 to
-7.6 ms; inside one block, 80 MiB apart 6.9 ms, 80 MiB + 64 KiB apart 5.5 ms) and on the pages they got (same layout,
-fresh blocks: 5.42 to 5.58 ms). The first version, one fixed pair of buffers, measured its own pages: it came back 2%
-slower after a leg had made the system take them back, and failed every idle check of the first fleet pilot. The
-median over fresh blocks in one layout gave 5.449 to 5.488 ms across four processes. The post-quad sample starts
-10 s after the last leg's exit (`settle_s`): right after a leg the system clears the 3.9 GB the leg gave back, and
-one reading in six taken 5 s after an exit was 5% slow; that is the leg's own after-effect, not the PC's state.
+(sha256 of 16 MiB, minimum of 9) and memory canary within 1.0% of the chunk reference. The memory canary copies 16 MiB in a
+fixed layout inside 8 blocks that the chunk process makes once and keeps (locked into memory, 290 MiB); per block the
+fastest of 7 copies, and the value is the mean over the blocks without the fastest and the slowest. Why this shape,
+measured on QUARTZ in the first fleet pilots: the copy time of two buffers depends on their distance in the address
+space (two separate buffers land at a random distance: 5.5 to 7.6 ms for 64 MiB) and on the pages they got (same
+layout, fresh blocks: 5.42 to 5.58 ms), and the pages a fresh allocation gets change over minutes (the median over
+40 fresh blocks moved between 5.40 and 5.51 ms during one idle chunk and made 3 of 9 quads dirty). The first version
+(one pair of buffers, not locked) came back 2% slower after a leg had made the system take its pages back. The
+post-quad sample starts 10 s after the last leg's exit (`settle_s`): right after a leg the system clears the memory
+the leg gave back, and a copy can be 5% slow; that is the leg's own after-effect, not the PC's state.
 A workload process (Workshop, dotnet, Mesen, EmuHawk, cor64, node, chrome, python, pwsh, powershell, BrokenNes.Mcp)
 that is not ours **and used CPU during the sample or is new** makes the check fail; it is retried like the other
 checks, and only a process that lasts through the retries ends the chunk with `foreign_job`.
