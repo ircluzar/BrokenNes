@@ -395,11 +395,15 @@ public sealed class Vga
     public bool GuiSinceText;
 
     /// <summary>Waits for the GeForce's raster workers (NvGeForce.RasterMt.cs) before code outside the card reads or writes <see cref="Ram"/>.</summary>
+    private static readonly bool NvFrameJoin = Environment.GetEnvironmentVariable("X86_NVFRAMEJOIN") == "1";   // (old: a full raster join at every frame end)
     public void RamSync() { if (Nv != null && Nv.RasterBusy) Nv.RasterJoin("vga"); }
 
     public void Render()
     {
-        Nv?.RasterJoin("frame");   // (scanout, the frame hash and every reader of Ram between frames see the finished picture)
+        // the GeForce picture: only the bytes scanout reads wait for the raster workers (the front buffer, the cursor image, the message-text
+        // probe); draws into the back buffer keep running across the frame end. Everything else joins as before (X86_NVFRAMEJOIN=1: always).
+        // Code outside the card that reads Ram between frames calls RamSync (BIOS services, PcSession.TextScreen, --vramdump).
+        if (Nv != null) { if (Nv.Enhanced && (Gr[6] & 1) != 0 && !NvFrameJoin) Nv.ScanoutSync(); else Nv.RasterJoin("frame"); }
         RenderSerial++;
         FrameCount++;
         if (S3 != null && (S3.DispiOn || S3.Enhanced && (Gr[6] & 1) != 0)) { S3.Render(); GuiSinceText = true; return; }

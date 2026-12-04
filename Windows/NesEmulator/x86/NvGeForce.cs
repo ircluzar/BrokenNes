@@ -129,6 +129,22 @@ public sealed partial class NvGeForce : IPciMmio
 
     private readonly int[] _pal = new int[256];
 
+    /// <summary>Before Vga.Render shows the GeForce picture: waits for the in-flight raster batches that write the bytes it reads (the
+    /// front buffer rows, the cursor image, the first 8000 bytes NvMessageText probes), not for every batch (s13: no full join per frame).</summary>
+    public void ScanoutSync()
+    {
+        var p = _mt;
+        if (p == null) return;
+        p.PublishOpen();   // (an open batch's triangles count as in flight too)
+        if (!p.Busy) return;
+        p.Sync(0, 8000, false, "scan-text");
+        int h = Height, stride = Stride, bpp = BytesPerPixel, w = Width;
+        long lo = StartByte, hi = lo + (long)Math.Max(0, h - 1) * stride + (long)w * bpp;
+        if (h <= 0 || stride <= 0 || hi > VramBytes) { lo = 0; hi = VramBytes; }
+        p.Sync(lo, hi, false, "scanout");
+        if ((_v.Cr[0x31] & 1) != 0) { long ca = Reg(0x60080c) & VramMask; p.Sync(ca, ca + 2048, false, "scan-cursor"); }
+    }
+
     public void Render()
     {
         int w = Width, h = Height, stride = Stride, bpp = BytesPerPixel;
