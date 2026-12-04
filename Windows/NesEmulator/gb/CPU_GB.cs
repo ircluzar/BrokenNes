@@ -76,8 +76,9 @@ public sealed class CPU_GB : IGbCpu
     {
         if (model == GbModel.Cgb)
         {
-            // A=$11 is how software detects a Game Boy Color. DMG games on a CGB get the compatibility values.
-            AF = cgbGame ? (ushort)0x1180 : (ushort)0x1100; BC = 0x0000;
+            // A=$11 is how software detects a Game Boy Color. DMG games on a CGB get the compatibility values
+            // (F is $80 either way: mooneye misc/boot_regs-cgb, a DMG-header ROM, asserts A=$11 F=$80 BC=$0000 DE=$0008 HL=$007C).
+            AF = 0x1180; BC = 0x0000;
             DE = cgbGame ? (ushort)0xFF56 : (ushort)0x0008; HL = cgbGame ? (ushort)0x000D : (ushort)0x007C;
         }
         else
