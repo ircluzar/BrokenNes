@@ -285,6 +285,7 @@ public sealed partial class NvGeForce
         public uint Base; public bool Vram, Ok, Rect, Lin, Mip; public int Fmt, W, H, Pitch, WrapS, WrapT, MinF, MagF, Levels; public float Bias; public uint Dma, Pal, PalDma;
         public int Bpp;                                   // TexBpp(Fmt)
         public bool Fast, PalFast; public uint Addr, PalAddr;   // TexResolve: the texture / palette as VRAM addresses (linear VRAM DMA objects)
+        public uint Sgn, Swz;                             // Rankine: signed channels (TEX_FILTER bits 28-31 >> 28: A, R, G, B) and TEX_SWIZZLE (0 = identity)
     }
 
     /// <summary>A line as a quad of LINE_WIDTH (1/8 pixel units, at least 1 pixel) across its minor axis, half a pixel longer at each end.</summary>
