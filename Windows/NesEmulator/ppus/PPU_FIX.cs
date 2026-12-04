@@ -217,6 +217,11 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 	// Not in the savestate: a state taken after this line's clock (past dot 261 with rendering on) already had it.
 	private void DeriveMmc3ClockedLine() => mmc3ClockedLine = scanlineCycle > 261 && (PPUMASK & 0x18) != 0 ? scanline : -1;
 
+#if NES_TWIN
+	/// <summary>Planted divergence for the twin's self-test (<c>--nestwin --plant sprite0</c>): sprite 0's leftmost column does not hit (the hit comes a dot late). 0 = off. Test only.</summary>
+	public int TwinPlantSprite0;
+#endif
+
 	public void Step(int elapsedCycles)
 	{
 		ppuDotCounter += elapsedCycles;
@@ -263,6 +268,9 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 				{
 					LastInterruptDot = ppuDotCounter - elapsedCycles + c;
 					bus.cpu.RequestNMI();
+#if NES_TWIN
+					if (bus.Twin?.Census is { } cnN) { cnN.NmiEdges++; cnN.CatchUp(bus, NesCensus.CuNmiEdge); }
+#endif
 				}
 			}
 
@@ -278,6 +286,9 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 				if (bus.cartridge.mapper is Mapper5 mmc5)
 				{
 					mmc5.PpuScanlineHook(scanline, renderingOn);
+#if NES_TWIN
+					if (bus.Twin?.Census is { } cn5) { cn5.Mmc5LineHooks++; cn5.CatchUp(bus, NesCensus.CuMmc5Line); }
+#endif
 					if (mmc5.IsIrqAsserted()) bus.cpu.RequestIRQ(true);
 				}
 			}
@@ -299,6 +310,9 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 					mmc3ClockedLine = scanline;
 					Mapper4 mmc3 = (Mapper4)bus.cartridge.mapper;
 					mmc3.ClockScanlineCounterHardware();
+#if NES_TWIN
+					if (bus.Twin?.Census is { } cn3) { cn3.Mmc3Clocks++; if (mmc3.IRQPending()) cn3.Mmc3Irqs++; cn3.CatchUp(bus, NesCensus.CuMmc3Clock); }
+#endif
 					if (mmc3.IRQPending())
 					{
 						if (bus.cpu is CPU_FIX fixCpu) { fixCpu.RequestIRQAtDot(ppuDotCounter - elapsedCycles + c); fixCpu.Mmc3IrqHeld = true; } else bus.cpu.RequestIRQ(true);
@@ -835,7 +849,11 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 					if (p == 0) continue;
 					// Sprite 0 hit: its opaque pixel over an opaque background pixel, never at x=255.
 					// Both clip tests above already apply, as they do on hardware.
+#if NES_TWIN
+					if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255 && dx >= TwinPlantSprite0) PPUSTATUS |= 0x40;   // the planted bug: sprite 0's leftmost column(s) never hit (0 unless the twin's self-test set it)
+#else
 					if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255) PPUSTATUS |= 0x40;
+#endif
 					spPix = p; spPal = sprAttr[i] & 0x03; spFront = (sprAttr[i] & 0x20) == 0;
 					break;
 				}

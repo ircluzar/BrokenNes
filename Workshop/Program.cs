@@ -48,6 +48,13 @@ internal static class Program
         {
             return RomTestCli.Run(args);
         }
+        // NES-LAZY climb: the bench leg and the shadow twin (Workshop/NesBench)
+        if (args.Length > 0 && args[0].Equals("--nesbench", StringComparison.OrdinalIgnoreCase)) return NesBench.NesBenchCli.Run(args);
+#if NES_TWIN
+        if (args.Length > 0 && args[0].Equals("--nestwin", StringComparison.OrdinalIgnoreCase)) return NesBench.NesTwinCli.Run(args);
+#else
+        if (args.Length > 0 && args[0].Equals("--nestwin", StringComparison.OrdinalIgnoreCase)) { Console.Error.WriteLine("--nestwin is not in this build (-p:NesTwin=false: the timed flavour)."); return 2; }
+#endif
         if (args.Length > 0 && args[0].Equals("--butcher-soundcheck", StringComparison.OrdinalIgnoreCase)) return ButcherCli.SoundCheck(args);
         if (args.Length > 0 && args[0].Equals("--snestest", StringComparison.OrdinalIgnoreCase))
         {
