@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BrokenNes Cognitive Climb</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE: a climbing expedition's route board: terse, numeric, honest about failed pitches.
+   IDEA: each climb is a route; every try is a pitch logged kept or fallen; altitude = share of the way from baseline to target.
+   PICTURE: the summit board: one altitude column per climb, filled to its current height, with its pitch history as a sparkline.
+   COLOUR and TYPE: white or deep slate ground, ink, summit red-orange accent, slate-blue support; Barlow Condensed titles, Inter body.
+   LAYOUT: headline + summit board first screen, then per-climb route cards, resources, questions, feed. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0f1518);--ink:light-dark(#15191c,#e8edef);--mut:light-dark(#5b666c,#93a2a9);
+--line:light-dark(#dde3e6,#26323a);--pan:light-dark(#eef3f5,#16212700);--panel:light-dark(#f1f5f7,#162127);
+--acc:light-dark(#d4441a,#ff7a4d);--sup:light-dark(#2f5d73,#7fb4cc);--ok:light-dark(#2f5d73,#7fb4cc);--bad:light-dark(#9a3a3a,#e08a8a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto;display:grid;gap:28px}
+h1,h2,h3{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:600;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,5vw,52px)}h2{font-size:30px}h3{font-size:22px}
+.mut{color:var(--mut)}.small{font-size:13px}
+.top{display:grid;gap:10px}
+.stats{display:flex;flex-wrap:wrap;gap:24px}
+.stat b{display:block;font:600 34px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.stat span{font-size:13px;color:var(--mut)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:500 14px Inter,sans-serif;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:22px;padding:10px 16px;min-height:44px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip:focus-visible,.card summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.board{display:flex;gap:10px;align-items:flex-end;height:300px;padding:16px 4px 0;border-bottom:2px solid var(--ink);overflow-x:auto}
+.col{flex:1 0 64px;display:grid;grid-template-rows:1fr auto;height:100%;gap:6px;cursor:pointer;text-decoration:none;color:inherit}
+.shaft{position:relative;background:var(--panel);border-radius:4px 4px 0 0;overflow:hidden}
+.fill{position:absolute;left:0;right:0;bottom:0;background:var(--sup)}
+.col.active .fill{background:var(--acc)}
+.summit{position:absolute;left:0;right:0;top:0;border-top:2px dashed var(--mut)}
+.pct{position:absolute;left:0;right:0;text-align:center;font:600 16px "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.col .lab{font-size:12px;text-align:center;line-height:1.2;padding-bottom:8px;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:16px}
+.card{border-top:3px solid var(--line);padding-top:12px;display:grid;gap:8px;align-content:start}
+.card.active{border-top-color:var(--acc)}.card.done{border-top-color:var(--sup)}.card.blocked,.card.plateau{border-top-color:var(--bad)}.card.parked{opacity:.7}
+.k-queued,.k-inconclusive{color:var(--mut)}
+.wave{display:grid;gap:6px;border-left:3px solid var(--line);padding-left:12px}.wave.active{border-left-color:var(--acc)}.wave.done{border-left-color:var(--sup)}
+.row{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline}
+.tag{font-size:12px;padding:2px 8px;border-radius:10px;background:var(--panel);white-space:nowrap}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.spark{width:100%;height:56px;display:block}
+.meter{height:8px;background:var(--panel);border-radius:4px;overflow:hidden}.meter i{display:block;height:100%;background:var(--acc)}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mut);font-size:13px}
+td.r{text-align:right}
+.k-kept{color:var(--ok);font-weight:600}.k-reverted,.k-failed{color:var(--bad)}.k-running{color:var(--acc);font-weight:600}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:28px}
+.q{border-left:3px solid var(--acc);padding:6px 0 6px 12px;display:grid;gap:4px}.q.answered{border-left-color:var(--line);opacity:.75}
+ul.feed{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+ul.feed li{display:grid;grid-template-columns:7.5em 1fr;gap:10px}
+ol.plain{margin:0;padding-left:1.2em;display:grid;gap:4px}
+pre,.scroll{overflow-x:auto}
+.empty{padding:24px;border:1px dashed var(--line);border-radius:6px;color:var(--mut)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}.board{height:240px}ul.feed li{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:no-preference){.fill{transition:height .6s ease}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body>
+<section class="band"><div class="wrap">
+  <div class="top">
+    <div class="small mut" id="upd">Loading the route board…</div>
+    <h1 id="head">Heavy cognitive parallel workline</h1>
+    <p id="sub" class="mut" style="max-width:70ch;margin:0">Speed and compatibility hill climbs across BrokenNes and the games we make, run as Fable ultracode workflows on the fleet and two heavy slots.</p>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="chips" id="chips" role="group" aria-label="Filter climbs"></div>
+  <div><div class="board" id="board" aria-label="Summit board: share of the way from baseline to target per climb"></div>
+  <p class="small mut" style="margin:6px 0 0">Each column is one climb. Its height is the share of the way from its baseline to its target; the dashed line is the summit. Red-orange = climbing now.</p></div>
+</div></section>
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>Routes</h2>
+  <div id="waves" style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))"></div>
+  <div class="grid" id="cards"></div>
+</div></section>
+<section class="band" style="background:var(--panel)"><div class="wrap two">
+  <div style="display:grid;gap:12px"><h2>Waiting on you</h2><div id="qs" style="display:grid;gap:12px"></div></div>
+  <div style="display:grid;gap:12px"><h2>Rope team</h2><div id="res"></div></div>
+</div></section>
+<section class="band"><div class="wrap two">
+  <div style="display:grid;gap:12px"><h2>How a pitch is climbed</h2><div id="proto"></div></div>
+  <div style="display:grid;gap:12px"><h2>Log</h2><ul class="feed" id="feed"></ul></div>
+</div></section>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const S={ov:null,climbs:[],res:null,qs:null,feed:null,filter:'all'};
+const num=v=>typeof v==='number'?v:parseFloat(v);
+function prog(c){const b=num(c.baseline),t=num(c.target),v=num(c.current??c.baseline);
+  if(!isFinite(b)||!isFinite(t)||!isFinite(v)||t===b)return c.status==='done'?1:0;
+  return Math.max(0,Math.min(1,(v-b)/(t-b)))}
+function fmt(v,u){if(v==null||v==='')return '–';const n=num(v);const s=isFinite(n)?(Math.abs(n)>=100?n.toFixed(0):Math.abs(n)>=10?n.toFixed(1):n.toFixed(2)).replace(/\.?0+$/,''):String(v);return s+(u?(' '+u):'')}
+function spark(c){const h=(c.history||[]).map(p=>num(p.v)).filter(isFinite);if(h.length<2)return '';
+  const b=num(c.baseline),t=num(c.target);const all=h.concat([b,t].filter(isFinite));const lo=Math.min(...all),hi=Math.max(...all),r=hi-lo||1;
+  const pts=h.map((v,i)=>[(i/(h.length-1))*100,52-((v-lo)/r)*48]);
+  const ty=isFinite(t)?52-((t-lo)/r)*48:null;
+  return `<svg class="spark" viewBox="0 0 100 56" preserveAspectRatio="none" aria-hidden="true">${ty!=null?`<line x1="0" x2="100" y1="${ty}" y2="${ty}" stroke="var(--mut)" stroke-dasharray="2 2" vector-effect="non-scaling-stroke"/>`:''}<polyline fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke" points="${pts.map(p=>p.join(',')).join(' ')}"/></svg>`}
+const KINDS=[['all','All'],['speed','Speed'],['compat','Compatibility'],['test-infra','Test infrastructure']];
+function vis(){return S.climbs.filter(c=>S.filter==='all'||c.kind===S.filter).sort((a,b)=>(a.rank??99)-(b.rank??99))}
+function render(){
+  const o=S.ov||{};
+  $('upd').textContent=o.updated?('Updated '+o.updated+(o.phase?(' · '+o.phase):'')):'No data yet';
+  if(o.headline)$('head').textContent=o.headline;
+  if(o.sub)$('sub').textContent=o.sub;
+  const cs=S.climbs,tries=cs.reduce((n,c)=>n+(c.tries||[]).length,0),kept=cs.reduce((n,c)=>n+(c.tries||[]).filter(t=>t.r==='kept').length,0);
+  const st=[[cs.filter(c=>c.status==='active').length,'climbing now'],[cs.length,'routes planned'],[tries,'pitches tried'],[kept,'pitches kept'],[cs.filter(c=>c.status==='done').length,'summits']];
+  $('stats').innerHTML=st.map(([v,l])=>`<div class="stat"><b>${v}</b><span>${esc(l)}</span></div>`).join('');
+  $('chips').innerHTML=KINDS.map(([k,l])=>`<button class="chip" data-k="${k}" aria-pressed="${S.filter===k}">${esc(l)} <span class="mut">${k==='all'?cs.length:cs.filter(c=>c.kind===k).length}</span></button>`).join('');
+  const v=vis();
+  $('board').innerHTML=v.length?v.map(c=>{const p=prog(c);return `<a class="col ${esc(c.status)}" href="#r-${esc(c.id)}" title="${esc(c.title)}"><div class="shaft"><div class="summit"></div><div class="fill" style="height:${(p*100).toFixed(1)}%"></div><div class="pct" style="bottom:calc(${(p*100).toFixed(1)}% + 4px)">${Math.round(p*100)}%</div></div><div class="lab">${esc(c.short||c.id)}</div></a>`}).join(''):'<div class="empty" style="align-self:center;margin:auto">No routes yet: the planning workflow is still scouting.</div>';
+  $('cards').innerHTML=v.length?v.map(card).join(''):'<div class="empty">Routes appear here once the plan is approved.</div>';
+  const qs=(S.qs&&S.qs.items)||[];
+  $('qs').innerHTML=qs.length?qs.map(q=>`<div class="q ${q.s==='answered'?'answered':''}"><b>${esc(q.q)}</b>${q.why?`<span class="small mut">${esc(q.why)}</span>`:''}${q.rec?`<span class="small">Recommended: ${esc(q.rec)}</span>`:''}${(q.blocks||[]).length?`<span class="small mut">Holds up: ${q.blocks.map(esc).join(', ')}</span>`:''}${q.answer?`<span class="small mut">You said: ${esc(q.answer)}</span>`:''}</div>`).join(''):'<p class="mut">Nothing right now.</p>';
+  const r=S.res||{};
+  $('res').innerHTML=(r.rows&&r.rows.length?`<table class="stack"><thead><tr><th>Machine</th><th>Role</th><th>Climb</th><th>Running</th><th>State</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${esc(x.m)}</td><td>${esc(x.cls)}</td><td>${esc(x.climb)}</td><td>${esc(x.job)}</td><td>${esc(x.s)}</td></tr>`).join('')}</tbody></table>`:'<p class="mut">Fleet: 8 PCs. Dev PC: 2 heavy slots. Nothing assigned yet.</p>')+(r.note?`<p class="small mut">${esc(r.note)}</p>`:'');
+  const pr=(o.protocol||[]);
+  const wv=(o.waves||[]);
+  $('waves').innerHTML=wv.map(w=>`<div class="wave ${esc(w.s)}"><b>${esc(w.name)}</b><span class="small">${(w.climbs||[]).map(esc).join(' · ')}</span>${w.note?`<span class="small mut">${esc(w.note)}</span>`:''}</div>`).join('')+((o.bench||[]).length?`<details><summary>Bench (${o.bench.length})</summary><ol class="plain small">${o.bench.map(b=>`<li><b>${esc(b.id)}</b> ${esc(b.title)}${b.trigger?` <span class="mut">: ${esc(b.trigger)}</span>`:''}</li>`).join('')}</ol></details>`:'');
+  $('proto').innerHTML=pr.length?`<ol class="plain">${pr.map(p=>`<li>${esc(p)}</li>`).join('')}</ol>`:'<p class="mut">Written once the plan is approved.</p>';
+  const f=(S.feed&&S.feed.items)||[];
+  $('feed').innerHTML=f.length?f.slice(0,40).map(i=>`<li><span class="small mut num">${esc(i.d)}</span><span>${esc(i.t)}</span></li>`).join(''):'<li class="mut">Empty.</li>';
+}
+function card(c){const p=prog(c),m=c.metric||{};const tr=(c.tries||[]).slice().reverse();
+  return `<article class="card ${esc(c.status)}" id="r-${esc(c.id)}">
+  <div class="row"><span class="tag">${esc(c.id)}</span><span class="tag">${esc(c.kind)}</span><span class="tag">${esc(c.status)}</span>${c.owner?`<span class="small mut">${esc(c.owner)}</span>`:''}</div>
+  <h3>${esc(c.title)}</h3>
+  <div class="small mut">${esc(m.name||'')}${m.dir?` (${m.dir==='down'?'lower is better':'higher is better'})`:''}</div>
+  <div class="row num"><span>Base <b>${esc(fmt(c.baseline,m.unit))}</b></span><span>Now <b>${esc(fmt(c.current??c.baseline,m.unit))}</b></span><span>Summit <b>${esc(fmt(c.target,m.unit))}</b></span></div>
+  <div class="meter" role="img" aria-label="${Math.round(p*100)} percent of the way"><i style="width:${(p*100).toFixed(1)}%"></i></div>
+  ${spark(c)}
+  ${c.baseline_note?`<div class="small mut">${esc(c.baseline_note)}</div>`:''}
+  ${c.target_note?`<div class="small mut">${esc(c.target_note)}</div>`:''}
+  ${(c.blocked_on||[]).length?`<div class="small" style="color:var(--bad)"><b>Blocked on:</b> ${c.blocked_on.map(esc).join('; ')}</div>`:''}
+  ${c.oracle?`<div class="small"><b>Oracle:</b> ${esc(c.oracle)}</div>`:''}
+  ${(c.guards||[]).length?`<div class="small"><b>Guards:</b> ${c.guards.map(g=>esc(g.name)+(g.s&&g.s!=='unknown'?' ('+esc(g.s)+')':'')).join('; ')}</div>`:''}
+  ${(c.next||[]).length?`<div class="small"><b>Next ideas:</b><ol class="plain">${c.next.slice(0,4).map(n=>`<li>${esc(n)}</li>`).join('')}</ol></div>`:''}
+  <details><summary>Pitch log (${tr.length})</summary>${tr.length?`<div class="scroll"><table class="stack"><thead><tr><th>Try</th><th>Hypothesis</th><th>Predicted</th><th>Result</th><th>Δ</th></tr></thead><tbody>${tr.map(t=>`<tr><td class="num">${esc(t.id)}</td><td>${esc(t.h)}${t.ev?`<div class="small mut">${esc(t.ev)}</div>`:''}</td><td class="num">${esc(t.pred??'')}</td><td class="k-${esc(t.r)}">${esc(t.r)}</td><td class="r num">${esc(t.delta??'')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="mut small">No pitches yet.</p>'}</details>
+  </article>`}
+$('chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;S.filter=b.dataset.k;render()});
+render();
+(async()=>{
+  let to=setTimeout(()=>{$('upd').textContent='The live data did not answer; showing the empty board.'},10000);
+  try{const db=await claude.use('db');if(!db){clearTimeout(to);$('upd').textContent='Live data is not available in this view.';return}
+    const done=()=>{clearTimeout(to);render()};
+    db.doc('climb/overview').onSnapshot(s=>{S.ov=s.exists?s.data():null;done()},()=>done());
+    db.doc('climb/resources').onSnapshot(s=>{S.res=s.exists?s.data():null;done()},()=>{});
+    db.doc('climb/questions').onSnapshot(s=>{S.qs=s.exists?s.data():null;done()},()=>{});
+    db.doc('climb/feed').onSnapshot(s=>{S.feed=s.exists?s.data():null;done()},()=>{});
+    db.collection('climbs').onSnapshot(q=>{S.climbs=q.docs.map(d=>d.data());done()},()=>done());
+  }catch(e){clearTimeout(to);$('upd').textContent='Live data failed to load.'}
+})();
+}
+</script>
+</body></html>
