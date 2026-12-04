@@ -1,0 +1,237 @@
+{
+ "type": "object",
+ "required": [
+  "schema",
+  "rule_id",
+  "session",
+  "session_sha256",
+  "cell",
+  "status",
+  "verdict",
+  "reason",
+  "infra",
+  "regression",
+  "provisional",
+  "look",
+  "blocks",
+  "dirty_dropped",
+  "ratio",
+  "gain",
+  "speedup",
+  "interval",
+  "log",
+  "ratio_all_quads",
+  "per_preset",
+  "guard_fail",
+  "identity",
+  "mode",
+  "certificate",
+  "wall_minutes",
+  "when"
+ ],
+ "properties": {
+  "schema": {
+   "enum": [
+    1
+   ]
+  },
+  "rule_id": {
+   "type": "string"
+  },
+  "session": {
+   "type": "string"
+  },
+  "session_sha256": [
+   "string",
+   "null"
+  ],
+  "cell": {
+   "type": "string"
+  },
+  "pc": [
+   "string",
+   "null"
+  ],
+  "status": {
+   "enum": [
+    "final",
+    "continue"
+   ]
+  },
+  "verdict": {
+   "enum": [
+    "keep",
+    "revert",
+    "unclear",
+    null
+   ]
+  },
+  "reason": {
+   "enum": [
+    "keep",
+    "slower",
+    "below_cdc",
+    "exactness",
+    "real_below_floor",
+    "straddles",
+    "nondeterministic",
+    "rig_dirty",
+    "rig_drift",
+    "foreign_job",
+    "rig_chunk_fail",
+    "rig_plan_exhausted",
+    null
+   ]
+  },
+  "infra": {
+   "type": "boolean"
+  },
+  "regression": {
+   "type": "boolean"
+  },
+  "provisional": {
+   "type": "boolean"
+  },
+  "look": {
+   "type": [
+    "integer",
+    "null"
+   ]
+  },
+  "blocks": {
+   "type": "object",
+   "required": [
+    "clean",
+    "quads_run",
+    "quads_dirty"
+   ],
+   "properties": {
+    "clean": {
+     "type": "integer"
+    },
+    "quads_run": {
+     "type": "integer"
+    },
+    "quads_dirty": {
+     "type": "integer"
+    },
+    "used": {
+     "type": "integer"
+    }
+   }
+  },
+  "dirty_dropped": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "quad",
+     "reasons"
+    ],
+    "properties": {
+     "quad": {
+      "type": "integer"
+     },
+     "reasons": {
+      "type": "array"
+     }
+    }
+   }
+  },
+  "ratio": [
+   "number",
+   "null"
+  ],
+  "gain": [
+   "number",
+   "null"
+  ],
+  "speedup": [
+   "number",
+   "null"
+  ],
+  "interval": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "log": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "ratio_all_quads": [
+   "number",
+   "null"
+  ],
+  "per_preset": {
+   "type": "array"
+  },
+  "guard_fail": {
+   "type": "array"
+  },
+  "identity": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "mode": {
+   "enum": [
+    "switch",
+    "build"
+   ]
+  },
+  "clock": {
+   "enum": [
+    "cpu",
+    "wall",
+    null
+   ]
+  },
+  "certificate": {
+   "type": "object",
+   "required": [
+    "status",
+    "cdc"
+   ],
+   "properties": {
+    "file": [
+     "string",
+     "null"
+    ],
+    "sha256": [
+     "string",
+     "null"
+    ],
+    "status": {
+     "enum": [
+      "certified",
+      "provisional",
+      "tau-provisional",
+      "none"
+     ]
+    },
+    "cdc": {
+     "type": "number"
+    },
+    "note": [
+     "string",
+     "null"
+    ]
+   }
+  },
+  "wall_minutes": [
+   "number",
+   "null"
+  ],
+  "when": [
+   "string",
+   "null"
+  ]
+ },
+ "title": "cogrig verdict.json (status 'continue' = more blocks needed; exit codes 0 keep, 10 revert, 20 unclear, 30 infra, 11 continue)",
+ "$schema": "http://json-schema.org/draft-07/schema#"
+}

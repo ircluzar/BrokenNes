@@ -1,0 +1,245 @@
+{
+ "type": "object",
+ "required": [
+  "schema",
+  "cell",
+  "pc",
+  "rule_id",
+  "recipe",
+  "idle",
+  "s",
+  "tau",
+  "cdc",
+  "target",
+  "target_missed",
+  "keep_floor",
+  "aa",
+  "warm_check",
+  "null_switch",
+  "builds",
+  "plant",
+  "pairs",
+  "sentinel",
+  "fingerprint",
+  "status",
+  "certified",
+  "expires"
+ ],
+ "properties": {
+  "schema": {
+   "enum": [
+    1
+   ]
+  },
+  "cell": {
+   "type": "string"
+  },
+  "pc": {
+   "type": "string"
+  },
+  "cpu": [
+   "string",
+   "null"
+  ],
+  "rule_id": {
+   "type": "string"
+  },
+  "recipe": {
+   "type": "object",
+   "required": [
+    "runner",
+    "runner_sha256",
+    "presets",
+    "weights",
+    "warm_units",
+    "timed_units",
+    "clock",
+    "mode",
+    "profile",
+    "q",
+    "priority",
+    "affinity",
+    "chunk_limit_s"
+   ],
+   "properties": {
+    "runner": {
+     "type": "string"
+    },
+    "runner_sha256": {
+     "type": "string"
+    },
+    "presets": {
+     "type": "array"
+    },
+    "weights": {
+     "type": "array"
+    },
+    "warm_units": {
+     "type": "integer"
+    },
+    "timed_units": {
+     "type": "integer"
+    },
+    "clock": {
+     "enum": [
+      "cpu",
+      "wall"
+     ]
+    },
+    "mode": {
+     "enum": [
+      "switch",
+      "build"
+     ]
+    },
+    "profile": {
+     "enum": [
+      "ship",
+      "quiet"
+     ]
+    },
+    "q": {
+     "type": "integer"
+    },
+    "priority": {
+     "enum": [
+      "normal",
+      "high"
+     ]
+    },
+    "affinity": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "chunk_limit_s": {
+     "type": "number"
+    },
+    "budget_s": {
+     "type": "number"
+    },
+    "expected_leg_s": [
+     "number",
+     "null"
+    ],
+    "min_free_mb": {
+     "type": "number"
+    }
+   }
+  },
+  "idle": {
+   "type": "object",
+   "required": [
+    "busy_max",
+    "foreign_max",
+    "min_free_mb",
+    "canary_tol"
+   ],
+   "properties": {
+    "busy_max": {
+     "type": "number"
+    },
+    "foreign_max": {
+     "type": "number"
+    },
+    "min_free_mb": {
+     "type": "number"
+    },
+    "canary_tol": {
+     "type": "number"
+    }
+   }
+  },
+  "s": [
+   "number",
+   "null"
+  ],
+  "s_sd": [
+   "number",
+   "null"
+  ],
+  "r1": [
+   "number",
+   "null"
+  ],
+  "sign_p": [
+   "number",
+   "null"
+  ],
+  "tau": [
+   "number",
+   "null"
+  ],
+  "tau_upper80": [
+   "number",
+   "null"
+  ],
+  "cdc": {
+   "type": "number"
+  },
+  "target": {
+   "type": "number"
+  },
+  "target_missed": {
+   "type": "boolean"
+  },
+  "keep_floor": {
+   "type": "number"
+  },
+  "aa": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "warm_check": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "null_switch": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "builds": {
+   "type": "array"
+  },
+  "plant": {
+   "type": "array"
+  },
+  "pairs": {
+   "type": "array"
+  },
+  "sentinel": {
+   "type": "object"
+  },
+  "fingerprint": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "status": {
+   "enum": [
+    "certified",
+    "provisional",
+    "tau-provisional",
+    "none"
+   ]
+  },
+  "certified": [
+   "string",
+   "null"
+  ],
+  "expires": [
+   "string",
+   "null"
+  ]
+ },
+ "title": "cogrig cell recipe and certificate: cells/<cell>@<PC>.json",
+ "$schema": "http://json-schema.org/draft-07/schema#"
+}
