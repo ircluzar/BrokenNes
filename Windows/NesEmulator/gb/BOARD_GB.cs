@@ -97,7 +97,7 @@ public sealed class BOARD_GB : IGbCpuBus
         if (Model == GbModel.Dmg && Cart.Rom.Length >= 0x134) Ppu.LoadBootLogo(Cart.Rom.AsSpan(0x104, 48));
         if (Ppu.CompatMode) GbCompatPalettes.Apply(Ppu, Cart);
         Apu.ResetPostBoot();
-        Array.Clear(wram); Array.Clear(hram);
+        Array.Clear(wram); Array.Clear(hram); Array.Clear(Ppu.OamHigh);
         ie = 0; iflag = 0xE1; wramBank = 1; joypSelect = 0x00;
         divCounter = Model == GbModel.Cgb ? (ushort)0x1EA0 : (ushort)0xABC8;
         tima = 0; tma = 0; tac = 0xF8; timaState = 0;
@@ -561,7 +561,7 @@ public sealed class BOARD_GB : IGbCpuBus
         using var ms = new MemoryStream();
         using (var w = new BinaryWriter(ms))
         {
-            w.Write("GBST"u8); w.Write(4);   // 4: the OAM DMA fields changed meaning (position of the byte in transfer; see LoadState). 2: + the picture (frames the LCD does not fully draw keep earlier pixels, so a load must bring them back); 3: + dotAcc
+            w.Write("GBST"u8); w.Write(5);   // 5: + the CGB memory at $FEA0-$FEFF; 4: the OAM DMA fields changed meaning (position of the byte in transfer; see LoadState). 2: + the picture (frames the LCD does not fully draw keep earlier pixels, so a load must bring them back); 3: + dotAcc
             Core.SaveState(w); Ppu.SaveState(w); Apu.SaveState(w); Cart.SaveState(w);
             w.Write(wram); w.Write(hram); w.Write(ie); w.Write(iflag); w.Write(wramBank); w.Write(joypSelect);
             w.Write(divCounter); w.Write(tima); w.Write(tma); w.Write(tac); w.Write(timaState);
@@ -571,6 +571,7 @@ public sealed class BOARD_GB : IGbCpuBus
             w.Write(DoubleSpeed); w.Write(CycleCount);
             w.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Ppu.FrameBuffer.AsSpan())); w.Write(Ppu.ShadeBuffer);
             w.Write(dotAcc);   // the clock-variant CPUs' (GB-NESCLOCK, GB-SNESCLOCK, GB-HALF...) fraction of a dot: left out, a load kept the live one and the picture drifted (bfuzz undo-mismatch)
+            w.Write(Ppu.OamHigh);
         }
         return ms.ToArray();
     }
@@ -580,7 +581,7 @@ public sealed class BOARD_GB : IGbCpuBus
         using var r = new BinaryReader(new MemoryStream(state));
         if (r.ReadUInt32() != 0x54534247) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         int version = r.ReadInt32();
-        if (version is not (1 or 2 or 3 or 4)) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
+        if (version is not (1 or 2 or 3 or 4 or 5)) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         Core.LoadState(r); Ppu.LoadState(r); Apu.LoadState(r); Cart.LoadState(r);
         r.ReadBytes(wram.Length).CopyTo(wram, 0); r.ReadBytes(hram.Length).CopyTo(hram, 0);
         ie = r.ReadByte(); iflag = r.ReadByte(); wramBank = r.ReadInt32(); joypSelect = r.ReadByte();
@@ -605,5 +606,6 @@ public sealed class BOARD_GB : IGbCpuBus
             r.ReadBytes(Ppu.ShadeBuffer.Length).CopyTo(Ppu.ShadeBuffer, 0);
         }
         dotAcc = version >= 3 ? r.ReadDouble() : 0;
+        if (version >= 5) r.ReadBytes(Ppu.OamHigh.Length).CopyTo(Ppu.OamHigh, 0); else Array.Clear(Ppu.OamHigh);
     }
 }

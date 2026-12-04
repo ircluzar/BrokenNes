@@ -30,6 +30,11 @@ public sealed class PPU_GB
 
     public readonly byte[] Vram = new byte[0x4000];      // 2 banks on CGB
     public readonly byte[] Oam = new byte[0xA0];
+    /// <summary>CGB (revisions up to C, the one emulated): $FEA0-$FEFF is memory behind the same blocking as OAM, with address
+    /// bits 3 and 4 not decoded (24 distinct bytes, each seen at 4 addresses). The DMG reads 00 there and ignores writes.
+    /// gambatte oamdma_src*_busypushFEA1 / busypushFF01: dmg08 reads back 00, cgb04c the pushed 34 / 12; cgb-acid-hell
+    /// writes $FEA0 then $FEB8 and shows its failure screen if $FEA0 kept the first value.</summary>
+    public readonly byte[] OamHigh = new byte[0x60];
     public readonly byte[] BgPalRam = new byte[64], ObjPalRam = new byte[64];
     /// <summary>0xFFRRGGBB, 160x144. Written pixel by pixel; complete at VBlank.</summary>
     public readonly uint[] FrameBuffer = new uint[Width * Height];
@@ -673,8 +678,8 @@ public sealed class PPU_GB
     public void WriteVram(ushort a, byte v) { if (!VramBlocked) { int i = (a & 0x1FFF) | (Model == GbModel.Cgb ? (vbk & 1) << 13 : 0); if (Butcher == null) Vram[i] = v; else Butcher.PictureWrite(Vram, i, v); } }
     /// <summary>Direct VRAM write for CGB HDMA (the transfer happens in HBlank, so blocking does not apply).</summary>
     public void DmaWriteVram(int offset, byte v) => Vram[(offset & 0x1FFF) | (Model == GbModel.Cgb ? (vbk & 1) << 13 : 0)] = v;
-    public byte ReadOam(ushort a) => OamBlocked ? (byte)0xFF : a < 0xFEA0 ? Oam[a - 0xFE00] : (byte)0x00;
-    public void WriteOam(ushort a, byte v) { if (!OamWriteBlocked && a < 0xFEA0) Oam[a - 0xFE00] = v; }
+    public byte ReadOam(ushort a) => OamBlocked ? (byte)0xFF : a < 0xFEA0 ? Oam[a - 0xFE00] : Model == GbModel.Cgb ? OamHigh[(a & ~0x18) - 0xFEA0] : (byte)0x00;
+    public void WriteOam(ushort a, byte v) { if (OamWriteBlocked) return; if (a < 0xFEA0) Oam[a - 0xFE00] = v; else if (Model == GbModel.Cgb) OamHigh[(a & ~0x18) - 0xFEA0] = v; }
 
     public byte ReadRegister(int reg)
     {
