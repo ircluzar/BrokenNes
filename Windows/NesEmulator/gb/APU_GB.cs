@@ -894,7 +894,7 @@ public sealed class APU_GB : IGbApu
             if ((regs[0x00] & 8) != 0) sweepAddend ^= 0x7FF;
             sweepCompletedAddend = oldSweepNegUsed ? sweepAddend : 0;
         }
-        if (waveTimer < 1) waveTimer = 1;
+        if (enabled[2] && waveTimer < 1) waveTimer = 1;   // 0 is the idle value after a power cycle: kept, so save -> load -> save is byte-identical
         if (noiseCountdown < 0) noiseCountdown = 0;
         if (sqCountdown[0] < 0) sqCountdown[0] = 0;
         if (sqCountdown[1] < 0) sqCountdown[1] = 0;
