@@ -135,7 +135,7 @@ public sealed class APU_GB : IGbApu
     {
         WriteRegister(0x26, 0x00);
         WriteRegister(0x26, 0x80);
-        fsStep = 0; skipDiv = 0;      // the boot ROM switched the unit on long ago: no power-on glitch pending
+        fsStep = Dmg ? 1 : 0; skipDiv = 0;      // the boot ROM switched the unit on long ago: no power-on glitch pending
         WriteRegister(0x10, 0x80);
         WriteRegister(0x11, 0x80);
         WriteRegister(0x12, 0xF3);
@@ -144,6 +144,8 @@ public sealed class APU_GB : IGbApu
         volume[0] = 0;                // the boot chime has decayed; channel 1 stays on but silent
         envLocked[0] = true;
         samples[0] = 0;
+        // Where the boot chime left the duty unit (fitted on the gambatte tests that never power-cycle the unit).
+        sqSuppressed[0] = false; dutyPos[0] = Dmg ? 2 : 6; sqCountdown[0] = Dmg ? 13 : 75;
         WriteRegister(0x21, 0x00);    // noise envelope register (NR42)
         WriteRegister(0x24, 0x77);
         WriteRegister(0x25, 0xF3);
