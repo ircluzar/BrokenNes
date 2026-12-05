@@ -228,6 +228,75 @@
         "distinctColors": 3,
         "result": "ok"
       }
+    },
+    {
+      "id": "hc-nes-gen-apu-len7",
+      "kind": "romtest",
+      "rom": "{tests}/coggate/apu_len7.nes",
+      "cpu": "FIX",
+      "ppu": "FIX",
+      "apu": "FIX",
+      "frames": 120,
+      "tags": [
+        "holes-c",
+        "nes",
+        "generated"
+      ],
+      "description": "Generated NROM program (tools/coggate/testroms/gen_nes.py): $4003 length index 7, counts frames until $4015 bit 0 drops and shows the count as a colour; kills nes-apu-length-table.",
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "A96981D338892325",
+        "framesRun": 120,
+        "distinctColors": 1,
+        "result": "ok",
+        "crashInfo": ""
+      }
+    },
+    {
+      "id": "hc-nes-gen-openbus-4016",
+      "kind": "romtest",
+      "rom": "{tests}/coggate/openbus_4016.nes",
+      "cpu": "FIX",
+      "ppu": "FIX",
+      "apu": "FIX",
+      "frames": 120,
+      "tags": [
+        "holes-c",
+        "nes",
+        "generated"
+      ],
+      "description": "Generated NROM program (tools/coggate/testroms/gen_nes.py): shows the open-bus upper bits of a $4016 read as a colour; kills rev-nes-4016-openbus.",
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "60675D87B0CE2325",
+        "framesRun": 120,
+        "distinctColors": 1,
+        "result": "ok",
+        "crashInfo": ""
+      }
+    },
+    {
+      "id": "hc-nes-gen-gxrom-chr2",
+      "kind": "romtest",
+      "rom": "{tests}/coggate/gxrom_chr2.nes",
+      "cpu": "FIX",
+      "ppu": "FIX",
+      "apu": "FIX",
+      "frames": 120,
+      "tags": [
+        "holes-c",
+        "nes",
+        "generated"
+      ],
+      "description": "Generated mapper-66 program (tools/coggate/testroms/gen_nes.py): selects CHR bank 2 (bit 1 of the CHR field); kills nes-map66-chr-mask.",
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "F6A8CBE0DD5EA325",
+        "framesRun": 120,
+        "distinctColors": 1,
+        "result": "ok",
+        "crashInfo": ""
+      }
     }
   ]
 }

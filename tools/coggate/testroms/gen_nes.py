@@ -41,6 +41,7 @@ class Asm:
 
 
 BPL, BMI, BNE, BEQ, BVS, BVC = 0x10, 0x30, 0xD0, 0xF0, 0x70, 0x50
+FF, Z = bytes([0xFF]), bytes([0x00])
 
 
 def common_init(a):
@@ -100,8 +101,8 @@ def sprite0():
     prg = bytearray(16384); prg[:len(code)] = code
     prg[0x3FFA:0x3FFC] = bytes([0x00, 0xC0]); prg[0x3FFC:0x3FFE] = bytes([0x00, 0xC0]); prg[0x3FFE:] = bytes([0x00, 0xC0])
     chr_ = bytearray(8192)
-    chr_[16:24] = b'\xFF' * 8                      # tile 1: colour 1 everywhere (pattern table 0 and 1)
-    chr_[4096 + 16:4096 + 24] = b'\xFF' * 8
+    chr_[16:24] = FF * 8
+    chr_[4096 + 16:4096 + 24] = FF * 8
     return ines(prg, chr_, 0)
 
 
@@ -128,14 +129,93 @@ def m33():
     for n in range(8):                             # 2 KB bank n: tile 1 solid colour (n % 3) + 1
         c = n % 3 + 1
         base = n * 2048 + 16
-        chr_[base:base + 8] = (b'\xFF' if c & 1 else b'\x00') * 8
-        chr_[base + 8:base + 16] = (b'\xFF' if c & 2 else b'\x00') * 8
+        chr_[base:base + 8] = (FF if c & 1 else Z) * 8
+        chr_[base + 8:base + 16] = (FF if c & 2 else Z) * 8
     return ines(prg, chr_, 33)
+
+
+def vwait(a, tag):
+    a.L(tag); a.bit(0x2002); a.br(BPL, tag)
+
+
+def show_colour_from_a(a):
+    """A = a colour: background colour 1 (screen full of tile 1) becomes it, rendering on, then spin."""
+    a.db(0x48)                                     # PHA
+    vwait(a, 'sc_v')
+    ppu_addr(a, 0x3F01); a.db(0x68); a.sta(0x2007)  # PLA, STA $2007
+    a.lda_i(0); a.sta(0x2005); a.sta(0x2005); a.sta(0x2000); a.lda_i(0x0A); a.sta(0x2001)
+    a.L('spin'); a.jmp('spin')
+
+
+def screen_tile1(a):
+    ppu_addr(a, 0x3F00)
+    for v in (0x0F, 0x30):
+        a.lda_i(v); a.sta(0x2007)
+    fill(a, 0x2000, 1, 960, 'nt'); fill(a, 0x23C0, 0, 64, 'at')
+
+
+def nrom(code, org=0xC000):
+    prg = bytearray(16384); prg[:len(code)] = code
+    prg[0x3FFA:] = bytes([0x00, 0xC0]) * 3
+    chr_ = bytearray(8192); chr_[16:24] = FF * 8
+    return ines(prg, chr_, 0)
+
+
+def apu_len():
+    """Pulse 1 length index 7 (6 half-frame clocks on hardware): count the frames until $4015 bit 0 drops; colour $11 + count."""
+    a = Asm(0xC000)
+    common_init(a); screen_tile1(a)
+    a.lda_i(0x00); a.sta(0x4017)                   # 4-step sequence, IRQ allowed off below
+    a.lda_i(0x40); a.sta(0x4017)                   # IRQ inhibit
+    a.lda_i(0x01); a.sta(0x4015)
+    a.lda_i(0x10); a.sta(0x4000)                   # length counting on (halt bit 5 clear), constant volume 0
+    vwait(a, 'w0')
+    a.lda_i(7 << 3); a.sta(0x4003)                 # length index 7
+    a.ldx_i(0)
+    a.L('cnt'); vwait(a, 'w1'); a.db(0xE8)          # INX per frame
+    a.lda(0x4015); a.db(0x29, 0x01); a.br(BNE, 'cnt')   # AND #1
+    a.db(0x8A); a.db(0x18); a.db(0x69, 0x11)       # TXA CLC ADC #$11
+    show_colour_from_a(a)
+    return nrom(a.done())
+
+
+def open_bus_4016():
+    """LDA $4016 (absolute: the bus last held $40, the high byte): bits 7-6 come from the open bus. Colour = (A & $C0) >> 2."""
+    a = Asm(0xC000)
+    common_init(a); screen_tile1(a)
+    a.lda_i(1); a.sta(0x4016); a.lda_i(0); a.sta(0x4016)
+    a.lda(0x4016); a.db(0x29, 0xC0, 0x4A, 0x4A)    # AND #$C0, LSR, LSR
+    show_colour_from_a(a)
+    return nrom(a.done())
+
+
+def gxrom_chr2():
+    """GxROM (mapper 66), 32 KB CHR: select CHR bank 2 (a bus-conflict-safe write to a ROM byte holding $02); tile 1 of bank n is colour n % 3 + 1."""
+    a = Asm(0x8000)
+    common_init(a)
+    ppu_addr(a, 0x3F00)
+    for v in (0x0F, 0x16, 0x2A, 0x12):
+        a.lda_i(v); a.sta(0x2007)
+    fill(a, 0x2000, 1, 960, 'nt'); fill(a, 0x23C0, 0, 64, 'at')
+    a.lda_i(0x02); a.db(0x8D, 0xF0, 0xFF)          # STA $FFF0 (holds $02)
+    vwait(a, 'gv')
+    a.lda_i(0); a.sta(0x2005); a.sta(0x2005); a.sta(0x2000); a.lda_i(0x0A); a.sta(0x2001)
+    a.L('spin'); a.jmp('spin')
+    code = a.done()
+    prg = bytearray(32768); prg[:len(code)] = code
+    prg[0x7FF0] = 0x02
+    prg[0x7FFA:] = bytes([0x00, 0x80]) * 3
+    chr_ = bytearray(32768)
+    for n in range(4):
+        c = n % 3 + 1; base = n * 8192 + 16
+        chr_[base:base + 8] = (FF if c & 1 else Z) * 8
+        chr_[base + 8:base + 16] = (FF if c & 2 else Z) * 8
+    return ines(prg, chr_, 66)
 
 
 if __name__ == '__main__':
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
-    for name, data in (('sprite0_x255.nes', sprite0()), ('m33_mirror_chr.nes', m33())):
+    for name, data in (('sprite0_x255.nes', sprite0()), ('m33_mirror_chr.nes', m33()), ('apu_len7.nes', apu_len()), ('openbus_4016.nes', open_bus_4016()), ('gxrom_chr2.nes', gxrom_chr2())):
         open(os.path.join(out, name), 'wb').write(data)
         print(name, len(data))
