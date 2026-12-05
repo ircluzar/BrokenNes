@@ -14,7 +14,7 @@ internal sealed class InstrumentsPanel
     private const int TitleY = 92, FieldsY = 118, FieldRowH = 30, FieldRows = 7, ExplainY = 330, BlobY = 354, WaveY = 376, WaveH = 60, HexY = 440, HexH = 64, ToolY = 510, StatusY = 608;
     private const int NameW = 132, ControlX = 138, ControlW = 246, LockX = DetailW - 14 - 24;
 
-    private enum Drag { None, ListBar, FieldsBar, HexBar, Slider, Strength }
+    private enum Drag { None, ListBar, FieldsBar, HexBar, Slider, Strength, RipSplit }
 
     private readonly UiCanvas c;
     private readonly ScrollList list = new(UiIds.InstList, UiIds.InstListBar) { RowH = 28 };
@@ -50,7 +50,15 @@ internal sealed class InstrumentsPanel
     private RipPreview? ripPreview;
     private int ripOctaves;
     private (int Row, string Name)? ripRequest;          // the Runaway tree's "Save as preset": the row to rip and the tree's name, done at the next draw
-    private const int RipY = 430, RipH = 218;
+    private const int RipY = 376, RipH = 272;
+    // the key strip (2026-12-05: zones "Auto, editable"): the suggestion from what the game played, edited before Save; the duplicate question ("Detect and ask") once Save found the same sample in the library
+    private BrokenNes2.Presets.ZonePlan? ripZones;
+    private string ripDupAsk = "";
+    private bool ripDupLoadHere;
+    private int dragSplit = -1;
+    private (int X, int W) stripSpan;
+    public string ZoneText => ripZones?.Text ?? "";
+    public string DupAskText => ripDupAsk;
     public bool Ripping => pendingDraft != null && ripPreview != null;
     public string RipText => ripPreview == null ? "" : $"{ripPreview.Title}|{ripPreview.RootText}|{ripPreview.EnvText}|{ripPreview.Duplicate}|{ripPreview.Balance}";
 
@@ -92,7 +100,7 @@ internal sealed class InstrumentsPanel
     public int Strength => strength;
 
     public long Signature() => (provider?.Version ?? -1) * 7 + list.Scroll * 131 + list.Selected * 17 + fieldBar.Pos * 1009 + blobIndex * 31 + strength * 3 + (selField?.GetHashCode() ?? 0)
-        + hex.Signature() + nameInput.Signature() + tagsInput.Signature() + folderInput.Signature() + (pendingDraft != null ? 17 : 0) + ripOctaves * 4099 + (ripPreview?.GetHashCode() ?? 0) + status.GetHashCode() + (int)drag + message.GetHashCode() + (provider?.Notice?.GetHashCode() ?? 0);
+        + hex.Signature() + nameInput.Signature() + tagsInput.Signature() + folderInput.Signature() + (pendingDraft != null ? 17 : 0) + ripOctaves * 4099 + (ripPreview?.GetHashCode() ?? 0) + ZoneText.GetHashCode() + ripDupAsk.GetHashCode() + status.GetHashCode() + (int)drag + message.GetHashCode() + (provider?.Notice?.GetHashCode() ?? 0);
 
     private void Act(ActionResult r) { status = r.Message; statusOk = r.Ok; }
 
@@ -105,7 +113,7 @@ internal sealed class InstrumentsPanel
     public void Cancel()
     {
         drag = Drag.None; list.BarUp(); fieldBar.Up(); hex.BarUp(); hex.Blur();
-        pendingDraft = null; ripPreview = null; ripRequest = null; nameInput.Blur(); tagsInput.Blur(); folderInput.Blur();
+        pendingDraft = null; ripPreview = null; ripRequest = null; ripZones = null; ripDupAsk = ""; nameInput.Blur(); tagsInput.Blur(); folderInput.Blur();
     }
 
     /// <summary>The Runaway tree's "Save as preset": rip list row <paramref name="row"/> under the tree's name (done at the next draw, when the model is there).</summary>
@@ -183,9 +191,11 @@ internal sealed class InstrumentsPanel
         c.Txt(dc, rp.EnvText, UiCanvas.R(x + 56, y, w - 56 - balW, 20), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.Text, c.FontSmall);
         if (balW > 0) c.Txt(dc, "Balance " + rp.Balance, UiCanvas.R(x + w - balW + 8, y, balW - 8, 20), Win32.DT_RIGHT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.Dim, c.FontSmall);
         y += 22;
-        string line = rp.Duplicate.Length > 0 ? rp.Duplicate : rp.Notes;
-        c.Txt(dc, line, UiCanvas.R(x, y, w, 20), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, rp.Duplicate.Length > 0 ? UiCanvas.Warn : UiCanvas.Faint, c.FontSmall);
+        string line = ripDupAsk.Length > 0 ? ripDupAsk : rp.Duplicate.Length > 0 ? rp.Duplicate : rp.Notes;
+        c.Txt(dc, line, UiCanvas.R(x, y, w, 20), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, ripDupAsk.Length > 0 || rp.Duplicate.Length > 0 ? UiCanvas.Warn : UiCanvas.Faint, c.FontSmall);
         y += 24;
+        DrawKeyStrip(dc, x, y, w);
+        y += 54;
         int half = (w - 8) / 2;
         c.Txt(dc, "Tags", UiCanvas.R(x, y, 56, 28), Win32.DT_LEFT | UiCanvas.Mid, UiCanvas.Dim, c.FontLabel);
         tagsInput.Draw(c, dc, UiCanvas.R(x + 56, y, half - 56, 28));
@@ -193,9 +203,47 @@ internal sealed class InstrumentsPanel
         folderInput.Draw(c, dc, UiCanvas.R(x + half + 64, y, w - half - 64, 28));
         y += 36;
         c.Button(dc, UiIds.RipAudition, "Audition", UiCanvas.R(x, y, 96, 30));
-        c.Button(dc, UiIds.RipSave, "Save", UiCanvas.R(x + w - 74 - 170 - 80, y, 74, 30), primary: true);
-        c.Button(dc, UiIds.RipSaveLoad, "Save and load here", UiCanvas.R(x + w - 74 - 170, y, 164, 30));
+        if (ripDupAsk.Length > 0)
+        {
+            c.Button(dc, UiIds.RipUseExisting, "Use existing", UiCanvas.R(x + w - 74 - 180 - 124, y, 118, 30), primary: true);
+            c.Button(dc, UiIds.RipVariant, "Save as new variant", UiCanvas.R(x + w - 74 - 180, y, 174, 30));
+        }
+        else
+        {
+            c.Button(dc, UiIds.RipSave, "Save", UiCanvas.R(x + w - 74 - 170 - 80, y, 74, 30), primary: true);
+            c.Button(dc, UiIds.RipSaveLoad, "Save and load here", UiCanvas.R(x + w - 74 - 170, y, 164, 30));
+        }
         c.Button(dc, UiIds.RipCancel, "Cancel", UiCanvas.R(x + w - 74, y, 74, 30));
+    }
+
+    /// <summary>The key strip: keys 0..127 left to right, one band per zone (its sample's number; a click gives the zone the next sample heard on the voice, a double click removes it), a handle on every split to drag.</summary>
+    private void DrawKeyStrip(nint dc, int x, int y, int w)
+    {
+        c.Txt(dc, "Zones", UiCanvas.R(x, y, 56, 18), Win32.DT_LEFT | UiCanvas.Mid, UiCanvas.Dim, c.FontSmall);
+        var z = ripZones;
+        string info = z == null ? "one sample" : z.Zoned ? $"{z.Spans.Count} samples, suggested from what the game played: drag a split, click a zone to change its sample" : "one sample (the game played no other sample as this instrument)";
+        c.Txt(dc, info, UiCanvas.R(x + 56, y, w - 56, 18), Win32.DT_LEFT | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.Faint, c.FontSmall);
+        int sx = x, sw = w, sy = y + 20, sh = 28;
+        stripSpan = (sx, sw);
+        c.Fill(dc, UiCanvas.R(sx, sy, sw, sh), UiCanvas.Field);
+        if (z == null) return;
+        int KeyX(int k) => sx + (int)Math.Round(k * (double)sw / 128);
+        int[] colours = [UiCanvas.Wave, UiCanvas.Good, UiCanvas.Warn, UiCanvas.Accent];
+        for (int i = 0; i < z.Spans.Count; i++)
+        {
+            var s = z.Spans[i];
+            var r = UiCanvas.R(KeyX(s.Lo), sy, Math.Max(2, KeyX(s.Hi + 1) - KeyX(s.Lo)), sh);
+            c.Fill(dc, UiCanvas.R(r.Left, sy + sh - 4, r.Right - r.Left, 4), colours[i % colours.Length]);
+            c.Txt(dc, $"#{s.Srcn} {BrokenNes2.Record.RecRoot.NoteName(s.Lo)}-{BrokenNes2.Record.RecRoot.NoteName(s.Hi)}", UiCanvas.R(r.Left + 2, sy, r.Right - r.Left - 4, sh - 4), Win32.DT_CENTER | UiCanvas.Mid | Win32.DT_END_ELLIPSIS, UiCanvas.Text, c.FontSmall);
+            c.AddHit(UiIds.RipZone + i, r);
+        }
+        for (int i = 0; i + 1 < z.Spans.Count; i++)
+        {
+            int hx = KeyX(z.Spans[i].Hi + 1);
+            var h = UiCanvas.R(hx - 4, sy - 2, 8, sh + 4);
+            c.Fill(dc, UiCanvas.R(hx - 1, sy - 2, 3, sh + 4), UiCanvas.White);
+            c.AddHit(UiIds.RipSplit + i, h);
+        }
     }
 
     private void DrawMessage(nint dc, string text, string more)
@@ -435,7 +483,20 @@ internal sealed class InstrumentsPanel
                 case UiIds.RipAudition: if (rl != null) Act(rl.AuditionRip(pendingDraft!, ripOctaves)); return false;
                 case UiIds.RipSave: CommitName(nameInput.Text); return false;
                 case UiIds.RipSaveLoad: CommitName(nameInput.Text, loadHere: true); return false;
+                case UiIds.RipUseExisting: CommitName(nameInput.Text, ripDupLoadHere, BrokenNes2.Presets.RipDup.UseExisting); return false;
+                case UiIds.RipVariant: CommitName(nameInput.Text, ripDupLoadHere, BrokenNes2.Presets.RipDup.NewVariant); return false;
                 case UiIds.RipCancel: CancelName(); return false;
+            }
+            if (ripZones != null && id >= UiIds.RipSplit && id < UiIds.RipSplit + 31 && id - UiIds.RipSplit + 1 < ripZones.Spans.Count) { dragSplit = id - UiIds.RipSplit; drag = Drag.RipSplit; ripDupAsk = ""; return true; }
+            if (ripZones != null && id >= UiIds.RipZone && id < UiIds.RipZone + 32 && id - UiIds.RipZone < ripZones.Spans.Count)
+            {
+                int zi = id - UiIds.RipZone;
+                ripDupAsk = "";
+                if (doubleClick) { if (ripZones.Remove(zi) is { } no) Act(ActionResult.Refused(no)); return false; }
+                var cand = ripZones.Candidates;
+                int at = Array.IndexOf(cand, ripZones.Spans[zi].Srcn);
+                if (cand.Length > 1) ripZones.Assign(zi, cand[(at + 1) % cand.Length]);
+                return false;
             }
             if (list.RowOf(id) < 0 && !list.OwnsBar(id)) return false;
         }
@@ -555,6 +616,8 @@ internal sealed class InstrumentsPanel
         // a SNES sample opens the rip dialog (name, root, envelope, duplicates, tags, folder, audition); anything else the plain name field
         ripOctaves = 0;
         ripPreview = UiMutate.Has(UiMutate.RipDialogOff) ? null : (lib as IPresetRip)?.PreviewRip(draft, 0);
+        ripZones = ripPreview != null ? (lib as IPresetRip)?.SuggestZones(draft) : null;
+        ripDupAsk = "";
         pendingDraft = draft;
         nameInput.Text = ripPreview?.Name ?? draft.Name;
         tagsInput.Text = ripPreview?.Tags ?? "";
@@ -563,7 +626,7 @@ internal sealed class InstrumentsPanel
         Act(ActionResult.Done(ripPreview != null ? "Check the rip, then Save (Enter)." : "Name the preset, then press Enter."));
     }
 
-    private void CommitName(string text, bool loadHere = false)
+    private void CommitName(string text, bool loadHere = false, BrokenNes2.Presets.RipDup dup = BrokenNes2.Presets.RipDup.Ask)
     {
         var draft = pendingDraft;
         var lib = UiServices.Presets;
@@ -572,10 +635,18 @@ internal sealed class InstrumentsPanel
         if (name.Length == 0) { Act(ActionResult.Refused("A preset needs a name.")); return; }
         if (ripPreview != null && lib is IPresetRip rl)
         {
-            var r = rl.AddRip(draft, name, folderInput.Text, tagsInput.Text, ripOctaves, loadHere);
+            // the zones as the user left them (a deliberate bug saves the fresh suggestion instead)
+            var zones = BrokenNes2.Presets.PresetMutants.On(BrokenNes2.Presets.PresetMutants.ZoneEditsDropped) ? rl.SuggestZones(draft) : ripZones;
+            if (dup == BrokenNes2.Presets.RipDup.Ask && rl.DuplicateOf(draft, ripOctaves, zones) is { Length: > 0 } q)
+            {
+                ripDupAsk = q; ripDupLoadHere = loadHere;               // "Detect and ask": the dialog shows Use existing / Save as new variant
+                Act(ActionResult.Done(q));
+                return;
+            }
+            var r = rl.AddRip(draft, name, folderInput.Text, tagsInput.Text, ripOctaves, loadHere, zones, dup == BrokenNes2.Presets.RipDup.Ask ? BrokenNes2.Presets.RipDup.NewVariant : dup);
             Act(r);
             if (!r.Ok) return;                       // the dialog stays: the user can fix the name or the folder
-            pendingDraft = null; ripPreview = null; nameInput.Blur(); tagsInput.Blur(); folderInput.Blur();
+            pendingDraft = null; ripPreview = null; ripZones = null; ripDupAsk = ""; nameInput.Blur(); tagsInput.Blur(); folderInput.Blur();
             return;
         }
         pendingDraft = null;
@@ -586,7 +657,7 @@ internal sealed class InstrumentsPanel
     private void CancelName()
     {
         if (pendingDraft == null) return;
-        pendingDraft = null; ripPreview = null;
+        pendingDraft = null; ripPreview = null; ripZones = null; ripDupAsk = "";
         nameInput.Blur(); tagsInput.Blur(); folderInput.Blur();
         Act(ActionResult.Done("Cancelled: nothing was added to the library."));
     }
@@ -599,6 +670,9 @@ internal sealed class InstrumentsPanel
             case Drag.FieldsBar: if (!UiMutate.Has(UiMutate.FieldsNoScroll)) fieldBar.Drag(y); break;
             case Drag.HexBar: hex.BarDrag(y); break;
             case Drag.Strength: strength = strengthSlider.ValueAt(x); break;
+            case Drag.RipSplit:
+                if (ripZones != null && dragSplit >= 0 && stripSpan.W > 0) ripZones.MoveSplit(dragSplit, (int)Math.Round((x - stripSpan.X) * 128.0 / stripSpan.W) - 1);
+                break;
             case Drag.Slider:
                 if (dragSlot >= 0 && provider != null) { int idx = fieldBar.Pos + dragSlot; if (idx < fields.Count) SliderTo(dragSlot, fields[idx], x); }
                 break;
@@ -607,7 +681,7 @@ internal sealed class InstrumentsPanel
 
     public void Up()
     {
-        drag = Drag.None; dragSlot = -1;
+        drag = Drag.None; dragSlot = -1; dragSplit = -1;
         list.BarUp(); fieldBar.Up(); hex.BarUp();
     }
 

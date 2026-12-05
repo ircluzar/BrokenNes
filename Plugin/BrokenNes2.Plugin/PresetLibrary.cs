@@ -337,7 +337,9 @@ internal sealed class PresetLibrary : IPresetLibrary, IPresetCapture, IPresetRip
     // ---- SNES instrument management (2026-12-03): the rip dialog (IPresetRip) ----
 
     /// <summary>The draft made a preset and ripped: the root (moved by <paramref name="octaves"/>), the envelope from the listen window, the name from the tree or the rip.</summary>
-    private PresetData? RipOf(PresetDraft draft, int octaves, out RipPlan? plan, out string? problem)
+    private PresetData? RipOf(PresetDraft draft, int octaves, out RipPlan? plan, out string? problem) => RipOf(draft, octaves, null, out plan, out problem);
+
+    private PresetData? RipOf(PresetDraft draft, int octaves, ZonePlan? zones, out RipPlan? plan, out string? problem)
     {
         plan = null;
         var host = PresetHost.Current;
@@ -353,16 +355,43 @@ internal sealed class PresetLibrary : IPresetLibrary, IPresetCapture, IPresetRip
         if (plan == null) return null;
         LastRipFacts = plan.Facts;
         problem = PresetRip.Apply(d, plan, sha, host.Emulator.FramesRun);
+        if (problem == null && zones != null && zones.Primary == d.Index) problem = ZoneSuggest.Build(d, zones, ZoneSuggest.FactsOf(snap));
         return problem == null ? d : null;
+    }
+
+    public ZonePlan? SuggestZones(PresetDraft draft)
+    {
+        if (draft.Payload is not InstrumentPayload pl || pl.Console != ConsoleId.Snes) return null;
+        if (PresetHost.Current?.Emulator?.Snapshot is not { } snap) return null;
+        var inst = InstrumentCodec.Unpack(pl.Packed, out _);
+        if (inst == null) return null;
+        var plan = ZoneSuggest.Suggest(snap, inst.Index);
+        if (PresetMutants.On(PresetMutants.ZonesNotSuggested)) plan = new ZonePlan { Primary = inst.Index, Spans = [new ZoneSpan { Srcn = inst.Index, Lo = 0, Hi = 127 }], Candidates = [inst.Index] };
+        return plan;
+    }
+
+    /// <summary>The question to ask when the library holds the same samples (2026-12-05: "Detect and ask"), "" when it does not.</summary>
+    private string DupQuestion(PresetData d)
+    {
+        var (same, variant) = Twin(d);
+        return same != null ? $"Already in the library as \"{same.Name}\" (same sample and sound): use it, or save this as a new variant?"
+            : variant != null ? $"The same sample is in the library as \"{variant.Name}\" (another envelope, root or zones): use it, or save this as a new variant?" : "";
+    }
+
+    public string DuplicateOf(PresetDraft draft, int octaves, ZonePlan? zones)
+    {
+        var d = RipOf(draft, octaves, zones, out _, out _);
+        return d == null ? "" : DupQuestion(d);
     }
 
     /// <summary>The library entry with the same samples and sound as <paramref name="d"/> (section 2.4), or one with the same samples only (a variant), or null.</summary>
     private (StoreEntry? Same, StoreEntry? Variant) Twin(PresetData d)
     {
-        string sk = PresetPrint.SampleKey(d), so = PresetPrint.SoundKey(d);
-        if (sk.Length == 0) return (null, null);
-        var all = Store.Entries.Concat(Extras.SelectMany(x => x.Entries)).Where(e => e.Problem == null && e.SampleKey == sk).ToList();
-        return (all.FirstOrDefault(e => e.SoundKey == so), all.FirstOrDefault(e => e.SoundKey != so));
+        if (PresetPrint.SampleKey(d).Length == 0) return (null, null);
+        Store.Refresh(force: true);                    // (files moved or deleted outside the plugin since the last listing)
+        foreach (var x in Extras) x.Refresh(force: true);
+        var (same, variant) = LibraryDup.Find(Store.Entries.Concat(Extras.SelectMany(x => x.Entries)), d);
+        return PresetMutants.On(PresetMutants.DupNotAsked) ? (null, null) : (same, variant);
     }
 
     public RipPreview? PreviewRip(PresetDraft draft, int octaves)
@@ -392,14 +421,38 @@ internal sealed class PresetLibrary : IPresetLibrary, IPresetCapture, IPresetRip
         return host.StartAuditionAt(play, plan.Drum ? 60 : (int)Math.Round(plan.Root.Midi));
     }
 
-    public ActionResult AddRip(PresetDraft draft, string name, string folder, string tags, int octaves, bool loadHere)
+    public ActionResult AddRip(PresetDraft draft, string name, string folder, string tags, int octaves, bool loadHere) => AddRip(draft, name, folder, tags, octaves, loadHere, null, RipDup.NewVariant);
+
+    public ActionResult AddRip(PresetDraft draft, string name, string folder, string tags, int octaves, bool loadHere, ZonePlan? zones, RipDup dup)
     {
-        var d = RipOf(draft, octaves, out _, out string? why);
+        var d = RipOf(draft, octaves, zones, out _, out string? why);
         if (d == null) return ActionResult.Refused("This instrument cannot be kept as a preset: " + why);
         name = (name ?? "").Trim();
         if (name.Length == 0) return ActionResult.Refused("A preset needs a name.");
         d.Name = name.Length > PresetFile.MaxName ? name[..PresetFile.MaxName] : name;
         d.UserTags = SplitTags(tags);
+        if (dup != RipDup.NewVariant)
+        {
+            var (same, variant) = Twin(d);
+            var have = same ?? variant;
+            if (have != null)
+            {
+                if (dup == RipDup.Ask) return ActionResult.Refused(DupQuestion(d));
+                // "Use existing": nothing is written; the library's one is loaded here when asked
+                int xi = Extras.FindIndex(x => x.Entries.Contains(have));
+                string id = xi >= 0 ? $"@{xi}/{have.Id}" : have.Id;
+                if (loadHere && PresetHost.Current is { } h0)
+                {
+                    var (st, rid) = At(id);
+                    var file = st.PathOf(rid) is { } path && File.Exists(path) ? File.ReadAllBytes(path) : null;
+                    if (file == null) return ActionResult.Refused($"\"{have.Name}\" is in the library but its file cannot be read.");
+                    var lr0 = h0.LoadPresetFile(file, id);
+                    return lr0.Ok ? ActionResult.Done($"Kept the library's \"{have.Name}\" (nothing new written); this instance plays it now.") : ActionResult.Refused($"\"{have.Name}\" could not be loaded here: " + lr0.Message);
+                }
+                return ActionResult.Done($"Kept the library's \"{have.Name}\": nothing new was written.");
+            }
+        }
+        if (dup == RipDup.NewVariant && Twin(d) is var (s2, v2) && (s2 ?? v2) != null) LibraryDup.MarkVariant(d);
         var bytes = PresetFile.TryWrite(d, out why);
         if (bytes == null) return ActionResult.Refused("This instrument cannot be kept as a preset: " + why);
         var r = Store.AddIn(bytes, d, string.IsNullOrWhiteSpace(folder) ? PresetStore.CategoryFolder(d.SourceGame) : folder);

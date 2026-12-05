@@ -176,6 +176,13 @@ public interface IPresetRip
     RipPreview? PreviewRip(PresetDraft draft, int octaves);
     ActionResult AuditionRip(PresetDraft draft, int octaves);
     ActionResult AddRip(PresetDraft draft, string name, string folder, string tags, int octaves, bool loadHere);
+    /// <summary>2026-12-05 (the instrument library): the key zones suggested from what the game played with the draft's sample (one zone when it played it alone), null when there is nothing to suggest.</summary>
+    BrokenNes2.Presets.ZonePlan? SuggestZones(PresetDraft draft);
+    /// <summary>What the library already holds of this rip with these zones: "" when nothing, else the question the dialog asks ("Use existing" / "Save as new variant").</summary>
+    string DuplicateOf(PresetDraft draft, int octaves, BrokenNes2.Presets.ZonePlan? zones);
+    /// <summary>Save with the zones and the duplicate answer: <paramref name="dup"/> Ask refuses with the question when the library holds the same sample; UseExisting keeps the library's one (loads it here when
+    /// asked); NewVariant writes it beside it.</summary>
+    ActionResult AddRip(PresetDraft draft, string name, string folder, string tags, int octaves, bool loadHere, BrokenNes2.Presets.ZonePlan? zones, BrokenNes2.Presets.RipDup dup);
 }
 
 /// <summary>The library's section 4 additions (optional, implemented by the real library): the user's tags, audition at any key, the duplicates filter, read-only folders, export of the three files, and files dropped on the window.</summary>

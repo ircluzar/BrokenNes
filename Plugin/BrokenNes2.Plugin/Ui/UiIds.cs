@@ -52,6 +52,8 @@ internal static class UiIds
     public const int SendName = 1194, SendOk = 1195, SendCancel = 1196;       // the name field that "Send to Presets" opens (round 6, presets)
     // SNES instrument management (2026-12-03): the rip dialog "Send to Presets" opens for a SNES sample (its back stops clicks reaching what is under it)
     public const int RipBack = 1500, RipTags = 1501, RipFolder = 1502, RipOctDown = 1503, RipOctUp = 1504, RipAudition = 1505, RipSave = 1506, RipSaveLoad = 1507, RipCancel = 1508;
+    // the instrument library (2026-12-05): the duplicate question's answers, the key strip's split handles (+ split 0..30) and zone bands (+ zone 0..31)
+    public const int RipUseExisting = 1509, RipSplit = 1510, RipZone = 1550, RipVariant = 1590;
     public const int FieldBase = 1200;            // + visible row 0..11 * FieldStride + part
     public const int FieldStride = 8;
     public const int PartControl = 0, PartMinus = 1, PartPlus = 2, PartLock = 3, PartSelect = 4;

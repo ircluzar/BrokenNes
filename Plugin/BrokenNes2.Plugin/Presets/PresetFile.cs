@@ -551,6 +551,8 @@ internal static class PresetMutants
         NoteNotChecked = 16, NoteRecipesDropped = 17, VoiceIgnored = 18,
         // SNES instrument management (2026-12-03): the rip, the library and the export
         RipRingIgnored = 19, RipRootOctaveOff = 20, RipTuneNotBaked = 21, RipRampDropped = 22, DedupByteIdentity = 23, ExtraRootWritable = 24, ExportLoopDropped = 25, DropIgnored = 26, ExtrasDropped = 27, FormatBumped = 28,
-        RipLoopSnapIgnored = 29, RipKeepsGamePan = 30;
+        RipLoopSnapIgnored = 29, RipKeepsGamePan = 30,
+        // the instrument library (2026-12-05): the rip dialog saves without asking about a duplicate; the dialog suggests one zone whatever the game played; the dialog saves the suggestion, not the user's dragged splits
+        DupNotAsked = 31, ZonesNotSuggested = 32, ZoneEditsDropped = 33;
     public static bool On(int m) => Active == m;
 }

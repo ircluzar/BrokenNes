@@ -283,6 +283,8 @@ public sealed unsafe partial class Bn2Editor
                     9 => instPanel?.SelectedName,
                     17 => instPanel?.NameText,                // the name field "Send to Presets" opens (round 6, presets)
                     20 => instPanel?.RipText,                 // the rip dialog: title|root|envelope|duplicate|balance (SNES instrument management)
+                    21 => instPanel?.ZoneText,                // the rip dialog's key strip: "#8 0-59 | #9 60-127" (2026-12-05)
+                    22 => instPanel?.DupAskText,              // the rip dialog's duplicate question, "" when none
                     18 => presetPickMessage,                  // what the Emulator tab's preset picker last said
                     19 => plugin.PresetNote,                  // the note about the project's preset, if any
                     12 => tabError,

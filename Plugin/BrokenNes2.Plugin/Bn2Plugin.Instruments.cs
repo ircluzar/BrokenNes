@@ -88,7 +88,20 @@ public sealed unsafe partial class Bn2Plugin
                 emu.ReplaceSnapshotForTests(s);
                 return 0;
             }
-            case 312: InstrumentMutants.Active = (int)value; return 0;       // tests only: switches one of the library's deliberate bugs on (0 = none); the self-test shows its checks catch each
+            case 312: InstrumentMutants.Active = (int)value; return 0;
+            case 313:     // tests only (the instrument library, 2026-12-05): a made-up listening window on the SNES working copy, <index> ints at <value>, 8 per note (voice, start, end, srcn, pitch, ADSR1, ADSR2, GAIN) (0 done, 1 no copy)
+            {
+                if (emu?.Snapshot is not SpcSnapshot cur || index % 8 != 0) return 1;
+                var ints = new ReadOnlySpan<int>((void*)value, (int)index).ToArray();
+                var notes = new List<SpcRecipes.SpcNote>();
+                for (int i = 0; i + 8 <= ints.Length; i += 8)
+                    notes.Add(new SpcRecipes.SpcNote(ints[i], ints[i + 1], ints[i + 2], true, new SpcRecipe { Srcn = ints[i + 3], Pitch = ints[i + 4], Adsr1 = ints[i + 5], Adsr2 = ints[i + 6], Gain = ints[i + 7], VolL = 100, VolR = 60, LengthSamples = ints[i + 2] - ints[i + 1], KeyedOff = true, Uses = 1 }));
+                var ns = cur.WithOverlay(cur.Overlay);
+                ns.ListenNotes = notes;
+                ns.ListenSeconds = notes.Count == 0 ? 0 : notes.Max(x => x.End) / 32000.0;
+                emu.ReplaceSnapshotForTests(ns);
+                return 0;
+            }       // tests only: switches one of the library's deliberate bugs on (0 = none); the self-test shows its checks catch each
             default: return 0;
         }
     }

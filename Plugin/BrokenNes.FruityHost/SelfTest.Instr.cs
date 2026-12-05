@@ -37,6 +37,8 @@ public sealed unsafe partial class SelfTest
             ramp.D.UserTags = ["ramp"];
             list.Add(("a rip with a one-zone software-GAIN envelope (NOTE v6) + GRC1", PresetFile.TryWrite(ramp.D, out why) ?? throw new InvalidOperationException(why)));
         }
+        // 2026-12-05: a zoned rip (the key-zone suggester's two samples, NOTE v6 with a companion sample's bytes): an older DLL must still load and play it
+        if (LibChecks.ZonedRip(out _, out why) is { } zd) { zd.UserTags = ["zones"]; list.Add(("a zoned rip (two samples, NOTE v6 + the second sample's bytes)", PresetFile.TryWrite(zd, out why) ?? throw new InvalidOperationException(why))); }
         string? dir = Environment.GetEnvironmentVariable("BROKENNES_INSTR_RIPS");
         if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
             foreach (var f in Directory.EnumerateFiles(dir, "*.bn2preset").Order().Take(12)) list.Add(("real rip " + Path.GetFileName(f), File.ReadAllBytes(f)));
@@ -145,6 +147,20 @@ public sealed unsafe partial class SelfTest
                 t.Expect(tt.Failures.Count > 0, "the rip dialog check did not notice the deliberate bug 'no rip dialog'");
                 if (tt.Failures.Count > 0) t.Note($"deliberate bug 'no rip dialog' caught: {Trim(tt.Failures[0])}");
             }
+            // the instrument library (2026-12-05): the key strip (suggested zones, a dragged split saved) and the duplicate question (Use existing / Save as new variant), with their deliberate bugs
+            foreach (var f in Directory.EnumerateFiles(libDir, "*", SearchOption.AllDirectories)) File.Delete(f);
+            foreach (var f in Directory.EnumerateFiles(extraDir, "*", SearchOption.AllDirectories)) File.Delete(f);      // (the shared folder holds a zoned rip of the same game: it would be the duplicate)
+            InstrOnSta(t, tt => InstrZoneUi(tt, libDir));
+            foreach (var (id, what) in new (int, string)[] { (PresetMutants.ZonesNotSuggested, "the dialog suggests one zone"), (PresetMutants.ZoneEditsDropped, "a dragged split is not saved"), (PresetMutants.DupNotAsked, "a duplicate is saved without asking") })
+            {
+                foreach (var f in Directory.EnumerateFiles(libDir, "*", SearchOption.AllDirectories)) File.Delete(f);
+                var tt = new T();
+                using (var probe = lib.Create()) probe.Test(HkPMutant, 0, id);
+                try { InstrOnSta(tt, x => InstrZoneUi(x, libDir)); }
+                finally { using var probe = lib.Create(); probe.Test(HkPMutant, 0, 0); }
+                t.Expect(tt.Failures.Count > 0, $"the key strip / duplicate check did not notice the deliberate bug '{what}'");
+                if (tt.Failures.Count > 0) t.Note($"deliberate bug '{what}' caught: {Trim(tt.Failures[0])}");
+            }
             foreach (var (id, what) in new (int, string)[] { (PresetMutants.DropIgnored, "a dropped preset is ignored"), (PresetMutants.ExtraRootWritable, "a read-only folder can be renamed in and deleted from") })
             {
                 foreach (var f in Directory.EnumerateFiles(libDir, "*", SearchOption.AllDirectories)) File.Delete(f);
@@ -166,7 +182,7 @@ public sealed unsafe partial class SelfTest
         }
     }
 
-    private const int UiMutRipDialogOff = 1 << 28, UiTreeSaveAs = 1800, UiRipOctUp = 1504, UiRipSave = 1506;
+    private const int UiMutRipDialogOff = 1 << 28, UiTreeSaveAs = 1800, UiRipOctUp = 1504, UiRipSave = 1506, UiRipVariantId = 1590;
 
     /// <summary>The Runaway tree's "Save as preset" and the rip dialog with real clicks: a SNES game frozen with its made-up sound memory, a sample row picked in the Game view's tree,
     /// Save as preset opens the Instruments view with the rip dialog (title, root, envelope), + oct moves the root, Save writes a preset whose rip details and root are filled.</summary>
@@ -216,12 +232,118 @@ public sealed unsafe partial class SelfTest
             t.Expect(after != before || before.Contains("drum"), $"+ oct left the root as it was: '{before}' -> '{after}'");
             UiClick(t, a, UiRipSave, "Save");
             Win32Host.Pump(50);
+            // (2026-12-05: the read-only folder holds a rip of the same sample: the dialog asks; this check keeps the new one)
+            if (UiText(pa, 22).Length > 0 && UiRect(a, UiRipVariantId) != null) { UiClick(t, a, UiRipVariantId, "Save as new variant"); Win32Host.Pump(50); }
             var files = Directory.EnumerateFiles(libDir, "*.bn2preset", SearchOption.AllDirectories).ToList();
             var d = files.Count == 1 ? PresetFile.Read(File.ReadAllBytes(files[0])).Data : null;
             t.Expect(d != null && d.Name == "Tree rip" && d.Rip != null && Path.GetFileName(sfc).StartsWith(d.Rip.Game) && d.Rip.Game.Length > 0 && d.Root != null && d.Tags.Contains("rip") && pa.Test(420, 13) == 0,
                 $"Save: {files.Count} files, name '{d?.Name}', rip '{d?.Rip?.Game}', root {d?.Root?.Midi:0.0} ({d?.Root?.How}), tags [{string.Join(", ", d?.Tags ?? [])}], dialog {pa.Test(420, 13)}: '{UiText(pa, 3)}'");
             var di = d == null ? null : BrokenNes2.Instruments.InstrumentCodec.Unpack(d.Instrument, out _);
             t.Expect(di != null && di.Get("vol.l") == di.Get("vol.r") && di.Get("vol.l") >= 0 && d!.Rip?.GameVol.Length == 2, $"Save: the rip is not centred (balance {di?.Get("vol.l")}/{di?.Get("vol.r")}, game [{string.Join(", ", d?.Rip?.GameVol ?? [])}])");
+        }
+        finally
+        {
+            try { File.Delete(sfc); } catch (IOException) { }
+        }
+    }
+
+    private const int UiRipCancel = 1508, UiRipUseExisting = 1509, UiRipSplit = 1510, UiRipZone = 1550, UiRipVariant = 1590, HkListen = 313;
+
+    /// <summary>Opens the rip dialog (the tree's Save as preset) on a sample of the made-up zones game (LibChecks.Game: voice 0 plays samples 1 and 2 as one instrument), cancelling the dialog on other samples.</summary>
+    private bool OpenZoneRip(T t, UiCtx a, out string title)
+    {
+        var pa = a.P;
+        title = "";
+        UiTabTo(t, a, UiTab0, "Game");
+        Win32Host.Pump(100);
+        int items = (int)pa.Test(895, 4);
+        for (int it = 0; it < items; it++)
+        {
+            if (pa.Test(400) != 0) { UiTabTo(t, a, UiTab0, "Game"); Win32Host.Pump(60); }
+            long row = pa.Test(898, it);
+            if (row < 0) continue;
+            UiClick(t, a, LyTreeRow + (int)row, $"tree item {it}");
+            Win32Host.Pump(30);
+            if (UiRect(a, UiTreeSaveAs) == null) continue;
+            UiClick(t, a, UiTreeSaveAs, "Save as preset");
+            Win32Host.Pump(150);
+            if (pa.Test(400) != 1 || pa.Test(420, 13) != 1) continue;
+            title = UiText(pa, 20).Split('|')[0];
+            if (title.StartsWith("Rip of sample 1 ") || title.StartsWith("Rip of sample 2 ")) return true;
+            UiClick(t, a, UiRipCancel, "Cancel");
+            Win32Host.Pump(30);
+        }
+        return false;
+    }
+
+    /// <summary>The key strip and the duplicate question with real clicks and a real drag: the suggestion shows samples 1 and 2; the split dragged to key 60 is what Save writes (a zoned preset, NOTE v6);
+    /// the same rip again asks, "Use existing" writes nothing, "Save as new variant" writes a second file tagged variant.</summary>
+    private void InstrZoneUi(T t, string libDir)
+    {
+        string sfc = Path.Combine(Path.GetTempPath(), $"bn2_{Guid.NewGuid():N}.sfc");
+        File.WriteAllBytes(sfc, MakeSnesRom());
+        try
+        {
+            using var a = OpenModelTab(2, sfc, "");
+            var pa = a.P;
+            UiFreeze(a);
+            InstallSnes(pa, ImodelData.SnesWithSamples());
+            LibChecks.Game(out var notes);
+            var ints = notes.SelectMany(n => new[] { n.Voice, (int)n.Start, (int)n.End, n.Recipe.Srcn, n.Recipe.Pitch, n.Recipe.Adsr1, n.Recipe.Adsr2, n.Recipe.Gain }).ToArray();
+            fixed (int* ip = ints) t.Expect(pa.Test(HkListen, ints.Length, (nint)ip) == 0, "the made-up listening window was not taken");
+            List<string> Files() => Directory.EnumerateFiles(libDir, "*.bn2preset", SearchOption.AllDirectories).ToList();
+
+            // 1. the suggestion, a dragged split, Save
+            if (!OpenZoneRip(t, a, out string title)) { t.Expect(false, "the rip dialog never opened on sample 1 or 2 of the made-up zones game"); return; }
+            string zones = UiText(pa, 21);
+            t.Note($"{title}: key strip '{zones}'");
+            t.Expect(zones.Contains("#1 ") && zones.Contains("#2 ") && zones.Count(ch => ch == '|') == 1, $"the key strip shows '{zones}', expected samples 1 and 2 (the game played them as one instrument)");
+            var z0 = UiRect(a, UiRipZone); var z1 = UiRect(a, UiRipZone + 1); var sp = UiRect(a, UiRipSplit);
+            if (z0 == null || z1 == null || sp == null) { t.Expect(false, "the key strip has no zones or split handle on screen"); return; }
+            int sx = z0.Value.X, sw = z1.Value.X + z1.Value.W - sx;
+            int tx = sx + (int)Math.Round(61 * sw / 128.0), ty = sp.Value.Y + sp.Value.H / 2;
+            Win32Host.Drag(a.Hwnd, sp.Value.X + sp.Value.W / 2, ty, tx, ty);
+            Win32Host.Pump(30);
+            string moved = UiText(pa, 21);
+            t.Expect(moved.Contains(" 0-60 |") && moved.Contains("| #") && moved.EndsWith(" 61-127"), $"dragging the split to key 60 shows '{moved}'");
+            UiClick(t, a, UiRipSave, "Save");
+            Win32Host.Pump(50);
+            var files = Files();
+            var d = files.Count == 1 ? PresetFile.Read(File.ReadAllBytes(files[0])).Data : null;
+            var zs = d == null ? null : PresetNote.ZonesOf(d);
+            t.Expect(zs != null && zs.Zones.Length == 2 && zs.Zones[0].KeyHi == 60 && zs.Zones[1].KeyLo == 61 && pa.Test(420, 13) == 0,
+                $"Save: {files.Count} files, zones [{(zs == null ? "none" : string.Join(" | ", zs.Zones.Select(z => $"#{z.Srcn} {z.KeyLo}-{z.KeyHi}")))}], dialog {pa.Test(420, 13)}: '{UiText(pa, 3)}'");
+
+            // 2. the same rip again (the split moved the same way): the question, then Use existing writes nothing
+            if (!OpenZoneRip(t, a, out _)) { t.Expect(false, "the rip dialog did not open a second time"); return; }
+            sp = UiRect(a, UiRipSplit);
+            if (sp != null) Win32Host.Drag(a.Hwnd, sp.Value.X + sp.Value.W / 2, ty, tx, ty);
+            Win32Host.Pump(30);
+            UiClick(t, a, UiRipSave, "Save (again)");
+            Win32Host.Pump(50);
+            string ask = UiText(pa, 22);
+            t.Expect(ask.Contains("Already in the library") && UiRect(a, UiRipUseExisting) != null && UiRect(a, UiRipVariant) != null && Files().Count == 1,
+                $"Save of the same rip: question '{ask}', Use existing {(UiRect(a, UiRipUseExisting) != null ? "shown" : "missing")}, {Files().Count} files");
+            if (UiRect(a, UiRipUseExisting) != null)
+            {
+                UiClick(t, a, UiRipUseExisting, "Use existing");
+                Win32Host.Pump(50);
+                t.Expect(Files().Count == 1 && pa.Test(420, 13) == 0, $"Use existing: {Files().Count} files, dialog {pa.Test(420, 13)}: '{UiText(pa, 3)}'");
+            }
+
+            // 3. once more: Save as new variant writes a second file, tagged variant
+            if (!OpenZoneRip(t, a, out _)) { t.Expect(false, "the rip dialog did not open a third time"); return; }
+            sp = UiRect(a, UiRipSplit);
+            if (sp != null) Win32Host.Drag(a.Hwnd, sp.Value.X + sp.Value.W / 2, ty, tx, ty);
+            Win32Host.Pump(30);
+            UiClick(t, a, UiRipSave, "Save (third)");
+            Win32Host.Pump(50);
+            if (UiRect(a, UiRipVariant) == null) { t.Expect(false, $"the third Save did not ask ('{UiText(pa, 22)}', {Files().Count} files)"); return; }
+            UiClick(t, a, UiRipVariant, "Save as new variant");
+            Win32Host.Pump(50);
+            files = Files();
+            var tagged = files.Select(f => PresetFile.Read(File.ReadAllBytes(f)).Data).Count(x => x != null && x.UserTags.Contains("variant"));
+            t.Expect(files.Count == 2 && tagged == 1 && pa.Test(420, 13) == 0, $"Save as new variant: {files.Count} files, {tagged} tagged variant, dialog {pa.Test(420, 13)}: '{UiText(pa, 3)}'");
         }
         finally
         {

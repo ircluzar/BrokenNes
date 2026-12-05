@@ -1,6 +1,10 @@
 // SNES instrument management (2026-12-03): `rip`, the end-to-end check of ripping an instrument from a real SNES game (docs/projects/snes-instrument-management.md section 7, tests 1, 2, 5).
 //
-//   rip <game.sfc|smc> --out <scratch library> [--frames 1800] [--top 3] [--srcn a,b] [--dll plugin.dll] [--json report.json]
+//   rip <game.sfc|smc> --out <scratch library> [--frames 1800] [--top 3] [--srcn a,b] [--dll plugin.dll] [--json report.json] [--dup use|variant] [--zones]
+//   --dup (2026-12-05, the library's "Detect and ask"): a rip whose sample (BRR + loop hashed) is already in the library is reported as a duplicate ("same" = same sample and sound, "variant" = same sample, other sound);
+//         use (default) keeps the library's one and writes nothing, variant writes the rip beside it tagged "variant".
+//   --zones: the key-zone suggester (Presets/ZoneSuggest.cs) on every ripped sample; a suggestion of 2+ samples is saved as a zoned preset "<name> (zones)" and checked: it reads back and plays as zones, every
+//         game note of its samples lands in its own sample's zone, at its key the zone writes the game's pitch register (5 cents).
 //   rip <game.sfc|smc> --survey   (every sample heard, and per voice the samples it played and their key ranges: looking for a key-split instrument)
 //
 // 1. The game runs headless (the shared SNES session, the default cores) with the S-DSP write log attached, as the plugin's game session does. At the end the sound memory is frozen (as Instrument Runaway) and the
@@ -80,6 +84,10 @@ public sealed unsafe partial class SelfTest
         string path = args[1];
         string outDir = O("--out") ?? Path.Combine(Path.GetTempPath(), "bn2_rip_" + Guid.NewGuid().ToString("N"));
         int frames = int.Parse(O("--frames") ?? "1800"), top = int.Parse(O("--top") ?? "3");
+        string dupMode = O("--dup") ?? "use";
+        if (dupMode is not ("use" or "variant")) { Console.Error.WriteLine("--dup takes use or variant"); return 2; }
+        var duplicates = new List<Dictionary<string, object?>>();
+        var zoned = new List<Dictionary<string, object?>>();
         var t = new T();
         var report = new Dictionary<string, object?>();
         var run = RunSnes(path, frames, 0, out string info);
@@ -143,14 +151,13 @@ public sealed unsafe partial class SelfTest
             string name = SnesRip.Name(run.Name, f);
             var d = SnesRip.MakePreset(run.Snap, f, name, run.Name, "", 0, run.Frames, stats.WindowSeconds, out string? problem);
             if (d == null) { t.Expect(false, $"#{srcn}: {problem}"); continue; }
-            var twin = store.Twin(d);
-            var added = twin != null ? new StoreResult(true, "already there", twin.Id) : store.Add(d);
+            var (added, reusedVariant) = AddWithDup(store, d, dupMode, srcn, name, duplicates);
             t.Expect(added.Ok && added.Id != null, $"#{srcn}: the library refused the rip: {added.Message}");
             if (!added.Ok || added.Id == null) continue;
             // a second rip of the same sample is not kept twice (the library's one duplicate definition: same samples, same sound), whatever the file name
-            t.Expect(store.Twin(d)?.Id == added.Id, $"#{srcn}: the library does not find the rip as the same instrument");
-            // what a fresh instance does: read the file, check everything, build what plays it
-            var bytes = File.ReadAllBytes(store.PathOf(added.Id)!);
+            if (!reusedVariant) t.Expect(store.Twin(d) != null, $"#{srcn}: the library does not find the rip as the same instrument");
+            // what a fresh instance does: read the file, check everything, build what plays it (a reused variant is another sound: the rip's own bytes are checked)
+            var bytes = reusedVariant ? PresetFile.TryWrite(d, out _)! : File.ReadAllBytes(store.PathOf(added.Id)!);
             var back = PresetFile.Read(bytes);
             t.Expect(back.Ok, $"#{srcn}: the rip's file does not read back: {back.Problem}");
             if (back.Data == null) continue;
@@ -289,6 +296,46 @@ public sealed unsafe partial class SelfTest
             rips.Add(entry);
         }
 
+        if (args.Contains("--zones"))
+        {
+            var facts = ZoneSuggest.FactsOf(run.Snap);
+            foreach (int srcn in pick)
+            {
+                var plan = ZoneSuggest.Suggest(srcn, notes, facts);
+                if (!plan.Zoned) { Console.WriteLine($"#{srcn}: zones: one sample (nothing played with it as one instrument)"); continue; }
+                var f = facts(srcn);
+                if (f == null) continue;
+                string name = SnesRip.Name(run.Name, f) + " (zones)";
+                var d = SnesRip.MakePreset(run.Snap, f, name, run.Name, "", 0, run.Frames, stats.WindowSeconds, out string? problem);
+                problem ??= d == null ? "no preset" : ZoneSuggest.Build(d, plan, facts);
+                t.Expect(problem == null, $"#{srcn}: the zoned rip ({plan.Text}) failed: {problem}");
+                if (problem != null || d == null) continue;
+                var (added, _) = AddWithDup(store, d, dupMode, srcn, name, duplicates);
+                t.Expect(added.Ok, $"#{srcn}: the library refused the zoned rip: {added.Message}");
+                var bytes = PresetFile.TryWrite(d, out _)!;
+                var back = PresetFile.Read(bytes).Data;
+                var zp = back == null ? null : PresetPlayable.Build(back, out _);
+                t.Expect(zp?.Zones != null && zp.Zones.Zones.Length == plan.Spans.Count, $"#{srcn}: the zoned rip does not play as {plan.Spans.Count} zones");
+                if (zp?.Zones == null) continue;
+                int land = 0, total = 0; double worst = 0;
+                foreach (var n in notes.Where(n => !n.Recipe.Held && n.Recipe.Pitch > 0 && plan.Spans.Any(s => s.Srcn == n.Recipe.Srcn) && (n.Recipe.Srcn == srcn || notes.Any(m => m.Voice == n.Voice && m.Recipe.Srcn == srcn))))
+                {
+                    double key = facts(n.Recipe.Srcn)!.KeyOf(n.Recipe.Pitch);
+                    int k = (int)Math.Round(key);
+                    if (k is < 0 or > 127) continue;
+                    var z = zp.Zones.Zones[zp.Zones.Pick(k)];
+                    total++;
+                    if (z.Srcn != n.Recipe.Srcn) continue;
+                    land++;
+                    worst = Math.Max(worst, Math.Abs(1200 * Math.Log2(z.RootPitch * Math.Pow(2, (key - 60) / 12) / n.Recipe.Pitch)));
+                }
+                t.Expect(land == total, $"#{srcn}: {total - land} of {total} game notes land in another sample's zone ({plan.Text})");
+                t.Expect(worst <= 5, $"#{srcn}: a zone plays a game note {worst:0.0} cents from the game's pitch register");
+                Console.WriteLine($"#{srcn}: zones {plan.Text}: {land}/{total} game notes in their own zone, worst pitch {worst:0.0} cents -> \"{name}\"");
+                zoned.Add(new() { ["srcn"] = srcn, ["name"] = name, ["zones"] = plan.Text, ["notes_in_own_zone"] = land, ["notes"] = total, ["worst_cents"] = Math.Round(worst, 2), ["id"] = added.Id });
+            }
+        }
+
         if (O("--dll") is { } dll && rips.Count > 0)
         {
             var suite = new SelfTest(dll);
@@ -304,12 +351,30 @@ public sealed unsafe partial class SelfTest
         report["frames"] = frames;
         report["listened"] = stats.ToString();
         report["library"] = outDir;
+        report["duplicates"] = duplicates;
+        report["zoned"] = zoned;
+        if (duplicates.Count > 0) Console.WriteLine($"duplicates: {duplicates.Count} ({string.Join("; ", duplicates.Select(x => $"#{x["srcn"]} {x["kind"]} of \"{x["existing"]}\": {x["action"]}"))})");
         report["rips"] = rips.Select(r => r.Where(kv => !kv.Key.StartsWith('_')).ToDictionary(kv => kv.Key, kv => kv.Value)).ToList();
         report["failures"] = t.Failures;
         report["warnings"] = t.Warnings;
         report["info"] = t.Info;
         if (O("--json") is { } jp) File.WriteAllText(jp, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true, NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals }));
         return nothing ? 2 : t.Failures.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>Adds a rip under the duplicate rule (--dup): returns what the library holds for it and whether that is a reused VARIANT (another sound than the rip's).</summary>
+    private static (StoreResult Added, bool ReusedVariant) AddWithDup(PresetStore store, PresetData d, string dupMode, int srcn, string name, List<Dictionary<string, object?>> duplicates)
+    {
+        store.Refresh(force: true);
+        var (same, variant) = LibraryDup.Find(store.Entries, d);
+        var have = same ?? variant;
+        if (have == null) return (store.Add(d), false);
+        string kind = same != null ? "same" : "variant";
+        StoreResult r;
+        if (dupMode == "variant") { LibraryDup.MarkVariant(d); r = store.Add(d); }
+        else r = new StoreResult(true, "already in the library", have.Id);
+        duplicates.Add(new() { ["srcn"] = srcn, ["name"] = name, ["kind"] = kind, ["existing"] = have.Name, ["existing_id"] = have.Id, ["action"] = dupMode == "variant" ? "saved as a new variant" : "used the existing one" });
+        return (r, dupMode == "use" && same == null);
     }
 
     /// <summary>True when two presets play FL key <paramref name="key"/> (the game note's length, then its release) to the same samples (within 1e-6): a deliberate bug that changes nothing audible.</summary>
