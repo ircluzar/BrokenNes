@@ -132,6 +132,10 @@ public class Bus : IBus
 		/// <summary>More planted divergences (MODEL.md section 5's own and the skeptic's): every read sees the PPU N dots later (PreDotsRead + N);
 		/// PRG reads do not refresh the open-bus latch; PPU register writes land N dots early; the MMC5's sound is never stepped. 0 = none.</summary>
 		public int TwinPlantPreRead, TwinPlantOpenBus, TwinPlantPpuWriteDots, TwinPlantMmc5Skip;
+		/// <summary>Planted bug for NES-LAZY t004 (<c>--plant apuhorizon:N</c>, with <c>--switches APUDEBT</c>): the APU debt may run N cycles past its horizon,
+		/// so a frame event or a DMC fetch runs up to N cycles late (the forced-sync check is off under it, so the streams must find it). 0 = off.</summary>
+		public int TwinPlantApuHorizon;
+		private int twinRealHorizon;
 		private ushort twinWriteAddress;
 		/// <summary>How many times a planted divergence changed what this machine did (0 on a machine with no plant: the plant's hardware was never used).</summary>
 		public long TwinFired;
@@ -214,7 +218,7 @@ public class Bus : IBus
 		/// on its plain batched path). Resolved per frame rather than cached on core-switch since
 		/// the APU core can be swapped from many places, including savestate loads.
 		/// </summary>
-		public IDmcDmaSchedulable? GetDmcSchedulable() => activeApu as IDmcDmaSchedulable;
+		public IDmcDmaSchedulable? GetDmcSchedulable() { SyncApu(); return activeApu as IDmcDmaSchedulable; }
 
 		public void BeginPreciseWindow() { preciseWindow = true; preciseAccessCycles = 0; preciseStallCycles = 0; }
 
@@ -295,7 +299,10 @@ public class Bus : IBus
 		/// being stepped for (0-based); int.MaxValue in precise mode outside the window (the instruction's tail);
 		/// -1 when not in precise stepping at all.</summary>
 		public int PreciseInterruptPhase => preciseWindow ? preciseAccessCycles : (PreciseSteppingActive ? int.MaxValue : -1);
-		public bool PreciseSteppingActive;
+		/// <summary>Set by NES.RunFrame per frame (and its idle and event paths). Setting it also re-decides NES-LAZY t004 (APUDEBT), which runs only
+		/// under precise stepping.</summary>
+		public bool PreciseSteppingActive { get => preciseSteppingActive; set { preciseSteppingActive = value; if (Lazy.ApuDebt) RefreshLazyApu(); } }
+		private bool preciseSteppingActive;
 		/// <summary>Dots already run ahead for the next access (a write landing past its cycle leaves this negative
 		/// across an instruction boundary) - part of the machine's timing, so savestated.</summary>
 		public int PreciseCarryDots { get => preciseCarryDots; set => preciseCarryDots = value; }
@@ -570,6 +577,7 @@ public class Bus : IBus
 
 	public void SetCpuCore(CpuCore core)
 	{
+		DropLazyApu();
 		// capture current state for possible transfer
 		var prevState = activeCpu != null ? activeCpu.GetState() : new object();
 		bool ignoreInvalid = activeCpu?.IgnoreInvalidOpcodes ?? false;
@@ -604,6 +612,7 @@ public class Bus : IBus
 	// Generic setters by suffix id (e.g. "FMC", "FIX", "NGTV") allowing new cores without editing enums
 	public bool SetCpuCoreById(string id)
 	{
+		DropLazyApu();
 		if (string.IsNullOrWhiteSpace(id)) return false;
 		if (!_cpuCores.TryGetValue(id, out var newCpu)) return false;
 		if (ReferenceEquals(newCpu, activeCpu)) { cpu = activeCpu; return true; }
@@ -630,6 +639,7 @@ public class Bus : IBus
 	}
 	public bool SetApuCoreById(string id)
 	{
+		DropLazyApu();
 		if (string.IsNullOrWhiteSpace(id)) return false;
 		var newApu = GetOrCreateApu(id);
 		if (newApu == null) return false;
@@ -722,6 +732,7 @@ public class Bus : IBus
 
 	public void SetApuCore(ApuCore core)
 	{
+		DropLazyApu();
 		var previousApu = activeApu;
 		switch(core)
 		{
@@ -751,7 +762,7 @@ public class Bus : IBus
 		return ApuCore.Modern;
 	}
 
-	public IAPU ActiveAPU => activeApu;
+	public IAPU ActiveAPU { get { SyncApu(); return activeApu; } }
 
 		// --- APU Hard Reset Support ---
 		// When switching games rapidly, leftover ring buffer audio or latched register values
@@ -759,6 +770,7 @@ public class Bus : IBus
 		// Recreate cores and clear latches so the new cartridge starts from a pristine state.
 		public void HardResetAPUs()
 		{
+		DropLazyApu();
 		   var prev = GetActiveApuCore();
 		   // Silence MIDI/SF2 voices and drop queued audio on the active core before recreating
 		   try { activeApu?.Reset(); } catch {}
@@ -833,7 +845,7 @@ public class Bus : IBus
 		if (address == 0x4016) return input.Read4016(lastBusValue);
 		if (address == 0x4017) return input2.Read4016(lastBusValue);
 		// APU registers (e.g., 0x4015 status) remain handled here
-		if (address <= 0x4017 && address >= 0x4000) return activeApu.ReadAPURegister(address);
+		if (address <= 0x4017 && address >= 0x4000) { SyncApu(); return activeApu.ReadAPURegister(address); }
 	// Mapper expansion registers (e.g., MMC5 $5000-$5FFF)
 	if (address >= 0x5000 && address < 0x6000)
 	{
@@ -957,7 +969,7 @@ public class Bus : IBus
 				value = v2;
 			}
 			if (Butcher is { SoundActive: true } bs) value = bs.FilterApuWrite(address, value);
-			activeApu.WriteAPURegister(address, value); return;
+			SyncApu(); activeApu.WriteAPURegister(address, value); return;
 		}
 	// $4020-$4FFF reaches only boards that decode registers there (ILowRegisterMapper: NINA-03/06, Sachen).
 	if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegisterMapper) cartridge.CPUWrite(address, value); return; }
@@ -1003,7 +1015,7 @@ public class Bus : IBus
 	/// <summary>Butchering mode (corruption/Butcher.cs). Null when off: one null test on the slow paths it filters.</summary>
 	public Butcher? Butcher;
 	/// <summary>Butchering mode's own APU writes (a channel drop-out, a stutter replay): straight to the chip, not filtered.</summary>
-	public void ButcherApuWrite(ushort address, byte value) => activeApu.WriteAPURegister(address, value);
+	public void ButcherApuWrite(ushort address, byte value) { SyncApu(); activeApu.WriteAPURegister(address, value); }
 
 	public void FastOamDma(byte page, byte[] destOam, ref byte oamAddr)
 	{
@@ -1282,12 +1294,80 @@ public class Bus : IBus
 	public byte PeekRam(int index) => (index >=0 && index < ram.Length) ? ram[index] : (byte)0;
 	public void PokeRam(int index, byte value) { if (index>=0 && index < ram.Length) ram[index]=value; }
 
+	// === NES-LAZY t004: APU cycle debt (NESLAZY_APUDEBT; model C:/BrokenNes-work/cog/NES-LAZY/MODEL.md, H-A1) ===
+	// With the switch on, CPU_FIX + exactly APU_FIX + precise stepping + no Butchering mode, StepAPU owes the APU its cycles instead of
+	// running them, up to a horizon (APU_FIX.LazyHorizon: the next frame-sequencer event or DMC fetch, cap 256). The cycle that reaches the
+	// horizon runs the whole debt in the same StepAPU call an eager bus would have run that cycle in, so the IRQ line, the DMC fetch's bus
+	// read and its halt request happen at the same moment and in the same order against the PPU, the MMC5 sound and a CPU-clocked mapper.
+	// Everything else that looks at the APU syncs first: $4000-$4017 reads and writes (not the pads), the audio drain, ActiveAPU (state save
+	// and load, probes, the debugger), core switches. A sync from outside StepAPU never runs a horizon iteration (checked in twin builds).
+	private APU_FIX? lazyApu;   // non-null = the debt is on
+	private int apuDebt;        // APU cycles owed (ApuClock already counts them)
+	private int apuHorizon = -1; // the debt may grow up to this many cycles; -1 = recompute at the next StepAPU (after anything touched the APU)
+	private const int ApuDebtCap = 256;
+	/// <summary>APU cycles owed right now (0 unless NESLAZY_APUDEBT is on).</summary>
+	public int ApuDebtCycles => apuDebt;
+	/// <summary>Diagnostics: forced syncs (from outside StepAPU) and the APU cycles they ran.</summary>
+	public long ApuDebtForcedSyncs, ApuDebtForcedCycles;
+	private void RefreshLazyApu()
+	{
+		var want = Lazy.ApuDebt && preciseSteppingActive && activeApu != null && activeApu.GetType() == typeof(APU_FIX)
+			&& activeCpu != null && activeCpu.GetType() == typeof(CPU_FIX) && Butcher == null ? (APU_FIX)activeApu : null;
+		if (ReferenceEquals(want, lazyApu)) return;
+		SyncApu(); lazyApu = want; apuHorizon = -1;
+	}
+	/// <summary>Runs the owed APU cycles now (a no-op unless NESLAZY_APUDEBT is on), and makes the next StepAPU recompute its horizon,
+	/// since the caller may be about to change the APU.</summary>
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+	public void SyncApu()
+	{
+		if (lazyApu == null) return;
+		apuHorizon = -1;
+		if (apuDebt != 0) SyncApuSlow();
+	}
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+	private void SyncApuSlow()
+	{
+		int d = apuDebt; apuDebt = 0;
+#if NES_TWIN || DEBUG
+		// MODEL.md: a forced sync must never cross a DMC fetch (its bus read would land at a register access, not on its cycle) or a frame event
+		int h = lazyApu!.LazyHorizon();
+#if NES_TWIN
+		if (TwinPlantApuHorizon == 0)
+#endif
+		if (d > h) throw new System.InvalidOperationException($"NESLAZY_APUDEBT: a forced sync of {d} APU cycles crosses the horizon at {h}");
+#endif
+		ApuDebtForcedSyncs++; ApuDebtForcedCycles += d;
+		lazyApu!.Step(d);
+	}
+	/// <summary>Drops the debt mode (after running the debt) before a core switch; the next frame re-decides it.</summary>
+	private void DropLazyApu() { SyncApu(); lazyApu = null; apuHorizon = -1; }
+
 	public void StepAPU(int cpuCycles)
 	{
 		int apuCycles = cpuCycles;
 		if (activeCpu is IApuCycleScaler scaler)
 			apuCycles = scaler.ScaleApuCycles(cpuCycles);
-		activeApu.Step(apuCycles);
+		var lz = lazyApu;
+		if (lz == null) activeApu.Step(apuCycles);
+		else
+		{
+			int d = apuDebt + apuCycles;
+			if (d > apuHorizon)
+			{
+				apuDebt = 0;
+#if NES_TWIN
+				if (TwinPlantApuHorizon != 0 && apuHorizon >= 0 && d - apuCycles > twinRealHorizon) TwinFired++;   // the plant let the horizon iteration slip into an earlier call
+#endif
+				lz.Step(d);
+				int h = lz.LazyHorizon();
+				apuHorizon = h < ApuDebtCap ? h : ApuDebtCap;
+#if NES_TWIN
+				twinRealHorizon = apuHorizon; apuHorizon += TwinPlantApuHorizon;
+#endif
+			}
+			else apuDebt = d;
+		}
 		ApuClock += apuCycles;
 #if NES_TWIN
 		if (TwinPlantMmc5Skip != 0) TwinFired++; else if (Lazy.Mmc5Debt) Mmc5Owe(apuCycles); else mmc5Audio?.Step(apuCycles);   // the planted bug: the MMC5's sound never runs (0 unless the twin's self-test set it)
@@ -1325,6 +1405,7 @@ public class Bus : IBus
 	}
 	public float[] GetAudioSamples(int max=0)
 	{
+		SyncApu();
 		Mmc5Level();
 		var samples = activeApu.GetAudioSamples(max);
 		if (samples.Length == 0 || mmc5Audio == null || activeApu is IApuExpansionAudio) return samples;
@@ -1337,7 +1418,7 @@ public class Bus : IBus
 		for (int i = 0; i < samples.Length; i++) samples[i] += add;
 		return samples;
 	}
-	public int GetQueuedSamples() => activeApu.GetQueuedSampleCount();
+	public int GetQueuedSamples() { SyncApu(); return activeApu.GetQueuedSampleCount(); }
 	public int GetAudioSampleRate() => activeApu.GetSampleRate();
 
 	// Optional: expose expansion audio current sample for other mixers
