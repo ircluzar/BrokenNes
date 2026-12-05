@@ -216,6 +216,12 @@ public sealed class PPU_GB
         {
             case PhLineStart:
                 NextLine();
+                // CGB: the HBlank (mode 0) STAT source drops at the line change, not with STAT's mode at dot 4, so enabling it
+                // in dots 0-3 raises no interrupt and switching from it to another source in those dots leaves an edge.
+                // Proven by gambatte m0enable/late_enable_2 and _lcdoffset1_2 (cgb out0, dmg out2: the DMG keeps the dot-4 drop),
+                // m1/ly143_late_m0enable_2, _lcdoffset1_2, _ds_2, lyc143_late_m0enable_lycdisable_ds_2,
+                // m2enable/late_enable_m0disable_2 (cgb out2, dmg out0), _ds_1, miscmstatirq/lycwirq_trigger_m0_late_ly44_lyc45_ds_4.
+                if (Model == GbModel.Cgb && src0) { src0 = false; UpdateStatLine(); }
                 if (ly == 0) { src1 = false; src2 = true; UpdateStatLine(); }   // line 0's OAM-scan source comes with the line change
                 if (ly == 153) { phase = PhL153Dot2; nextEvent = 2; }
                 else { phase = PhDot4; nextEvent = 4; }
