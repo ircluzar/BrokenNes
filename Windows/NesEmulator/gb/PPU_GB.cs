@@ -761,7 +761,15 @@ public sealed class PPU_GB
         {
             case 0x40: return Lcdc;
             case 0x41:
-                return (byte)(0x80 | statEnable | (lycEqual ? 4 : 0) | (LcdOn ? visMode : 0));
+            {
+                // Double speed: a STAT read already sees mode 0 when the mode-0 change is due within the next dot, i.e. the
+                // read samples half an M-cycle (1 dot) ahead of single-speed reads. Mode-3 end in double speed was one dot late
+                // for every penalty case: gambatte sprites/space/*_ds_*, sprites/*_ds_*, window/*_ds_*, m2int_m3stat(/scx)/*_ds_*,
+                // m0int_m3stat/*_ds_*, vram_m3/*_ds_*, vramw_m3end/*_ds_*, oam_access/*_ds_*, age stat-mode-sprites (70 ROM cases, t011).
+                int mode = visMode;
+                if (phase == PhHblank && tickHalf == 1 && nextEvent - dot <= 1) mode = 0;
+                return (byte)(0x80 | statEnable | (lycEqual ? 4 : 0) | (LcdOn ? mode : 0));
+            }
             case 0x42: return Scy;
             case 0x43: return Scx;
             case 0x44: return (byte)(!LcdOn ? 0 : lyReadsZero ? 0 : ly);
