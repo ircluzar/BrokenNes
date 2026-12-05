@@ -767,7 +767,7 @@ public sealed class PPU_GB
             case 0x40: return Lcdc;
             case 0x41:
                 // Round 2 integration: t011's double-speed read rule (mode 0 one dot early) is not kept. The speed-switch
-                // dot offset (t013, BOARD_GB SpeedSwitchDots*) already puts the double-speed CPU on the other half of the dot
+                // dot offset (t013; since t016 the half-dot phase, BOARD_GB HalfDotsTo*) already puts the double-speed CPU on the other half of the dot
                 // pair; with both, the m3stat _ds_1 twins fail (one dot too early). Without it 68 of t011's 70 ROMs still pass.
                 return (byte)(0x80 | statEnable | (lycEqual ? 4 : 0) | (LcdOn ? visMode : 0));
             case 0x42: return Scy;
