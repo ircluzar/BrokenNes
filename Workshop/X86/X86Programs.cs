@@ -62,7 +62,7 @@ internal static class Programs
         a.B(0x66, 0xb8).W(0x8000).W(0x1234).B(0x66, 0x98);       // mov eax,12348000h ; cwde
         MovMemEax(a, 0x9300);
         a.B(0xf8, 0xb0, 0x9a, 0x27); MovMemAl(a, 0x9304); PushfTo(a, 0x9306);   // clc ; mov al,9a ; daa  -> 00, CF
-        a.B(0xf8, 0xb0, 0x99, 0x27); MovMemAl(a, 0x9308); PushfTo(a, 0x930a);   // clc ; mov al,99 ; daa  -> 99, no CF
+        a.B(0xf8, 0xb0, 0x90, 0x04, 0x09, 0x27); MovMemAl(a, 0x9308); PushfTo(a, 0x930a);   // clc ; mov al,90 ; add al,9 (AF, CF clear) ; daa  -> 99, no CF
         a.B(0xf4);
         return Make("bcd", a, 64, k =>
         {

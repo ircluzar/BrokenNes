@@ -74,6 +74,11 @@ internal static class X86IdeCli
         var r1 = ReadWords(m, B, 512); Check(WaitDrq(m, B), "second sector DRQ"); var r2 = ReadWords(m, B, 512);
         Check(r1.SequenceEqual(img.Skip(5 * 512).Take(512)) && r2.SequenceEqual(img.Skip(6 * 512).Take(512)), "LBA read data");
         Check((m.In8(B + 7) & 0x89) == 0, "status idle after read");
+        // RIG-GATE t103: READ SECTORS with sector count 0 transfers 256 sectors (closes the mutation hole x86-ata-count-zero)
+        m.Out8(B + 2, 0); m.Out8(B + 3, 0); m.Out8(B + 4, 0); m.Out8(B + 5, 0); m.Out8(B + 6, 0xe0); m.Out8(B + 7, 0x20);
+        int got = 0; bool same = true;
+        while (got < 300 && WaitDrq(m, B)) { var s0 = ReadWords(m, B, 512); if (!s0.SequenceEqual(img.Skip(got * 512).Take(512))) same = false; got++; }
+        Check(got == 256 && same, $"READ SECTORS with sector count 0 transfers 256 sectors (got {got})");
         // CHS read: cyl 1, head 2, sector 3 -> lba (1*16+2)*63+2
         m.Out8(B + 2, 1); m.Out8(B + 3, 3); m.Out8(B + 4, 1); m.Out8(B + 5, 0); m.Out8(B + 6, 0xa2); m.Out8(B + 7, 0x20);
         WaitDrq(m, B);
