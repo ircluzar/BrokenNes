@@ -83,9 +83,25 @@ public sealed class BOARD_GB : IGbCpuBus
             if (bit == 0 && Butcher is { DropNmiNow: true }) return;   // Butchering mode: a dropped vertical-blank interrupt
             byte mask = (byte)(1 << bit);
             iflag |= mask; irqNew |= mask;
-            if (Ppu.InterruptLate) irqLate |= mask;
+            // The Color leaves HALT as if the picture chip's interrupt had come 2 dots later: every one raised in this M-cycle
+            // waits for the next one, and at double speed (2 dots per M-cycle) the late half waits one more (irqLateNow).
+            // gambatte halt/m1int_ly_2 (dmg08 90, cgb04c 91), halt/m0int_m0stat_scx3_2 and scx4_2 (dmg08 0, cgb04c 2) against
+            // scx2_2 and scx5_2 (the same on both: 2 dots are a whole M-cycle for only 2 of 4 alignments),
+            // halt/m0int_m0stat_scx2_ds_2 and scx3_ds_2 (cgb04c 2), dma/hdma_start_1 (the VRAM read after the wake-up is open).
+            if (Ppu.InterruptLate || Model == GbModel.Cgb) irqLate |= mask;
+            if (Ppu.InterruptLate) irqLateNow |= mask;
         };
-        Ppu.HBlankStarted = () => { if (hdmaActive) hdmaRequest = true; };
+        // An HBlank DMA block starts 2 dots after mode 0 begins (at the first M-cycle boundary after that): a VRAM read in the
+        // M-cycle that ends less than 2 dots after mode 0 began still sees the old byte. gambatte dma/hdma_start_1 (mode 0 at
+        // dot 1 of the read's M-cycle: copied before the next access, _2 reads 1), hdma_start_scx2_1 / scx3_1 (mode 0 at dot
+        // 3 / 4 of the M-cycle before the read: the read still sees 0), hdma_start_scx5_2 (mode 0 at dot 2: copied by the
+        // next boundary, the _2 read sees 1). Fewer than 2 dots fail scx2_1 and scx3_1, 3 or more fail scx5_2.
+        Ppu.HBlankStarted = () =>
+        {
+            if (!hdmaActive) return;
+            int left = HdmaStartDots - Ppu.TickDotsLeft;
+            if (left <= 0) hdmaRequest = true; else hdmaDelay = left;
+        };
         Reset();
     }
 
@@ -113,7 +129,7 @@ public sealed class BOARD_GB : IGbCpuBus
         sb = 0; sc = 0x7E; serialBits = 0; serialCounter = 0;
         // $FF46 before any OAM DMA: $FF on a monochrome Game Boy, $00 on a Color (wilbertpol misc/boot_hwio-C).
         dmaRunning = false; dmaPos = DmaIdle; dmaStartPos = 0; dmaReg = Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF; dmaHeld = false; dmaHalted = 0; dmaAwake = 2;
-        hdmaActive = false; hdmaRequest = false; hdmaBlocks = 0; hdmaSrc = 0; hdmaDst = 0;
+        hdmaActive = false; hdmaRequest = false; hdmaDelay = 0; irqLateNow = 0; hdmaBlocks = 0; hdmaSrc = 0; hdmaDst = 0;
         key1 = 0; DoubleSpeed = false;
         CycleCount = 0; clockAccumulator = 0;
         SerialOut.Clear();
@@ -181,11 +197,12 @@ public sealed class BOARD_GB : IGbCpuBus
     // IF does not see them yet, a write to IF does not clear them); the "late" ones also land after the point
     // where a halted CPU samples IF, so they wake it one M-cycle later. Dispatch after the cycle sees all of them.
     private byte irqNew, irqLate;
+    private byte irqLateNow;   // raised in the late half of the current M-cycle (Color at double speed: still held back in the next one)
 
     private void Cycle()
     {
         CycleCount++;
-        irqNew = 0; irqLate = 0;
+        irqNew = 0; irqLate = Model == GbModel.Cgb && DoubleSpeed ? irqLateNow : (byte)0; irqLateNow = 0;
         int dots = DoubleSpeed ? 2 : 4;
         if (CpuClockFactor != 1.0) { dotAcc += dots / CpuClockFactor; dots = (int)dotAcc; dotAcc -= dots; }
         clockAccumulator += dots;
@@ -193,7 +210,9 @@ public sealed class BOARD_GB : IGbCpuBus
         TickTimer();
         TickSerial();
         TickOamDma();
+        int hd = hdmaDelay;
         Ppu.Tick(dots);
+        if (hd > 0 && hdmaDelay > 0) { hdmaDelay -= dots; if (hdmaDelay <= 0) { hdmaDelay = 0; if (hdmaActive) hdmaRequest = true; } }
         Apu.Tick(dots);
     }
 
@@ -207,7 +226,16 @@ public sealed class BOARD_GB : IGbCpuBus
 
     public void Write(ushort address, byte value)
     {
-        if (hdmaRequest) RunHdmaBlock();
+        if (hdmaRequest)
+        {
+            // A CPU write already on the bus when an HBlank DMA block takes it lands first. gambatte dma/hdma_late_length_1,
+            // hdma_late_destl_1, hdma_late_wrambank_1 (the $FF55 / $FF54 / $FF70 write in the M-cycle the block starts in
+            // decides the block), against hdma_start_2 (a read in that M-cycle already sees the copied byte).
+            WriteBus(address, value);
+            RunHdmaBlock();
+            Cycle();
+            return;
+        }
         Cycle();
         WriteBus(address, value);
     }
@@ -576,6 +604,8 @@ public sealed class BOARD_GB : IGbCpuBus
     private byte key1;
     private bool hdmaActive, hdmaRequest;
     private int hdmaBlocks;
+    private int hdmaDelay;                 // dots left before a pending HBlank DMA block may start (0: none pending)
+    private const int HdmaStartDots = 2;
     private ushort hdmaSrc, hdmaDst;
 
     private void StartVramDma(byte v)
@@ -641,7 +671,8 @@ public sealed class BOARD_GB : IGbCpuBus
     // changed meaning (position of the byte in transfer; see LoadState); + the CGB memory at $FEA0-$FEFF; + the PPU's OAM scan
     // state; + OAM DMA held by HALT. Versions 4-7 existed only on the unmerged work branches (each with a different layout) and
     // are refused. Versions 1-3 load.
-    private const int StateVersion = 8;
+    // 9 (cog-gb-hdma, t014): + the HBlank DMA start delay (dots) and the Color's held-back late interrupts.
+    private const int StateVersion = 9;
 
     public byte[] SaveState()
     {
@@ -662,6 +693,7 @@ public sealed class BOARD_GB : IGbCpuBus
             w.Write(Ppu.OamHigh);
             Ppu.SaveScanState(w);
             w.Write(dmaHeld); w.Write(dmaHalted); w.Write(dmaAwake);
+            w.Write(hdmaDelay); w.Write(irqLateNow);
         }
         return ms.ToArray();
     }
@@ -671,7 +703,7 @@ public sealed class BOARD_GB : IGbCpuBus
         using var r = new BinaryReader(new MemoryStream(state));
         if (r.ReadUInt32() != 0x54534247) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         int version = r.ReadInt32();
-        if (version is not (1 or 2 or 3 or StateVersion)) throw new InvalidDataException(version is >= 4 and <= 7 ? "A Game Boy state written by an unmerged work branch (version " + version + "): not supported." : "Not a BrokenNes Game Boy state.");
+        if (version is not (1 or 2 or 3 or 8 or StateVersion)) throw new InvalidDataException(version is >= 4 and <= 7 ? "A Game Boy state written by an unmerged work branch (version " + version + "): not supported." : "Not a BrokenNes Game Boy state.");
         Core.LoadState(r); Ppu.LoadState(r); Apu.LoadState(r); Cart.LoadState(r);
         r.ReadBytes(wram.Length).CopyTo(wram, 0); r.ReadBytes(hram.Length).CopyTo(hram, 0);
         ie = r.ReadByte(); iflag = r.ReadByte(); wramBank = r.ReadInt32(); joypSelect = r.ReadByte();
@@ -679,7 +711,7 @@ public sealed class BOARD_GB : IGbCpuBus
         sb = r.ReadByte(); sc = r.ReadByte(); serialBits = r.ReadInt32(); serialCounter = r.ReadInt32();
         {
             bool f0 = r.ReadBoolean(); int f1 = r.ReadInt32(), f2 = r.ReadInt32(); r.ReadUInt16(); dmaReg = r.ReadByte();
-            if (version >= StateVersion) { dmaRunning = f0; dmaStartPos = f1; dmaPos = f2; }
+            if (version >= 8) { dmaRunning = f0; dmaStartPos = f1; dmaPos = f2; }
             else
             {
                 // Up to version 3: active flag, cycles until the (re)start, index of the next byte.
@@ -695,12 +727,13 @@ public sealed class BOARD_GB : IGbCpuBus
             r.ReadBytes(Ppu.FrameBuffer.Length * 4).CopyTo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Ppu.FrameBuffer.AsSpan()));
             r.ReadBytes(Ppu.ShadeBuffer.Length).CopyTo(Ppu.ShadeBuffer, 0);
         }
-        if (version >= StateVersion) { io72 = r.ReadByte(); io73 = r.ReadByte(); io74 = r.ReadByte(); io75 = r.ReadByte(); }
+        if (version >= 8) { io72 = r.ReadByte(); io73 = r.ReadByte(); io74 = r.ReadByte(); io75 = r.ReadByte(); }
         else io72 = io73 = io74 = io75 = 0;
         dotAcc = version >= 3 ? r.ReadDouble() : 0;
-        if (version >= StateVersion) r.ReadBytes(Ppu.OamHigh.Length).CopyTo(Ppu.OamHigh, 0); else Array.Clear(Ppu.OamHigh);
-        if (version >= StateVersion) Ppu.LoadScanState(r); else Ppu.ResetScanState(dmaPos < 0xA0);
+        if (version >= 8) r.ReadBytes(Ppu.OamHigh.Length).CopyTo(Ppu.OamHigh, 0); else Array.Clear(Ppu.OamHigh);
+        if (version >= 8) Ppu.LoadScanState(r); else Ppu.ResetScanState(dmaPos < 0xA0);
         if (version < StateVersion) Apu.DivLevel((divCounter >> ApuBit & 1) != 0);   // older states: the sound unit never stored the DIV bit's level
-        if (version >= StateVersion) { dmaHeld = r.ReadBoolean(); dmaHalted = r.ReadInt32(); dmaAwake = r.ReadInt32(); } else { dmaHeld = false; dmaHalted = 0; dmaAwake = 2; }
+        if (version >= 8) { dmaHeld = r.ReadBoolean(); dmaHalted = r.ReadInt32(); dmaAwake = r.ReadInt32(); } else { dmaHeld = false; dmaHalted = 0; dmaAwake = 2; }
+        if (version >= 9) { hdmaDelay = r.ReadInt32(); irqLateNow = r.ReadByte(); } else { hdmaDelay = 0; irqLateNow = 0; }
     }
 }
