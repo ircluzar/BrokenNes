@@ -167,8 +167,11 @@ public sealed class PPU_GB
     /// (gb/SameBoyV01Display.cs) draw their own picture from the live registers alongside this chip. Null = one null test per M-cycle.</summary>
     public Action? TickObserver;
 
+    /// <summary>Dots in the current M-cycle (4 single speed, 2 double speed); set by every Tick, so not saved.</summary>
+    private int lastTickDots = 4;
     public void Tick(int dots)
     {
+        lastTickDots = dots;
         TickObserver?.Invoke();
         if (!LcdOn)
         {
@@ -808,9 +811,12 @@ public sealed class PPU_GB
                 }
                 else if (!wasOn && LcdOn)
                 {
-                    // The first line starts 4 dots in, without an OAM scan (STAT reads mode 0 until drawing).
+                    // The first line starts one M-cycle in (4 dots single speed, 2 dots double speed: the line counter starts
+                    // with the M-cycle that writes LCDC), without an OAM scan (STAT reads mode 0 until drawing).
+                    // Proof (t015): gambatte enable_display frame0/frame1_m2irq_count_ds_1/_2, m2stat_count_ds_1,
+                    // m0irq_count_scx2/3_ds_1, ly0_late_*_ds_1, ly0_m0irq_scx0/1_ds_1 (all CGB, double speed).
                     lineSerial++;
-                    ly = 0; dot = 4; visMode = 0; drawing = false; firstLine = true; skipFrame = true; lyReadsZero = false;
+                    ly = 0; dot = lastTickDots; visMode = 0; drawing = false; firstLine = true; skipFrame = true; lyReadsZero = false;
                     windowLine = 0; windowYTriggered = false; windowRendered = false;
                     src0 = src1 = src2 = false; lyCmpVis = lyCmpIrq = 0;
                     phase = PhDraw; nextEvent = DrawStart + 2;   // drawing starts 2 dots later on this line
