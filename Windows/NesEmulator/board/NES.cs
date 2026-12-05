@@ -1139,6 +1139,8 @@ namespace NesEmulator
 						resetSequencePending = false;
 						if (bus!.cpu is CPU_FIX && bus!.ppu is IPpuFixTiming) FlushBatch(ResetSequenceCycles);
 					}
+					// NES-LAZY t001 (NESLAZY_LOOP, off by default): the per-instruction FlushBatch(0) reduced to what it does when nothing is owed.
+					CPU_FIX? lazyFixCpu = precisePpu && bus!.Lazy.Loop && bus!.ZeroFlushIsTrivial ? (CPU_FIX)bus!.cpu! : null;
 					while (globalCpuCycle < frameEndCycle)
 					{
 						for (int i = 0; i < ConfigMaxInstructionsPerBatch && globalCpuCycle < frameEndCycle; i++)
@@ -1181,7 +1183,15 @@ namespace NesEmulator
 								// pending OAM DMA stall, and deferring that to the next instruction
 								// that happens to owe a cycle would put the 513-cycle stall in the
 								// wrong place.
-								FlushBatch(owed);
+								if (lazyFixCpu != null && bus!.PendingCpuStallCycles == 0 && crashBehavior != CrashBehavior.ImagineFix)
+								{
+									// FlushBatch(0) here would be: no stall, PPU_FIX.Step(0) (its held-MMC3 release test only), APU_FIX.Step(0) (returns),
+									// MMC5Audio.Step(0) (empty loop), no clocked mapper, the counter, NotePpuProgress, globalCpuCycle += 0.
+									if (lazyFixCpu.Mmc3IrqHeld && bus!.cartridge.mapper is Mapper4 { IrqLine: false }) lazyFixCpu.ReleaseMmc3Irq();
+									bus!.CountBatchFlush();
+									NotePpuProgress();
+								}
+								else FlushBatch(owed);
 								globalCpuCycle += bus!.RunPendingOamDma();
 								// Deliberately the instruction's own cycle count, exactly as the
 								// batched path below does - NOT the globalCpuCycle delta, which also

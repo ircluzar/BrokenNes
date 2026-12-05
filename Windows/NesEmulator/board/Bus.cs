@@ -454,6 +454,11 @@ public class Bus : IBus
 		// Count a PPU/APU batch flush
 		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 		public void CountBatchFlush() { instr.BatchFlushes++; }
+		/// <summary>NES-LAZY t001 (<c>NESLAZY_LOOP</c>): true when <c>FlushBatch(0)</c> with no pending stall does nothing but the PPU_FIX
+		/// held-MMC3 release test, the counter and <c>NotePpuProgress</c>: PPU_FIX (Step(0) = that test only), the exact APU_FIX (Step(0)
+		/// returns at once; its subclasses hide Step), no CPU-clocked mapper (ClockMapper(0) re-drives the IRQ line). MMC5Audio.Step(0) is an
+		/// empty loop. Read once per RunFrame: none of these change inside a frame.</summary>
+		internal bool ZeroFlushIsTrivial => ppu is PPU_FIX && cpu is CPU_FIX && activeApu != null && activeApu.GetType() == typeof(APU_FIX) && clockedMapper == null;
 		// Core dictionaries
 		private readonly System.Collections.Generic.Dictionary<string, ICPU> _cpuCores; // eager for now
 		// Lazy APU & PPU: cache types and create instances on demand to avoid early large buffer allocations
