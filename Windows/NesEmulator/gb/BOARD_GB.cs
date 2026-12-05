@@ -231,10 +231,10 @@ public sealed class BOARD_GB : IGbCpuBus
     // starts counting one cycle earlier or later fails the speedchange*_div* and sound/ch2_late_div_write_nr52_ds ROMs.
     // The picture/sound chips see SpeedSwitchDots extra dots at the moment of the switch. These are CALIBRATED, not derived:
     // an odd count is what matters (it puts the double-speed CPU on the other half of the dot pair; 45 more gambatte *_ds ROMs
-    // pass with any odd value, none with an even one); 5 / 1 is the best of the values tried on the speedchange m3stat and
-    // duty families. See C:/BrokenNes-work/cog/GB-TESTROMS/t013/RESULT.md.
+    // pass with any odd value, none with an even one); 3 / 1 is the best of the 18 pairs tried on the speedchange, lcd_offset and
+    // _ds families. See C:/BrokenNes-work/cog/GB-TESTROMS/t013/RESULT.md.
     private const int SpeedSwitchStall = 32768;
-    private const int SpeedSwitchDotsToDouble = 5, SpeedSwitchDotsToSingle = 1;
+    private const int SpeedSwitchDotsToDouble = 3, SpeedSwitchDotsToSingle = 1;
     private bool stopDivReset;   // only true between StopOpcode and Stop inside one STOP instruction: not state
     private int divHold;         // only non-zero inside Stop's stall loop: not state
 
