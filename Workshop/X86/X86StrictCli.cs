@@ -272,6 +272,21 @@ public static class X86StrictCli
             bool busyNew = (r.C.Mem[0x800 + 0x20 + 5] & 2) != 0, busyOld = (r.C.Mem[0x800 + 0x18 + 5] & 2) != 0;
             return (r.C.R[3] == 0xcafe0001 && r.C.SegSel[I386.SEG_TR] == 0x20 && busyNew && !busyOld && (r.C.Cr0 & 8) != 0 && r.Abort == null, r.Seen + $", EBX {r.C.R[3]:x} TR {r.C.SegSel[I386.SEG_TR]:x} busy new/old {busyNew}/{busyOld}");
         }),
+        new("task.ltr_busy", "tasks", false, "LTR marks the TSS descriptor busy (type 9 -> B)", () =>
+        {
+            var r = Pm(Ltr18);
+            return ((r.C.Mem[0x800 + 0x18 + 5] & 2) != 0, r.Seen + $", access byte {r.C.Mem[0x800 + 0x18 + 5]:x2}");
+        }),
+        new("task.ltr_type", "tasks", false, "LTR with a data segment selector: #GP(selector)", () =>
+        {
+            var r = Pm(Cat(B(0xb8), D(0x10), B(0x0f, 0x00, 0xd8), B(0xbb), D(0x12345678)), c => { for (int n = 0; n < 20; n++) Gate(c, n, CodeLin + 0x200 + (uint)n * 16); });
+            return (r.FirstExc == 13 && r.Exc[0].err == 0x10, r.Seen);
+        }),
+        new("seg.accessed", "tasks", false, "loading DS sets the descriptor's accessed bit in the GDT", () =>
+        {
+            var r = Pm(Cat(B(0xb8), D(0x10), B(0x8e, 0xd8)));
+            return ((r.C.Mem[0x800 + 0x10 + 5] & 1) != 0, r.Seen + $", access byte {r.C.Mem[0x800 + 0x10 + 5]:x2}");
+        }),
         new("task.busy", "tasks", false, "JMP to a busy TSS (the current one): #GP(selector)", () =>
         {
             var r = Pm(Cat(Ltr18, JmpFar(0x18)));
