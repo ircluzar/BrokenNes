@@ -12,7 +12,7 @@ public sealed unsafe partial class SelfTest
     private const int HkRip = 1200, HkRipText = 1201, HkRipId = 1202, HkRipTune = 1203, HkRipRoot = 1204, HkRipEnv = 1205, HkRipMutant = 1206, HkRipUses = 1207, HkRipUseCount = 1208;
     private const int ConsoleSnes = 2;
 
-    private void RipDll(T t, string romPath, int frames, List<Dictionary<string, object?>> rips, Dictionary<int, SnesRun> muted, string outDir)
+    private void RipDll(T t, string romPath, int frames, List<Dictionary<string, object?>> rips, Dictionary<int, SnesRun> muted, string outDir, Func<int, int>? pad = null)
     {
         // ---- 1. reopened in a fresh instance (a Presets chip, no ROM): the game's note, through the host's mixer
         foreach (var r in rips)
@@ -74,7 +74,19 @@ public sealed unsafe partial class SelfTest
         try
         {
             using var g = SegaGame(romPath, ConsoleSnes, "SNES", 32000);
-            for (int done = 0; done < frames; done += 300) g.Test(HkRun, 0, Math.Min(300, frames - done));
+            if (pad == null) { for (int done = 0; done < frames; done += 300) g.Test(HkRun, 0, Math.Min(300, frames - done)); }
+            else
+            {
+                // the same scripted play as the headless run: the pad is set at each frame where the script changes it (hook 44), the frames between run in one go
+                int done = 0;
+                while (done < frames)
+                {
+                    int bits = pad(done), next = done + 1;
+                    while (next < frames && pad(next) == bits && next - done < 300) next++;
+                    g.Test(44, 0, bits); g.Test(HkRun, 0, next - done); done = next;
+                }
+                g.Test(44, 0, 0);
+            }
             g.Test(HkRunaway, 0, 1);
             t.Expect(g.Test(48) == 1, "dll rip: the SNES game did not enter Instrument Runaway");
             t.Expect(g.Test(HkRipUseCount) > 0, $"dll rip: the frozen game has no key-on summary ({g.Test(HkRipUseCount)})");

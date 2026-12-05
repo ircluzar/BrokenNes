@@ -1,6 +1,6 @@
 // SNES instrument management (2026-12-03): `rip`, the end-to-end check of ripping an instrument from a real SNES game (docs/projects/snes-instrument-management.md section 7, tests 1, 2, 5).
 //
-//   rip <game.sfc|smc> --out <scratch library> [--frames 1800] [--top 3] [--srcn a,b] [--dll plugin.dll] [--json report.json] [--dup use|variant] [--zones]
+//   rip <game.sfc|smc> --out <scratch library> [--frames 1800] [--top 3] [--srcn a,b] [--dll plugin.dll] [--json report.json] [--dup use|variant] [--zones] [--pad "frame:Buttons,..."]
 //   --dup (2026-12-05, the library's "Detect and ask"): a rip whose sample (BRR + loop hashed) is already in the library is reported as a duplicate ("same" = same sample and sound, "variant" = same sample, other sound);
 //         use (default) keeps the library's one and writes nothing, variant writes the rip beside it tagged "variant".
 //   --zones: the key-zone suggester (Presets/ZoneSuggest.cs) on every ripped sample; a suggestion of 2+ samples is saved as a zoned preset "<name> (zones)" and checked: it reads back and plays as zones, every
@@ -42,7 +42,7 @@ public sealed unsafe partial class SelfTest
     }
 
     /// <summary>Runs a SNES game from power-on for <paramref name="frames"/> frames with no input, the S-DSP write log attached, every S-DSP sample and the 8 voices' ENVX kept; <paramref name="mute"/>: DebugMute (bits = muted voices).</summary>
-    private static SnesRun? RunSnes(string path, int frames, byte mute, out string info)
+    private static SnesRun? RunSnes(string path, int frames, byte mute, out string info, Func<int, int>? pad = null)
     {
         info = "";
         var rom = ImodelGames.LoadRom(path, out string name);
@@ -64,7 +64,7 @@ public sealed unsafe partial class SelfTest
         var buf = new short[1 << 16];
         for (int f = 0; f < frames; f++)
         {
-            s.SetPad(0, PadButtons.None);
+            s.SetPad(0, pad == null ? PadButtons.None : (PadButtons)pad(f));
             s.RunFrame();
             while (s.ReadSamples(buf) > 0) { }
         }
@@ -85,12 +85,13 @@ public sealed unsafe partial class SelfTest
         string outDir = O("--out") ?? Path.Combine(Path.GetTempPath(), "bn2_rip_" + Guid.NewGuid().ToString("N"));
         int frames = int.Parse(O("--frames") ?? "1800"), top = int.Parse(O("--top") ?? "3");
         string dupMode = O("--dup") ?? "use";
+        string? padScript = O("--pad"); var pad = padScript != null ? InjectRun.Pad(padScript) : null;   // --pad "frame:Buttons,...": scripted play to reach later music (2026-12-05)
         if (dupMode is not ("use" or "variant")) { Console.Error.WriteLine("--dup takes use or variant"); return 2; }
         var duplicates = new List<Dictionary<string, object?>>();
         var zoned = new List<Dictionary<string, object?>>();
         var t = new T();
         var report = new Dictionary<string, object?>();
-        var run = RunSnes(path, frames, 0, out string info);
+        var run = RunSnes(path, frames, 0, out string info, pad);
         if (run == null) { Console.Error.WriteLine(info); return 1; }
         Console.WriteLine(info);
         var notes = SpcRecipes.Notes(run.Log, run.Now, ListenSamples, run.Snap.Dsp, out var stats, out _);
@@ -201,7 +202,7 @@ public sealed unsafe partial class SelfTest
             if (note == null) { entry["compare"] = "no note of 0.1 s or longer in the window to compare with"; t.Warn(false, $"#{srcn}: no game note long enough to compare"); rips.Add(entry); continue; }
             if (!muted.TryGetValue(note.Voice, out var solo))
             {
-                solo = RunSnes(path, frames, (byte)~(1 << note.Voice), out string si)!;
+                solo = RunSnes(path, frames, (byte)~(1 << note.Voice), out string si, pad)!;
                 muted[note.Voice] = solo;
                 t.Expect(solo != null && solo.Log.Count == run.Log.Count && solo.Now == run.Now, $"the solo run of voice {note.Voice} is not the same run (writes {solo?.Log.Count} vs {run.Log.Count}): the emulation is not deterministic");
             }
@@ -339,7 +340,7 @@ public sealed unsafe partial class SelfTest
         if (O("--dll") is { } dll && rips.Count > 0)
         {
             var suite = new SelfTest(dll);
-            suite.RipDll(t, path, frames, rips, muted, outDir);
+            suite.RipDll(t, path, frames, rips, muted, outDir, pad);
         }
 
         foreach (var w in t.Warnings) Console.WriteLine("WARN: " + w);
