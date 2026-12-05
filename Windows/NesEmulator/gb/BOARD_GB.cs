@@ -221,34 +221,49 @@ public sealed class BOARD_GB : IGbCpuBus
     public byte PendingInterrupts => (byte)(ie & iflag & ~(Core.Halted ? irqLate : 0) & 0x1F);
     public void AcknowledgeInterrupt(int bit) => iflag &= (byte)~(1 << bit);
 
+    // CGB speed switch (ticket t013, GB-TESTROMS round 2).
+    // The CPU stands still for 32,768 M-cycles of the NEW speed ($20000 clocks), and DIV, the timer, the picture chip and the
+    // sound unit all keep running during the stall. The old model (2,050 M-cycles with DIV frozen) only matched the ROMs by
+    // coincidence: the stall wraps the 16-bit DIV counter exactly twice, so DIV also reads 0 right after it.
+    // Proof: gambatte speedchange_ly44_m3_ly / speedchange_ly97_ly / speedchange2_ly44_m3_ly_1 (LY after one and two switches),
+    // speedchange_tima00_1a (TIMA counts 128 more = 32,768 / 256), the speedchange*_m3stat_scx* families, age spsw-*.
+    // DIV is reset when the STOP opcode is fetched (one M-cycle before the operand) and then held for one M-cycle; a DIV that
+    // starts counting one cycle earlier or later fails the speedchange*_div* and sound/ch2_late_div_write_nr52_ds ROMs.
+    // The picture/sound chips see SpeedSwitchDots extra dots at the moment of the switch. These are CALIBRATED, not derived:
+    // an odd count is what matters (it puts the double-speed CPU on the other half of the dot pair; 45 more gambatte *_ds ROMs
+    // pass with any odd value, none with an even one); 3 / 1 is the best of the 18 pairs tried on the speedchange, lcd_offset and
+    // _ds families. See C:/BrokenNes-work/cog/GB-TESTROMS/t013/RESULT.md.
+    private const int SpeedSwitchStall = 32768;
+    private const int SpeedSwitchDotsToDouble = 3, SpeedSwitchDotsToSingle = 1;
+    private bool stopDivReset;   // only true between StopOpcode and Stop inside one STOP instruction: not state
+    private int divHold;         // only non-zero inside Stop's stall loop: not state
+
+    public void StopOpcode()
+    {
+        stopDivReset = false;
+        if (Model == GbModel.Cgb && (key1 & 1) != 0) { SetDiv(0); stopDivReset = true; divHold = 1; divFrozen = true; }
+    }
+
     public bool Stop()
     {
-        // STOP resets DIV, and like a write to $FF04 the timer and the sound unit see the falling edge. (Without the timer's
-        // edge 13 of the gambatte speedchange*_tima0x ROMs that pass with it read one count low.)
-        SetDiv(0);
-        if (Model == GbModel.Cgb && (key1 & 1) != 0)
+        bool sw = Model == GbModel.Cgb && (key1 & 1) != 0;
+        if (!stopDivReset) { SetDiv(0); if (sw) { divHold = 1; divFrozen = true; } }   // CPU cores without StopOpcode
+        stopDivReset = false;
+        if (sw)
         {
+            int x = DoubleSpeed ? SpeedSwitchDotsToSingle : SpeedSwitchDotsToDouble;
+            Ppu.Tick(x); Apu.Tick(x);
             DoubleSpeed = !DoubleSpeed;
             key1 = 0;
-            // The switch stalls the CPU for ~2050 M-cycles, and an OAM DMA transfer stands still with it, with the same lag as
-            // for HALT: it moves for two M-cycles after the STOP opcode fetch (the operand fetch and one more) and again from
-            // the second M-cycle after the stall. (gambatte oamdmasrcC0_speedchange_readC000: the read right after the switch
-            // conflicts with byte $11. The lag is calibrated on that one ROM; oamdma_late_speedchange_stat_1 passed before
-            // and after, _2 fails before and after.)
+            // An OAM DMA transfer stands still with the CPU, with the same lag as for HALT (gambatte
+            // oamdmasrcC0_speedchange_readC000).
             dmaStalled = true; dmaHalted = 1; dmaAwake = 0;
-            // DIV does not count during the stall: it is still 0 when the CPU resumes (Pan Docs, CGB speed switch: "DIV does
-            // not tick, so some audio events are not processed"). Tests: gambatte speedchange_div_1/_2, speedchange_div_nop_1/_2
-            // and their speedchange2 twins read 00 then 01 one M-cycle apart; age speed-switch/spsw-div-cgbBCE;
-            // gambatte sound/ch2_late_div_write_nr52_ds_1a/_2a write DIV 2,047 / 2,048 M-cycles after the switch and expect
-            // the DIV-APU bit to rise exactly between them. A DIV that counts for even the last cycle of the stall fails
-            // 21 ROMs. The stall length itself (2,050 M-cycles) and what the picture chip does in it are not settled:
-            // most gambatte speedchange*_ly / _stat ROMs still fail.
-            divFrozen = true;
-            for (int i = 0; i < 2050; i++) Cycle();
-            divFrozen = false;
+            for (int i = 0; i < SpeedSwitchStall; i++) Cycle();
+            divFrozen = false; divHold = 0;
             dmaStalled = false;
             return true;
         }
+        divFrozen = false; divHold = 0;
         return false;
     }
 
@@ -422,10 +437,10 @@ public sealed class BOARD_GB : IGbCpuBus
     {
         if (timaState == 1) { tima = tma; iflag |= 0x04; timaState = 2; }
         else if (timaState == 2) timaState = 0;
-        if (!divFrozen) SetDiv((ushort)(divCounter + 4));
+        if (!divFrozen) SetDiv((ushort)(divCounter + 4)); else if (divHold > 0 && --divHold == 0) divFrozen = false;
     }
 
-    // DIV stands still while the CPU is stalled by a speed switch (see Stop). Only ever true inside Stop(), so it is not state.
+    // DIV stands still for divHold M-cycles at the start of a speed switch (see Stop). Only ever true inside STOP: not state.
     private bool divFrozen;
 
     private void SetDiv(ushort value)

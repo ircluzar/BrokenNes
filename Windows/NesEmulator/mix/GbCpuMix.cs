@@ -112,6 +112,7 @@ namespace NesEmulator
         public long Interrupts { get; private set; }
         public long Unlocks { get; private set; }
         public bool Stop() => false;
+        public void StopOpcode() { }
 
         public void Reset()
         {

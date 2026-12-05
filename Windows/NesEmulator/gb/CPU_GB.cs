@@ -19,6 +19,8 @@ public interface IGbCpuBus
     void AcknowledgeInterrupt(int bit);
     /// <summary>STOP executed. Returns true when the bus handled it as a CGB speed switch.</summary>
     bool Stop();
+    /// <summary>The STOP opcode has just been fetched (its operand byte not yet). Called before the operand fetch and before <see cref="Stop"/>.</summary>
+    void StopOpcode();
 }
 
 /// <summary>
@@ -309,7 +311,7 @@ public sealed class CPU_GB : IGbCpu
             case 0x1F: { int c = (F & FC) != 0 ? 1 : 0; F = (byte)((A & 1) != 0 ? FC : 0); A = (byte)(A >> 1 | c << 7); return; }  // RRA
             case 0x08: { ushort a = Fetch16(); bus.Write(a, (byte)SP); bus.Write((ushort)(a + 1), (byte)(SP >> 8)); return; }
             case 0x09: case 0x19: case 0x29: case 0x39: AddHL(GetRR(op >> 4)); bus.Idle(); return;
-            case 0x10: Fetch(); if (!bus.Stop()) Stopped = true; return;                                                // STOP
+            case 0x10: bus.StopOpcode(); Fetch(); if (!bus.Stop()) Stopped = true; return;                                                // STOP
             case 0x18: { sbyte e = (sbyte)Fetch(); PC = (ushort)(PC + e); bus.Idle(); return; }
             case 0x20: case 0x28: case 0x30: case 0x38:
             {
