@@ -266,7 +266,8 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
                 got = (E.median([r[0] for r in refs]), E.median([r[1] for r in refs]))
                 for nm, base in (("session's first", sess_ref), ("cell's certified", cell_ref)):
                     for i, cn in ((0, "cpu"), (1, "mem")):
-                        if base and abs(got[i] / base[i] - 1) > tol:
+                        lim = cfg.get("mem_xproc_tol", tol) if i == 1 else tol
+                        if base and abs(got[i] / base[i] - 1) > lim:
                             why.append("%s canary reference %.3f ms vs the %s %.3f" % (cn, got[i], nm, base[i]))
                 if not why:
                     return got, None
@@ -288,7 +289,9 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
     else:
         log("reference_check", canary_ms=got[0], mem_canary_ms=got[1], session_canary_ms=sess_ref[0],
             session_mem_canary_ms=sess_ref[1])
-    ref = sess_ref
+    # cpu: the session's first reference; mem: this chunk's own reference (its level is per process, see rule.json
+    # mem_xproc_note); the chunk's reference itself agreed with the session's first within mem_xproc_tol above
+    ref = (sess_ref[0], got[1])
     added = 0
     while True:
         asm = E.assemble(session, lines, sha)

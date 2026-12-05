@@ -1433,6 +1433,19 @@ def part_e2e(rep, seed, log, with_cert=True):
             rec("certified canaries: a PC 3% slower than at certification is not idle (no leg is timed)",
                 rc == 30 and v["reason"] == "rig_not_idle" and "cell's certified" in (v["reason_detail"] or "") and not blocks(sdir),
                 (v or {}).get("reason_detail", "")[:110])
+            # the memory canary's level is per process: 2% off the certified one is a new process, 4% is not idle
+            probe(mem_canary_ms=20.4)
+            sdir = session(c3, "memproc", sd, sd)
+            rc_m, v_m, _ = drive(sdir)
+            n_m = len(blocks(sdir))
+            probe(mem_canary_ms=20.8)
+            sdir = session(c3, "memslow", sd, sd)
+            rc_s, v_s, _ = drive(sdir)
+            probe()
+            rec("certified memory canary: 2% off (another process's pages) is timed, 4% off is not idle (mem_xproc_tol)",
+                n_m > 0 and (v_m or {}).get("reason") != "rig_not_idle" and rc_s == 30 and (v_s or {}).get("reason") == "rig_not_idle"
+                and "mem canary reference" in ((v_s or {}).get("reason_detail") or ""),
+                "rc %s lines %d reason %s / rc %s %s" % (rc_m, n_m, (v_m or {}).get("reason"), rc_s, ((v_s or {}).get("reason_detail") or "")[:90]))
     except Exception:      # a broken scenario is a failed self-test, not a crash
         import traceback
         rec("e2e crashed", False, traceback.format_exc()[-900:])
