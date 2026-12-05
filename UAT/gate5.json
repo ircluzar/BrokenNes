@@ -1,15 +1,42 @@
 {
  "_about": "The 5-minute gate of RIG-GATE Stage B: the smallest set of golden cases (and x86 self-checks) that kills every mutant the full suite kills. Made by tools/coggate/matrix.py --write-gate; do not edit by hand. Run: powershell -NoProfile -File UAT\\gate5.ps1",
  "made": "2026-12-04",
- "mutants": 13,
- "killed": 8,
- "kill_rate": 0.6154,
+ "mutants": 101,
+ "killed": 63,
+ "kill_rate": 0.6238,
  "cases": [
+  "nesfix-m011-raid2020-sprites",
+  "sega-sms-fantasyzone-swap-sound",
   "state-alttp-plain",
+  "sega-md-virtuaracing-svp",
+  "wall-sm83-on-nes",
+  "butcher-gb-heavy",
+  "hb-gb-kirby",
   "brokendev-smb1-nes-boot",
-  "mapb-m069-fme7-batman"
+  "butcher-gg-heavy",
+  "nesfix-m001-surom-dw4-boot",
+  "nesfix-r5-nwc-mmc3-irq-vs-4015",
+  "sega-gg-columns-own",
+  "hb-snes-war3010",
+  "hb-nes-accuracycoin",
+  "brokendev-supervrun-play",
+  "corpus-m007-axrom-battletoads",
+  "nesfix-deeprun-rampart-mmc3-ack",
+  "hb-snes-nhl94",
+  "hb-gbc-zelda-dx",
+  "nesfix-deeprun-startropics2-mmc6",
+  "nesfix-r3-machrider-mirroring",
+  "nesfix-r5-tcsurf-oamaddr-render-off",
+  "nesfix-r3-radracer2-fourscreen",
+  "state-yoshi-rewind",
+  "hb-snes-pilotwings-dsp1",
+  "hb-md-ecco",
+  "hb-nes-paperboy2-unrom256",
+  "nesfix-r6-hro-mmc3-late-render",
+  "nesfix-m005-nobunaga2-map"
  ],
  "x86": [
-  "x86test"
+  "x86test",
+  "x86ide"
  ]
 }

@@ -36,7 +36,7 @@ def case_info():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--ticket', required=True); ap.add_argument('--cost-json'); ap.add_argument('--write-gate', action='store_true')
+    ap.add_argument('--ticket', required=True); ap.add_argument('--cost-json', action='append', default=[]); ap.add_argument('--write-gate', action='store_true')
     a = ap.parse_args()
     T = a.ticket
     muts = json.load(open(os.path.join(HERE, 'mutants.json'), encoding='utf-8'))['mutants']
@@ -46,8 +46,8 @@ def main():
     proposals = json.load(open(hf, encoding='utf-8')) if os.path.exists(hf) else {}
     info = case_info()
     cost = dict(X86_MS)
-    if a.cost_json:
-        for c in json.load(open(a.cost_json, encoding='utf-8-sig'))['cases']:
+    for cj in a.cost_json:
+        for c in json.load(open(cj, encoding='utf-8-sig'))['cases']:
             cost[c['id']] = int(c.get('ms') or 0)
 
     runs = collections.defaultdict(dict)        # pc -> run name -> doc
@@ -118,6 +118,14 @@ def main():
         if r['status'] != 'done':
             excluded.append(dict(id=m['id'], why='run ' + r['status'])); continue
         rows.append(dict(id=m['id'], family=m['family'], kind=m['kind'], scope=r['scope'], pc=r['pc'], why=m['why'], expect=m.get('expect', ''), kills=r['kills'], ran=r['ran'], secs=r['secs']))
+    # adopted hole closers (t103): the hb cases that went into the golden suite (UAT/cases/holes-b.json) count as golden kills
+    af = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'UAT', 'cases', 'holes-b.json')
+    adopted = set(c['id'] for c in json.load(open(af, encoding='utf-8-sig'))['cases']) if os.path.exists(af) else set()
+    for r in rows:
+        if r['id'] in hb and hb[r['id']]['status'] == 'done':
+            add = sorted(set(hb[r['id']]['kills']) & adopted)
+            if add:
+                r['kills'] = sorted(set(r['kills']) | set(add)); r['adopted'] = add
     killed = [r for r in rows if r['kills']]
     holes = [r for r in rows if not r['kills']]
     for r in rows:
