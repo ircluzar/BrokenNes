@@ -50,6 +50,7 @@ internal static class Program
         }
         // NES-LAZY climb: the bench leg and the shadow twin (Workshop/NesBench)
         if (args.Length > 0 && args[0].Equals("--nesbench", StringComparison.OrdinalIgnoreCase)) return NesBench.NesBenchCli.Run(args);
+        if (args.Length > 0 && args[0].Equals("--nesauthor", StringComparison.OrdinalIgnoreCase)) return NesBench.NesAuthorCli.Run(args);
 #if NES_TWIN
         if (args.Length > 0 && args[0].Equals("--nestwin", StringComparison.OrdinalIgnoreCase)) return NesBench.NesTwinCli.Run(args);
 #else

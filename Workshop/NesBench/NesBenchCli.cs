@@ -22,7 +22,8 @@ internal static class NesBenchCli
 {
     private const string Usage =
         "Usage: --nesbench --preset KEY | --rom FILE [--input SCRIPT]   (KEY: smb1 mm2 contra kirby cv3 vrun4 vrun30; holdout: smb3 smb1r zelda2 toads batman)\n" +
-        "       [--warm 600] [--frames 3000] [--census] [--json FILE] [--png-at F,F --png-dir DIR] [--presets FILE]\n" +
+        "       [--warm 600] [--frames 3000] [--preroll N] [--census] [--json FILE] [--png-at F,F --png-dir DIR] [--ram HEX,HEX] [--presets FILE]\n" +
+        "       --preroll: frames from power-on before the window (default: the preset's). --png-at counts window frames (600 = the last warm-up frame).\n" +
         "       [--ab SWITCH]   two child legs, without and with NESLAZY_<SWITCH>=1: both times and whether the hashes agree (a quick look, not a verdict)\n" +
         "       [--list]        the presets\n" +
         "  The timing rig's variables COGRIG_WARM_UNITS / COGRIG_TIMED_UNITS / COGRIG_HEAD_UNITS / COGRIG_PRESET are the defaults when set.\n" +
@@ -42,7 +43,8 @@ internal static class NesBenchCli
         RomTestCli.EnsureConsole();
         string? preset = Environment.GetEnvironmentVariable("COGRIG_PRESET") is { Length: > 0 } ep ? ep : null, rom = null, input = null, jsonOut = null, presetsFile = null, ab = null, pngDir = ".";
         var pngAt = new HashSet<int>();
-        bool census = false, list = false, holdoutTiming = false; int warm = -1, timed = -1;
+        bool census = false, list = false, holdoutTiming = false; int warm = -1, timed = -1, preroll = -1;
+        var ramAt = new List<int>();
         try
         {
             for (int i = 1; i < args.Length; i++)
@@ -53,6 +55,8 @@ internal static class NesBenchCli
                     case "--input": input = RomTestCli.InputArg(args[++i]); break;
                     case "--warm": warm = int.Parse(args[++i]); break;
                     case "--frames": timed = int.Parse(args[++i]); break;
+                    case "--preroll": preroll = int.Parse(args[++i]); break;
+                    case "--ram": ramAt = args[++i].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => Convert.ToInt32(x, 16)).ToList(); break;
                     case "--census": census = true; break;
                     case "--json": jsonOut = args[++i]; break;
                     case "--presets": presetsFile = args[++i]; break;
@@ -71,7 +75,7 @@ internal static class NesBenchCli
             var presets = NesBenchPresets.Load(presetsFile);
             if (list)
             {
-                foreach (var p in presets) Console.WriteLine($"{p.Key,-7} {p.Set,-7} mapper {p.Mapper,-3} play from {p.PlayFrom,-5} {Path.GetFileName(p.Rom)}\n        {p.Note}");
+                foreach (var p in presets) Console.WriteLine($"{p.Key,-9} {p.Set,-7} mapper {p.Mapper,-3} preroll {p.Preroll,-5} play from {p.PlayFrom,-5} {Path.GetFileName(p.Rom)}\n        {p.Note}");
                 return 0;
             }
             if (warm < 0) warm = EnvInt("COGRIG_WARM_UNITS", NesBenchPresets.Warm);
@@ -84,20 +88,22 @@ internal static class NesBenchCli
             {
                 pre = NesBenchPresets.Select(presets, preset).Single();
                 romBytes = NesBenchPresets.ReadRom(pre, out romPath);
-                input ??= pre.Input; key = pre.Key; holdout = pre.Set == "holdout";
+                input ??= pre.Input; key = pre.Key; holdout = pre.Set != "bench";
+                if (preroll < 0) preroll = pre.Preroll;
             }
             else if (rom != null) { romPath = RomStore.Map(rom); romBytes = File.ReadAllBytes(romPath); key = Path.GetFileNameWithoutExtension(romPath).Replace(' ', '_'); }
             else { Console.Error.WriteLine(Usage); return 2; }
 #if !NES_TWIN
             if (census) { Console.Error.WriteLine("--census needs the tap: this build has it compiled out (-p:NesTwin=false)."); return 2; }
 #endif
+            if (preroll < 0) preroll = 0;
             int total = warm + timed;
-            var pad = new NesBenchPresets.Pad(NesBenchPresets.ExpandInput(input ?? "", total + 600));
+            var pad = new NesBenchPresets.Pad(NesBenchPresets.ExpandInput(input ?? "", preroll + total + 600));
             NES nes;
             try { nes = NesBenchPresets.NewMachine(romBytes, Path.GetFileName(romPath)); }
             catch (InvalidOperationException ex) { Console.Error.WriteLine(ex.Message); return 3; }
             var bus = nes.DebugBus!;
-            Console.WriteLine($"nesbench: preset={key} rom=\"{Path.GetFileName(romPath)}\" mapper={bus.cartridge.mapper.GetType().Name} cores={nes.GetCpuCoreId()}/{nes.GetPpuCoreId()}/{nes.GetApuCoreId()} warm={warm} timed={timed} twin_hooks={TwinHooks} switches=[{bus.Lazy.Describe()}] switch_flavour={NesLazySwitches.Flavour}{(census ? " CENSUS (not a timed run)" : "")}");
+            Console.WriteLine($"nesbench: preset={key} rom=\"{Path.GetFileName(romPath)}\" mapper={bus.cartridge.mapper.GetType().Name} cores={nes.GetCpuCoreId()}/{nes.GetPpuCoreId()}/{nes.GetApuCoreId()} preroll={preroll} warm={warm} timed={timed} twin_hooks={TwinHooks} switches=[{bus.Lazy.Describe()}] switch_flavour={NesLazySwitches.Flavour}{(census ? " CENSUS (not a timed run)" : "")}");
 
             const int Blocks = 10;
             long[] blockTicks = new long[Blocks]; int[] blockFrames = new int[Blocks];
@@ -109,10 +115,13 @@ internal static class NesBenchCli
 #if NES_TWIN
             NesTwinTap? tap = null; var counter = new InstructionCounter();
 #endif
-            for (int f = 0; f < total; f++)
+            // f counts the window (0 = first warm-up frame); the script and the machine count from power-on (f + preroll)
+            for (int f = -preroll; f < total; f++)
             {
                 if (f == warm)
                 {
+                    // a clean heap at the boundary: nothing the title screen or the tiered JIT left behind is collected inside the measured window
+                    GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
                     cycles0 = nes.DebugCpuCycle; proc.Refresh(); cpu0 = proc.TotalProcessorTime;
                     for (int g = 0; g < 3; g++) gc0[g] = GC.CollectionCount(g);
 #if NES_TWIN
@@ -124,7 +133,7 @@ internal static class NesBenchCli
                     }
 #endif
                 }
-                nes.SetInputs(pad.For(f), null);
+                nes.SetInputs(pad.For(f + preroll), null);
                 long t0 = Stopwatch.GetTimestamp();
                 nes.RunFrame();
                 long dt = Stopwatch.GetTimestamp() - t0;
@@ -133,7 +142,8 @@ internal static class NesBenchCli
                 audioCount = 0;
                 for (int got; audioCount < audioBuf.Length && (got = bus.ActiveAPU.ReadSamples(audioBuf.AsSpan(audioCount))) > 0;) audioCount += got;
                 float expansion = bus.GetExpansionAudioSample();   // what the bus would add for the MMC5 at this drain
-                if (f < warm) warmTicks += dt;
+                if (f < 0) { }
+                else if (f < warm) warmTicks += dt;
                 else
                 {
                     int m = f - warm;
@@ -146,7 +156,11 @@ internal static class NesBenchCli
                     tap?.Census?.CatchUp(bus, NesCensus.CuFrameEnd);
 #endif
                 }
-                if (pngAt.Contains(f + 1)) { Directory.CreateDirectory(pngDir); MixLab.MixLabCli.SaveRgba(nes.GetFrameBuffer(), 256, 240, Path.Combine(pngDir, $"{key}_f{f + 1:D5}.png")); }
+                if (pngAt.Contains(f + 1))
+                {
+                    Directory.CreateDirectory(pngDir); MixLab.MixLabCli.SaveRgba(nes.GetFrameBuffer(), 256, 240, Path.Combine(pngDir, $"{key}_f{f + 1:D5}.png"));
+                    if (ramAt.Count > 0) Console.WriteLine($"nesbench: ram at window frame {f + 1}: " + string.Join(" ", ramAt.Select(a => $"${a:X4}={bus.PeekRam(a):X2}")));
+                }
             }
             proc.Refresh(); double cpuMs = (proc.TotalProcessorTime - cpu0).TotalMilliseconds;
             long work = nes.DebugCpuCycle - cycles0;
@@ -165,10 +179,11 @@ internal static class NesBenchCli
                 Console.WriteLine(string.Create(Inv, $"nesbench: ms_per_frame={wallMs / timed:F4} (wall, RunFrame only) warm_ms_per_frame={ms(warmTicks) / Math.Max(1, warm):F4} head_ms_per_frame={ms(headTicks) / head:F4} process_cpu_ms_per_frame={cpuMs / timed:F4}"));
             }
             else Console.WriteLine(census ? "nesbench: timing withheld (census run: the tap and the instruction hook are installed)" : "nesbench: timing withheld (holdout preset: exactness only until merge time)");
-            Console.WriteLine($"nesbench: frame_hash={frameHash:X16} audio_hash={audioHash:X16} state_hash={stateHash:X16} rolling_hash={rolling:X16} cpu_cycles={work}");
+            ulong legHash = NesTwinHash.Mix(rolling, stateHash);   // what voids a leg: every measured picture, every measured frame's audio, and the end state
+            Console.WriteLine($"nesbench: frame_hash={frameHash:X16} audio_hash={audioHash:X16} state_hash={stateHash:X16} rolling_hash={rolling:X16} leg_hash={legHash:X16} cpu_cycles={work}");
             string gc = $"{GC.CollectionCount(0) - gc0[0]}/{GC.CollectionCount(1) - gc0[1]}/{GC.CollectionCount(2) - gc0[2]}";
             if (showTime)
-                Console.WriteLine(string.Create(Inv, $"COGRIG v1 key={key} ms={wallMs:F3} clock=wall units={timed} hash={rolling:X16} work={work} cpu_ms={cpuMs:F3} wall_ms={wallMs:F3} warm_ms={ms(warmTicks):F3} head_ms={ms(headTicks):F3} gc={gc}"));
+                Console.WriteLine(string.Create(Inv, $"COGRIG v1 key={key} ms={wallMs:F3} clock=wall units={timed} hash={legHash:X16} work={work} cpu_ms={cpuMs:F3} wall_ms={wallMs:F3} warm_ms={ms(warmTicks):F3} head_ms={ms(headTicks):F3} gc={gc}"));
 
             object? censusObj = null;
 #if NES_TWIN
@@ -180,7 +195,7 @@ internal static class NesBenchCli
                 {
                     ["preset"] = key, ["rom"] = Path.GetFileName(romPath), ["set"] = pre?.Set ?? "", ["mapper"] = bus.cartridge.mapper.GetType().Name,
                     ["warm"] = warm, ["timed"] = timed, ["twin_hooks"] = TwinHooks, ["switches"] = bus.Lazy.Describe(), ["host"] = Environment.MachineName,
-                    ["frame_hash"] = frameHash.ToString("X16"), ["audio_hash"] = audioHash.ToString("X16"), ["state_hash"] = stateHash.ToString("X16"), ["rolling_hash"] = rolling.ToString("X16"),
+                    ["frame_hash"] = frameHash.ToString("X16"), ["audio_hash"] = audioHash.ToString("X16"), ["state_hash"] = stateHash.ToString("X16"), ["rolling_hash"] = rolling.ToString("X16"), ["leg_hash"] = legHash.ToString("X16"), ["preroll"] = preroll,
                     ["cpu_cycles"] = work, ["ms_per_frame"] = showTime ? wallMs / timed : null, ["process_cpu_ms_per_frame"] = showTime ? cpuMs / timed : null,
                     ["block_ms_per_frame"] = showTime ? Enumerable.Range(0, Blocks).Select(b => blockFrames[b] > 0 ? ms(blockTicks[b]) / blockFrames[b] : 0).ToArray() : null,
                     ["gc"] = gc, ["census"] = censusObj,

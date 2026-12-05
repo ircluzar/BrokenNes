@@ -120,7 +120,7 @@ public class Bus : IBus
 		/// <summary>The NES-LAZY measuring tap (board/NesTwin.cs): the twin's hashes and the bench's census. Null unless <c>--nestwin</c> or
 		/// <c>--nesbench --census</c> installed one: one null test at the head of the slow read and slow write paths, none on the RAM path.</summary>
 		public NesTwinTap? Twin;
-		private bool twinBusy;
+		private bool twinSkip;   // one shot: the slow read TwinReadSlow is making for itself (reads nested deeper are recorded)
 		private long twinCycleOverride = -1;
 		/// <summary>The CPU cycle of the bus access being made (inside a precise instruction: its start + accesses made + cycles halted - 1; inside
 		/// an instruction's tail or an OAM DMA: the cycle that loop is on).</summary>
@@ -129,6 +129,17 @@ public class Bus : IBus
 		internal long TwinInstructionCycle => instructionStartCycle;
 		/// <summary>Planted divergences for the twin's self-test (<c>--nestwin --plant</c>): 0 = none. Test only; never set in a normal run.</summary>
 		public int TwinPlantStatusDots, TwinPlantDmcStall;
+		/// <summary>More planted divergences (MODEL.md section 5's own and the skeptic's): every read sees the PPU N dots later (PreDotsRead + N);
+		/// PRG reads do not refresh the open-bus latch; PPU register writes land N dots early; the MMC5's sound is never stepped. 0 = none.</summary>
+		public int TwinPlantPreRead, TwinPlantOpenBus, TwinPlantPpuWriteDots, TwinPlantMmc5Skip;
+		private ushort twinWriteAddress;
+		/// <summary>How many times a planted divergence changed what this machine did (0 on a machine with no plant: the plant's hardware was never used).</summary>
+		public long TwinFired;
+		/// <summary>What the savestate does not hold and a lazy core could get wrong: the MMC5's sound channels and the PPU's unserialised latches.
+		/// The twin folds it into its S stream beside the savestate (a core with debt must be level before it answers).</summary>
+		public string TwinExtraState() => "mmc5audio{" + (mmc5Audio?.TwinState() ?? "") + "} ppu{" + ((ppu as PPU_FIX)?.TwinExtraState() ?? "") + "}";
+		/// <summary>The MMC5 sound's planted divergence (its frame counter reloads N cycles late). Test only.</summary>
+		public int TwinPlantMmc5Frame { set { if (mmc5Audio != null) mmc5Audio.TwinPlantFrame = value; } }
 #endif
 		public void ResetInstrumentation() => instr.Reset();
 		// Open bus: real hardware has no "return 0" for unmapped reads - the data bus simply
@@ -288,7 +299,7 @@ public class Bus : IBus
 		// Halt, dummy, then the sample read on the next get cycle: 3 cycles when that is the one right
 		// after the dummy, 4 when an alignment cycle is needed.
 #if NES_TWIN
-		private int DmcDmaLength(long haltCycle) => (((haltCycle + 2 + OamDmaParityOffset) & 1) == 0 ? 3 : 4) + TwinPlantDmcStall;   // + the planted stall (0 unless the twin's self-test set it)
+		private int DmcDmaLength(long haltCycle) { if (TwinPlantDmcStall != 0) TwinFired++; return (((haltCycle + 2 + OamDmaParityOffset) & 1) == 0 ? 3 : 4) + TwinPlantDmcStall; }   // + the planted stall (0 unless the twin's self-test set it)
 #else
 		private int DmcDmaLength(long haltCycle) => ((haltCycle + 2 + OamDmaParityOffset) & 1) == 0 ? 3 : 4;
 #endif
@@ -405,7 +416,13 @@ public class Bus : IBus
 				else if (preciseReadAddress == 0x4017) input2.Read4016(lastBusValue);
 			}
 			lastPreciseAccessWrite = isWrite;
+#if NES_TWIN
+			int pre = isWrite ? PreDotsWrite : PreDotsRead + TwinPlantPreRead;   // + the planted dot(s): 0 unless the twin's self-test set them
+			if (TwinPlantPreRead != 0 && !isWrite) TwinFired++;
+			if (isWrite && TwinPlantPpuWriteDots != 0 && twinWriteAddress >= 0x2000 && twinWriteAddress < 0x4000) { pre -= TwinPlantPpuWriteDots; TwinFired++; }
+#else
 			int pre = isWrite ? PreDotsWrite : PreDotsRead;
+#endif
 			int now = preciseCarryDots + pre; preciseCarryDots = 3 - pre;
 			if (now > 0) ppu!.Step(now); else preciseCarryDots += now; // a write landing past its own cycle borrows from the next
 			StepAPU(1); preciseAccessCycles++;
@@ -768,7 +785,7 @@ public class Bus : IBus
 			// PPUSTATUS reads see the PPU StatusReadExtraDots further into their cycle than other reads do,
 			// borrowing them from the next access like a late write (the cycle still totals 3 dots).
 #if NES_TWIN
-			if (PreciseSteppingActive && (address & 0xE007) == 0x2002) { int extra = StatusReadExtraDots + TwinPlantStatusDots; ppu!.Step(extra); preciseCarryDots -= extra; }   // + the planted dots (0 unless the twin's self-test set them)
+			if (PreciseSteppingActive && (address & 0xE007) == 0x2002) { int extra = StatusReadExtraDots + TwinPlantStatusDots; if (TwinPlantStatusDots != 0) TwinFired++; ppu!.Step(extra); preciseCarryDots -= extra; }   // + the planted dots (0 unless the twin's self-test set them)
 #else
 			if (PreciseSteppingActive && (address & 0xE007) == 0x2002) { ppu!.Step(StatusReadExtraDots); preciseCarryDots -= StatusReadExtraDots; }
 #endif
@@ -781,9 +798,16 @@ public class Bus : IBus
 			// address & 0xFF + page.offset gives direct index (mirroring handled in offset computation)
 			byte v = page.data[page.offset + (address & 0xFF)];
 			lastBusValue = v;
+#if NES_TWIN
+			// a read outside RAM that a page serves (cartridge RAM today, PRG ROM under NESLAZY_PRGPAGES) is the same bus record as one the slow path serves
+			if (address >= 0x2000 && Twin != null) Twin.OnRead(this, address, v, insidePreciseTick);
+#endif
 			return v;
 		}
 		byte r = ReadSlow(address);
+#if NES_TWIN
+		if (TwinPlantOpenBus != 0 && address >= 0x8000) { TwinFired++; return r; }   // the planted bug: a PRG read leaves the open-bus latch as it was
+#endif
 		lastBusValue = r;
 		return r;
 	}
@@ -792,7 +816,7 @@ public class Bus : IBus
 	{
 		if (DebugTap != null && !debugTapBusy) return DebugReadSlow(address);   // the debugger's watches (null when none is set)
 #if NES_TWIN
-		if (Twin != null && !twinBusy) return TwinReadSlow(address);            // the NES-LAZY tap (null unless --nestwin / --nesbench --census)
+		if (Twin != null) { if (!twinSkip) return TwinReadSlow(address); twinSkip = false; }   // the NES-LAZY tap (null unless --nestwin / --nesbench --census)
 #endif
 		if (address < 0x2000) return Butcher?.RamBusFaults != null ? Butcher.RamRead8(address & 0x7FF, 11, i => ram[i & 0x7FF]) : ram[address & 0x7FF];   // RAM here only while Butchering mode masks its pages
 		// PPU registers 0x2000-0x3FFF (mirrored every 8)
@@ -841,6 +865,9 @@ public class Bus : IBus
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 	public void Write(ushort address, byte value)
 	{
+#if NES_TWIN
+		twinWriteAddress = address;
+#endif
 		if (preciseWindow) PreciseTick(true); // see BeginPreciseWindow - normally false, branch is free
 		instr.Writes++;
 		// A write always drives its value onto the data bus, whether or not any device at this
@@ -849,6 +876,9 @@ public class Bus : IBus
 		var page = pages[address >> 8];
 		if (page.data != null && page.writable)
 		{
+#if NES_TWIN
+			if (address >= 0x2000 && Twin != null) Twin.OnWrite(this, address, value);   // a write outside RAM that a page takes: the same bus record as one the slow path takes
+#endif
 			page.data[page.offset + (address & 0xFF)] = value; return; // RAM fast path (mirrors handled)
 		}
 		WriteSlow(address, value);
@@ -1212,8 +1242,8 @@ public class Bus : IBus
 	private byte TwinReadSlow(ushort address)
 	{
 		bool nested = insidePreciseTick;
-		twinBusy = true; byte v;
-		try { v = ReadSlow(address); } finally { twinBusy = false; }
+		twinSkip = true; byte v;
+		try { v = ReadSlow(address); } finally { twinSkip = false; }
 		if (address >= 0x2000) Twin!.OnRead(this, address, v, nested);
 		return v;
 	}
@@ -1254,7 +1284,11 @@ public class Bus : IBus
 			apuCycles = scaler.ScaleApuCycles(cpuCycles);
 		activeApu.Step(apuCycles);
 		ApuClock += apuCycles;
+#if NES_TWIN
+		if (TwinPlantMmc5Skip != 0) TwinFired++; else mmc5Audio?.Step(apuCycles);   // the planted bug: the MMC5's sound never runs (0 unless the twin's self-test set it)
+#else
 		mmc5Audio?.Step(apuCycles);
+#endif
 		instr.ApuSteps += apuCycles;
 		if (clockedMapper != null) ClockMapper(cpuCycles);
 	}

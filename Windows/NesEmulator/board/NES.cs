@@ -1406,6 +1406,12 @@ namespace NesEmulator
 			if (sl >= 241 && lastClockScanline >= 0 && lastClockScanline < 241) PpuEnteredVblank?.Invoke();
 			if (sl < 240 && lastClockScanline >= 240) PpuEnteredFrameStart?.Invoke();
 #if NES_TWIN
+			// the twin's I stream: the CPU cycle on which the machine saw the PPU enter vblank and start a frame (the two events above)
+			if (bus!.Twin is { } twE)
+			{
+				if (sl >= 241 && lastClockScanline >= 0 && lastClockScanline < 241) twE.OnInterrupt(bus, NesTwinTap.KindVblankSeen, globalCpuCycle, 0, 0);
+				if (sl < 240 && lastClockScanline >= 240) twE.OnInterrupt(bus, NesTwinTap.KindFrameStartSeen, globalCpuCycle, 0, 0);
+			}
 			// the census: the three frame events (scripted input is latched there, so a lazy PPU must be level with the CPU at each)
 			if (bus!.Twin?.Census is { } cnE && lastClockScanline >= 0)
 			{

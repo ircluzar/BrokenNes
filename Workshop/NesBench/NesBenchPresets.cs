@@ -18,6 +18,10 @@ internal sealed class NesBenchPreset
 {
     public string Key = "", Set = "", Rom = "", Sha256 = "", Input = "", Note = "";
     public int Mapper, PlayFrom;
+    /// <summary>Frames run from power-on before the window (warm-up + measured) starts: not timed, not hashed. The input script counts from power-on.</summary>
+    public int Preroll;
+    /// <summary>Probe presets: the frames a twin run of this ROM needs (0 = the caller's).</summary>
+    public int TwinFrames;
 }
 
 internal static class NesBenchPresets
@@ -43,16 +47,17 @@ internal static class NesBenchPresets
         {
             string S(string n) => p.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
             int N(string n) => p.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
-            list.Add(new NesBenchPreset { Key = S("key"), Set = S("set"), Rom = S("rom"), Sha256 = S("sha256"), Input = S("input"), Note = S("note"), Mapper = N("mapper"), PlayFrom = N("play_from") });
+            list.Add(new NesBenchPreset { Key = S("key"), Set = S("set"), Rom = S("rom"), Sha256 = S("sha256"), Input = S("input"), Note = S("note"), Mapper = N("mapper"), PlayFrom = N("play_from"), Preroll = N("preroll"), TwinFrames = N("twin_frames") });
         }
         return list;
     }
 
-    /// <summary>"all", "bench", "holdout" or a comma list of keys -> the presets, in file order.</summary>
+    /// <summary>"all", "twelve" (bench + holdout), "bench", "holdout", "probe" or a comma list of keys -> the presets, in file order.</summary>
     public static List<NesBenchPreset> Select(List<NesBenchPreset> all, string what)
     {
         if (what.Equals("all", StringComparison.OrdinalIgnoreCase)) return all;
-        if (what.Equals("bench", StringComparison.OrdinalIgnoreCase) || what.Equals("holdout", StringComparison.OrdinalIgnoreCase))
+        if (what.Equals("twelve", StringComparison.OrdinalIgnoreCase)) return all.Where(p => p.Set is "bench" or "holdout").ToList();
+        if (what.Equals("bench", StringComparison.OrdinalIgnoreCase) || what.Equals("holdout", StringComparison.OrdinalIgnoreCase) || what.Equals("probe", StringComparison.OrdinalIgnoreCase))
             return all.Where(p => p.Set.Equals(what, StringComparison.OrdinalIgnoreCase)).ToList();
         var keys = what.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var sel = new List<NesBenchPreset>();

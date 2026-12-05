@@ -45,6 +45,9 @@ namespace NesEmulator
             private int clock;
             public int Output; // 0..15
 
+#if NES_TWIN
+            public string TwinState() => $"V={V} T={T} L={L} D={D} loop={LenCntDisable} const={ConstantVolume} en={Enable} estart={estart} etime={etime} ecount={ecount} length={length} seq={sequence} clock={clock} out={Output}";
+#endif
             public void Write0(byte val)
             {
                 V = val & 15;
@@ -199,6 +202,12 @@ namespace NesEmulator
             _raiseIrq(PCMEnableIRQ && PCMIRQTriggered);
         }
 
+#if NES_TWIN
+        /// <summary>Every field, as text: the twin's S stream (the savestate holds none of this class).</summary>
+        public string TwinState() => $"p0[{_pulse[0].TwinState()}] p1[{_pulse[1].TwinState()}] frame={frame} pcmRead={PCMRead} pcmIrqEn={PCMEnableIRQ} pcmIrq={PCMIRQTriggered} pcm={PCMVal} pcmNext={PCMNextVal}";
+        /// <summary>Planted divergence for the twin's MMC5 differential test: the frame counter reloads N cycles late. 0 = off. Test only.</summary>
+        public int TwinPlantFrame; public long TwinFired;
+#endif
         // === Runtime ===
         public void Step(int cpuCycles)
         {
@@ -207,7 +216,12 @@ namespace NesEmulator
                 _pulse[0].Clock();
                 _pulse[1].Clock();
                 frame++;
+#if NES_TWIN
+                if (TwinPlantFrame != 0 && frame == FrameReload) TwinFired++;
+                if (frame == FrameReload + TwinPlantFrame)   // + the planted cycle(s): 0 unless the twin's self-test set them
+#else
                 if (frame == FrameReload)
+#endif
                 {
                     frame = 0; _pulse[0].ClockFrame(); _pulse[1].ClockFrame();
                 }

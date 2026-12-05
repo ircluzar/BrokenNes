@@ -89,11 +89,14 @@ public class Mapper4 : IMapper { //MMC3 (Experimental)
 #if NES_TWIN
     /// <summary>Planted divergence for the twin's self-test (<c>--nestwin --plant mmc3</c>): the IRQ counter reloads 1 too high. 0 = off. Test only.</summary>
     public int TwinPlantReload;
+    /// <summary>How many reloads the planted divergence changed.</summary>
+    public long TwinFired;
 #endif
     public virtual void ClockScanlineCounterHardware() {
         if (irqCounter == 0 || irqReloadPending) {
 #if NES_TWIN
             irqCounter = (byte)(irqLatch + TwinPlantReload);
+            if (TwinPlantReload != 0) TwinFired++;
 #else
             irqCounter = irqLatch;
 #endif

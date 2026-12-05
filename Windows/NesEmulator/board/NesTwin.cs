@@ -13,12 +13,18 @@ namespace NesEmulator
 /// entries (cycle, kind, pushed PC), DMC halts (cycle, length, address) and OAM DMAs (cycle, length, page). A: the bits of every sample the APU
 /// stores, in order, and what <see cref="Bus.GetAudioSamples"/> adds for the MMC5. V: each presented frame and the CPU cycle it was presented on.
 /// S: the full savestate once a frame (folded in by the driver). A and V are compared as their own ordered streams: a lazy APU makes the same
-/// samples later inside the frame.</para>
+/// samples later inside the frame. P and U: event stamps (see <see cref="OnPpuEvent"/>, <see cref="OnApuEvent"/>), each its own ordered stream.</para>
 /// </summary>
 public sealed class NesTwinTap
 {
-	public const int R = 0, W = 1, I = 2, A = 3, V = 4, S = 5, Streams = 6;
-	public static readonly string[] StreamNames = { "R", "W", "I", "A", "V", "S" };
+	public const int R = 0, W = 1, I = 2, A = 3, V = 4, S = 5, P = 6, U = 7, Streams = 8;
+	public static readonly string[] StreamNames = { "R", "W", "I", "A", "V", "S", "P", "U" };
+	/// <summary>The three classes a difference is reported in: the bus (R, W, I, A, V: what the CPU, the speaker and the screen get), the event
+	/// stamps (P, U: the dot or APU cycle on which a flag or a line changed, bus-observable only when something looks at that moment), the state (S).</summary>
+	public static bool IsBus(int s) => s <= V;
+	public static bool IsEvent(int s) => s == P || s == U;
+	/// <summary>The hash of the last state folded into S (S is also compared frame by frame, so a difference that heals is told from one that lasts).</summary>
+	public ulong LastState;
 	public readonly ulong[] Hash = new ulong[Streams];
 	public readonly long[] Count = new long[Streams];
 
@@ -31,7 +37,10 @@ public sealed class NesTwinTap
 	/// <summary>Set for the replayed frame: every record of every stream, in order, with the PC and the PPU's line and dot.</summary>
 	public List<Record>? Log;
 	// I-stream kinds
-	public const byte KindNmi = 1, KindIrq = 2, KindBrk = 3, KindDmcHalt = 4, KindOamDma = 5, KindDmcInOamDma = 6;
+	public const byte KindNmi = 1, KindIrq = 2, KindBrk = 3, KindDmcHalt = 4, KindOamDma = 5, KindDmcInOamDma = 6, KindVblankSeen = 7, KindFrameStartSeen = 8;
+	// P-stream kinds (stamp: the PPU's dot counter; sprite 0: line and column) and U-stream kinds (stamp: APU cycles since power-on)
+	public const byte EvVblankFlag = 1, EvNmiEdge = 2, EvMmc3Clock = 3, EvSprite0Hit = 4;
+	public const byte EvFrameIrq = 1, EvDmcIrq = 2, EvLengthEnd = 3;
 
 	public NesTwinTap() { Reset(); }
 	public void Reset() { for (int i = 0; i < Streams; i++) { Hash[i] = 0xCBF29CE484222325UL ^ (ulong)i; Count[i] = 0; } }
@@ -96,12 +105,28 @@ public sealed class NesTwinTap
 		if (Census != null) Census.CatchUp(bus, NesCensus.CuPresent);
 		if (Log != null) Note(bus, V, 0, cycle, 0, (long)fh);
 	}
-	/// <summary>The savestate at the end of a frame (the driver calls this; the diagnostic stream).</summary>
-	public void OnState(Bus bus, string state)
+	/// <summary>The savestate at the end of a frame, and what it does not hold (<see cref="Bus.TwinExtraState"/>): the driver calls this.</summary>
+	public void OnState(Bus bus, string state, string extra)
 	{
-		ulong sh = HashString(state);
+		ulong sh = HashString(state); sh = (sh ^ HashString(extra)) * 0x9E3779B97F4A7C15UL;
+		LastState = sh;
 		Fold(S, sh); long n = Count[S]++;
 		if (Log != null) Note(bus, S, 0, n, 0, (long)sh);
+	}
+	/// <summary>A PPU event with its own stamp (the dot counter; for the sprite-0 hit the line, with the column as the value): the vblank flag
+	/// set, an NMI edge raised (value 1: by a $2000 write), an MMC3 clock (value 1: it raised the IRQ), the sprite-0 hit flag set. In the PPU's
+	/// own order: a lazy PPU makes the same events with the same stamps, later in host time.</summary>
+	public void OnPpuEvent(Bus bus, byte kind, long stamp, long value)
+	{
+		Fold3(P, stamp, kind, (ulong)value);
+		if (Log != null) Note(bus, P, kind, stamp, 0, value);
+	}
+	/// <summary>An APU event stamped with the APU's own cycle count: the frame IRQ flag set, the DMC IRQ flag set, length counters run out
+	/// (value: the channels as a mask). In the APU's own order.</summary>
+	public void OnApuEvent(Bus bus, byte kind, long stamp, long value)
+	{
+		Fold3(U, stamp, kind, (ulong)value);
+		if (Log != null) Note(bus, U, kind, stamp, 0, value);
 	}
 
 	public static ulong HashBytes(ReadOnlySpan<byte> data)

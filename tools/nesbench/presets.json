@@ -9,7 +9,7 @@
   "ppu": "FIX",
   "apu": "FIX"
  },
- "rule": "Timing only on set=bench. set=holdout is for exactness checks (twin, hashes) until merge time.",
+ "rule": "Timing only on set=bench. set=holdout is for exactness checks (twin, hashes) until merge time. set=probe is twin-only (timing-sensitive ROMs). preroll = frames from power-on before the 600 + 3000 window: the window is play from its first frame.",
  "presets": [
   {
    "key": "smb1",
@@ -17,9 +17,10 @@
    "rom": "X:/EMULATION/Nintendo Entertainment System/Super Mario Bros. (JU) (PRG0) [!].nes",
    "mapper": 0,
    "sha256": "f61548fdf1670cffefcc4f0b7bdcdd9eaba0c226e3b74f8666071496988248de",
-   "play_from": 300,
-   "input": "90:Start,100:,160:Right+B,168:Right+B+A,194:Right+B,208:Right+B,216:Right+B+A,242:Right+B,256:Right+B,264:Right+B+A,290:Right+B,304:Right+B,312:Right+B+A,338:Right+B,352:Right+B,360:Right+B+A,386:Right+B,400:Right+B,408:Right+B+A,434:Right+B,448:Right+B,456:Right+B+A,482:Right+B,496:Right+B,504:Right+B+A,530:Right+B,544:Right+B,552:Right+B+A,578:Right+B,590:; loop 600 60: 0:,10:A,30:",
-   "note": "World 1-1 from frame ~300: runs and jumps to the first pipe, then hops on top of it (goombas pass below). Looked at: 600 on the pipe in 1-1 (TIME 386), 3600 same place (TIME 299)."
+   "play_from": 200,
+   "preroll": 200,
+   "input": "31:Start,37:,200:,224:Right,296:,344:Right,416:,488:A+Right,512:Right,560:,608:Right,656:,704:A+Right,728:Right,776:,848:Right,920:A+Right,944:Right,968:A+Right,992:Right,1016:,1064:A+Right,1088:Right,1160:,1232:Right,1280:A+Right,1304:Right,1376:,1424:Right,1496:,1498:A,1506:,1616:A+Right,1640:Right,1664:,1712:Right,1784:,1856:Right,1880:A+Right,1904:Right,1928:,1976:Right,2000:A+Right,2024:Right,2072:,2144:Right,2192:A+Right,2216:,2312:Right,2336:A+Right,2360:Right,2384:,2480:Right,2528:A+Right,2552:,2626:A,2634:,2648:Right,2720:,2792:Right,2840:A+Right,2864:Right,2888:A+Right,2912:Right,2960:A+Right,2984:Right,3080:,3104:A+Right,3128:Right,3152:A+Right,3176:Right,3200:A+Right,3224:Right,3248:,3368:Right,3416:A+Right,3440:Right,3512:,3562:A,3570:,3584:Right,3602:A+Right,3608:Right,3656:,3704:Right,3728:A+Right,3752:Right,3800:A+Right,3824:Right,3848:",
+   "note": "World 1-1, all of it at a walk: stomps or jumps the goombas and koopas, pipes, pits and stairs, to just before the flagpole (x 40 -> 2946 of ~3160) and never dies. Authored by search: --nesauthor --head 31:Start,37: --from 200 --to 3830 --progress 006D,0086 --dead 000E=0B,000E=06,00B5>01 --pace 0.8."
   },
   {
    "key": "mm2",
@@ -27,9 +28,10 @@
    "rom": "X:/EMULATION/Nintendo Entertainment System/Mega Man 2 (U).nes",
    "mapper": 1,
    "sha256": "49136b412ff61beac6e40d0bbcd8691a39a50cd2744fdcdde3401eed53d71edf",
-   "play_from": 960,
-   "input": "30:Start,36:,70:Start,76:,110:Start,116:,150:Start,156:,226:Start,232:,300:Up,306:,320:Start,326:; loop 860 60: 0:Right+B,6:Right,10:Left+B,16:Left,20:B,26:A,44:,50:B",
-   "note": "Air Man's stage. NOT in play at frame 600: the boss presentation (cannot be skipped) runs to ~780, READY to ~960, then play: steps, shoots and jumps on the first platform. Looked at: 600 boss presentation, 3600 in play."
+   "play_from": 980,
+   "preroll": 980,
+   "input": "30:Start,36:,70:Start,76:,110:Start,116:,150:Start,156:,226:Start,232:,300:Up,306:,320:Start,326:,980:,984:B,988:,992:B,996:Right,1000:B+Right,1004:Right,1008:B+Right,1012:Right,1016:B+Right,1020:Right,1024:B+Right,1028:,1032:B,1036:,1040:B,1044:,1048:B,1052:,1056:B,1060:Right,1064:B+Right,1068:Right,1072:B+Right,1076:Right,1080:B+Right,1084:Right,1088:B+Right,1092:,1096:B,1100:,1104:B,1108:,1112:B,1116:,1120:B,1124:Right,1128:B+Right,1132:Right,1136:B+Right,1140:Right,1144:B+Right,1148:Right,1152:B+Right,1156:,1160:B,1164:,1168:B,1172:,1176:B,1180:,1184:B,1188:A+Right,1192:A+B+Right,1196:A+Right,1200:A+B+Right,1204:Left,1208:B+Left,1212:Left,1216:B+Left,1220:Right,1224:B+Right,1228:A+Right,1232:A+B+Right,1236:A+Right,1240:A+B+Right,1244:A+Right,1248:A+B+Right,1252:Right,1256:B+Right,1260:Right,1264:B+Right,1268:,1272:B,1276:,1280:B,1284:Right,1288:B+Right,1292:Right,1296:B+Right,1300:Right,1304:B+Right,1308:Right,1312:B+Right,1316:Right,1320:B+Right,1324:Right,1328:B+Right,1332:,1336:B,1340:,1344:B,1348:Right,1352:B+Right,1356:Right,1360:B+Right,1364:A+Right,1368:A+B+Right,1372:A+Right,1376:A+B+Right,1380:,1384:B,1388:,1392:B,1396:,1400:B,1404:,1408:B,1412:Right,1416:B+Right,1420:A+Right,1424:A+B+Right,1428:Right,1432:B+Right,1436:Right,1440:B+Right,1444:Right,1448:B+Right,1452:Right,1456:B+Right,1460:,1464:B,1468:,1472:B,1476:A+Right,1480:A+B+Right,1484:A+Right,1488:A+B+Right,1492:Left,1496:B+Left,1500:Left,1504:B+Left,1508:Right,1512:B+Right,1516:A+Right,1520:A+B+Right,1524:Right,1528:B+Right,1532:Right,1536:B+Right,1540:Right,1544:B+Right,1548:Right,1552:B+Right,1556:,1560:B,1564:,1568:B,1572:Right,1576:B+Right,1580:Right,1584:B+Right,1588:Right,1592:B+Right,1596:Right,1600:B+Right,1604:Right,1608:B+Right,1612:Right,1616:B+Right,1620:Right,1624:B+Right,1628:Right,1632:B+Right,1636:,1640:B,1644:,1648:B,1652:,1656:B,1660:,1664:B,1668:A+Right,1672:A+B+Right,1676:A+Right,1680:A+B+Right,1684:,1688:B,1692:,1696:B,1700:,1704:B,1708:,1712:B,1716:Right,1720:B+Right,1724:A+Right,1728:A+B+Right,1732:A+Right,1736:A+B+Right,1740:A+Right,1744:A+B+Right,1748:Right,1752:B+Right,1756:A+Right,1760:A+B+Right,1764:A+Right,1768:A+B+Right,1772:A+Right,1776:A+B+Right,1780:Left,1784:B+Left,1788:Left,1792:B+Left,1796:A+Right,1800:A+B+Right,1804:A+Right,1808:A+B+Right,1812:Right,1816:B+Right,1820:Right,1824:B+Right,1828:Right,1832:B+Right,1836:Right,1840:B+Right,1844:Right,1848:B+Right,1852:Right,1856:B+Right,1860:Right,1864:B+Right,1868:Right,1872:B+Right,1876:Right,1880:B+Right,1884:Right,1888:B+Right,1892:Right,1896:B+Right,1900:Right,1904:B+Right,1908:Right,1912:B+Right,1916:Right,1920:B+Right,1924:,1926:A,1928:A+B,1932:A,1934:,1936:B,1940:,1944:B,1948:,1952:B,1956:Right,1960:B+Right,1964:Right,1968:A+B+Right,1972:A+Right,1976:A+B+Right,1980:A+Right,1984:A+B+Right,1988:Left,1992:B+Left,1996:Left,2000:B+Left,2004:Right,2008:B+Right,2012:A+Right,2016:A+B+Right,2020:Left,2024:B+Left,2028:Left,2032:B+Left,2036:Right,2040:B+Right,2044:A+Right,2048:A+B+Right,2052:,2056:B,2060:,2064:B,2068:Right,2072:B+Right,2076:Right,2080:A+B+Right,2084:A+Right,2088:A+B+Right,2092:A+Right,2096:A+B+Right,2100:Right,2104:B+Right,2108:Right,2112:B+Right,2116:Right,2120:B+Right,2124:Right,2128:B+Right,2132:A+Right,2136:A+B+Right,2140:A+Right,2144:A+B+Right,2148:Right,2152:B+Right,2156:Right,2160:B+Right,2164:Right,2168:B+Right,2172:Right,2176:B+Right,2180:Right,2184:B+Right,2188:Right,2192:B+Right,2196:Right,2200:B+Right,2204:Right,2208:B+Right,2212:Right,2216:B+Right,2220:Right,2224:B+Right,2228:Right,2232:B+Right,2236:Right,2240:B+Right,2244:A+Right,2248:A+B+Right,2252:A+Right,2256:A+B+Right,2260:,2264:B,2268:,2272:B,2276:,2280:B,2284:,2288:B,2292:,2296:B,2300:,2304:B,2308:Right,2312:B+Right,2316:Right,2320:B+Right,2324:Right,2328:B+Right,2332:Right,2336:A+B+Right,2340:A+Right,2344:A+B+Right,2348:A+Right,2352:A+B+Right,2356:Right,2360:B+Right,2364:Right,2368:B+Right,2372:Right,2376:B+Right,2380:A+Right,2384:A+B+Right,2388:Right,2392:B+Right,2396:Right,2400:B+Right,2404:Right,2408:B+Right,2412:Right,2416:B+Right,2420:Right,2424:B+Right,2428:Right,2432:B+Right,2436:Right,2440:B+Right,2444:Right,2448:B+Right,2452:Right,2456:B+Right,2460:Right,2464:B+Right,2468:Right,2472:B+Right,2476:Right,2480:B+Right,2484:Right,2488:B+Right,2492:Right,2496:B+Right,2500:A+Right,2504:A+B+Right,2508:A+Right,2512:A+B+Right,2516:Right,2520:B+Right,2524:Right,2528:B+Right,2532:,2536:B,2540:,2544:B,2548:Right,2552:B+Right,2556:Right,2560:B+Right,2564:,2568:B,2572:,2576:B,2580:Right,2584:B+Right,2588:Right,2592:B+Right,2596:,2600:B,2604:,2608:B,2612:Right,2616:B+Right,2620:Right,2624:B+Right,2628:,2632:B,2636:,2640:B,2644:,2648:B,2652:,2656:B,2660:A+Right,2664:A+B+Right,2668:A+Right,2672:A+B+Right,2676:Right,2680:B+Right,2684:Right,2688:B+Right,2692:Right,2696:B+Right,2700:Right,2704:B+Right,2708:Right,2712:B+Right,2716:Right,2720:B+Right,2724:Right,2728:B+Right,2732:Right,2736:B+Right,2740:,2744:B,2748:,2752:B,2756:,2760:B,2764:,2768:B,2772:,2776:B,2780:,2784:B,2788:Right,2792:B+Right,2796:A+Right,2800:A+B+Right,2804:,2808:B,2812:,2816:B,2820:,2824:B,2828:,2832:B,2836:Right,2840:A+B+Right,2844:A+Right,2848:A+B+Right,2852:,2856:B,2860:,2864:B,2868:,2872:B,2876:,2880:B,2884:A+Right,2888:A+B+Right,2892:A+Right,2896:A+B+Right,2900:,2904:B,2908:,2912:B,2916:,2920:B,2924:,2928:B,2932:A+Right,2936:A+B+Right,2940:A+Right,2944:A+B+Right,2948:,2952:B,2956:,2960:B,2964:,2968:B,2972:,2976:B,2980:Right,2984:A+B+Right,2988:A+Right,2992:A+B+Right,2996:,3000:B,3004:,3008:B,3012:,3016:B,3020:,3024:B,3028:A+Right,3032:A+B+Right,3036:A+Right,3040:A+B+Right,3044:Right,3048:B+Right,3052:Right,3056:B+Right,3060:Right,3064:B+Right,3068:Right,3072:B+Right,3076:Right,3080:B+Right,3084:Right,3088:B+Right,3092:,3096:B,3100:,3104:B,3108:,3112:B,3116:,3120:B,3124:,3128:B,3132:,3136:B,3140:,3144:B,3148:,3152:B,3156:,3160:B,3164:,3168:B,3172:,3176:B,3180:,3184:B,3188:,3192:B,3196:,3200:B,3204:Right,3208:B+Right,3212:A+Right,3216:A+B+Right,3220:,3224:B,3228:,3232:B,3236:,3240:B,3244:,3248:B,3252:,3256:B,3260:,3264:B,3268:A+Right,3272:A+B+Right,3276:A+Right,3280:A+B+Right,3284:,3288:B,3292:,3296:B,3300:,3304:B,3308:,3312:B,3316:A+Right,3320:A+B+Right,3324:A+Right,3328:A+B+Right,3332:,3336:B,3340:,3344:B,3348:,3352:B,3356:,3360:B,3364:A+Right,3368:A+B+Right,3372:A+Right,3376:A+B+Right,3380:,3384:B,3388:,3392:B,3396:,3400:B,3404:,3408:B,3412:,3416:B,3420:,3424:B,3428:,3432:B,3436:,3440:B,3444:,3448:B,3452:,3456:B,3460:,3464:B,3468:,3472:B,3476:,3480:B,3484:,3488:B,3492:Left,3496:B+Left,3500:Left,3504:B+Left,3508:A+Right,3512:A+B+Right,3516:A+Right,3520:A+B+Right,3524:,3528:B,3532:,3536:B,3540:Right,3544:B+Right,3548:Right,3552:B+Right,3556:Right,3560:B+Right,3564:Right,3568:B+Right,3572:,3576:B,3580:,3584:B,3588:Right,3592:B+Right,3596:A+Right,3600:A+B+Right,3604:,3608:B,3612:,3616:B,3620:,3624:B,3628:,3632:B,3636:,3640:B,3644:,3648:B,3652:A+Right,3656:A+B+Right,3660:A+Right,3664:A+B+Right,3668:,3672:B,3676:,3680:B,3684:,3688:B,3692:,3696:B,3700:,3704:B,3708:,3712:B,3716:,3720:B,3724:,3728:B,3732:,3736:B,3740:,3744:B,3748:,3752:B,3756:,3760:B,3764:,3768:B,3772:,3776:B,3780:,3784:B,3788:,3792:B,3796:,3800:B,3804:,3808:B,3812:,3816:B,3820:,3824:B,3828:,3832:B,3836:,3840:B,3844:,3848:B,3852:,3856:B,3860:,3864:B,3868:A,3872:A+B,3876:,3880:B,3884:,3888:B,3892:,3896:B,3900:,3904:B,3908:,3912:B,3916:,3920:B,3924:,3928:B,3932:,3936:B,3940:,3944:B,3948:,3952:B,3956:Right,3960:A+B+Right,3964:A+Right,3968:A+B+Right,3972:,3976:B,3980:,3984:B,3988:,3992:B,3996:,4000:B,4004:,4008:B,4012:,4016:B,4020:Right,4024:B+Right,4028:Right,4032:B+Right,4036:Right,4040:B+Right,4044:Right,4048:B+Right,4052:,4056:B,4060:,4064:B,4068:,4072:B,4076:,4080:B,4084:A+Right,4088:A+B+Right,4092:A+Right,4096:A+B+Right,4100:,4104:B,4108:,4112:B,4116:Right,4120:B+Right,4124:Right,4128:B+Right,4132:Right,4136:B+Right,4140:Right,4144:B+Right,4148:,4152:B,4156:,4160:B,4164:,4168:B,4172:,4176:B,4180:,4184:B,4188:,4192:B,4196:,4200:B,4204:,4208:B,4212:,4216:B,4220:,4224:B,4228:,4232:B,4236:,4240:B,4244:Right,4248:A+B+Right,4252:A+Right,4256:A+B+Right,4260:,4264:B,4268:,4272:B,4276:,4280:B,4284:,4288:B,4292:,4296:B,4300:,4304:B,4308:,4312:B,4316:,4320:B,4324:A+Right,4328:A+B+Right,4332:A+Right,4336:A+B+Right,4340:,4344:B,4348:,4352:B,4356:,4360:B,4364:,4368:B,4372:A+Right,4376:A+B+Right,4380:A+Right,4384:A+B+Right,4388:Right,4392:B+Right,4396:Right,4400:B+Right,4404:Right,4408:B+Right,4412:Right,4416:B+Right,4420:Right,4424:B+Right,4428:Right,4432:B+Right,4436:Right,4440:B+Right,4444:Right,4448:B+Right,4452:A+Right,4456:A+B+Right,4460:A+Right,4464:A+B+Right,4468:Right,4472:B+Right,4476:Right,4480:B+Right,4484:Right,4488:B+Right,4492:Right,4496:B+Right,4500:Right,4504:B+Right,4508:Right,4512:B+Right,4516:Right,4520:B+Right,4524:Right,4528:B+Right,4532:Right,4536:B+Right,4540:Right,4544:B+Right,4548:Right,4552:B+Right,4556:Right,4560:B+Right,4564:Right,4568:B+Right,4572:Right,4576:B+Right,4580:Right,4584:B+Right,4588:Right,4592:B+Right,4596:Right,4600:B+Right,4604:Right,4608:B+Right,4612:Right,4616:B+Right,4620:Right,4624:B+Right,4628:Right,4632:B+Right,4636:Right,4640:B+Right,4644:Right,4648:B+Right,4652:Right,4656:B+Right,4660:Right,4664:B+Right,4668:Right,4672:B+Right,4676:Right,4680:B+Right,4684:Right,4688:B+Right,4692:Right,4696:B+Right,4700:Right,4704:B+Right,4708:",
+   "note": "Air Man's stage from the frame Mega Man can move (980: the boss presentation and READY cannot be skipped, so they are the pre-roll): crosses the goblin platforms and the cloud riders, shooting all the way (x 128 -> ~2100) and never dies. Authored by search: --nesauthor --from 980 --to 4700 --progress 0440,0460 --dead 06C0=00,04A0>D8,00A8<03 --pace 0.6 --seg 16 --look 64 --mash B:8."
   },
   {
    "key": "contra",
@@ -38,6 +40,7 @@
    "mapper": 2,
    "sha256": "26541a5550ee22deeb3d5484e4a96130219b58cff74d068fb1eb6567fa5e5519",
    "play_from": 600,
+   "preroll": 600,
    "input": "20:Start,26:,50:Up,54:,58:Up,62:,66:Down,70:,74:Down,78:,82:Left,86:,90:Right,94:,98:Left,102:,106:Right,110:,114:B,118:,122:A,126:,130:Start,136:; loop 300 40: 0:Right+B,6:Right,12:Right+B,18:Right+A,30:Right",
    "note": "30 lives (the title-screen code), stage 1: runs right, shoots, jumps. Looked at: 600 the jungle of stage 1 (the player drops in), 3600 in play in stage 1."
   },
@@ -47,9 +50,10 @@
    "rom": "X:/EMULATION/Nintendo Entertainment System/Kirby's Adventure (U) (PRG1) [!].nes",
    "mapper": 4,
    "sha256": "34afcebaf04d57a42c2436fb95b933c7841e1621f1dc3be482380baef33ec3d8",
-   "play_from": 520,
-   "input": "60:Start,66:,120:Start,126:,180:Start,186:,240:A,246:,300:A,306:,360:Start,366:; loop 420 60: 0:Right,10:Right+A,20:Right,25:Right+A,35:Right,44:Up,50:Right+B",
-   "note": "New game, the Vegetable Valley hub (a playable room, status bar split, music): walks, jumps and floats against its right wall. It does not enter a numbered stage. Looked at: 600 and 3600 Kirby moving in the hub."
+   "play_from": 1270,
+   "preroll": 1270,
+   "input": "60:Start,66:,120:Start,126:,180:Start,186:,240:A,246:,300:A,306:,360:Start,366:,1180:Left,1194:,1204:Up,1214:; loop 1280 180: 0:Right+B,24:Right,40:Right+A,52:Right,70:Right+B,94:Right,110:Up,116:Right+B,122:Right,130:Left,150:Left+A,162:Left,176:",
+   "note": "New game; the level 1 presentation and the hub are the pre-roll (they cannot be skipped): steps left onto door 1 and enters stage 1-1 (in the stage from frame 1270). There: walks right, inhales, jumps, floats, steps back, 180-frame loop; enemies all the way, score rising, one hit taken, no life lost."
   },
   {
    "key": "cv3",
@@ -58,8 +62,9 @@
    "mapper": 5,
    "sha256": "1c7b2ed2c1fb5839a6764006aa476f5c9d48f99465b6141980f3a5af1dfec0d6",
    "play_from": 520,
-   "input": "60:Start,66:,120:Start,126:,180:Start,186:,240:Start,246:,300:Start,306:,360:Start,366:,420:Start,426:,480:Start,486:; loop 540 40: 0:Right+B,6:Right,12:Right+B,18:Right+A,30:Right",
-   "note": "Default name, prologue skipped, block 1-01: walks right, whips, jumps. Looked at: 600 in play (TIME 0498), 3600 in play (TIME 0452)."
+   "preroll": 520,
+   "input": "60:Start,66:,120:Start,126:,180:Start,186:,240:Start,246:,300:Start,306:,360:Start,366:,420:Start,426:,480:Start,486:,540:Right+B,546:Right,574:Right+A,588:Right,604:Right+B,610:Right,638:Right+A,652:Right,668:Right+B,674:Right,702:Right+A,716:Right,732:Right+B,738:Right,766:Right+A,780:Right,796:Right+B,802:Right,830:Right+A,844:Right,860:Right+B,866:Right,894:Right+A,908:Right,924:Right+B,930:Right,958:Right+A,972:Right,988:Right+B,994:Right,1022:Right+A,1036:Right,1052:Right+B,1058:Right,1086:Right+A,1100:Right,1116:Right+B,1122:Right,1150:Right+A,1164:Right,1180:Right+B,1186:Right,1214:Right+A,1228:Right,1244:Right+B,1250:Right,1278:Right+A,1292:Right,1308:Right+B,1314:Right,1342:Right+A,1356:Right,1372:Right+B,1378:Right,1406:Right+A,1420:Right,1436:Right+B,1442:Right,1470:Right+A,1484:Right,1500:Right+B,1506:Right,1534:Right+A,1548:Right,1564:Right+B,1570:Right,1598:Right+A,1612:Right,1628:Right+B,1634:Right,1662:Right+A,1676:Right,1692:Right+B,1698:Right,1726:Right+A,1740:Right,1756:Right+B,1762:Right,1790:Right+A,1804:Right,1820:Right+B,1826:Right,1854:Right+A,1868:Right,1884:Right+B,1890:Right,1918:Right+A,1932:Right,1948:Right+B,1954:Right,1982:Right+A,1996:Right,2012:Right+B,2018:Right,2046:Right+A,2060:Right,2076:Right+B,2082:Right,2110:Right+A,2124:Right,2140:Right+B,2146:Right,2174:Right+A,2188:Right,2204:Right+B,2210:Right,2238:Right+A,2252:Right,2268:Right+B,2274:Right,2302:Right+A,2316:Right,2332:Left+B,2338:Left,2366:Left+A,2380:Left,2396:Left+B,2402:Left,2430:Left+A,2444:Left,2460:Left+B,2466:Left,2494:Left+A,2508:Left,2524:Right+B,2530:Right,2558:Right+A,2572:Right,2588:Right+B,2594:Right,2622:Right+A,2636:Right,2652:Right+B,2658:Right,2686:Right+A,2700:Right,2716:Left+B,2722:Left,2750:Left+A,2764:Left,2780:Left+B,2786:Left,2814:Left+A,2828:Left,2844:Left+B,2850:Left,2878:Left+A,2892:Left,2908:Right+B,2914:Right,2942:Right+A,2956:Right,2972:Right+B,2978:Right,3006:Right+A,3020:Right,3036:Right+B,3042:Right,3070:Right+A,3084:Right,3100:Left+B,3106:Left,3134:Left+A,3148:Left,3164:Left+B,3170:Left,3198:Left+A,3212:Left,3228:Left+B,3234:Left,3262:Left+A,3276:Left,3292:Right+B,3298:Right,3326:Right+A,3340:Right,3356:Right+B,3362:Right,3390:Right+A,3404:Right,3420:Right+B,3426:Right,3454:Right+A,3468:Right,3484:Left+B,3490:Left,3518:Left+A,3532:Left,3548:Left+B,3554:Left,3582:Left+A,3596:Left,3612:Left+B,3618:Left,3646:Left+A,3660:Left,3676:Right+B,3682:Right,3710:Right+A,3724:Right,3740:Right+B,3746:Right,3774:Right+A,3788:Right,3804:Right+B,3810:Right,3838:Right+A,3852:Right,3868:Left+B,3874:Left,3902:Left+A,3916:Left,3932:Left+B,3938:Left,3966:Left+A,3980:Left,3996:Left+B,4002:Left,4030:Left+A,4044:Left,4060:Right+B,4066:Right,4094:Right+A,4108:Right,4124:Right+B,4130:Right,4158:Right+A,4172:Right,4188:Right+B,4194:Right",
+   "note": "Default name, prologue skipped. Block 1-01 walking right with whip and jumps (jump pressed after the whip has ended, or it is ignored), into block 1-02 at ~window 1100, kills the first skeleton; from window 1800 on walks left and right in 1-02 with whip and jumps, on and off the stairs, a bone-throwing skeleton above. Never dies."
   },
   {
    "key": "vrun4",
@@ -68,6 +73,7 @@
    "mapper": 4,
    "sha256": "28629468c0986d51c05fb5e1adf8b210d975da7869b673d6624421f3025130c2",
    "play_from": 150,
+   "preroll": 150,
    "input": "60:Start,66:; loop 200 120: 0:Right+B,6:Right,12:Right+B,18:Right+A,36:Right,48:Right+B,60:Left+B,66:Left,72:Left+B,78:Left+A,96:Left,108:Left+B",
    "note": "NEW GAME, first room: moves right and left, shoots, jumps. Looked at: 600 and 3600 in the room, score rising."
   },
@@ -78,6 +84,7 @@
    "mapper": 30,
    "sha256": "be373423b28a2be01758b017a740b25a96056d704eb113193a0693bb0a6978fc",
    "play_from": 150,
+   "preroll": 150,
    "input": "60:Start,66:; loop 130 120: 0:Left+B,6:Left,12:Left+B,18:Left+A,36:Left,48:Left+B,60:Right+B,66:Right,72:Right+B,78:Right+A,96:Right,108:Right+B",
    "note": "NEW GAME, first room (left first: the right-first script walks into the shop menu on this build). Looked at: 600 and 3600 in the room, score rising."
   },
@@ -87,9 +94,10 @@
    "rom": "X:/EMULATION/Nintendo Entertainment System/Super Mario Bros. 3 (U) (PRG1) [!].nes",
    "mapper": 4,
    "sha256": "4377a7f5e6eb50bdd2ac6f249bf1a7085500aca8eb41f38545c3a2731c51a579",
-   "play_from": 520,
-   "input": "60:Start,66:,120:Start,126:,180:Start,186:,240:Start,246:,300:Start,306:,386:Right,394:,414:Up,422:,444:A,450:; loop 560 50: 0:A,30:",
-   "note": "World 1-1: hops in place at the start (the first goomba is stomped at ~1050; nothing else comes without scrolling). Looked at: 600 and 3600 in 1-1."
+   "play_from": 560,
+   "preroll": 560,
+   "input": "60:Start,66:,120:Start,126:,180:Start,186:,240:Start,246:,300:Start,306:,386:Right,394:,414:Up,422:,444:A,450:,560:,576:Right,624:,688:Right,704:A+Right,720:,848:Right,880:,928:Right,960:,1024:Right,1056:A+Right,1072:Right,1120:,1184:Right,1216:,1296:Right,1328:,1392:Right,1440:,1472:A+Right,1488:Right,1520:,1616:Right,1648:,1650:A,1658:,1762:A,1770:,1776:Right,1792:A+Right,1808:Right,1824:,2000:Right,2032:,2096:Right,2144:Left,2160:,2176:Right,2192:A+Right,2208:,2336:Right,2368:,2432:Right,2464:,2512:Right,2544:,2608:Right,2640:,2658:A,2666:,2736:Right,2784:,2786:A,2794:,2928:A+Right,2944:Right,2976:A+Right,2992:Left,3008:Right,3020:A+Right,3040:Right,3072:,3168:Right,3200:,3264:Right,3280:,3296:Right,3308:A+Right,3328:Right,3376:,3472:Right,3484:A+Right,3504:Right,3584:A+Right,3600:Right,3632:A+Right,3648:Right,3728:,3744:Right,3756:A+Right,3776:Right,3824:,3888:Right,3936:A+Right,3952:,3984:Right,4016:,4080:A+Right,4096:Right,4128:,4192:",
+   "note": "World 1-1 at a walk from the frame Mario can move (560): goombas, koopas, the piranha pipes and the pit, to x 2400 (the goal is at ~2680) and never dies. Authored by search: --nesauthor --head <title and map presses> --from 560 --to 4190 --progress 0075,0090 --dead 00F1!00,0736<04 --pace 0.65 --seg 16."
   },
   {
    "key": "smb1r",
@@ -97,9 +105,10 @@
    "rom": "T:/VRUN_Demo/SMB1 Remake/NES (MMC3)/SMB1_Remake_mmc3.nes",
    "mapper": 4,
    "sha256": "15e9e0cfda7e18a6545f5c987e13ffdd8c4414647dedbfe53c59cf62132d6e31",
-   "play_from": 300,
-   "input": "90:Start,100:,160:Right+B,168:Right+B+A,194:Right+B,208:Right+B,216:Right+B+A,242:Right+B,256:Right+B,264:Right+B+A,290:Right+B,304:Right+B,312:Right+B+A,338:Right+B,352:Right+B,360:Right+B+A,386:Right+B,400:Right+B,408:Right+B+A,434:Right+B,448:Right+B,456:Right+B+A,482:Right+B,496:Right+B,504:Right+B+A,530:Right+B,544:Right+B,552:Right+B+A,578:Right+B,590:; loop 600 60: 0:,10:A,30:",
-   "note": "As smb1: on the first pipe of 1-1. Looked at: 600 (TIME 386) and 3600 (TIME 299)."
+   "play_from": 200,
+   "preroll": 200,
+   "input": "31:Start,37:,200:,224:Right,296:,344:Right,416:,488:A+Right,512:Right,560:,608:Right,656:,704:A+Right,728:Right,776:,848:Right,920:A+Right,944:Right,968:A+Right,992:Right,1016:,1064:A+Right,1088:Right,1160:,1232:Right,1280:A+Right,1304:Right,1376:,1424:Right,1496:,1498:A,1506:,1616:A+Right,1640:Right,1664:,1712:Right,1784:,1856:Right,1880:A+Right,1904:Right,1928:,1976:Right,2000:A+Right,2024:Right,2072:,2144:Right,2192:A+Right,2216:,2312:Right,2336:A+Right,2360:Right,2384:,2480:Right,2528:A+Right,2552:,2626:A,2634:,2648:Right,2720:,2792:Right,2840:A+Right,2864:Right,2888:A+Right,2912:Right,2960:A+Right,2984:Right,3080:,3104:A+Right,3128:Right,3152:A+Right,3176:Right,3200:A+Right,3224:Right,3248:,3368:Right,3416:A+Right,3440:Right,3512:,3562:A,3570:,3584:Right,3602:A+Right,3608:Right,3656:,3704:Right,3728:A+Right,3752:Right,3800:A+Right,3824:Right,3848:",
+   "note": "As smb1 (the remake keeps the original's physics; its RAM is laid out differently): World 1-1 at a walk to x 2946, never dies. Authored by search: --nesauthor --head 31:Start,37: --from 200 --to 3830 --progress 0793,0792 --dead 0030=00,07B4<02 --pace 0.8."
   },
   {
    "key": "zelda2",
@@ -108,8 +117,9 @@
    "mapper": 1,
    "sha256": "ad8c0fbcf092bf84b48e69fd3964eea4ed91bfe62abc352943d537979782680c",
    "play_from": 560,
-   "input": "100:Start,106:,160:Select,166:,190:Start,196:,270:A,274:,284:Select,288:,298:Select,302:,312:Select,316:,326:Start,330:,390:Start,396:; loop 600 120: 0:Right,30:Right+A,40:Right,50:Right+B,60:Left,90:Left+A,100:Left,110:Left+B",
-   "note": "Registers the name A, starts file 1: North Palace, walks right and left, jumps, stabs. Looked at: 600 and 3600 in the palace."
+   "preroll": 560,
+   "input": "100:Start,106:,160:Select,166:,190:Start,196:,270:A,274:,284:Select,288:,298:Select,302:,312:Select,316:,326:Start,330:,390:Start,396:,560:Right,1000:Right,1030:Down,1060:Right+B,1070:Right,1090:Up,1120:Right,1150:Down,1180:Right+B,1190:Right,1210:Up,1240:Right,1270:Down,1300:Right+B,1310:Right,1330:Up,1360:Right,1390:Down,1420:Right+B,1430:Right,1450:Up,1480:Right,1510:Down,1540:Right+B,1550:Right,1570:Up,1600:Right,1630:Down,1660:Right+B,1670:Right,1690:Up,1720:Right,1750:Down,1780:Right+B,1790:Right,1810:Up,1840:Right,1870:Down,1900:Right+B,1910:Right,1930:Up,1960:Right,1990:Down,2020:Right+B,2030:Right,2050:Up,2080:Right,2110:Down,2140:Right+B,2150:Right,2170:Up,2200:Right,2230:Down,2260:Right+B,2270:Right,2290:Up,2320:Right,2350:Down,2380:Right+B,2390:Right,2410:Up,2440:Right,2470:Down,2500:Right+B,2510:Right,2530:Up,2560:Right,2590:Down,2620:Right+B,2630:Right,2650:Up,2680:Right,2710:Down,2740:Right+B,2750:Right,2770:Up,2800:Right,2830:Down,2860:Right+B,2870:Right,2890:Up,2920:Right,2950:Down,2980:Right+B,2990:Right,3010:Up,3040:Right,3070:Down,3100:Right+B,3110:Right,3130:Up,3160:Right,3190:Down,3220:Right+B,3230:Right,3250:Up,3280:Right,3310:Down,3340:Right+B,3350:Right,3370:Up,3400:Right,3430:Down,3460:Right+B,3470:Right,3490:Up,3520:Right,3550:Down,3580:Right+B,3590:Right,3610:Up,3640:Right,3670:Down,3700:Right+B,3710:Right,3730:Up,3760:Right,3790:Down,3820:Right+B,3830:Right,3850:Up,3880:Right,3910:Down,3940:Right+B,3950:Right,3970:Up,4000:Right,4030:Down,4060:Right+B,4070:Right,4090:Up,4120:Right,4150:Down,4180:Right+B,4190:Right",
+   "note": "Registers the name A, starts file 1, leaves the North Palace to the right (pre-roll) and walks the overworld right/down/up: random encounters all through the window (grass scenes with bots, forest scenes with moblins and spiders), scrolling, stabbing. Alive at 3600."
   },
   {
    "key": "toads",
@@ -117,9 +127,10 @@
    "rom": "X:/EMULATION/Nintendo Entertainment System/Battletoads (U).nes",
    "mapper": 7,
    "sha256": "677330f45a1249d24d003792a4674c93f836be57fd18b57125306efe82f3cda8",
-   "play_from": 2200,
-   "input": "1300:Start,1306:,1400:Start,1406:,1500:Start,1506:,1600:Start,1606:; loop 2000 40: 0:Right+B,6:Right,12:Right+B,18:Right+A,30:Right",
-   "note": "NOT in play at frame 600: the logos cannot be skipped (title at ~1300), level 1 starts at ~2200. Exactness runs should use 4200 frames or more. Looked at: 600 logos, 2200-4200 level 1 in play."
+   "play_from": 2290,
+   "preroll": 2290,
+   "input": "1300:Start,1306:,1400:Start,1406:,1500:Start,1506:,1600:Start,1606:; loop 2280 320: 0:Left+Down,20:Right+B,24:Right,28:Right+B,32:Right,36:Right+B,40:Right,44:Left+Down,56:B,60:,64:B,68:,72:B,76:,80:B,84:,88:B,92:,96:B,100:,104:Left+Down,108:Right+B,112:Right,116:Right+B,120:Right,124:Right+B,128:Right,132:Right+B,136:Right,140:Right+B,144:Right,148:Left+Up,154:B,158:,162:B,166:,170:B,174:,178:Left+Up,218:B,222:,226:B,230:,234:B,238:,242:B,246:,250:B,254:,258:B,262:,266:Right+Up,296:B,300:,304:B,308:,312:B,316:",
+   "note": "Level 1 from the frame the toad has landed (2290: the logos cannot be skipped, the title comes at ~1300, the descent ends at ~2280; all of it is the pre-roll). A 300-frame loop of steps, depth changes and punches, picked from 24 random loops by the score it reaches: beats the two psyko pigs and the first walker, the screen scrolls on."
   },
   {
    "key": "batman",
@@ -128,8 +139,86 @@
    "mapper": 69,
    "sha256": "24fb1cf2d308e07dbedadc3822ca07b2b48b7ebc1da0150e63203d2fdedfcc75",
    "play_from": 440,
-   "input": "40:Start,46:,100:Start,106:,160:Start,166:,220:Start,226:,280:Start,286:; loop 440 40: 0:Right+B,6:Right,12:Right+B,18:Right+A,30:Right",
-   "note": "Stage 1-1: runs right, shoots, jumps. Looked at: 600 and 3600 in play."
+   "preroll": 440,
+   "input": "40:Start,46:,100:Start,106:,160:Start,166:,220:Start,226:,280:Start,286:,440:Right+B,446:Right,452:Right+B,458:Right+A,470:Right,480:Right+B,486:Right,492:Right+B,498:Right+A,510:Right,520:Right+B,526:Right,532:Right+B,538:Right+A,550:Right,560:Right+B,566:Right,572:Right+B,578:Right+A,590:Right,600:Right+B,606:Right,612:Right+B,618:Right+A,630:Right,640:Right+B,646:Right,652:Right+B,658:Right+A,670:Right,680:Right+B,686:Right,692:Right+B,698:Right+A,710:Right,720:Right+B,726:Right,732:Right+B,738:Right+A,750:Right,760:Right+B,766:Right,772:Right+B,778:Right+A,790:Right,800:Right+B,806:Right,812:Right+B,818:Right+A,830:Right,840:Right+B,846:Right,852:Right+B,858:Right+A,870:Right,880:Right+B,886:Right,892:Right+B,898:Right+A,910:Right,920:Right+B,926:Right,932:Right+B,938:Right+A,950:Right,960:Right+B,966:Right,972:Right+B,978:Right+A,990:Right,1000:Right+B,1006:Right,1012:Right+B,1018:Right+A,1030:Right,1040:Right+B,1046:Right,1052:Right+B,1058:Right+A,1070:Right,1080:Right+B,1086:Right,1092:Right+B,1098:Right+A,1110:Right,1120:Right+B,1126:Right,1132:Right+B,1138:Right+A,1150:Right,1160:Right+B,1166:Right,1172:Right+B,1178:Right+A,1190:Right,1200:Right+B,1206:Right,1212:Right+B,1218:Right+A,1230:Right,1240:Right+B,1246:Right,1252:Right+B,1258:Right+A,1270:Right,1280:Right+B,1286:Right,1292:Right+B,1298:Right+A,1300:Left+B,1306:Left,1360:Left+A,1390:Left,1420:Left+B,1426:Left,1480:Right+B,1486:Right,1540:Right+A,1570:Right,1600:Right+B,1606:Right,1660:Left+B,1666:Left,1720:Left+A,1750:Left,1780:Left+B,1786:Left,1840:Right+B,1846:Right,1900:Right+A,1930:Right,1960:Right+B,1966:Right,2020:Left+B,2026:Left,2080:Left+A,2110:Left,2140:Left+B,2146:Left,2200:Right+B,2206:Right,2260:Right+A,2290:Right,2320:Right+B,2326:Right,2380:Left+B,2386:Left,2440:Left+A,2470:Left,2500:Left+B,2506:Left,2560:Right+B,2566:Right,2620:Right+A,2650:Right,2680:Right+B,2686:Right,2740:Left+B,2746:Left,2800:Left+A,2830:Left,2860:Left+B,2866:Left,2920:Right+B,2926:Right,2980:Right+A,3010:Right,3040:Right+B,3046:Right,3100:Left+B,3106:Left,3160:Left+A,3190:Left,3220:Left+B,3226:Left,3280:Right+B,3286:Right,3340:Right+A,3370:Right,3400:Right+B,3406:Right,3460:Left+B,3466:Left,3520:Left+A,3550:Left,3580:Left+B,3586:Left,3640:Right+B,3646:Right,3700:Right+A,3730:Right,3760:Right+B,3766:Right,3820:Left+B,3826:Left,3880:Left+A,3910:Left,3940:Left+B,3946:Left,4000:Right+B,4006:Right,4060:Right+A,4090:Right,4120:Right+B,4126:Right,4180:Left+B,4186:Left",
+   "note": "Stage 1-1: runs right, shoots, jumps through the first street (enemies), enters the tower at ~window 900; from there walks, jumps and shoots left and right among the tower's ledges (the picture scrolls up and down). Does NOT get past the tower shaft: weak after window 900, kept and said so."
+  },
+  {
+   "key": "castelian",
+   "set": "probe",
+   "rom": "X:/EMULATION/Nintendo Entertainment System/Castelian (U).nes",
+   "mapper": 1,
+   "twin_frames": 2100,
+   "sha256": "3bc1f133af88b950cb7813d7b2804f12753d25501b20f955678aca2ff89c7f12",
+   "play_from": 900,
+   "input": "601:Start,607:,757:A,765:Start,771:,921:Right,1031:Right+A,1061:Right,1121:Up,1151:Right+B,1211:,1481:Right,1521:Right+A,1561:Right,1631:Right+A,1661:Right,1721:Right+A,1751:,2051:Right",
+   "note": "nesfix-r5-castelian-frame-irq: the frame IRQ is taken and $4015 is read while it is pending."
+  },
+  {
+   "key": "nwc",
+   "set": "probe",
+   "rom": "X:/EMULATION/Nintendo Entertainment System/Nintendo World Cup (U).nes",
+   "mapper": 4,
+   "twin_frames": 2300,
+   "sha256": "d6fb9df984d89f4c9c41064f8fa0ce3f0dbb53a9961ceaba274129eb121e53a6",
+   "play_from": 1000,
+   "input": "421:Start,431:,491:Start,501:,591:A,601:,781:Start,791:,851:Start,861:,951:A,961:,1021:Right,1051:Right+B,1081:A,1091:Right,1121:Right+B,1241:Down+B,1301:Up+A,1361:Left+B,1421:Right+A,1541:Down+B,1601:Left+B,1661:Right+B,1721:Up+A,1781:Right+A,1841:Right+B,1901:Down+A,1961:Right+B,2021:Left+A,2081:Right+A,2141:Down+B,2201:Up+B,2261:Right+B",
+   "note": "nesfix-r5-nwc-mmc3-irq-vs-4015: MMC3 IRQ against $4015 reads."
+  },
+  {
+   "key": "p720",
+   "set": "probe",
+   "rom": "X:/EMULATION/Nintendo Entertainment System/720 (U).nes",
+   "mapper": 1,
+   "twin_frames": 1800,
+   "sha256": "945d2fd8c7928b0e1a99bf14959031d5ff393d9744ef12b78230641caa222bd4",
+   "play_from": 700,
+   "input": "421:Start,426:,456:Start,462:,612:Start,620:,740:Right,770:Up+B,890:Left+B,930:Up",
+   "note": "nesfix-r5-720-poweron-frame-irq: the power-on frame IRQ (see the README for what its run does and does not raise)."
+  },
+  {
+   "key": "rampart",
+   "set": "probe",
+   "rom": "X:/EMULATION/Nintendo Entertainment System/Rampart (U).nes",
+   "mapper": 4,
+   "twin_frames": 900,
+   "sha256": "f1454a3a1e9e4fb8e1be526def0fef4653325d714f1dd2342993f611e00bc4e8",
+   "play_from": 0,
+   "input": "",
+   "note": "nesfix-deeprun-rampart-mmc3-ack: MMC3 IRQ acknowledge timing (no input: the title and demo)."
+  },
+  {
+   "key": "rbi3",
+   "set": "probe",
+   "rom": "X:/EMULATION/Nintendo Entertainment System/R.B.I. Baseball 3 (U).nes",
+   "mapper": 4,
+   "twin_frames": 900,
+   "sha256": "039c5096cbda5602873d9ceed2df290417f2fd7b41b3bbcc16803706185ddced",
+   "play_from": 0,
+   "input": "",
+   "note": "nesfix-deeprun-rbi3-mmc3-ack: MMC3 IRQ acknowledge timing (no input)."
+  },
+  {
+   "key": "acoin",
+   "set": "probe",
+   "rom": "C:/BrokenNes-work/romstore/tests/accuracycoin/AccuracyCoin.nes",
+   "mapper": 0,
+   "twin_frames": 3600,
+   "sha256": "76081aeafa8e0df857eb7cace90a826cb562282aabed3b42123d5b8bd9a9d622",
+   "play_from": 0,
+   "input": "60:Start,64:",
+   "note": "AccuracyCoin: Start runs every test (the unofficial-opcode tests are not skipped here: this is a twin run, not the graded one)."
+  },
+  {
+   "key": "nobu2",
+   "set": "probe",
+   "rom": "X:/EMULATION/Nintendo Entertainment System/Nobunaga's Ambition 2 (U).nes",
+   "mapper": 5,
+   "twin_frames": 2400,
+   "sha256": "148c5a3c33f075410496ed7e838e4def64592cbc01da7614876af9173450ff68",
+   "play_from": 1200,
+   "input": "1141:Start,1151:,1211:A,1221:,1262:A,1272:,1332:A,1342:,1432:A,1442:,1533:Down,1543:B,1553:A,1563:,1683:Right,1693:A,1703:,1823:Left,1833:A,1843:,1963:Right,1983:A,2003:,2033:B,2053:Down,2073:Start,2093:Up,2108:Left,2123:Right,2138:A,2153:Select",
+   "note": "nesfix-m005-nobunaga2-map: a second MMC5 board (ticket t002's audio check names it)."
   }
  ]
 }
