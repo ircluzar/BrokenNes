@@ -137,9 +137,9 @@ public class Bus : IBus
 		public long TwinFired;
 		/// <summary>What the savestate does not hold and a lazy core could get wrong: the MMC5's sound channels and the PPU's unserialised latches.
 		/// The twin folds it into its S stream beside the savestate (a core with debt must be level before it answers).</summary>
-		public string TwinExtraState() => "mmc5audio{" + (mmc5Audio?.TwinState() ?? "") + "} ppu{" + ((ppu as PPU_FIX)?.TwinExtraState() ?? "") + "}";
+		public string TwinExtraState() { Mmc5Level(); return "mmc5audio{" + (mmc5Audio?.TwinState() ?? "") + "} ppu{" + ((ppu as PPU_FIX)?.TwinExtraState() ?? "") + "}"; }
 		/// <summary>The MMC5 sound's planted divergence (its frame counter reloads N cycles late). Test only.</summary>
-		public int TwinPlantMmc5Frame { set { if (mmc5Audio != null) mmc5Audio.TwinPlantFrame = value; } }
+		public int TwinPlantMmc5Frame { set { Mmc5Level(); if (mmc5Audio != null) mmc5Audio.TwinPlantFrame = value; } }
 		/// <summary>Planted bug for <c>--mmc5fuzz</c>'s drain operation: the MMC5 level mixed into the samples <see cref="GetAudioSamples"/> returns is the one of
 		/// the drain before. Nothing else shows it (not $5015, not <see cref="GetExpansionAudioSample"/>, not the state).</summary>
 		public int TwinPlantMmc5Mix; private float twinLastMix;
@@ -842,11 +842,13 @@ public class Bus : IBus
 		// Merge in MMC5 audio status/IRQ where applicable
 		if (address == 0x5015)
 		{
+			Mmc5Level();
 			byte exp = mmc5Audio != null ? mmc5Audio.Read5015() : (byte)0;
 			val |= (byte)(exp & 0x03);
 		}
 		else if (address == 0x5010)
 		{
+			Mmc5Level();
 			byte exp = mmc5Audio != null ? mmc5Audio.Read5010() : (byte)0;
 			val |= (byte)(exp & 0x80);
 		}
@@ -857,7 +859,7 @@ public class Bus : IBus
 			if (cartridge.IsCpuReadOpenBus(address)) return lastBusValue;
 			byte v = address >= 0x8000 && Butcher?.CpuPins != null ? Butcher.CpuPrgRead(address, cartridge.CPURead) : cartridge.CPURead(address);
 			// Trigger MMC5 PCM only on PRG ROM range $8000-$BFFF
-			if (address >= 0x8000 && address <= 0xBFFF) mmc5Audio?.ReadROMTrigger(v);
+			if (address >= 0x8000 && address <= 0xBFFF && mmc5Audio != null && mmc5Audio.PcmReadMode) { Mmc5Level(); mmc5Audio.ReadROMTrigger(v); }
 			return v;
 		}
 		// Open bus: no device drove the data bus for this address, so it holds whatever byte
@@ -965,7 +967,7 @@ public class Bus : IBus
 		cartridge.CPUWrite(address, value);
 		// Mirror writes to MMC5 audio range ($5000-$5015)
 		if (address <= 0x5015 && Butcher is { SoundActive: true } bx) value = bx.FilterMmc5Write(address, value);   // Butchering mode: the cart's sound chip too
-		if (address <= 0x5015) mmc5Audio?.WriteExp(address, value);
+		if (address <= 0x5015) { Mmc5Level(); mmc5Audio?.WriteExp(address, value); }
 		if (address <= 0x5015 && activeApu is IApuExpansionAudio expApu) expApu.WriteExpansionAudio(address, value);
 		return;
 	}
@@ -1288,9 +1290,9 @@ public class Bus : IBus
 		activeApu.Step(apuCycles);
 		ApuClock += apuCycles;
 #if NES_TWIN
-		if (TwinPlantMmc5Skip != 0) TwinFired++; else mmc5Audio?.Step(apuCycles);   // the planted bug: the MMC5's sound never runs (0 unless the twin's self-test set it)
+		if (TwinPlantMmc5Skip != 0) TwinFired++; else if (Lazy.Mmc5Debt) Mmc5Owe(apuCycles); else mmc5Audio?.Step(apuCycles);   // the planted bug: the MMC5's sound never runs (0 unless the twin's self-test set it)
 #else
-		mmc5Audio?.Step(apuCycles);
+		if (Lazy.Mmc5Debt) Mmc5Owe(apuCycles); else mmc5Audio?.Step(apuCycles);
 #endif
 		instr.ApuSteps += apuCycles;
 		if (clockedMapper != null) ClockMapper(cpuCycles);
@@ -1308,8 +1310,22 @@ public class Bus : IBus
 		else if (clockedMapperIrq) cpu?.RequestIRQ(false);
 		clockedMapperIrq = line;
 	}
+	// NES-LAZY t002 (MMC5DEBT, off by default): the MMC5 sound owes its APU cycles and runs them in one lump (MMC5Audio.StepLump) at the
+	// first moment anything can see it: a $5000-$5015 write, a $5010 / $5015 read, a PRG read in PCM read mode, the sample drain, the
+	// expansion sample, the twin's state. The savestate holds none of the chip, so a save or load needs no levelling. Capped so the
+	// owed count never overflows in a run that never drains.
+	private int mmc5Owed;
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+	private void Mmc5Owe(int apuCycles) { mmc5Owed += apuCycles; if (mmc5Owed > 1 << 20) Mmc5Level(); }
+	private void Mmc5Level()
+	{
+		if (mmc5Owed == 0) return;
+		int n = mmc5Owed; mmc5Owed = 0;
+		mmc5Audio?.StepLump(n);
+	}
 	public float[] GetAudioSamples(int max=0)
 	{
+		Mmc5Level();
 		var samples = activeApu.GetAudioSamples(max);
 		if (samples.Length == 0 || mmc5Audio == null || activeApu is IApuExpansionAudio) return samples;
 		float add = mmc5Audio.GetCurrentSample();
@@ -1325,7 +1341,7 @@ public class Bus : IBus
 	public int GetAudioSampleRate() => activeApu.GetSampleRate();
 
 	// Optional: expose expansion audio current sample for other mixers
-	public float GetExpansionAudioSample() => activeApu is IApuExpansionAudio ? 0f : mmc5Audio?.GetCurrentSample() ?? 0f;
+	public float GetExpansionAudioSample() { Mmc5Level(); return activeApu is IApuExpansionAudio ? 0f : mmc5Audio?.GetCurrentSample() ?? 0f; }
 
 	// --- QuickNes helpers ---
 	public void UseQuickNesAPU() => SetApuCore(ApuCore.QuickNes);
