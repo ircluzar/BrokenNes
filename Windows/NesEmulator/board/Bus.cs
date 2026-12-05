@@ -506,6 +506,8 @@ public class Bus : IBus
 
 	/// <summary>The NES-LAZY switches of this machine (all off unless NESLAZY names some): see <see cref="NesLazySwitches"/>.</summary>
 	public readonly NesLazySwitches Lazy = NesLazySwitches.ForNewBus();
+	/// <summary>NES-LAZY t005: moves on every CPU write to cartridge space ($4020+) and every state load, so PPU_FIX rebuilds its CHR / nametable page table.</summary>
+	public int ChrMapSeq;
 
 	public Bus(Cartridge cartridge)
 	{
@@ -1010,6 +1012,7 @@ public class Bus : IBus
 			SyncApu(); activeApu.WriteAPURegister(address, value); return;
 		}
 	// $4020-$4FFF reaches only boards that decode registers there (ILowRegisterMapper: NINA-03/06, Sachen).
+	if (address >= 0x4020) ChrMapSeq++;
 	if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegisterMapper) cartridge.CPUWrite(address, value); return; }
 	// Mapper expansion registers (e.g., MMC5 $5000-$5FFF)
 	if (address >= 0x5000 && address < 0x6000)

@@ -828,6 +828,7 @@ namespace NesEmulator
 				else if (st.liveFrame.Length > 0) presentedValid = false;   // the state had nothing on show yet: neither does the reloaded machine
 			} catch { }
 			if (bus.Lazy.PrgPages) bus.RefreshPrgPages();   // NESLAZY_PRGPAGES: the loaded bank registers
+			if (bus != null) bus.ChrMapSeq++;   // NES-LAZY t005: the PPU's CHR / nametable page table is rebuilt for the loaded mapper
 			StateLoaded?.Invoke();
 			#if DIAG_LOG
 			try {
