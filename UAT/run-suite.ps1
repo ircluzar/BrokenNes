@@ -302,13 +302,14 @@ function Invoke-RomTestCase {
     $lat = Get-Prop $Case 'inputLatch' $null
     if ($lat) { $a += @('--input-latch', [string]$lat) }
     $a += Get-ButcherArgs $Case
+    # audio (optional, true): also hash every APU sample (--audio-hash); the golden then pins audioHash too (RIG-GATE t104)
+    $aud = [bool](Get-Prop $Case 'audio' $false)
+    if ($aud) { $a += '--audio-hash' }
     $a += '--json'
 
     $r = Invoke-Workshop -Arguments $a -TimeoutMs ($TimeoutSeconds * 1000)
     $j = ConvertFrom-CliJson $r.StdOut
-    [pscustomobject]@{
-        Raw      = $r
-        Observed = [pscustomobject]@{
+    $obs = [pscustomobject]@{
             exitCode        = $r.ExitCode
             frameBufferHash = [string](Get-Prop $j 'FrameBufferHash' '')
             framesRun       = [int](Get-Prop $j 'FramesRun' (-1))
@@ -316,6 +317,10 @@ function Invoke-RomTestCase {
             result          = [string](Get-Prop $j 'Result' '')
             crashInfo       = [string](Get-Prop $j 'CrashInfo' '')
         }
+    if ($aud) { $obs | Add-Member -NotePropertyName audioHash -NotePropertyValue ([string](Get-Prop $j 'AudioHash' '')) }
+    [pscustomobject]@{
+        Raw      = $r
+        Observed = $obs
         Display  = "exit={0} {1}" -f $r.ExitCode, $(if ($j) { [string](Get-Prop $j 'FrameBufferHash' '(no hash)') } else { '(no json)' })
     }
 }

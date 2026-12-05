@@ -45,7 +45,7 @@ internal static class RomTestCli
         bool latch240 = false, latch241 = false;
         int frames = 600;
         HashSet<int> pngAt = new(); string pngDir = "."; int stateAt = -1;   // picture proofs (--png-at f1,f2 --png-dir d) and the save/load check (--state-at f)
-        bool json = false;
+        bool json = false, audioHash = false;   // --audio-hash: FNV-1a64 over every APU sample of the run (RIG-GATE t104: NES sound mutants)
         bool ntscFrameTiming = false;
         string powerOnRam = "fceux";   // BrokenNes' own fill (the FCEUX pattern); zeros / ones only on request, for programs that read RAM they never wrote
 
@@ -64,6 +64,7 @@ internal static class RomTestCli
                     case "--input-latch": { var lm = args[++i].ToLowerInvariant(); if (lm == "line240") latch240 = true; else if (lm == "line241") { latch240 = true; latch241 = true; } else if (lm != "frame") throw new FormatException($"--input-latch expects frame|line240|line241, got '{lm}'"); break; }
                     case "--out": outPath = args[++i]; break;
                     case "--json": json = true; break;
+                    case "--audio-hash": audioHash = true; break;
                     case "--png-at": pngAt = args[++i].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToHashSet(); break;
                     case "--png-dir": pngDir = args[++i]; break;
                     case "--state-at": stateAt = int.Parse(args[++i]); break;
@@ -148,6 +149,7 @@ internal static class RomTestCli
             int nextStep = 0;
             int framesRun = 0;
             int crashFrame = -1;
+            ulong audioBits = 0xCBF29CE484222325UL; long audioSamples = 0;   // FNV-1a64 offset basis written in hex: the decimal literal is ctl-gross's anchor and must stay unique
             var (butcher, butcherAt) = ButcherCli.Parse(args);
             // --input-latch line240: frame F's input takes effect when the PPU enters line 240 of frame F (crossings
             // counted from power-on) - the point Mesen 2's script sets the pad (its inputPolled event). Same rule as --trace.
@@ -178,6 +180,7 @@ internal static class RomTestCli
 
                 nes.RunFrame();
                 framesRun++;
+                if (audioHash) { foreach (var smp in nes.GetAudioBuffer()) { audioBits = (audioBits ^ (uint)BitConverter.SingleToInt32Bits(smp)) * 1099511628211UL; audioSamples++; } }
                 if (nes.IsCrashed()) { crashFrame = f; break; }
                 if (pngAt.Contains(f + 1)) { Directory.CreateDirectory(pngDir); BrokenNes.Workshop.MixLab.MixLabCli.SaveRgba(nes.GetFrameBuffer(), 256, 240, Path.Combine(pngDir, $"{Path.GetFileNameWithoutExtension(romPath)}_{ppu}_f{f + 1:D5}.png")); }
                 if (f + 1 == stateAt) stateBlob = nes.SaveState();
@@ -203,6 +206,7 @@ internal static class RomTestCli
             report.FrameBufferBytes = fb.Length;
             report.FrameBufferHash = Fnv1a64(fb);
             report.DistinctColors = CountDistinctColors(fb);
+            if (audioHash) { report.AudioHash = audioBits.ToString("X16"); report.AudioSamples = audioSamples; }
 
             if (crashFrame >= 0)
             {
@@ -426,6 +430,8 @@ internal static class RomTestCli
         public int FrameBufferBytes { get; set; }
         public string FrameBufferHash { get; set; } = "";
         public int DistinctColors { get; set; }
+        public string? AudioHash { get; set; }
+        public long? AudioSamples { get; set; }
         public string Result { get; set; } = "";
         public int? CrashFrame { get; set; }
         public string? CrashInfo { get; set; }

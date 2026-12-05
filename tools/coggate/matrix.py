@@ -31,6 +31,11 @@ def case_info():
             info[c['id']] = dict(suite=d.get('suite', os.path.basename(f)[:-5]), kind=c.get('kind', 'romtest'), rom=os.path.basename(str(c.get('rom', ''))))
     for k in X86_MS:
         info[k] = dict(suite='x86-battery', kind='x86check', rom='')
+    scf = os.path.join(HERE, 'selfchecks.json')
+    if os.path.exists(scf):
+        for k, v in json.load(open(scf, encoding='utf-8'))['checks'].items():
+            info['sc:' + k] = dict(suite='selfcheck', kind='selfcheck', rom='')
+            X86_MS['sc:' + k] = int(v.get('ms', 0))
     return info
 
 
@@ -67,12 +72,17 @@ def main():
 
     result, probes, hb = {}, {}, {}
     for pc, rs in runs.items():
-        hbase = rs.get('base@hb', {}).get('cases', {})
         for name, d in rs.items():
-            if name in ('base', 'base@hb'):
+            if name == 'base' or name.startswith('base@'):
                 continue
-            if name.endswith('@hb'):                 # the candidate hole closers (ticket t102): their own unmutated run on the same PC is the reference
-                hb[name[:-3]] = dict(pc=pc, status=d['status'], ran=len(d.get('cases', {})), kills=sorted(k for k, v in d.get('cases', {}).items()
+            sfx = name.rsplit('@', 1)[1] if '@' in name else ''
+            if sfx in ('hb', 'hc', 'sc'):            # candidate hole closers (t102 hb, t104 hc game cases, t104 sc self-checks): their own unmutated run on the same PC is the reference
+                hbase = rs.get('base@' + sfx, {}).get('cases', {})
+                e = hb.setdefault(name[:-len(sfx) - 1], dict(pc=pc, status='done', ran=0, kills=[]))
+                e['ran'] += len(d.get('cases', {}))
+                if d['status'] != 'done':
+                    e['status'] = d['status']
+                e['kills'] = sorted(set(e['kills']) | set(k for k, v in d.get('cases', {}).items()
                                      if not k.startswith('_') and v.get('status') in BAD and hbase.get(k, {}).get('status') == 'PASS'))
                 continue
             entry = dict(pc=pc, scope=d['scope'], status=d['status'], secs=d.get('secs'), kills=kills_of(d), ran=len([k for k in d.get('cases', {}) if not k.startswith('_')]))
@@ -119,8 +129,12 @@ def main():
             excluded.append(dict(id=m['id'], why='run ' + r['status'])); continue
         rows.append(dict(id=m['id'], family=m['family'], kind=m['kind'], scope=r['scope'], pc=r['pc'], why=m['why'], expect=m.get('expect', ''), kills=r['kills'], ran=r['ran'], secs=r['secs']))
     # adopted hole closers (t103): the hb cases that went into the golden suite (UAT/cases/holes-b.json) count as golden kills
-    af = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'UAT', 'cases', 'holes-b.json')
-    adopted = set(c['id'] for c in json.load(open(af, encoding='utf-8-sig'))['cases']) if os.path.exists(af) else set()
+    adopted = set()
+    for af in glob.glob(os.path.join(REPO, 'UAT', 'cases', 'holes-*.json')):        # holes-b (t103), holes-c (t104)
+        adopted |= set(c['id'] for c in json.load(open(af, encoding='utf-8-sig'))['cases'])
+    scf = os.path.join(HERE, 'selfchecks.json')                                        # t104: the self-checks the gate runs (sc:<name>)
+    if os.path.exists(scf):
+        adopted |= set('sc:' + n for n in json.load(open(scf, encoding='utf-8'))['checks'])
     for r in rows:
         if r['id'] in hb and hb[r['id']]['status'] == 'done':
             add = sorted(set(hb[r['id']]['kills']) & adopted)
