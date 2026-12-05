@@ -1,0 +1,15 @@
+{
+ "_about": "The 5-minute gate of RIG-GATE Stage B: the smallest set of golden cases (and x86 self-checks) that kills every mutant the full suite kills. Made by tools/coggate/matrix.py --write-gate; do not edit by hand. Run: powershell -NoProfile -File UAT\\gate5.ps1",
+ "made": "2026-12-04",
+ "mutants": 13,
+ "killed": 8,
+ "kill_rate": 0.6154,
+ "cases": [
+  "state-alttp-plain",
+  "brokendev-smb1-nes-boot",
+  "mapb-m069-fme7-batman"
+ ],
+ "x86": [
+  "x86test"
+ ]
+}

@@ -65,10 +65,15 @@ def main():
         b = base.get(doc['pc'], {})
         return sorted(k for k, v in doc.get('cases', {}).items() if not k.startswith('_') and v.get('status') in BAD and b.get(k, {}).get('status') == 'PASS')
 
-    result, probes = {}, {}
+    result, probes, hb = {}, {}, {}
     for pc, rs in runs.items():
+        hbase = rs.get('base@hb', {}).get('cases', {})
         for name, d in rs.items():
-            if name == 'base':
+            if name in ('base', 'base@hb'):
+                continue
+            if name.endswith('@hb'):                 # the candidate hole closers (ticket t102): their own unmutated run on the same PC is the reference
+                hb[name[:-3]] = dict(pc=pc, status=d['status'], ran=len(d.get('cases', {})), kills=sorted(k for k, v in d.get('cases', {}).items()
+                                     if not k.startswith('_') and v.get('status') in BAD and hbase.get(k, {}).get('status') == 'PASS'))
                 continue
             entry = dict(pc=pc, scope=d['scope'], status=d['status'], secs=d.get('secs'), kills=kills_of(d), ran=len([k for k in d.get('cases', {}) if not k.startswith('_')]))
             if '@' in name:
@@ -93,6 +98,8 @@ def main():
                             missed=sorted(set(should) - set(r['kills']))[:10], extra=sorted(set(r['kills']) - set(should))[:10])
     for name, r in probes.items():
         mid = name.split('@')[0]
+        if mid not in result:
+            ctl['probe ' + name] = dict(ok=False, note='the declared-scope run is missing'); continue
         inner = set(result.get(mid, {}).get('kills', []))
         outside = sorted(set(r['kills']) - inner)
         ctl['probe ' + name] = dict(ok=not outside and r['status'] == 'done', note='%d kills at full scope, %d in the declared scope' % (len(r['kills']), len(inner)), extra=outside[:10])
@@ -113,6 +120,11 @@ def main():
         rows.append(dict(id=m['id'], family=m['family'], kind=m['kind'], scope=r['scope'], pc=r['pc'], why=m['why'], expect=m.get('expect', ''), kills=r['kills'], ran=r['ran'], secs=r['secs']))
     killed = [r for r in rows if r['kills']]
     holes = [r for r in rows if not r['kills']]
+    for r in rows:
+        if r['id'] in hb and hb[r['id']]['status'] == 'done':
+            r['hb_kills'] = hb[r['id']]['kills']
+    closed = [r for r in holes if r.get('hb_kills')]
+    hb_base_bad = {pc: sorted(k for k, v in rs.get('base@hb', {}).get('cases', {}).items() if v.get('status') != 'PASS') for pc, rs in runs.items() if 'base@hb' in rs}
     fam = collections.OrderedDict()
     for r in rows:
         f = fam.setdefault(r['family'], dict(mutants=0, killed=0))
@@ -138,6 +150,8 @@ def main():
     rate = len(killed) / len(rows) if rows else 0
     verdict = dict(ticket='RIG-GATE t101', valid=ok_controls, controls=ctl, problems=problems, mutants_counted=len(rows), killed=len(killed), holes=len(holes),
                    kill_rate=round(rate, 4), gate_cases=len(gate), gate_kill_rate=round(rate, 4), gate_cpu_ms_dev=gate_ms, summit=0.90,
+                   candidates=dict(holes_tried=len([r for r in holes if 'hb_kills' in r]), holes_closed=len(closed), closed={r['id']: r['hb_kills'] for r in closed},
+                                   kill_rate_with_candidates=round((len(killed) + len(closed)) / len(rows), 4) if rows else 0, base_not_pass=hb_base_bad),
                    summit_reached=bool(ok_controls and rate >= 0.90), excluded=excluded, masked=masked, families=fam,
                    verdict=('INVALID: a control failed' if not ok_controls else ('SUMMIT' if rate >= 0.90 else 'BELOW SUMMIT: %d holes to close' % len(holes))))
     json.dump(verdict, open(os.path.join(T, 'verdict.json'), 'w', encoding='utf-8'), indent=1)
@@ -159,9 +173,11 @@ def main():
     L.append('\n## The gate (`UAT/gate5.json`, run with `UAT/gate5.ps1`)\n\n| case | suite | kills (of %d) | mutants only this gate case kills | dev PC ms |\n|---|---|---|---|---|' % len(killed))
     for c in gate:
         L.append('| %s | %s | %d | %s | %d |' % (c, info.get(c, {}).get('suite', '?'), by_case[c], ', '.join(only[c]) or '-', cost.get(c, 0)))
-    L.append('\n## Holes: mutants no case kills\n\n| mutant | family | planted bug | cases run | proposed new case |\n|---|---|---|---|---|')
+    L.append('\n## Holes: mutants no case kills\n\n| mutant | family | planted bug | cases run | candidate cases that kill it (t102, measured) | proposed new case |\n|---|---|---|---|---|---|')
     for r in holes:
-        L.append('| %s | %s | %s | %d | %s |' % (r['id'], r['family'], r['why'], r['ran'], proposals.get(r['id'], 'TO WRITE')))
+        hk = ', '.join(r['hb_kills']) if r.get('hb_kills') else ('none of the candidates' if 'hb_kills' in r else 'not tried')
+        L.append('| %s | %s | %s | %d | %s | %s |' % (r['id'], r['family'], r['why'], r['ran'], hk, proposals.get(r['id'], 'TO WRITE')))
+    L.append('\nWith the candidate cases added: %d of %d holes closed, kill rate %.1f%%.' % (len(closed), len(holes), 100.0 * (len(killed) + len(closed)) / max(1, len(rows))))
     L.append('\n## Matrix: which cases kill which mutant\n\n| mutant | family | kind | planted bug | killed by (count) | cases |\n|---|---|---|---|---|---|')
     for r in killed:
         ks = r['kills']

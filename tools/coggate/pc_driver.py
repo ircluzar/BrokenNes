@@ -11,6 +11,7 @@ Layout under --root (made by fleet_gate.py kit):
   out\<run>.json   results;  w\<run>\  scratch (deleted after the run)
 A queue entry is {"id": mutant id, "scope": nes|nesx|console|all|x86|all+x86, "run": result name (default id)}.
 Scopes: nes = cases with a NES ROM (kinds romtest, savestate); console = kinds session, sega-run + the walls suite;
+snes / gb / md = that console's own cases + every console case that names a core (cpu / ppu / apu / swap) + walls;
 nesx = nes + the console cases that name a NES chip (ppu / apu / swap contains "NES"); all = every case; x86 = the battery's
 ROM-free x86 self-checks (not golden cases: run here as extra cases named x86:<verb>). Benchmarks (informational) never run.
 A case that does not finish inside its time limit is TIMEOUT. A run longer than --run-limit seconds is stopped: status "run-timeout".
@@ -22,20 +23,35 @@ X86 = {'x86test': ['--x86test'], 'x86dev': ['--x86dev'], 'x86video': ['--x86vide
        'x86cpu': ['--x86cpu', '--vec', '{repo}\\tools\\x86-cpu\\cpuvec.bin']}
 
 
+def console_of(case):
+    """The console a case's ROM belongs to: the manifest root it names ({snes}/...), else the file extension."""
+    rom = str(case.get('rom', '')).lower()
+    for c in ('snes', 'gb', 'sms', 'gg', 'md'):
+        if rom.startswith('{%s}' % c):
+            return c
+    ext = rom.rsplit('.', 1)[-1]
+    return {'sfc': 'snes', 'smc': 'snes', 'gb': 'gb', 'gbc': 'gb', 'sms': 'sms', 'sg': 'sms', 'gg': 'gg', 'bin': 'md', 'md': 'md', 'nes': 'nes'}.get(ext, '?')
+
+
 def in_scope(scope, suite, case):
     kind = case.get('kind', 'romtest')
     if kind == 'benchmark':
         return False
+    if scope == 'hb':
+        return True
     nes = kind in ('romtest', 'savestate')
     walls = suite == 'walls'
     console = (not nes) or walls
     neschip = any('NES' in str(case.get(k, '')) for k in ('ppu', 'apu', 'cpu', 'swap'))
+    cross = any(case.get(k) for k in ('ppu', 'apu', 'cpu', 'swap'))          # a case that names a core: it may borrow another console's chip
     if scope == 'nes':
         return nes
     if scope == 'console':
         return console
     if scope == 'nesx':
         return nes or neschip
+    if scope in ('snes', 'gb', 'md'):                                         # one console's own cases + every console case that names a core + walls
+        return console and (walls or cross or console_of(case) == scope)
     return scope in ('all', 'all+x86')
 
 
@@ -43,7 +59,7 @@ def make_cases(root, scope, dst):
     """Writes the scoped copies of the manifests; returns the case ids."""
     os.makedirs(dst, exist_ok=True)
     ids = []
-    src = os.path.join(root, 'repo', 'UAT', 'cases')
+    src = os.path.join(root, 'repo', 'UAT', 'cases_hb' if scope == 'hb' else 'cases')      # hb: the candidate hole closers (suite holes-b), kept apart from the golden suite
     for f in sorted(os.listdir(src)):
         if not f.endswith('.json'):
             continue
@@ -55,6 +71,10 @@ def make_cases(root, scope, dst):
         roots = doc.get('roots') or {}
         if 'desktop' in roots and not os.path.exists(os.path.join(roots['desktop'], 'game.nes')):
             roots['desktop'] = os.path.join(root, 'inplace').replace('\\', '/')     # the mapper-30 ROM is indexed in place on the dev PC
+        for k, v in list(roots.items()):
+            vv = str(v).replace('\\', '/')                                         # a root inside the dev PC's ROM store: the PC's own copy
+            if vv.lower().startswith('c:/brokennes-work/romstore') and not os.path.isdir(vv):
+                roots[k] = os.path.join(root, 'romstore').replace('\\', '/') + vv[len('c:/brokennes-work/romstore'):]
         ids += [c['id'] for c in doc['cases']]
         json.dump(doc, open(os.path.join(dst, f), 'w', encoding='utf-8'))
     return ids
