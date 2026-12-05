@@ -549,6 +549,7 @@ internal static class X86BootCli
                 Console.WriteLine($"latency: try {t} {(idle ? "screen idle before" : "screen was changing")}: first change after {ln} frame(s)");
             }
         }
+        if (NesEmulator.X86.PcProbe.On) ProbeMark(m, true);
         if (m.Card is Dosbox072SoundBlaster sbm) Console.WriteLine("sbmixer: " + sbm.MixerSummary());
         if (PcMachine.AllocProbe) Console.WriteLine($"allocprobe: devices {m.AllocDevices / 1048576} MB, cpu {m.AllocCpu / 1048576} MB, render {m.AllocRender / 1048576} MB, total thread {GC.GetAllocatedBytesForCurrentThread() / 1048576} MB");
         if (_allocs != null) lock (_allocs.ByType) foreach (var kv in _allocs.ByType.OrderByDescending(x => x.Value).Take(15)) Console.WriteLine($"  alloc {kv.Value / 1048576,6} MB {kv.Key}");
@@ -719,8 +720,18 @@ internal static class X86BootCli
         Console.WriteLine($"slowframe {_frameMs.Count - 1}: {ms:F0} ms | gc {now.Item1 - p.g0}/{now.Item2 - p.g1}/{now.Item3 - p.g2} pause {now.Item4 - p.pause:F0} ms alloc {(now.Item8 - p.alloc) >> 20} MB | jit posted {now.Item5 - p.posted} installed {now.Item6 - p.done} keep-clears {now.Item7 - p.clears} | ws {Environment.WorkingSet >> 20} MB, host memory load {GC.GetGCMemoryInfo().MemoryLoadBytes >> 20} of {GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >> 20} MB");
     }
 
+    /// <summary>X86_PRODPROBE (PcProbe.cs): the window lines, taken between frames.</summary>
+    private static int _probeK;
+    private static void ProbeMark(PcMachine m, bool last)
+    {
+        var nv = m.Nv;
+        var l = NesEmulator.X86.PcProbe.Mark(_probeK, nv?.PushWords ?? 0, nv?.Methods ?? 0, nv?.RankineTris ?? 0, nv?.RasterPublished ?? 0, m.Cpu.Cycle, last);
+        if (l != null) Console.WriteLine(l + (nv != null ? $"; so far: synchronous tris {nv.RasterSyncTris}, pixels (folded at joins) {nv.RankinePixels}" : ""));
+        if (!last) _probeK++;
+    }
     private static bool Frame(PcMachine m)
     {
+        if (NesEmulator.X86.PcProbe.On) ProbeMark(m, false);
         _frameSw.Restart();
         bool r = m.RunFrame();
         System.Threading.Interlocked.Increment(ref _framesRun);

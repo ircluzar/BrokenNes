@@ -464,6 +464,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Nv?.TickFrame();
         if (Profiling || TimeProbe) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); Vga.Render(); RenderTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; }
         else if (AllocProbe) { long a0 = GC.GetAllocatedBytesForCurrentThread(); Vga.Render(); AllocRender += GC.GetAllocatedBytesForCurrentThread() - a0; }
+        else if (PcProbe.On || PcProbe.Planted) { long t0 = PcProbe.On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; if (PcProbe.PlantRender != 0) PcProbe.Burn(PcProbe.PlantRender); Vga.Render(); if (PcProbe.On) { PcProbe.RenderTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PcProbe.Renders++; } }
         else Vga.Render();
         if (Voodoo is { Active: true }) Voodoo.RenderInto(Vga);   // the pass-through switch: the 3D card drives the monitor
         return Stopped == null;
@@ -489,6 +490,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     private bool RunBatch()
     {
         Batches++;
+        if (PcProbe.On || PcProbe.Planted) return RunBatchProbed();
         if (TimeProbe && _tp0 == 0) _tp0 = System.Diagnostics.Stopwatch.GetTimestamp();
         long a0 = AllocProbe ? GC.GetAllocatedBytesForCurrentThread() : 0;
         if (TimeProbe) { long c0 = System.Diagnostics.Stopwatch.GetTimestamp(); Card?.Advance(); TicksCard += System.Diagnostics.Stopwatch.GetTimestamp() - c0; }
@@ -500,6 +502,22 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Kbc.Pump();
         if (AllocProbe) { long a1 = GC.GetAllocatedBytesForCurrentThread(); AllocDevices += a1 - a0; try { return RunBatchCpu(); } finally { AllocCpu += GC.GetAllocatedBytesForCurrentThread() - a1; } }
         if (TimeProbe) { long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); TicksDevices += t1 - _tp0; bool ok = RunBatchCpu(); long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); TicksCpu += t2 - t1; _tp0 = t2; return ok; }
+        return RunBatchCpu();
+    }
+
+    /// <summary>X86_PRODPROBE / X86_PROBEPLANT (PcProbe.cs): RunBatch with three timestamps around the devices (sound card apart).</summary>
+    private bool RunBatchProbed()
+    {
+        long t0 = PcProbe.On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        Card?.Advance();
+        long t1 = PcProbe.On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        if (Nv is { GpuTiming: true } nv) nv.GpuAdvance(NanosNow);
+        Nic?.Poll();
+        Fdc?.Poll();
+        Pit.UpdateIrq();
+        Kbc.Pump();
+        if (PcProbe.On) { PcProbe.CardTicks += t1 - t0; PcProbe.DevTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PcProbe.CpuBatches++; }
+        if (PcProbe.PlantCpu != 0) PcProbe.Burn(PcProbe.PlantCpu);
         return RunBatchCpu();
     }
 

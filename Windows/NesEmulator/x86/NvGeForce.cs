@@ -137,10 +137,12 @@ public sealed partial class NvGeForce : IPciMmio
         if (p == null) return;
         p.PublishOpen();   // (an open batch's triangles count as in flight too)
         if (!p.Busy) return;
-        p.Sync(0, 8000, false, "scan-text");
         int h = Height, stride = Stride, bpp = BytesPerPixel, w = Width;
         long lo = StartByte, hi = lo + (long)Math.Max(0, h - 1) * stride + (long)w * bpp;
         if (h <= 0 || stride <= 0 || hi > VramBytes) { lo = 0; hi = VramBytes; }
+        if (PcProbe.On) p.ProbeBacklog(lo, hi, (_v.Cr[0x31] & 1) != 0 ? Reg(0x60080c) & VramMask : -1);
+        if (PcProbe.ScanSync == 2) return;                                   // (X86_NVSCANSYNC=none: the ceiling test, PcProbe.cs - the picture may show unfinished draws)
+        if (PcProbe.ScanSync != 1) p.Sync(0, 8000, false, "scan-text");     // (X86_NVSCANSYNC=notext: ceiling test)
         p.Sync(lo, hi, false, "scanout");
         if ((_v.Cr[0x31] & 1) != 0) { long ca = Reg(0x60080c) & VramMask; p.Sync(ca, ca + 2048, false, "scan-cursor"); }
     }
@@ -316,6 +318,7 @@ public sealed partial class NvGeForce : IPciMmio
     public uint MmioRead(uint off, int size)
     {
         MmioReads++;
+        if (PcProbe.On) PcProbe.Bar0Reads++;
         uint v;
         if (size == 4 && (off & 3) == 0 && !ByteBlock(off)) v = Read32(off);
         else if (size == 4 && (off & 3) == 0 && off is >= 0x700000 and < 0x800000) v = Ramin32(off - 0x700000);
@@ -327,6 +330,7 @@ public sealed partial class NvGeForce : IPciMmio
     public void MmioWrite(uint off, uint v, int size)
     {
         if (PcMachine.TimeProbe) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); MmioWriteBody(off, v, size); int k = off >= 0x800000 ? 0 : 1; WTicks[k] += System.Diagnostics.Stopwatch.GetTimestamp() - t0; WCount[k]++; return; }
+        if (PcProbe.On) { if (off >= 0x800000) PcProbe.Bar0User++; else PcProbe.Bar0Other++; }
         MmioWriteBody(off, v, size);
     }
     /// <summary>X86_TIMEPROBE: BAR0 writes (0 USER: the channels' PUT / PIO methods, 1 the other registers): counts and wall ticks.</summary>
@@ -428,6 +432,7 @@ public sealed partial class NvGeForce : IPciMmio
         public uint MmioRead(uint off, int size)
         {
             var ram = _n._v.Ram; int o = (int)(off & (_n.VramMask));
+            if (PcProbe.On) PcProbe.Bar1Reads++;
             _n.VSync(o, o + size, false, "bar1");
             if (size == 4 && o <= _n.VramBytes - 4) return BitConverter.ToUInt32(ram, o);
             uint v = 0; for (int i = 0; i < size; i++) v |= (uint)ram[(o + i) & (_n.VramMask)] << (8 * i);
@@ -436,6 +441,7 @@ public sealed partial class NvGeForce : IPciMmio
         public void MmioWrite(uint off, uint v, int size)
         {
             var ram = _n._v.Ram; int o = (int)(off & (_n.VramMask));
+            if (PcProbe.On) PcProbe.Bar1Writes++;
             _n.VSync(o, o + size, true, "bar1");
             if (size == 4 && o <= _n.VramBytes - 4) { BitConverter.TryWriteBytes(ram.AsSpan(o), v); return; }
             for (int i = 0; i < size; i++) ram[(o + i) & (_n.VramMask)] = (byte)(v >> (8 * i));
