@@ -27,6 +27,7 @@ internal static class X86IdeCli
         CdBootNoEmulation();
         CdBootFloppyEmulation();
         StateBlock();
+        BiosV86Breakpoint();
         Console.WriteLine($"x86ide: {_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;
     }
@@ -261,6 +262,16 @@ internal static class X86IdeCli
     }
 
     // X86-02: PIIX4 bus-master DMA on the PCI board: READ DMA / WRITE DMA through a two-entry PRD table, and an ATAPI READ(10) with the DMA feature bit.
+    // RIG-GATE t103 (closes the mutation hole rev-x86-bios-63h, before only Win98's VMM saw it): Win98's VMM takes the HIGHEST 63h byte in
+    // the F000 ROM as its V86 call-back breakpoint; it must be the fixed byte at F000:FFE0, never one inside the INT 10h replay table.
+    private static void BiosV86Breakpoint()
+    {
+        var m = new PcMachine(PcConfig.Win98 with { MemoryMB = 16 });
+        m.PowerOn(); m.RunClock(200_000);
+        uint hi = 0; for (uint a = 0xf0000; a < 0x100000; a++) if (m.Phys8(a) == 0x63) hi = a;
+        Check(hi == 0xfffe0, $"highest 63h in the F000 ROM is the fixed V86 breakpoint byte at F000:FFE0 (found {hi:X5})");
+    }
+
     private static void BusMaster()
     {
         var m = new PcMachine(PcConfig.Win98 with { MemoryMB = 16 });
@@ -288,6 +299,15 @@ internal static class X86IdeCli
         m.Out8(bm, 0x01);
         var wb = new byte[512]; m.Hdd[0]!.Read(50, 1, wb);
         Check(wb.Select((v, i) => v == (byte)(255 - i)).All(x => x) && m.Hdd[0]!.Dirty, "WRITE DMA lands on the disk");
+        m.Out8(bm, 0); m.Out8(bm + 2, 0x04);
+        // RIG-GATE t103: sector count 0 means 256 sectors (closes the mutation hole x86-ata-count-zero): 128 KB over two 64 KB PRD entries (count field 0 = 64 KB)
+        for (int i = 0; i < 2; i++) m.PhysW8(0x600000 + 256 * 512 - 1 - (uint)i, 0x5a);
+        Prd(0x10300, (0x600000, 0, false), (0x610000, 0, true)); m.Out32(bm + 4, 0x10300);
+        m.Out8(B + 6, 0xe0); m.Out8(B + 2, 0); m.Out8(B + 3, 0); m.Out8(B + 4, 0); m.Out8(B + 5, 0); m.Out8(B + 7, 0xc8);
+        m.Out8(bm, 0x09);
+        var all = new byte[256 * 512]; m.Hdd[0]!.Read(0, 256, all);
+        ok = true; for (int i = 0; i < all.Length; i++) if (m.Phys8(0x600000 + (uint)i) != all[i]) { ok = false; break; }
+        Check(ok && (m.In8(B + 7) & 0x89) == 0, "READ DMA with sector count 0 moves 256 sectors");
         m.Out8(bm, 0); m.Out8(bm + 2, 0x04);
         // ATAPI READ(10) 3 sectors with the DMA feature bit, engine started before the packet
         const int S = 0x170;
