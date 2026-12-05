@@ -625,8 +625,13 @@ public sealed class BOARD_GB : IGbCpuBus
 
     private void RunHdmaBlock()
     {
+        // A halted CPU holds the block back; it runs when the CPU wakes still in mode 0. gambatte dma/hdma_late_m3halt_m0unhalt
+        // scx1_1-4 / scx2_1-4, hdma_m1halt_m0unhalt_hdma5, hdma_m2halt_m0unhalt_hdma5, hdma_late_m0halt_2 / _ds_2 / m0unhalt_2 / _ds_2.
+        // OPEN: hdma_late_m0halt_1 / _ds_1, m0unhalt_1 / _ds_1 (one M-cycle earlier: the block must NOT run) still fail: the
+        // hardware cut-off between them is not found yet.
+        if (Core.Halted) { if (!Ppu.LcdOn || Ppu.Mode != 0) hdmaRequest = false; return; }
         hdmaRequest = false;
-        if (!hdmaActive || Core.Halted) return;
+        if (!hdmaActive) return;
         CopyVramBlock();
         if (hdmaBlocks == 0) hdmaActive = false;
     }
