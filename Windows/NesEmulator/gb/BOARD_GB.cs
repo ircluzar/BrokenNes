@@ -130,7 +130,7 @@ public sealed class BOARD_GB : IGbCpuBus
         // $FF46 before any OAM DMA: $FF on a monochrome Game Boy, $00 on a Color (wilbertpol misc/boot_hwio-C).
         dmaRunning = false; dmaPos = DmaIdle; dmaStartPos = 0; dmaReg = Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF; dmaHeld = false; dmaHalted = 0; dmaAwake = 2;
         hdmaActive = false; hdmaRequest = false; hdmaDelay = 0; irqLateNow = 0; hdmaBlocks = 0; hdmaSrc = 0; hdmaDst = 0;
-        key1 = 0; DoubleSpeed = false;
+        key1 = 0; DoubleSpeed = false; Ppu.DoubleSpeedClock = false;
         CycleCount = 0; clockAccumulator = 0;
         SerialOut.Clear();
         // Where the picture chip is at the hand-over. A monochrome Game Boy's boot ROM jumps to the cartridge 60 dots before
@@ -231,9 +231,11 @@ public sealed class BOARD_GB : IGbCpuBus
             // A CPU write already on the bus when an HBlank DMA block takes it lands first. gambatte dma/hdma_late_length_1,
             // hdma_late_destl_1, hdma_late_wrambank_1 (the $FF55 / $FF54 / $FF70 write in the M-cycle the block starts in
             // decides the block), against hdma_start_2 (a read in that M-cycle already sees the copied byte).
+            // Round 2 integration: the peripherals still tick before the write (Cycle first, as for every other write); only the
+            // block moves after it. Same full sweep as write-before-Cycle, without moving IF/TIMA/STAT/LCDC writes a cycle early.
+            Cycle();
             WriteBus(address, value);
             RunHdmaBlock();
-            Cycle();
             return;
         }
         Cycle();
@@ -281,7 +283,7 @@ public sealed class BOARD_GB : IGbCpuBus
         {
             int x = DoubleSpeed ? SpeedSwitchDotsToSingle : SpeedSwitchDotsToDouble;
             Ppu.Tick(x); Apu.Tick(x);
-            DoubleSpeed = !DoubleSpeed;
+            DoubleSpeed = !DoubleSpeed; Ppu.DoubleSpeedClock = DoubleSpeed;
             key1 = 0;
             // An OAM DMA transfer stands still with the CPU, with the same lag as for HALT (gambatte
             // oamdmasrcC0_speedchange_readC000).
@@ -741,7 +743,7 @@ public sealed class BOARD_GB : IGbCpuBus
             }
         }
         key1 = r.ReadByte(); hdmaActive = r.ReadBoolean(); hdmaRequest = r.ReadBoolean(); hdmaBlocks = r.ReadInt32(); hdmaSrc = r.ReadUInt16(); hdmaDst = r.ReadUInt16();
-        DoubleSpeed = r.ReadBoolean(); CycleCount = r.ReadInt64();
+        DoubleSpeed = r.ReadBoolean(); Ppu.DoubleSpeedClock = DoubleSpeed; CycleCount = r.ReadInt64();
         if (version >= 2)
         {
             r.ReadBytes(Ppu.FrameBuffer.Length * 4).CopyTo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Ppu.FrameBuffer.AsSpan()));
@@ -752,7 +754,7 @@ public sealed class BOARD_GB : IGbCpuBus
         dotAcc = version >= 3 ? r.ReadDouble() : 0;
         if (version >= 8) r.ReadBytes(Ppu.OamHigh.Length).CopyTo(Ppu.OamHigh, 0); else Array.Clear(Ppu.OamHigh);
         if (version >= 8) Ppu.LoadScanState(r); else Ppu.ResetScanState(dmaPos < 0xA0);
-        if (version < StateVersion) Apu.DivLevel((divCounter >> ApuBit & 1) != 0);   // older states: the sound unit never stored the DIV bit's level
+        if (version < 8) Apu.DivLevel((divCounter >> ApuBit & 1) != 0);   // older states: the sound unit never stored the DIV bit's level
         if (version >= 8) { dmaHeld = r.ReadBoolean(); dmaHalted = r.ReadInt32(); dmaAwake = r.ReadInt32(); } else { dmaHeld = false; dmaHalted = 0; dmaAwake = 2; }
         if (version >= 9) { hdmaDelay = r.ReadInt32(); irqLateNow = r.ReadByte(); } else { hdmaDelay = 0; irqLateNow = 0; }
     }

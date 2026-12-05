@@ -169,11 +169,11 @@ public sealed class PPU_GB
     /// (gb/SameBoyV01Display.cs) draw their own picture from the live registers alongside this chip. Null = one null test per M-cycle.</summary>
     public Action? TickObserver;
 
-    /// <summary>Dots in the current M-cycle (4 single speed, 2 double speed); set by every Tick, so not saved.</summary>
-    private int lastTickDots = 4;
+    /// <summary>The CPU runs at CGB double speed (2 dots per M-cycle). Set by the board on reset, speed switch and state load,
+    /// so not saved here. Used instead of the dot count of the last Tick, which a CPU clock factor other than 1 rescales.</summary>
+    public bool DoubleSpeedClock;
     public void Tick(int dots)
     {
-        lastTickDots = dots;
         TickObserver?.Invoke();
         if (!LcdOn)
         {
@@ -766,15 +766,10 @@ public sealed class PPU_GB
         {
             case 0x40: return Lcdc;
             case 0x41:
-            {
-                // Double speed: a STAT read already sees mode 0 when the mode-0 change is due within the next dot, i.e. the
-                // read samples half an M-cycle (1 dot) ahead of single-speed reads. Mode-3 end in double speed was one dot late
-                // for every penalty case: gambatte sprites/space/*_ds_*, sprites/*_ds_*, window/*_ds_*, m2int_m3stat(/scx)/*_ds_*,
-                // m0int_m3stat/*_ds_*, vram_m3/*_ds_*, vramw_m3end/*_ds_*, oam_access/*_ds_*, age stat-mode-sprites (70 ROM cases, t011).
-                int mode = visMode;
-                if (phase == PhHblank && tickHalf == 1 && nextEvent - dot <= 1) mode = 0;
-                return (byte)(0x80 | statEnable | (lycEqual ? 4 : 0) | (LcdOn ? mode : 0));
-            }
+                // Round 2 integration: t011's double-speed read rule (mode 0 one dot early) is not kept. The speed-switch
+                // dot offset (t013, BOARD_GB SpeedSwitchDots*) already puts the double-speed CPU on the other half of the dot
+                // pair; with both, the m3stat _ds_1 twins fail (one dot too early). Without it 68 of t011's 70 ROMs still pass.
+                return (byte)(0x80 | statEnable | (lycEqual ? 4 : 0) | (LcdOn ? visMode : 0));
             case 0x42: return Scy;
             case 0x43: return Scx;
             case 0x44: return (byte)(!LcdOn ? 0 : lyReadsZero ? 0 : ly);
@@ -818,7 +813,7 @@ public sealed class PPU_GB
                     // Proof (t015): gambatte enable_display frame0/frame1_m2irq_count_ds_1/_2, m2stat_count_ds_1,
                     // m0irq_count_scx2/3_ds_1, ly0_late_*_ds_1, ly0_m0irq_scx0/1_ds_1 (all CGB, double speed).
                     lineSerial++;
-                    ly = 0; dot = lastTickDots; visMode = 0; drawing = false; firstLine = true; skipFrame = true; lyReadsZero = false;
+                    ly = 0; dot = DoubleSpeedClock ? 2 : 4; visMode = 0; drawing = false; firstLine = true; skipFrame = true; lyReadsZero = false;
                     windowLine = 0; windowYTriggered = false; windowRendered = false;
                     src0 = src1 = src2 = false; lyCmpVis = lyCmpIrq = 0;
                     phase = PhDraw; nextEvent = DrawStart + 2;   // drawing starts 2 dots later on this line
