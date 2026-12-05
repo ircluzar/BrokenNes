@@ -18,7 +18,7 @@ import argparse, json, os, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 STORE = r'C:\BrokenNes-work\romstore'
-REMOTE = r'C:\brokennes\cog\gateb'
+REMOTE = os.environ.get('COGGATE_REMOTE', r'C:\brokennes\cog\gateb')   # t104 used C:\brokennes\cog\gatec
 KITPY = r'C:\brokennes\kit\py\python.exe'
 
 
@@ -100,7 +100,7 @@ def cmd_queue(a):
 
 def cmd_start(a):
     f, jobs, pull = fleet()
-    cmd = r'%s -I %s\pc_driver.py --root %s --queue queue.json --jobs %d --pc %s' % (KITPY, REMOTE, REMOTE, a.jobs, a.pc)
+    cmd = r'%s -I %s\pc_driver.py --root %s --queue queue.json --jobs %d --pc %s' % (KITPY, REMOTE, REMOTE, a.jobs, a.pc + os.environ.get('COGGATE_PCSUFFIX', ''))
     print(jobs.job(f.boxes()[a.pc], a.job, cmd, REMOTE, None, limit=a.limit, low=False))
 
 

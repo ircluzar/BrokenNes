@@ -62,7 +62,9 @@ def main():
     problems, base = [], {}
     for pc, rs in runs.items():
         if 'base' not in rs:
-            problems.append('%s has no base run' % pc); continue
+            if any('@' not in n for n in rs):                   # a PC with only candidate runs (@hb/@hc/@sc) has their own base@ references
+                problems.append('%s has no base run' % pc)
+            continue
         base[pc] = rs['base']['cases']
     masked = {pc: sorted(k for k, v in b.items() if v['status'] != 'PASS' and not k.startswith('_')) for pc, b in base.items()}
 
@@ -217,8 +219,8 @@ def main():
     if a.write_gate:
         g = dict(_about='The 5-minute gate of RIG-GATE Stage B: the smallest set of golden cases (and x86 self-checks) that kills every mutant the full suite kills. '
                         'Made by tools/coggate/matrix.py --write-gate; do not edit by hand. Run: powershell -NoProfile -File UAT\\gate5.ps1',
-                 made='2026-12-04', mutants=len(rows), killed=len(killed), kill_rate=round(rate, 4),
-                 cases=[c for c in gate if not c.startswith('x86:')], x86=[c[4:] for c in gate if c.startswith('x86:')])
+                 made=__import__('time').strftime('%Y-%m-%d'), mutants=len(rows), killed=len(killed), kill_rate=round(rate, 4),
+                 cases=[c for c in gate if not c.startswith(('x86:', 'sc:'))], x86=[c[4:] for c in gate if c.startswith('x86:')], selfchecks=[c[3:] for c in gate if c.startswith('sc:')])
         json.dump(g, open(os.path.join(REPO, 'UAT', 'gate5.json'), 'w', encoding='utf-8'), indent=1)
     print(verdict['verdict'], '| counted', len(rows), 'killed', len(killed), 'holes', len(holes), '| gate', len(gate), 'cases', gate_ms, 'ms | controls ok:', ok_controls, '| excluded', len(excluded))
     return 0

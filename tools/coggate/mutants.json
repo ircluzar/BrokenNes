@@ -147,9 +147,9 @@
    "kind": "operator",
    "scope": "nesx",
    "file": "Windows/NesEmulator/ppus/PPU_FIX.cs",
-   "find": "if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255) PPUSTATUS |= 0x40;",
-   "replace": "if (i == 0 && sprZeroOnLine && bgPix != 0) PPUSTATUS |= 0x40;",
-   "nth": 0,
+   "find": "if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255)",
+   "replace": "if (i == 0 && sprZeroOnLine && bgPix != 0)",
+   "nth": 1,
    "why": "sprite 0 hit allowed at x=255",
    "expect": ""
   },
@@ -1007,11 +1007,11 @@
    "family": "md",
    "kind": "operator",
    "scope": "console",
-   "file": "Windows/NesEmulator/md/MdVdp.cs",
-   "find": "int widthCells = (Reg[16] & 3) switch { 0 => 32, 1 => 64, 3 => 128, _ => 32 };",
-   "replace": "int widthCells = (Reg[16] & 3) switch { 0 => 32, 1 => 64, 3 => 64, _ => 32 };",
-   "nth": 1,
-   "why": "128-cell planes are 64 wide",
+   "file": "Windows/NesEmulator/md/MdVdpRender.cs",
+   "find": "int wCells = ws == 1 ? 64 : ws == 3 ? 128 : 32;",
+   "replace": "int wCells = ws == 1 ? 64 : ws == 3 ? 64 : 32;",
+   "nth": 0,
+   "why": "128-cell planes are 64 wide (picture renderer)",
    "expect": "maybe hole"
   },
   {
@@ -1019,11 +1019,11 @@
    "family": "md",
    "kind": "operator",
    "scope": "console",
-   "file": "Windows/NesEmulator/md/MdVdp.cs",
+   "file": "Windows/NesEmulator/md/MdVdpRender.cs",
    "find": "int sat = (Reg[5] & (H40 ? 0x7E : 0x7F)) << 9;",
    "replace": "int sat = (Reg[5] & (H40 ? 0x7C : 0x7F)) << 9;",
    "nth": 1,
-   "why": "sprite table base loses a bit in H40",
+   "why": "sprite table base loses a bit in H40 (sprite line evaluation)",
    "expect": ""
   },
   {

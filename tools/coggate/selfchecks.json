@@ -1,0 +1,57 @@
+{
+ "_about": "RIG-GATE t104: Workshop self-checks the gate runs (selfcheck.py --gate). rc and sha256 of the normalised output (selfcheck.norm) of the build of 2026-12-05; the test sets are the dev PC ones (C:/BrokenNes-tools/sega/test-sets, Windows/Resources). Re-pin after an intended change: python -I tools/coggate/selfcheck.py ... (see README in t104).",
+ "checks": {
+  "spctest": {
+   "args": [
+    "--snestest",
+    "--rom",
+    "C:\\BrokenNes-work\\cog\\wt\\gate-c\\Windows\\Resources\\snes-test-roms\\spctest\\spctest.sfc"
+   ],
+   "rc": 0,
+   "sha": "82ff100a1aa17371cbc2371377b6e514ada345b77977e3515b84f252b90207f6",
+   "ms": 680,
+   "last": "verdict: Success   failures: 0   last test: 0557   frames: 129   instructions: 1,706,988   #t"
+  },
+  "m68k-mul": {
+   "args": [
+    "--m68ktest",
+    "--set",
+    "680x0",
+    "--only",
+    "MUL",
+    "--dir680",
+    "C:\\BrokenNes-tools\\sega\\test-sets\\singlesteptests-680x0\\68000\\v1"
+   ],
+   "rc": 0,
+   "sha": "8207c560a2332ccbd6b232b615160dc32a279c12b7817e23bbd677df5c7d8e83",
+   "ms": 719,
+   "last": "tolerated    311  AddressErrorInstructionWordAndSpace: 680x0 address errors: the frame's instruction word and the functi"
+  },
+  "z80-inc": {
+   "args": [
+    "--z80test",
+    "--vectors",
+    "C:\\BrokenNes-tools\\sega\\test-sets\\singlesteptests-z80\\v1",
+    "--only",
+    "3c"
+   ],
+   "rc": 0,
+   "sha": "6275a34cf91d510b2db41ca09e7c0810667de26a835dd8f25bcf87b7c14213e8",
+   "ms": 301,
+   "last": "reads of memory the vector did not list (served as 0): 0"
+  },
+  "gbtest": {
+   "args": [
+    "--gbtest",
+    "--roms",
+    "C:\\Users\\philt\\OneDrive\\Documents\\PROJECTS\\BrokenNes\\Windows\\Resources\\gb-test-roms",
+    "--out",
+    "{work}"
+   ],
+   "rc": 0,
+   "sha": "f753877ef6cee19fa8078252d2c7b63d6f058923d9d5fb1afc1e065483bbf39f",
+   "ms": 26243,
+   "last": "mooneye-timer       12/13  (#t)"
+  }
+ }
+}

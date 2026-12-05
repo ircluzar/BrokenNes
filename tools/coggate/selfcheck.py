@@ -2,6 +2,7 @@
 r"""RIG-GATE t104: the ROM-free (or repo-ROM) self-checks of the Workshop, run against mutant DLLs on the dev PC.
 
   python -I tools/coggate/selfcheck.py --mut T/mut --out T/out/DEVPC [--only a,b] [--jobs 3]
+  python -I tools/coggate/selfcheck.py --gate <BrokenNes.Workshop.exe> name,name     (UAT/gate5.ps1: against tools/coggate/selfchecks.json)
 
 For every DLL in --mut (base.dll first): a copy of the build folder named in T/mut/build.json (_bin) with the DLL swapped in runs each
 check of CHECKS. The verdict of a check on a mutant is differential, the way the golden suite is: PASS when its exit code and its
@@ -16,13 +17,15 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 PRIMARY = r'C:\Users\philt\OneDrive\Documents\PROJECTS\BrokenNes'          # git-excluded test ROM folders live in the primary checkout only
-RES = os.path.join(REPO, 'Windows', 'Resources')
-SETS = r'C:\BrokenNes-tools\sega\test-sets'
-GBROMS = os.path.join(PRIMARY, 'Windows', 'Resources', 'gb-test-roms')
+# BN_SC_ROOT (a fleet PC): one folder with res/snes-test-roms, gb-test-roms and test-sets (the subset RIG-GATE t104 staged)
+SCR = os.environ.get('BN_SC_ROOT')
+RES = os.path.join(SCR, 'res') if SCR else os.path.join(REPO, 'Windows', 'Resources')
+SETS = os.path.join(SCR, 'test-sets') if SCR else r'C:\BrokenNes-tools\sega\test-sets'
+GBROMS = os.path.join(SCR, 'gb-test-roms') if SCR else os.path.join(PRIMARY, 'Windows', 'Resources', 'gb-test-roms')
 CHECKS = {
     'spctest':      ['--snestest', '--rom', os.path.join(RES, 'snes-test-roms', 'spctest', 'spctest.sfc')],
     'cputest':      ['--snestest', '--rom', os.path.join(RES, 'snes-test-roms', 'cputest', 'cputest-full.sfc')],
-    'm68k-mul':     ['--m68ktest', '--set', '680x0', '--only', 'MUL'],
+    'm68k-mul':     ['--m68ktest', '--set', '680x0', '--only', 'MUL', '--dir680', os.path.join(SETS, 'singlesteptests-680x0', '68000', 'v1')],
     'm68k-self':    ['--m68ktest', '--selftest'],
     'z80-inc':      ['--z80test', '--vectors', os.path.join(SETS, 'singlesteptests-z80', 'v1'), '--only', '3c'],
     'z80-self':     ['--z80test', '--selftest'],
@@ -41,7 +44,7 @@ def norm(txt):
             continue
         l = re.sub(r'\d[\d,]*(\.\d+)?\s*(ms|s)\b', '#t', l)
         out.append(l.rstrip())
-    return '\n'.join(out)
+    return chr(10).join(sorted(out))   # sorted: --m68ktest prints its files in the order its workers finish
 
 
 def run_check(exe, name, work):
@@ -68,13 +71,32 @@ def run_dll(binsrc, dll, rid, only, work_root, jobs):
     return {n: (rc, txt, ms) for n, rc, txt, ms in res}
 
 
+def gate(exe, names):
+    """The gate's use (UAT/gate5.ps1): each named check against the output pinned in tools/coggate/selfchecks.json (written from a base run)."""
+    pins = json.load(open(os.path.join(HERE, 'selfchecks.json'), encoding='utf-8'))['checks']
+    work = os.path.join(os.environ.get('TEMP', '.'), 'bn-gate5-sc-%d' % os.getpid())
+    bad = 0
+    with ThreadPoolExecutor(3) as ex:
+        res = list(ex.map(lambda n: run_check(exe, n, work), names))
+    for n, rc, txt, ms in res:
+        ok = rc == pins[n]['rc'] and hashlib.sha256(txt.encode()).hexdigest() == pins[n]['sha']
+        bad += 0 if ok else 1
+        print('%s sc:%s (%d ms)%s' % ('PASS' if ok else 'FAIL', n, ms, '' if ok else ' rc=%s, output differs from the pinned one' % rc))
+    shutil.rmtree(work, ignore_errors=True)
+    return 1 if bad else 0
+
+
 def main():
+    if '--gate' in sys.argv:
+        i = sys.argv.index('--gate')
+        return gate(sys.argv[i + 1], [x for x in sys.argv[i + 2].split(',') if x])
     ap = argparse.ArgumentParser()
     ap.add_argument('--mut', required=True); ap.add_argument('--out', required=True); ap.add_argument('--only', default='')
-    ap.add_argument('--checks', default=','.join(CHECKS)); ap.add_argument('--jobs', type=int, default=3); ap.add_argument('--pc', default='DEVPC')
+    ap.add_argument('--checks', default=','.join(CHECKS)); ap.add_argument('--jobs', type=int, default=3); ap.add_argument('--pc', default='DEVPC'); ap.add_argument('--bin', default='')
     a = ap.parse_args()
-    build = json.load(open(os.path.join(a.mut, 'build.json'), encoding='utf-8'))
-    binsrc = build['_bin']
+    bj = os.path.join(a.mut, 'build.json')
+    build = json.load(open(bj, encoding='utf-8')) if os.path.exists(bj) else {}
+    binsrc = a.bin or build['_bin']
     checks = a.checks.split(',')
     os.makedirs(a.out, exist_ok=True)
     work_root = os.path.join(os.path.dirname(os.path.abspath(a.out)), '_scwork')

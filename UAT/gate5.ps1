@@ -31,6 +31,7 @@ $t0 = Get-Date
 $g = Get-Content -LiteralPath $Gate -Raw | ConvertFrom-Json
 $want = @($g.cases)
 $x86 = @(); if ($g.PSObject.Properties['x86'] -and $g.x86) { $x86 = @($g.x86) }
+$sc = @(); if ($g.PSObject.Properties['selfchecks'] -and $g.selfchecks) { $sc = @($g.selfchecks) }   # RIG-GATE t104: Workshop self-checks pinned in tools/coggate/selfchecks.json
 
 $heavySlot = $null; $heavyTok = $null
 if (-not $env:BROKENNES_HEAVYSLOT) {
@@ -104,11 +105,18 @@ try {
         }
     }
 
+    # ---- 3b. Workshop self-checks (test ROMs / vectors on this PC; output pinned in tools/coggate/selfchecks.json)
+    if ($sc.Count -gt 0) {
+        $out = & python -I (Join-Path $Repo 'tools\coggate\selfcheck.py') --gate $Exe ($sc -join ',') 2>&1
+        foreach ($l in $out) { $t = [string]$l; if ($t -match '^PASS ') { $pass++ } elseif ($t -match '^FAIL ') { $fail++; $bad += $t } }
+        if (@($out | Where-Object { [string]$_ -match '^(PASS|FAIL) ' }).Count -ne $sc.Count) { $fail++; $bad += "self-checks: $(($out | Select-Object -Last 2) -join ' / ')" }
+    }
+
     # ---- 4. verdict
     $secs = ((Get-Date) - $t0).TotalSeconds
     $ok = ($fail -eq 0 -and $skip -eq 0 -and $pass -gt 0)
     foreach ($b in $bad) { Write-Host "  $b" -ForegroundColor Red }
-    $line = "GATE5 {0}: {1} pass, {2} fail, {3} skip of {4} checks in {5:0} s ({6} runners)" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $pass, $fail, $skip, ($want.Count + $x86.Count), $secs, $Jobs
+    $line = "GATE5 {0}: {1} pass, {2} fail, {3} skip of {4} checks in {5:0} s ({6} runners)" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $pass, $fail, $skip, ($want.Count + $x86.Count + $sc.Count), $secs, $Jobs
     Write-Host $line -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
     if ($Json) {
         $d = Split-Path -Parent $Json; if ($d) { New-Item -ItemType Directory -Force -Path $d | Out-Null }

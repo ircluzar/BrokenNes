@@ -1,0 +1,233 @@
+{
+  "suite": "holes-c",
+  "description": "RIG-GATE t104 hole closers: cases added because a planted bug (tools/coggate/mutants.json) survived the suite and this case killed it on AMBER/CORAL (same-PC unmutated run as the reference). Goldens are what the build of 2026-12-05 (main 8c57c821 + t104) did; they prove nothing moved, not that the picture is right. The generated ROMs ({tests}/coggate) are written by tools/coggate/testroms/gen_nes.py and gen_md.py <romstore>/tests/coggate (never committed).",
+  "roots": {
+    "nes": "C:/BrokenNes-work/romstore/lib/nes",
+    "snes": "C:/BrokenNes-work/romstore/lib/snes",
+    "gb": "C:/BrokenNes-work/romstore/lib/gb",
+    "gbc": "C:/BrokenNes-work/romstore/lib/gbc",
+    "md": "C:/BrokenNes-work/romstore/lib/md",
+    "sms": "C:/BrokenNes-work/romstore/lib/sms",
+    "tests": "C:/BrokenNes-work/romstore/tests"
+  },
+  "cases": [
+    {
+      "id": "hc-nes-megaman-audio",
+      "kind": "romtest",
+      "rom": "{nes}/Mega Man (U).nes",
+      "cpu": "FIX",
+      "ppu": "FIX",
+      "apu": "FIX",
+      "frames": 1500,
+      "tags": [
+        "holes-c",
+        "nes"
+      ],
+      "input": "200:Start,206:,400:Start,406:,600:A,606:,800:Right,1000:Right+A,1060:Right",
+      "audio": true,
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "84C770545B26690F",
+        "framesRun": 1500,
+        "distinctColors": 9,
+        "result": "ok",
+        "crashInfo": "",
+        "audioHash": "6D9AA92496B61668"
+      },
+      "description": "NES romtest with audioHash (new --audio-hash): Mega Man plays its noise channel; kills nes-apu-noise-period."
+    },
+    {
+      "id": "hc-nes-smb1-allfmc",
+      "kind": "romtest",
+      "rom": "{nes}/Super Mario Bros. (JU) (PRG0) [!].nes",
+      "cpu": "FMC",
+      "ppu": "FMC",
+      "apu": "FMC",
+      "frames": 1500,
+      "tags": [
+        "holes-c",
+        "nes"
+      ],
+      "input": "120:Start,126:,420:Right,700:Right+A,760:Right,900:Right+B,1100:Right+A+B,1160:Right+B",
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "21677D29EE044721",
+        "framesRun": 1500,
+        "distinctColors": 11,
+        "result": "ok",
+        "crashInfo": ""
+      },
+      "description": "SMB1 played on CPU/PPU/APU FMC (the frozen core trio); kills nes-cpufmc-cmp-carry."
+    },
+    {
+      "id": "hc-ss-smb1-w0",
+      "kind": "savestate",
+      "rom": "{nes}/Super Mario Bros. (JU) (PRG0) [!].nes",
+      "cpu": "FIX",
+      "ppu": "FIX",
+      "apu": "FIX",
+      "warmupFrames": 0,
+      "continueFrames": 240,
+      "freshInstance": true,
+      "tags": [
+        "holes-c",
+        "nes",
+        "savestate"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "verdict": "PASS",
+        "mismatchedFrameCount": 0,
+        "immediateLossy": false
+      },
+      "description": "Save state taken at frame 0 (before the first frame), loaded into a fresh machine; kills rev-nes-poweron-state."
+    },
+    {
+      "id": "hc-snes-pilotwings-demo",
+      "kind": "session",
+      "rom": "{snes}/Pilotwings (U) [!].smc",
+      "frames": 4000,
+      "input": "",
+      "tags": [
+        "holes-c",
+        "snes"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "98F56B62CAAF3669",
+        "audioHash": "57A553E432C27ED5",
+        "framesRun": 4000,
+        "distinctColors": 640,
+        "result": "ok"
+      },
+      "description": "Pilotwings left on its title until the attract flight (DSP-1, mode 7); kills snes-dsp1-multiply and snes-ppu-m7-center."
+    },
+    {
+      "id": "hc-gbc-pokegold",
+      "kind": "session",
+      "rom": "{gbc}/Pokemon - Gold Version (USA, Europe) (SGB Enhanced) (GB Compatible).gbc",
+      "frames": 2400,
+      "input": "300:Start,306:,600:A,606:,900:A,906:,1200:A,1206:,1500:A,1506:,1800:A,1806:",
+      "tags": [
+        "holes-c",
+        "gbc"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "28F3F5F63D48F1F5",
+        "audioHash": "4B3812FFDC827C37",
+        "framesRun": 2400,
+        "distinctColors": 16,
+        "result": "ok"
+      },
+      "description": "Pokemon Gold (2 MB MBC3): reaches ROM banks above 63; kills gb-mbc-rombank-mask."
+    },
+    {
+      "id": "hc-gbc-shantae",
+      "kind": "session",
+      "rom": "{gbc}/Shantae (USA).gbc",
+      "frames": 2400,
+      "input": "300:Start,306:,600:A,606:,900:Start,906:,1200:A,1206:",
+      "tags": [
+        "holes-c",
+        "gbc"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "34E5469EE94F3D5B",
+        "audioHash": "1B8ABA45B56A7263",
+        "framesRun": 2400,
+        "distinctColors": 410,
+        "result": "ok"
+      },
+      "description": "Shantae (GBC) boot + menus: uses work RAM banks 4-7; kills gbc-wram-bank."
+    },
+    {
+      "id": "hc-md-sonic2-play",
+      "kind": "session",
+      "rom": "{md}/Sonic the Hedgehog 2 (JUE) [!].bin",
+      "frames": 2400,
+      "input": "300:Start,306:,500:Start,506:,700:Right,1200:Right+A,1260:Right",
+      "tags": [
+        "holes-c",
+        "md"
+      ],
+      "rewind": "1500:1800",
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "52FA826A7EC8E3F9",
+        "audioHash": "00CCDD99FD5718DC",
+        "framesRun": 2400,
+        "distinctColors": 104,
+        "result": "ok"
+      },
+      "description": "Sonic 2 played with a rewind (state 1500 loaded back at 1800) while H-ints run; kills md-state-hint-counter, rev-md-hint-pending and rev-psg-nuked-verified."
+    },
+    {
+      "id": "hc-nes-gen-sprite0-x255",
+      "kind": "romtest",
+      "rom": "{tests}/coggate/sprite0_x255.nes",
+      "cpu": "FIX",
+      "ppu": "FIX",
+      "apu": "FIX",
+      "frames": 120,
+      "tags": [
+        "holes-c",
+        "nes",
+        "generated"
+      ],
+      "description": "Generated program (gen_nes.py): sprite 0 at X=255 over an opaque background, verdict colour; kills nes-ppu-sprite0-x255. PPU_FMC (romtest default when no ppu is named) does report a hit here: a frozen core.",
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "B141A941E813AF65",
+        "framesRun": 120,
+        "distinctColors": 2,
+        "result": "ok",
+        "crashInfo": ""
+      }
+    },
+    {
+      "id": "hc-nes-gen-m33-mirror-chr",
+      "kind": "romtest",
+      "rom": "{tests}/coggate/m33_mirror_chr.nes",
+      "cpu": "FIX",
+      "ppu": "FIX",
+      "apu": "FIX",
+      "frames": 120,
+      "tags": [
+        "holes-c",
+        "nes",
+        "generated"
+      ],
+      "description": "Generated mapper-33 program (tools/coggate/testroms/gen_nes.py): horizontal mirroring + an odd 2 KB CHR bank; kills nes-map33-mirroring and rev-nes-map33-90.",
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "A2C6165FD3E8A325",
+        "framesRun": 120,
+        "distinctColors": 1,
+        "result": "ok",
+        "crashInfo": ""
+      }
+    },
+    {
+      "id": "hc-md-gen-plane128-sat",
+      "kind": "session",
+      "rom": "{tests}/coggate/vdp_plane128_sat.bin",
+      "frames": 60,
+      "tags": [
+        "holes-c",
+        "md",
+        "generated"
+      ],
+      "description": "Generated Genesis program (gen_md.py): 128-cell plane rows and a sprite table at $FC00 in H40; kills md-vdp-plane-width.",
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "089C06B8CC425EE5",
+        "audioHash": "5D6E15C6A02A7543",
+        "framesRun": 60,
+        "distinctColors": 3,
+        "result": "ok"
+      }
+    }
+  ]
+}

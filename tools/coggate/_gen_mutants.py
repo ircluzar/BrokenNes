@@ -25,7 +25,8 @@ p = 'ppus/PPU_FIX.cs'
 op('nes-ppu-oddframe-skip', 'nes', 'nesx', p, 'if (scanline == 261 && scanlineCycle == 340 && oddFrame && (PPUMASK & 0x18) != 0)', 'if (scanline == 261 && scanlineCycle == 340 && !oddFrame && (PPUMASK & 0x18) != 0)', 'the skipped dot falls on even frames')
 op('nes-ppu-finex', 'nes', 'nesx', p, 'fineX = (byte)(value & 0x07);', 'fineX = (byte)(value & 0x03);', 'fine X scroll loses bit 2')
 op('nes-ppu-status-overflow-bit', 'nes', 'nesx', p, 'result = (byte)((status & 0xE0) | (ReadPpuOpenBus() & 0x1F));', 'result = (byte)((status & 0xC0) | (ReadPpuOpenBus() & 0x3F));', '$2002 no longer drives the sprite overflow bit')
-op('nes-ppu-sprite0-x255', 'nes', 'nesx', p, 'if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255) PPUSTATUS |= 0x40;', 'if (i == 0 && sprZeroOnLine && bgPix != 0) PPUSTATUS |= 0x40;', 'sprite 0 hit allowed at x=255')
+# t104: re-targeted. The Workshop defines NES_TWIN, so the #else line t101 changed is not compiled there (an equivalent mutant in every gate run); the #if NES_TWIN copy is the live one.
+op('nes-ppu-sprite0-x255', 'nes', 'nesx', p, 'if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255)', 'if (i == 0 && sprZeroOnLine && bgPix != 0)', 'sprite 0 hit allowed at x=255', nth=1)
 op('nes-ppu-vbl-suppress-dot', 'nes', 'nesx', p, 'if (scanline == 241 && scanlineCycle == 1) suppressVblank = true;', 'if (scanline == 241 && scanlineCycle == 0) suppressVblank = true;', '$2002 race: suppression one dot early')
 op('nes-ppu-8sprite-limit', 'nes', 'nesx', p, 'if (nSprCount == 8)', 'if (nSprCount == 9)', 'nine sprites per line', expect='maybe hole')
 op('nes-state-ppu-oddframe', 'nes', 'nesx', p, ' staticFrameCounter=s.staticFrameCounter; oddFrame=s.oddFrame; RefreshColorMask();', ' staticFrameCounter=s.staticFrameCounter; RefreshColorMask();', 'save state load forgets the odd-frame flag')
@@ -120,8 +121,10 @@ op('rev-psg-nuked-verified', 'md', 'console', 'md/MdSoundUnit.cs', 'psg = new Sn
 m = 'md/'
 op('md-cpu-mulu', 'md', 'console', m+'M68k.Ops2.cs', 'uint result = source * target;', 'uint result = (source * target) & 0x7FFFFFFF;', 'MULU loses bit 31', nth=1)
 op('md-vdp-hint-reload', 'md', 'console', m+'MdVdp.cs', 'else hintCounter = Reg[10];', 'else hintCounter = 0;', 'H-int counter outside the picture is 0')
-op('md-vdp-plane-width', 'md', 'console', m+'MdVdp.cs', 'int widthCells = (Reg[16] & 3) switch { 0 => 32, 1 => 64, 3 => 128, _ => 32 };', 'int widthCells = (Reg[16] & 3) switch { 0 => 32, 1 => 64, 3 => 64, _ => 32 };', '128-cell planes are 64 wide', nth=1, expect='maybe hole')
-op('md-vdp-sat-mask', 'md', 'console', m+'MdVdp.cs', 'int sat = (Reg[5] & (H40 ? 0x7E : 0x7F)) << 9;', 'int sat = (Reg[5] & (H40 ? 0x7C : 0x7F)) << 9;', 'sprite table base loses a bit in H40', nth=1)
+# t104: re-targeted. The t101 site (MdVdp.RenderPlaneDump) is a debugging picture the apps never draw: an equivalent mutant there.
+op('md-vdp-plane-width', 'md', 'console', m+'MdVdpRender.cs', 'int wCells = ws == 1 ? 64 : ws == 3 ? 128 : 32;', 'int wCells = ws == 1 ? 64 : ws == 3 ? 64 : 32;', '128-cell planes are 64 wide (picture renderer)', expect='maybe hole')
+# t104: re-targeted. The t101 site (MdVdp.RebuildSpriteCache) only runs for tools that set the memories directly: an equivalent mutant there.
+op('md-vdp-sat-mask', 'md', 'console', m+'MdVdpRender.cs', 'int sat = (Reg[5] & (H40 ? 0x7E : 0x7F)) << 9;', 'int sat = (Reg[5] & (H40 ? 0x7C : 0x7F)) << 9;', 'sprite table base loses a bit in H40 (sprite line evaluation)', nth=1)
 op('md-ym-dac-enable-bit', 'md', 'console', 'sega/Ym2612.cs', 'else if (address == 0x2B) dacEnable = (value & 0x80) != 0;', 'else if (address == 0x2B) dacEnable = (value & 0x40) != 0;', 'DAC enable from the wrong bit (sound only)')
 op('md-ym-lfo-enable-bit', 'md', 'console', 'sega/Ym2612.cs', 'bool lfoOn = (regs[0x22] & 8) != 0;', 'bool lfoOn = (regs[0x22] & 4) != 0;', 'LFO enable from the wrong bit (sound only)', expect='maybe hole')
 op('md-busreq-polarity', 'md', 'console', m+'BOARD_MD.cs', '(Sound.IsBusGranted(now) ? 0x0000 : 0x0100)', '(Sound.IsBusGranted(now) ? 0x0100 : 0x0000)', 'BUSREQ read polarity', nth=1)
