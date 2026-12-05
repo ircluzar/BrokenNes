@@ -1405,6 +1405,21 @@ namespace NesEmulator
 			}
 			if (sl >= 241 && lastClockScanline >= 0 && lastClockScanline < 241) PpuEnteredVblank?.Invoke();
 			if (sl < 240 && lastClockScanline >= 240) PpuEnteredFrameStart?.Invoke();
+#if NES_TWIN
+			// the twin's I stream: the CPU cycle on which the machine saw the PPU enter vblank and start a frame (the two events above)
+			if (bus!.Twin is { } twE)
+			{
+				if (sl >= 241 && lastClockScanline >= 0 && lastClockScanline < 241) twE.OnInterrupt(bus, NesTwinTap.KindVblankSeen, globalCpuCycle, 0, 0);
+				if (sl < 240 && lastClockScanline >= 240) twE.OnInterrupt(bus, NesTwinTap.KindFrameStartSeen, globalCpuCycle, 0, 0);
+			}
+			// the census: the three frame events (scripted input is latched there, so a lazy PPU must be level with the CPU at each)
+			if (bus!.Twin?.Census is { } cnE && lastClockScanline >= 0)
+			{
+				if (sl >= 240 && lastClockScanline < 240) cnE.CatchUp(bus, NesCensus.CuFrameEvent);
+				if (sl >= 241 && lastClockScanline < 241) cnE.CatchUp(bus, NesCensus.CuFrameEvent);
+				if (sl < 240 && lastClockScanline >= 240) cnE.CatchUp(bus, NesCensus.CuFrameEvent);
+			}
+#endif
 			lastClockScanline = sl;
 		}
 		/// <summary>Raised when the PPU crosses from the visible lines into line 240 - where Mesen 2.1.1 ends a
@@ -1427,6 +1442,9 @@ namespace NesEmulator
 			var live = ppu.GetFrameBuffer();
 			if (presentedFrame == null || presentedFrame.Length != live.Length) presentedFrame = new byte[live.Length];
 			Buffer.BlockCopy(live, 0, presentedFrame, 0, live.Length);
+#if NES_TWIN
+			bus!.Twin?.OnPresent(bus, presentedFrame, globalCpuCycle);   // the NES-LAZY tap's V stream (null unless --nestwin / --nesbench --census)
+#endif
 			if (Butcher is { PaletteActive: true } bp) bp.ApplyPaletteRgba(presentedFrame);   // Butchering mode's palette: the presented copy only
 			if (Butcher is { VideoFxActive: true } bv) bv.ApplyVideoRgba(presentedFrame, 256, presentedFrame.Length / 1024);   // and the video signal
 			presentedValid = true;

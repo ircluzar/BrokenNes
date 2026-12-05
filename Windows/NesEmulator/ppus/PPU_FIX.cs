@@ -217,6 +217,15 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 	// Not in the savestate: a state taken after this line's clock (past dot 261 with rendering on) already had it.
 	private void DeriveMmc3ClockedLine() => mmc3ClockedLine = scanlineCycle > 261 && (PPUMASK & 0x18) != 0 ? scanline : -1;
 
+#if NES_TWIN
+	/// <summary>Planted divergence for the twin's self-test (<c>--nestwin --plant sprite0</c>): sprite 0's leftmost column does not hit (the hit comes a dot late). 0 = off. Test only.</summary>
+	public int TwinPlantSprite0;
+	/// <summary>More planted divergences (MODEL.md section 5): the vblank flag and its NMI come N dots late; MMC3 is clocked N dots early (dot 261 - N). 0 = off. Test only.</summary>
+	public int TwinPlantNmiDots, TwinPlantM3Early;
+	/// <summary>The latches the savestate does not hold (the twin's S stream takes them beside it).</summary>
+	public string TwinExtraState() => $"suppressVblank={suppressVblank} mmc3ClockedLine={mmc3ClockedLine} vPipelineOn={vPipelineOn} lastInterruptDot={LastInterruptDot}";
+#endif
+
 	public void Step(int elapsedCycles)
 	{
 		ppuDotCounter += elapsedCycles;
@@ -227,7 +236,11 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 			// so the dots up to the line's last one are counted in one step (line 240 only after its dot 3: the MMC5 hook drops the "in frame" flag there - skipping it left
 			// $5204 bit 6 set for a whole frame whenever a batch began at 240:0-2, and Nobunaga's Ambition 2 lost a frame each time); the last dot runs below as always (the end of line). With a $2006 copy
 			// in flight (vUpdateDelay) every dot runs.
+#if NES_TWIN
+			if (scanline >= 240 && scanline <= 260 && vUpdateDelay == 0 && (scanline != 241 || scanlineCycle > 1 + TwinPlantNmiDots) && (scanline != 240 || scanlineCycle > 3))   // the planted late vblank dot is stepped singly too
+#else
 			if (scanline >= 240 && scanline <= 260 && vUpdateDelay == 0 && (scanline != 241 || scanlineCycle > 1) && (scanline != 240 || scanlineCycle > 3))
+#endif
 			{
 				int k = Math.Min(340 - scanlineCycle, elapsedCycles - 1 - c);
 				if (k > 0) { scanlineCycle += k; c += k; }
@@ -255,14 +268,29 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 			// Hardware raises VBlank at scanline 241 dot 1, asserting /NMI there when enabled. This
 			// used to live in the end-of-scanline block below, which fired it at the END of 241 -
 			// i.e. scanline 242 dot 0, 340 dots late.
+#if NES_TWIN
+			// the planted bug: the flag and the NMI at 241:(1 + N) instead of 241:1 (N = 0 unless the twin's self-test set it)
+			bool vblDot = scanline == 241 && sc == 1 + TwinPlantNmiDots && (eventDot || TwinPlantNmiDots != 0);
+			if (vblDot && suppressVblank) suppressVblank = false;
+			else if (vblDot)
+#else
 			if (eventDot && scanline == 241 && sc == 1 && suppressVblank) suppressVblank = false;
 			else if (eventDot && scanline == 241 && sc == 1)
+#endif
 			{
 				PPUSTATUS |= 0x80;
+#if NES_TWIN
+				if (TwinPlantNmiDots != 0) bus.TwinFired++;
+				bus.Twin?.OnPpuEvent(bus, NesTwinTap.EvVblankFlag, ppuDotCounter - elapsedCycles + c, 0);
+#endif
 				if ((PPUCTRL & 0x80) != 0)
 				{
 					LastInterruptDot = ppuDotCounter - elapsedCycles + c;
 					bus.cpu.RequestNMI();
+#if NES_TWIN
+					bus.Twin?.OnPpuEvent(bus, NesTwinTap.EvNmiEdge, LastInterruptDot, 0);
+					if (bus.Twin?.Census is { } cnN) { cnN.NmiEdges++; cnN.CatchUp(bus, NesCensus.CuNmiEdge); }
+#endif
 				}
 			}
 
@@ -278,6 +306,9 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 				if (bus.cartridge.mapper is Mapper5 mmc5)
 				{
 					mmc5.PpuScanlineHook(scanline, renderingOn);
+#if NES_TWIN
+					if (bus.Twin?.Census is { } cn5) { cn5.Mmc5LineHooks++; cn5.CatchUp(bus, NesCensus.CuMmc5Line); }
+#endif
 					if (mmc5.IsIrqAsserted()) bus.cpu.RequestIRQ(true);
 				}
 			}
@@ -292,13 +323,23 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 			// pattern fetch, and Mesen 2.1.1 counts that line: Hunt for Red October blanks lines 153-162 and turns the
 			// background back on at 162:303, so its status-bar IRQ came a line (or two) late (OAM 42, from frame 2691).
 			if (eventDot && scanlineCycle == 3) mmc3ClockedLine = -1;
+#if NES_TWIN
+			// the planted bug: the clock on dot 261 - N (N = 0 unless the twin's self-test set it)
+			if ((eventDot || (TwinPlantM3Early != 0 && scanlineCycle == 261 - TwinPlantM3Early)) && (scanline < 240 || scanline == 261) && scanlineCycle >= 261 - TwinPlantM3Early && mmc3ClockedLine != scanline)
+#else
 			if (eventDot && (scanline < 240 || scanline == 261) && scanlineCycle >= 261 && mmc3ClockedLine != scanline)
+#endif
 			{
 				if ((PPUMASK & 0x18) != 0 && bus.cartridge.mapper is Mapper4)
 				{
 					mmc3ClockedLine = scanline;
 					Mapper4 mmc3 = (Mapper4)bus.cartridge.mapper;
 					mmc3.ClockScanlineCounterHardware();
+#if NES_TWIN
+					if (TwinPlantM3Early != 0) bus.TwinFired++;
+					bus.Twin?.OnPpuEvent(bus, NesTwinTap.EvMmc3Clock, ppuDotCounter - elapsedCycles + c, mmc3.IRQPending() ? 1 : 0);
+					if (bus.Twin?.Census is { } cn3) { cn3.Mmc3Clocks++; if (mmc3.IRQPending()) cn3.Mmc3Irqs++; cn3.CatchUp(bus, NesCensus.CuMmc3Clock); }
+#endif
 					if (mmc3.IRQPending())
 					{
 						if (bus.cpu is CPU_FIX fixCpu) { fixCpu.RequestIRQAtDot(ppuDotCounter - elapsedCycles + c); fixCpu.Mmc3IrqHeld = true; } else bus.cpu.RequestIRQ(true);
@@ -835,7 +876,16 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 					if (p == 0) continue;
 					// Sprite 0 hit: its opaque pixel over an opaque background pixel, never at x=255.
 					// Both clip tests above already apply, as they do on hardware.
+#if NES_TWIN
+					if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255)
+					{
+						// the planted bug: sprite 0's leftmost column(s) never hit (0 unless the twin's self-test set it)
+						if (dx < TwinPlantSprite0) { if ((PPUSTATUS & 0x40) == 0) bus.TwinFired++; }
+						else { if ((PPUSTATUS & 0x40) == 0) bus.Twin?.OnPpuEvent(bus, NesTwinTap.EvSprite0Hit, scanline, x); PPUSTATUS |= 0x40; }
+					}
+#else
 					if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255) PPUSTATUS |= 0x40;
+#endif
 					spPix = p; spPal = sprAttr[i] & 0x03; spFront = (sprAttr[i] & 0x20) == 0;
 					break;
 				}
@@ -1087,6 +1137,9 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 					{
 						LastInterruptDot = ppuDotCounter;
 						bus.cpu.RequestNMI();
+#if NES_TWIN
+						bus.Twin?.OnPpuEvent(bus, NesTwinTap.EvNmiEdge, LastInterruptDot, 1);
+#endif
 					}
 				}
 				break;

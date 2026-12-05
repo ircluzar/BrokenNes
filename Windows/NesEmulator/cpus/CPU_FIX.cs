@@ -1051,6 +1051,9 @@ public class CPU_FIX : ICPU {
 
 	private int BRK() {
 		PC++;
+#if NES_TWIN
+		bus.Twin?.OnInterrupt(bus, NesTwinTap.KindBrk, bus.TwinInstructionCycle, PC, 0);
+#endif
 	
 		StackPush((byte)((PC >> 8) & 0xFF));
 		StackPush((byte)(PC & 0xFF));
@@ -1092,6 +1095,9 @@ public class CPU_FIX : ICPU {
 	// second gate - once polling latches the decision, the interrupt proceeds. NMI() below never
 	// had this guard, which is the correct model.
 	public int IRQ() {
+#if NES_TWIN
+		bus.Twin?.OnInterrupt(bus, NesTwinTap.KindIrq, bus.TwinInstructionCycle, PC, 0);
+#endif
 		bus.Read(PC); bus.Read(PC); // the two cycles before the pushes: dummy reads at PC, as for BRK
 		StackPush((byte)((PC >> 8) & 0xFF));
 		StackPush((byte)(PC & 0xFF));
@@ -1110,6 +1116,9 @@ public class CPU_FIX : ICPU {
 	}
 
 	public int NMI() {
+#if NES_TWIN
+		bus.Twin?.OnInterrupt(bus, NesTwinTap.KindNmi, bus.TwinInstructionCycle, PC, 0);
+#endif
 		bus.Read(PC); bus.Read(PC); // the two cycles before the pushes: dummy reads at PC, as for BRK
 		StackPush((byte)((PC >> 8) & 0xFF));
 		StackPush((byte)(PC & 0xFF));

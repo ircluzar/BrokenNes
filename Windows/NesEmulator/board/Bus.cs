@@ -31,6 +31,55 @@ public interface INesInstructionHook
 	void BeforeInstruction(long cpuCycle);
 }
 
+/// <summary>
+/// The switches of the NES-LAZY climb (docs/projects/cognitive-climb; model C:/BrokenNes-work/cog/NES-LAZY/MODEL.md, round 1): one per ticket,
+/// all off by default. One source, two flavours. In a timed build (and the app, the plugin, Lite) a switch is a <c>static readonly</c> read once
+/// from the environment (<c>NESLAZY=LOOP,PRGPAGES</c> or <c>NESLAZY_LOOP=1</c>), so the JIT folds <c>bus.Lazy.Loop</c> to a constant. In a twin
+/// build (NES_TWIN: Workshop) it is a field of the machine fixed when its bus is built, so one process can hold a reference machine (all off)
+/// and a candidate (some on) side by side: the twin sets <see cref="NextSpec"/> before it builds each one.
+/// </summary>
+public sealed class NesLazySwitches
+{
+	public static readonly string[] Names = { "LOOP", "MMC5DEBT", "PRGPAGES", "APUDEBT", "CHRPAGES" };
+	private static bool FromEnvironment(string name)
+	{
+		try
+		{
+			if (System.Environment.GetEnvironmentVariable("NESLAZY_" + name) == "1") return true;
+			string? all = System.Environment.GetEnvironmentVariable("NESLAZY");
+			return all != null && System.Array.IndexOf(all.ToUpperInvariant().Split(',', ';', ' '), name) >= 0;
+		}
+		catch { return false; }
+	}
+#if NES_TWIN
+	public const string Flavour = "instance";
+	private readonly bool loop, mmc5Debt, prgPages, apuDebt, chrPages;
+	/// <summary>The switches of the next machine built on this thread ("" = all off; null = the environment's). The twin sets it per machine.</summary>
+	[System.ThreadStatic] public static string? NextSpec;
+	private NesLazySwitches(string? spec)
+	{
+		bool On(string name) => spec == null ? FromEnvironment(name) : System.Array.IndexOf(spec.ToUpperInvariant().Split(',', ';', ' '), name) >= 0;
+		loop = On("LOOP"); mmc5Debt = On("MMC5DEBT"); prgPages = On("PRGPAGES"); apuDebt = On("APUDEBT"); chrPages = On("CHRPAGES");
+	}
+	internal static NesLazySwitches ForNewBus() => new NesLazySwitches(NextSpec);
+	public bool Loop => loop; public bool Mmc5Debt => mmc5Debt; public bool PrgPages => prgPages; public bool ApuDebt => apuDebt; public bool ChrPages => chrPages;
+#else
+	public const string Flavour = "static";
+	private static readonly bool s_loop = FromEnvironment("LOOP"), s_mmc5Debt = FromEnvironment("MMC5DEBT"), s_prgPages = FromEnvironment("PRGPAGES"), s_apuDebt = FromEnvironment("APUDEBT"), s_chrPages = FromEnvironment("CHRPAGES");
+	private static readonly NesLazySwitches Shared = new NesLazySwitches();
+	private NesLazySwitches() { }
+	internal static NesLazySwitches ForNewBus() => Shared;
+	public bool Loop => s_loop; public bool Mmc5Debt => s_mmc5Debt; public bool PrgPages => s_prgPages; public bool ApuDebt => s_apuDebt; public bool ChrPages => s_chrPages;
+#endif
+	/// <summary>The switches that are on, comma separated ("" = none).</summary>
+	public string Describe()
+	{
+		var on = new System.Collections.Generic.List<string>();
+		if (Loop) on.Add("LOOP"); if (Mmc5Debt) on.Add("MMC5DEBT"); if (PrgPages) on.Add("PRGPAGES"); if (ApuDebt) on.Add("APUDEBT"); if (ChrPages) on.Add("CHRPAGES");
+		return string.Join(",", on);
+	}
+}
+
 public class Bus : IBus
 {
 		// === Page Table ===
@@ -67,6 +116,31 @@ public class Bus : IBus
 		}
 		private Instrumentation instr;
 		public Instrumentation GetInstrumentation() => instr.Snapshot();
+#if NES_TWIN
+		/// <summary>The NES-LAZY measuring tap (board/NesTwin.cs): the twin's hashes and the bench's census. Null unless <c>--nestwin</c> or
+		/// <c>--nesbench --census</c> installed one: one null test at the head of the slow read and slow write paths, none on the RAM path.</summary>
+		public NesTwinTap? Twin;
+		private bool twinSkip;   // one shot: the slow read TwinReadSlow is making for itself (reads nested deeper are recorded)
+		private long twinCycleOverride = -1;
+		/// <summary>The CPU cycle of the bus access being made (inside a precise instruction: its start + accesses made + cycles halted - 1; inside
+		/// an instruction's tail or an OAM DMA: the cycle that loop is on).</summary>
+		internal long TwinCycle => twinCycleOverride >= 0 ? twinCycleOverride : instructionStartCycle + preciseAccessCycles + preciseStallCycles - 1;
+		/// <summary>The CPU cycle the running instruction (or interrupt sequence) started on.</summary>
+		internal long TwinInstructionCycle => instructionStartCycle;
+		/// <summary>Planted divergences for the twin's self-test (<c>--nestwin --plant</c>): 0 = none. Test only; never set in a normal run.</summary>
+		public int TwinPlantStatusDots, TwinPlantDmcStall;
+		/// <summary>More planted divergences (MODEL.md section 5's own and the skeptic's): every read sees the PPU N dots later (PreDotsRead + N);
+		/// PRG reads do not refresh the open-bus latch; PPU register writes land N dots early; the MMC5's sound is never stepped. 0 = none.</summary>
+		public int TwinPlantPreRead, TwinPlantOpenBus, TwinPlantPpuWriteDots, TwinPlantMmc5Skip;
+		private ushort twinWriteAddress;
+		/// <summary>How many times a planted divergence changed what this machine did (0 on a machine with no plant: the plant's hardware was never used).</summary>
+		public long TwinFired;
+		/// <summary>What the savestate does not hold and a lazy core could get wrong: the MMC5's sound channels and the PPU's unserialised latches.
+		/// The twin folds it into its S stream beside the savestate (a core with debt must be level before it answers).</summary>
+		public string TwinExtraState() => "mmc5audio{" + (mmc5Audio?.TwinState() ?? "") + "} ppu{" + ((ppu as PPU_FIX)?.TwinExtraState() ?? "") + "}";
+		/// <summary>The MMC5 sound's planted divergence (its frame counter reloads N cycles late). Test only.</summary>
+		public int TwinPlantMmc5Frame { set { if (mmc5Audio != null) mmc5Audio.TwinPlantFrame = value; } }
+#endif
 		public void ResetInstrumentation() => instr.Reset();
 		// Open bus: real hardware has no "return 0" for unmapped reads - the data bus simply
 		// holds whatever byte was last driven onto it (decaying after ~600ms with no activity,
@@ -224,7 +298,11 @@ public class Bus : IBus
 		public int PreciseCarryDots { get => preciseCarryDots; set => preciseCarryDots = value; }
 		// Halt, dummy, then the sample read on the next get cycle: 3 cycles when that is the one right
 		// after the dummy, 4 when an alignment cycle is needed.
+#if NES_TWIN
+		private int DmcDmaLength(long haltCycle) { if (TwinPlantDmcStall != 0) TwinFired++; return (((haltCycle + 2 + OamDmaParityOffset) & 1) == 0 ? 3 : 4) + TwinPlantDmcStall; }   // + the planted stall (0 unless the twin's self-test set it)
+#else
 		private int DmcDmaLength(long haltCycle) => ((haltCycle + 2 + OamDmaParityOffset) & 1) == 0 ? 3 : 4;
+#endif
 		/// <summary>The cycles a precise instruction spent that CPU_FIX made no bus access for - dummy reads it
 		/// doesn't model (PLA's, RTS's, an implied op's second fetch) - run one at a time after its window closes,
 		/// as the reads they are: a DMC DMA pending at one halts the CPU there, as it would on the dummy read.
@@ -241,11 +319,21 @@ public class Bus : IBus
 				{
 					dmcDmaPending = false;
 					int dma = DmcDmaLength(c);
+#if NES_TWIN
+					Twin?.OnInterrupt(this, NesTwinTap.KindDmcHalt, c, 0x10000, dma);   // a halt on an unmodelled dummy read (no address)
+					twinCycleOverride = c;
+#endif
 					for (int k = 0; k < dma; k++) TickHaltedCycle();
 					c += dma; run += dma;
 				}
+#if NES_TWIN
+				twinCycleOverride = c;
+#endif
 				TickHaltedCycle(); c++; run++;
 			}
+#if NES_TWIN
+			twinCycleOverride = -1;
+#endif
 			return run;
 		}
 		private bool oamDmaPending; private long oamDmaWriteCycle; private int oamDmaPage = -1; private bool lastPreciseAccessWrite;
@@ -270,6 +358,9 @@ public class Bus : IBus
 			{
 				bool get = ((c + OamDmaParityOffset) & 1) == 0, dmcRead = false, dmaPut = false;
 				int dmaIndex = (spriteCounter >> 1);
+#if NES_TWIN
+				twinCycleOverride = c;
+#endif
 				if (get) { if (dmcRunning && !needHalt && !needDummy) dmcRead = true; else if (spriteActive) spriteCounter++; }
 				else if (spriteActive && (spriteCounter & 1) == 1) { dmaPut = true; if (++spriteCounter == 512) spriteActive = false; }
 				if (needHalt) needHalt = false; else if (needDummy) needDummy = false;
@@ -282,9 +373,16 @@ public class Bus : IBus
 					try { byte b = Read((ushort)((oamDmaPage << 8) | dmaIndex)); ((PPU_FIX)ppu!).WriteOamDmaByte(b); }
 					finally { insidePreciseTick = wasIn; }
 				}
+#if NES_TWIN
+				if (dmcRead) Twin?.OnInterrupt(this, NesTwinTap.KindDmcInOamDma, c - 1, 0, 0);   // the DMC's fetch took this get cycle from the DMA
+#endif
 				if (dmcRead) dmcRunning = false;
 				if (dmcDmaPending) { dmcDmaPending = false; dmcRunning = true; needHalt = true; needDummy = true; }
 			}
+#if NES_TWIN
+			twinCycleOverride = -1;
+			Twin?.OnInterrupt(this, NesTwinTap.KindOamDma, oamDmaWriteCycle, oamDmaPage & 0xFF, cycles);
+#endif
 			oamDmaPage = -1;
 			return cycles;
 		}
@@ -302,6 +400,9 @@ public class Bus : IBus
 				dmcDmaPending = false;
 				DebugTap?.OnDmcDmaHalt(preciseReadAddress);   // the debugger's checks (null when none is armed; this branch is the rare DMC halt)
 				int dma = DmcDmaLength(instructionStartCycle + preciseAccessCycles + preciseStallCycles);
+#if NES_TWIN
+				Twin?.OnInterrupt(this, NesTwinTap.KindDmcHalt, instructionStartCycle + preciseAccessCycles + preciseStallCycles, preciseReadAddress, dma);
+#endif
 				int dots = dma * 3 + preciseCarryDots; preciseCarryDots = 0;
 				if (dots > 0) ppu!.Step(dots);
 				StepAPU(dma);
@@ -315,7 +416,13 @@ public class Bus : IBus
 				else if (preciseReadAddress == 0x4017) input2.Read4016(lastBusValue);
 			}
 			lastPreciseAccessWrite = isWrite;
+#if NES_TWIN
+			int pre = isWrite ? PreDotsWrite : PreDotsRead + TwinPlantPreRead;   // + the planted dot(s): 0 unless the twin's self-test set them
+			if (TwinPlantPreRead != 0 && !isWrite) TwinFired++;
+			if (isWrite && TwinPlantPpuWriteDots != 0 && twinWriteAddress >= 0x2000 && twinWriteAddress < 0x4000) { pre -= TwinPlantPpuWriteDots; TwinFired++; }
+#else
 			int pre = isWrite ? PreDotsWrite : PreDotsRead;
+#endif
 			int now = preciseCarryDots + pre; preciseCarryDots = 3 - pre;
 			if (now > 0) ppu!.Step(now); else preciseCarryDots += now; // a write landing past its own cycle borrows from the next
 			StepAPU(1); preciseAccessCycles++;
@@ -381,6 +488,9 @@ public class Bus : IBus
 	public Input input2 = new Input();
 	// Global speed configuration instance (mutable toggles)
 	public SpeedConfig SpeedConfig { get; } = new SpeedConfig();
+
+	/// <summary>The NES-LAZY switches of this machine (all off unless NESLAZY names some): see <see cref="NesLazySwitches"/>.</summary>
+	public readonly NesLazySwitches Lazy = NesLazySwitches.ForNewBus();
 
 	public Bus(Cartridge cartridge)
 	{
@@ -674,7 +784,11 @@ public class Bus : IBus
 			preciseReadAddress = address; PreciseTick(false);
 			// PPUSTATUS reads see the PPU StatusReadExtraDots further into their cycle than other reads do,
 			// borrowing them from the next access like a late write (the cycle still totals 3 dots).
+#if NES_TWIN
+			if (PreciseSteppingActive && (address & 0xE007) == 0x2002) { int extra = StatusReadExtraDots + TwinPlantStatusDots; if (TwinPlantStatusDots != 0) TwinFired++; ppu!.Step(extra); preciseCarryDots -= extra; }   // + the planted dots (0 unless the twin's self-test set them)
+#else
 			if (PreciseSteppingActive && (address & 0xE007) == 0x2002) { ppu!.Step(StatusReadExtraDots); preciseCarryDots -= StatusReadExtraDots; }
+#endif
 		}
 		instr.Reads++;
 		// Page table fast path: internal RAM and any future linear mapped regions
@@ -684,9 +798,16 @@ public class Bus : IBus
 			// address & 0xFF + page.offset gives direct index (mirroring handled in offset computation)
 			byte v = page.data[page.offset + (address & 0xFF)];
 			lastBusValue = v;
+#if NES_TWIN
+			// a read outside RAM that a page serves (cartridge RAM today, PRG ROM under NESLAZY_PRGPAGES) is the same bus record as one the slow path serves
+			if (address >= 0x2000 && Twin != null) Twin.OnRead(this, address, v, insidePreciseTick);
+#endif
 			return v;
 		}
 		byte r = ReadSlow(address);
+#if NES_TWIN
+		if (TwinPlantOpenBus != 0 && address >= 0x8000) { TwinFired++; return r; }   // the planted bug: a PRG read leaves the open-bus latch as it was
+#endif
 		lastBusValue = r;
 		return r;
 	}
@@ -694,6 +815,9 @@ public class Bus : IBus
 	private byte ReadSlow(ushort address)
 	{
 		if (DebugTap != null && !debugTapBusy) return DebugReadSlow(address);   // the debugger's watches (null when none is set)
+#if NES_TWIN
+		if (Twin != null) { if (!twinSkip) return TwinReadSlow(address); twinSkip = false; }   // the NES-LAZY tap (null unless --nestwin / --nesbench --census)
+#endif
 		if (address < 0x2000) return Butcher?.RamBusFaults != null ? Butcher.RamRead8(address & 0x7FF, 11, i => ram[i & 0x7FF]) : ram[address & 0x7FF];   // RAM here only while Butchering mode masks its pages
 		// PPU registers 0x2000-0x3FFF (mirrored every 8)
 		if (address < 0x4000)
@@ -741,6 +865,9 @@ public class Bus : IBus
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 	public void Write(ushort address, byte value)
 	{
+#if NES_TWIN
+		twinWriteAddress = address;
+#endif
 		if (preciseWindow) PreciseTick(true); // see BeginPreciseWindow - normally false, branch is free
 		instr.Writes++;
 		// A write always drives its value onto the data bus, whether or not any device at this
@@ -749,6 +876,9 @@ public class Bus : IBus
 		var page = pages[address >> 8];
 		if (page.data != null && page.writable)
 		{
+#if NES_TWIN
+			if (address >= 0x2000 && Twin != null) Twin.OnWrite(this, address, value);   // a write outside RAM that a page takes: the same bus record as one the slow path takes
+#endif
 			page.data[page.offset + (address & 0xFF)] = value; return; // RAM fast path (mirrors handled)
 		}
 		WriteSlow(address, value);
@@ -757,6 +887,9 @@ public class Bus : IBus
 	private void WriteSlow(ushort address, byte value)
 	{
 		if (DebugTap != null && !debugTapBusy) { DebugWriteSlow(address, value); return; }   // the debugger's watches (null when none is set)
+#if NES_TWIN
+		if (Twin != null && address >= 0x2000) Twin.OnWrite(this, address, value);           // the NES-LAZY tap (null unless --nestwin / --nesbench --census)
+#endif
 		if (address < 0x2000) { if (Butcher?.RamBusFaults == null || !Butcher.RamWrite8(address & 0x7FF, value, 11, (i, v) => ram[i & 0x7FF] = v)) ram[address & 0x7FF] = value; return; }
 		// Touch idle loop detector (direct call; avoids reflection cost)
 		if (cpu is CPU_SPD spdCpu) spdCpu.IdleLoopMaybeWriteTouch(address);
@@ -1102,6 +1235,20 @@ public class Bus : IBus
 		}
 	}
 
+#if NES_TWIN
+	// The tap's read: the read itself (with the tap out of the way, so a nested read - the DMC's fetch from inside the APU step this read
+	// ticked - is seen as its own record first), then the record. RAM reads that come here (pages masked) are not bus-observable records.
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+	private byte TwinReadSlow(ushort address)
+	{
+		bool nested = insidePreciseTick;
+		twinSkip = true; byte v;
+		try { v = ReadSlow(address); } finally { twinSkip = false; }
+		if (address >= 0x2000) Twin!.OnRead(this, address, v, nested);
+		return v;
+	}
+#endif
+
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
 	private byte DebugReadSlow(ushort address)
 	{
@@ -1137,7 +1284,11 @@ public class Bus : IBus
 			apuCycles = scaler.ScaleApuCycles(cpuCycles);
 		activeApu.Step(apuCycles);
 		ApuClock += apuCycles;
+#if NES_TWIN
+		if (TwinPlantMmc5Skip != 0) TwinFired++; else mmc5Audio?.Step(apuCycles);   // the planted bug: the MMC5's sound never runs (0 unless the twin's self-test set it)
+#else
 		mmc5Audio?.Step(apuCycles);
+#endif
 		instr.ApuSteps += apuCycles;
 		if (clockedMapper != null) ClockMapper(cpuCycles);
 	}
@@ -1159,6 +1310,9 @@ public class Bus : IBus
 		var samples = activeApu.GetAudioSamples(max);
 		if (samples.Length == 0 || mmc5Audio == null || activeApu is IApuExpansionAudio) return samples;
 		float add = mmc5Audio.GetCurrentSample();
+#if NES_TWIN
+		Twin?.OnAudioMix(this, add, samples.Length);
+#endif
 		if (add == 0f) return samples;
 		for (int i = 0; i < samples.Length; i++) samples[i] += add;
 		return samples;

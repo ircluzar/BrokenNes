@@ -145,11 +145,21 @@ namespace NesEmulator
             if (cpuCycles <= 0) return;
             for (int i = 0; i < cpuCycles; i++)
             {
+#if NES_TWIN
+                twinCycle++;
+                if (twinIrqDue) { twinIrqDue = false; if(!frameIRQInhibit){ frameIRQFlag = true; UpdateIrqLine(); bus.Twin?.OnApuEvent(bus, NesTwinTap.EvFrameIrq, twinCycle, 0); } }   // the planted late flag
+#endif
                 if (frameCycle >= nextFrameEventCycle) ClockFrameSequencer();   // speed: its own loop test, done here first (it returns at once otherwise)
                 ClockDMC();
                 bool p1SweepMute = SweepWouldMute(pulse1_timer, pulse1_sweepNegate, pulse1_sweepShift, true);
                 bool p2SweepMute = SweepWouldMute(pulse2_timer, pulse2_sweepNegate, pulse2_sweepShift, false);
+#if NES_TWIN
+                if (TwinPlantMuted != 0 && (!pulse1_enabled || pulse1_lengthCounter == 0)) bus.TwinFired++; else   // the planted bug: a silent channel's timer stands still
+#endif
                 ClockPulse(ref pulse1_timer, ref pulse1_timerCounter, ref pulse1_seqIndex, ref pulse1_output, pulse1_enabled, pulse1_lengthCounter, pulse1_timer < 8, p1SweepMute, pulse1_duty, pulse1_constantVolume, pulse1_volumeParam, pulse1_envDecay, true);
+#if NES_TWIN
+                if (TwinPlantMuted != 0 && (!pulse2_enabled || pulse2_lengthCounter == 0)) bus.TwinFired++; else
+#endif
                 ClockPulse(ref pulse2_timer, ref pulse2_timerCounter, ref pulse2_seqIndex, ref pulse2_output, pulse2_enabled, pulse2_lengthCounter, pulse2_timer < 8, p2SweepMute, pulse2_duty, pulse2_constantVolume, pulse2_volumeParam, pulse2_envDecay, false);
                 ClockTriangle();
                 ClockNoise();
@@ -321,7 +331,18 @@ namespace NesEmulator
         }
 
         // ===== Internal helpers =====
+#if NES_TWIN
+        /// <summary>Planted divergence for the twin's self-test (<c>--nestwin --plant length</c>): every length-counter load is 2 too long. 0 = off. Test only.</summary>
+        public int TwinPlantLength;
+        private void LoadLength(ref int counter, byte idx){ if(idx < LengthTable.Length) { counter = LengthTable[idx] + TwinPlantLength; if (TwinPlantLength != 0) bus.TwinFired++; } }
+        /// <summary>More planted divergences (MODEL.md section 5's own and the skeptic's): the frame IRQ flag is set N cycles late (N = 1); the low bit of
+        /// stored sample number N is flipped; pulse timers stand still while their channel is silent. 0 = off. Test only.</summary>
+        public int TwinPlantIrqLate, TwinPlantFlipAt, TwinPlantMuted;
+        private bool twinIrqDue; private long twinSampleNo;
+        private long twinCycle;   // APU cycles stepped since power-on: the stamp of the twin's U stream
+#else
         private void LoadLength(ref int counter, byte idx){ if(idx < LengthTable.Length) counter = LengthTable[idx]; }
+#endif
 
         // MUTING GATES THE MIXER, NOT THE DIVIDER.
         //
@@ -413,10 +434,16 @@ namespace NesEmulator
         {
             if(dmc_sampleBufferFilled) return; if(dmc_sampleLengthRemaining==0) return; // nothing to fetch
             byte sample = bus.Butcher?.SampleFaults != null ? bus.Butcher.SampleRead(dmc_sampleAddress, 15, a => bus.Read((ushort)(a | 0x8000))) : bus.Read((ushort)dmc_sampleAddress);
+#if NES_TWIN
+            if (bus.Twin?.Census is { } cnD) cnD.DmcFetches++;
+#endif
             bus.RequestDmcDma(); // the fetch halts the CPU - at its next read, under precise stepping (Bus.PreciseTick)
             dmc_sampleAddress++; if(dmc_sampleAddress > 0xFFFF) dmc_sampleAddress = 0x8000; // wrap
             dmc_sampleLengthRemaining--; dmc_sampleBuffer = sample; dmc_sampleBufferFilled = true;
             if(dmc_sampleLengthRemaining==0){ if(dmc_loop){ RestartDMC(); } else if(dmc_irqEnable){ dmc_irqFlag = true; UpdateIrqLine(); } }
+#if NES_TWIN
+            if (dmc_sampleLengthRemaining==0 && !dmc_loop && dmc_irqEnable) bus.Twin?.OnApuEvent(bus, NesTwinTap.EvDmcIrq, twinCycle, 0);
+#endif
         }
 
         /// <summary>
@@ -441,6 +468,9 @@ namespace NesEmulator
 
         private void QuarterFrameTick()
         {
+#if NES_TWIN
+            if (bus.Twin?.Census is { } cnQ) cnQ.QuarterFrames++;
+#endif
             // Envelopes
             ClockEnvelope(ref pulse1_envStart, ref pulse1_envDivider, ref pulse1_envDecay, pulse1_volumeParam, pulse1_lengthHalt);
             ClockEnvelope(ref pulse2_envStart, ref pulse2_envDivider, ref pulse2_envDecay, pulse2_volumeParam, pulse2_lengthHalt);
@@ -452,11 +482,21 @@ namespace NesEmulator
         }
         private void HalfFrameTick()
         {
+#if NES_TWIN
+            if (bus.Twin?.Census is { } cnH) cnH.HalfFrames++;
+#endif
             // Length counters
+#if NES_TWIN
+            int twinLen = (pulse1_lengthCounter > 0 ? 1 : 0) | (pulse2_lengthCounter > 0 ? 2 : 0) | (triangle_lengthCounter > 0 ? 4 : 0) | (noise_lengthCounter > 0 ? 8 : 0);
+#endif
             if(!pulse1_lengthHalt && pulse1_lengthCounter>0) pulse1_lengthCounter--;
             if(!pulse2_lengthHalt && pulse2_lengthCounter>0) pulse2_lengthCounter--;
             if(!triangle_lengthHalt && triangle_lengthCounter>0) triangle_lengthCounter--;
             if(!noise_lengthHalt && noise_lengthCounter>0) noise_lengthCounter--;
+#if NES_TWIN
+            // a length counter ran out on this half-frame clock: the channels as a mask (1 pulse 1, 2 pulse 2, 4 triangle, 8 noise)
+            if (bus.Twin != null) { int ended = twinLen & ~((pulse1_lengthCounter > 0 ? 1 : 0) | (pulse2_lengthCounter > 0 ? 2 : 0) | (triangle_lengthCounter > 0 ? 4 : 0) | (noise_lengthCounter > 0 ? 8 : 0)); if (ended != 0) bus.Twin.OnApuEvent(bus, NesTwinTap.EvLengthEnd, twinCycle, ended); }
+#endif
             // Sweeps
             Sweep(ref pulse1_timer, (pulse1_sweepRaw & 0x80) != 0, pulse1_sweepNegate, pulse1_sweepShift, pulse1_sweepPeriod, ref pulse1_sweepDivider, ref pulse1_sweepReload, true);
             Sweep(ref pulse2_timer, (pulse2_sweepRaw & 0x80) != 0, pulse2_sweepNegate, pulse2_sweepShift, pulse2_sweepPeriod, ref pulse2_sweepDivider, ref pulse2_sweepReload, false);
@@ -493,7 +533,12 @@ namespace NesEmulator
                         case 2: QuarterFrameTick(); nextFrameEventCycle = 29829; break;
                         case 3:
                             QuarterFrameTick(); HalfFrameTick();
+#if NES_TWIN
+                            if (TwinPlantIrqLate != 0) { twinIrqDue = true; if(!frameIRQInhibit) bus.TwinFired++; }   // the planted bug: the flag is set on the next cycle
+                            else if(!frameIRQInhibit){ frameIRQFlag = true; UpdateIrqLine(); bus.Twin?.OnApuEvent(bus, NesTwinTap.EvFrameIrq, twinCycle, 0); }
+#else
                             if(!frameIRQInhibit){ frameIRQFlag = true; UpdateIrqLine(); }
+#endif
                             frameStep = -1; 
                             frameCycle -= 29830; 
                             nextFrameEventCycle = 7457; 
@@ -670,7 +715,12 @@ namespace NesEmulator
             int target = negate ? (timer - change - (channel1?1:0)) : (timer + change);
             return target > 0x7FF;
         }
-        private void StoreSample(float sample){ if(ringCount >= AudioRingSize){ ringRead = (ringRead+1) & (AudioRingSize-1); ringCount--; } audioRing[ringWrite]=sample; ringWrite=(ringWrite+1)&(AudioRingSize-1); ringCount++; }
+        private void StoreSample(float sample){
+#if NES_TWIN
+            if (TwinPlantFlipAt > 0 && ++twinSampleNo == TwinPlantFlipAt) { sample = BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(sample) ^ 1); bus.TwinFired++; }   // the planted bug: one sample's low bit
+            bus.Twin?.OnAudio(bus, sample);
+#endif
+            if(ringCount >= AudioRingSize){ ringRead = (ringRead+1) & (AudioRingSize-1); ringCount--; } audioRing[ringWrite]=sample; ringWrite=(ringWrite+1)&(AudioRingSize-1); ringCount++; }
 
         public float[] GetAudioSamples(int maxSamples=0){ if(ringCount==0) return Array.Empty<float>(); int toRead = ringCount; if(maxSamples>0 && maxSamples<toRead) toRead=maxSamples; if(toRead>4096 && maxSamples==0) toRead=4096; float[] result=new float[toRead]; int first = Math.Min(toRead, AudioRingSize - ringRead); Array.Copy(audioRing, ringRead, result,0, first); int rem=toRead-first; if(rem>0) Array.Copy(audioRing,0,result,first,rem); ringRead=(ringRead+toRead)&(AudioRingSize-1); ringCount-=toRead; return result; }
         // IAPU.ReadSamples without the allocation of GetAudioSamples (plugin mode drains every block on the audio thread).

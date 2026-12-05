@@ -43,6 +43,15 @@
     <NesRoot>..\Windows\NesEmulator\</NesRoot>
   </PropertyGroup>
 
+  <!-- NES_TWIN: the NES-LAZY tap's hooks in the NES cores (one null test at the head of the bus's slow read and slow write paths) and the
+       per-machine switches. On by default here; -p:NesTwin=false builds the timed flavour (hooks compiled out, switches static readonly). -->
+  <PropertyGroup Condition="'$(NesTwin)' != 'false'">
+    <DefineConstants>$(DefineConstants);NES_TWIN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\tools\nesbench\presets.json" LogicalName="nesbench.presets.json" Link="NesBench\presets.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <!-- board/: EXPLICIT list, never a glob - same reasoning as Web/: globbing this folder
          pulls in the old Blazor shell (Emulator*.cs, NesController*.cs, Benchmark.cs,
@@ -64,6 +73,9 @@
     <Compile Include="$(NesRoot)board\SpeedConfig.cs"          Link="NesEmulator\board\SpeedConfig.cs" />
     <Compile Include="$(NesRoot)board\InstructionTracer.cs"    Link="NesEmulator\board\InstructionTracer.cs" />
     <Compile Include="$(NesRoot)board\NesMemoryExtensions.cs"  Link="NesEmulator\board\NesMemoryExtensions.cs" />
+    <!-- NES-LAZY climb (docs/projects/cognitive-climb): the measuring tap behind -nestwin and -nesbench -census. All of it is inside
+         #if NES_TWIN, which only this project defines (below): the app, the plugin and Lite compile none of it. -->
+    <Compile Include="$(NesRoot)board\NesTwin.cs"             Link="NesEmulator\board\NesTwin.cs" />
 
     <!-- Whole-folder globs, same as Web/. ppus/ must include PPU_IMG.cs (declares
          ImagineTargetConfig/ImagineCaptureData, consumed by NES.cs). apus/ must include
