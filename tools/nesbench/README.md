@@ -8,9 +8,18 @@ Both run the FIX cores (CPU_FIX / PPU_FIX / APU_FIX) headless and find ROMs thro
 
 `presets.json` (written by `make_presets.py`, embedded in Workshop as `nesbench.presets.json`):
 7 bench ROMs (`smb1 mm2 contra kirby cv3 vrun4 vrun30`), 5 holdout ROMs
-(`smb3 smb1r zelda2 toads batman`) and 7 probe ROMs for the twin only, never timed
-(`castelian nwc p720 rampart rbi3 acoin nobu2`: the timing-sensitive UAT cases), each with its
-sha256 and a scripted player-1 input. Groups for `--preset`: `bench`, `holdout`, `twelve`, `probe`, `all`.
+(`smb3 smb1r zelda2 toads batman`) and 8 probe ROMs for the twin only, never timed
+(`castelian nwc p720 rampart rbi3 acoin frameirq nobu2`: the timing-sensitive UAT cases, AccuracyCoin and one
+built-in ROM), each with its sha256 and a scripted player-1 input. Groups for `--preset`: `bench`, `holdout`, `twelve`, `probe`, `all`.
+
+`frameirq` is not a file: its `rom` is `builtin:frameirq`, built in memory by `Workshop/NesBench/NesProbeRom.cs`
+(a two-pass assembler for the few opcodes it uses; the preset's sha256 pins the bytes; `--nestwin --write-probe frameirq FILE`
+writes it out). It is the one thing no game ROM of the set does: the CPU takes the APU's frame IRQ with the I flag clear, about once
+a frame, at a moment that depends on the IRQ line alone. Three modes of 16 IRQs each, in turn: a free loop of instructions of 2 to 7
+cycles (71 cycles a turn, so the IRQ lands on changing instruction phases), acknowledged by a $4015 read; the same behind SEI / CLI
+stretches of 5 to 1,280 cycles; and acknowledged by `$4017 = $40` with the sequence restarted 5 to 160 cycles later. Each IRQ entry
+is an I record (cycle, pushed PC), so an IRQ line that rises late shows on the bus (ticket t004's horizon).
+`acoin` runs since CPU_FIX has the unstable opcodes (it died on `$93`, SHA (zp),Y, before).
 
 Input script: `frame:Buttons,...` (the `--romtest` format), optionally followed by
 `; loop FROM PERIOD: off:Buttons,...` which repeats the steps every PERIOD frames from frame FROM.
@@ -51,7 +60,9 @@ power-on. In both build flavours.
   picture and sound, mixed with the final state hash. `--ram HEX,..` prints those RAM bytes at the `--png-at` frames.
 - Prints 10 block lines (ms/frame), a summary, the final hashes (frame, audio, state, cpu cycles)
   and the cogrig runner-contract line:
-  `COGRIG v1 key=<preset> ms=<ms/frame> clock=wall units=<frames> hash=<hex> work=<cpu cycles> ...`
+  `COGRIG v1 key=<preset> ms=<ms of the whole measured window> clock=wall units=<frames> hash=<hex> work=<cpu cycles> ...`
+  (`ms` is the time of all `units` frames together, as the rig's runner contract asks: ms/frame = `ms / units`; the 10 block
+  lines and the summary above it are per frame.)
 - Reads `COGRIG_PRESET`, `COGRIG_WARM_UNITS`, `COGRIG_TIMED_UNITS`, `COGRIG_HEAD_UNITS` when the
   rig sets them. cogrig runner template: `{build}\BrokenNes.Workshop.exe --nesbench --preset {preset}`.
 - Timing is withheld on holdout presets (unless `--holdout-timing`) and on census runs.
@@ -68,7 +79,8 @@ power-on. In both build flavours.
         [--state-every 1,0] [--drain-every 1] [--reload-every N]
     BrokenNes.Workshop.exe --nestwin --selftest [--preset bench] [--frames 3600] [--plants a,b,..] [--json FILE]
     BrokenNes.Workshop.exe --nestwin --selftest-from A.json,B.json,...
-    BrokenNes.Workshop.exe --nestwin --mmc5fuzz [--preset cv3] [--seed 1] [--ops 200000] [--switches MMC5DEBT | --plant mmc5skip|mmc5frame]
+    BrokenNes.Workshop.exe --nestwin --mmc5fuzz [--preset cv3] [--seed 1] [--ops 200000] [--switches MMC5DEBT | --plant mmc5skip|mmc5frame|mmc5mix]
+    BrokenNes.Workshop.exe --nestwin --write-probe frameirq FILE
     BrokenNes.Workshop.exe --nestwin --list-plants
 
 One process, two machines (reference and candidate), same ROM and input, in lock step; the
@@ -93,6 +105,18 @@ can hide a debt a lazy core carries over a frame end. So a real check runs twice
 `--state-every 1` and `--state-every 0` (no state save at all in the run), and
 `--reload-every N` makes both machines save and load every N frames. The result prints the sync
 counters (dots, APU cycles, CPU cycles the drain and the state save advanced: 0 on today's core).
+
+The drain still levels the APU at every frame end in both of those modes. `--drain-every 0` (with
+`--state-every 0`) takes that sync point away too: nothing outside the game touches the machine for the
+whole run. A lazy APU then makes the same samples and the same events, some of them one frame later, so in
+this mode A and U are compared as streams, record against record whatever frame each machine made it in,
+not by their per-frame hashes and counts; R, W, I, V and P stay frame by frame. At the run's end both
+machines are levelled by one state save and no record may be left over. The MMC5 mix records (made by the
+drain) do not exist in this mode. Use it for APUDEBT and MMC5DEBT besides the two default modes.
+
+If only the candidate crashes, that is a difference, not an error: the frame is compared like any other and
+the record where the two runs part is named, with the crash's own line (`candidate_crash` in the JSON; rc 1).
+If the reference crashes the run is `NOT RUN / ERROR` (nothing can be judged).
 
 For a lazy stage: `Bus.TwinExtraState()` and the P / U event calls must see a caught-up machine
 (a stage that defers the PPU or APU has to catch up before them, exactly as before a savestate).
@@ -120,15 +144,21 @@ plant changed what the machine did (0 = the ROM does not use that hardware):
 | `muted` | skeptic | pulse timers stand still while their channel is silent | 1 |
 | `mmc5skip` | skeptic | the MMC5's sound is never stepped | 1 |
 | `mmc5frame` | fuzz | MMC5 sound frame counter reloads N cycles late (`--mmc5fuzz` only) | 1 |
+| `mmc5mix` | fuzz | the MMC5 level mixed into the samples `Bus.GetAudioSamples` returns is one drain old (`--mmc5fuzz` only; nothing but the drain op shows it) | 1 |
 
-`--selftest` per ROM: three null runs (state every frame; no state; reload every 300) and every
-plant. Pass = the null runs find nothing, and every plant is found, with no wrong record named,
-on every ROM where it fired. The table also says where the BUS alone shows it (the model's bar:
+`--selftest` per ROM: four null runs (state every frame; no state; reload every 300; no state and no
+drain) and every plant. Pass = the null runs find nothing, and every plant is found, with no wrong record named,
+on every ROM where it fired (a candidate-only crash counts as found: cell `crash bFRAME`). The table also says where the BUS alone shows it (the model's bar:
 at least 5 of 7 bench ROMs). `--selftest-from` merges the JSON of several processes.
 
 `--mmc5fuzz` is the differential test for ticket t002: no game ROM in the set plays the MMC5's
 sound, so it drives two MMC5 machines with the same random register writes, reads and clock
 steps and compares registers, status reads, samples and state after every operation.
+Operations (percent): register write 30, `$5015` / `$5010` read 12, PRG read at `$8000-$BFFF` 5, APU step 38,
+audio tap (`Bus.GetExpansionAudioSample`) 7, audio drain (`Bus.GetAudioSamples`, every returned sample compared
+bit for bit: the path the app's sound uses, where the bus mixes the MMC5's level in) 5, state look 3.
+The drain op was added after the second skeptic's plant `mmc5debt:8` (no catch-up before that mix) ran 200,000 ops
+unseen; seeds give other sequences than before it. The end line counts the drains that had the MMC5 sounding.
 
 ## Build flavours
 

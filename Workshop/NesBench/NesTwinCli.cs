@@ -38,11 +38,12 @@ internal static class NesTwinCli
         "       [--frames 3600]          frames after the preset's pre-roll (the pre-roll is run and compared too)\n" +
         "       [--switches LOOP,PRGPAGES,...] [--plant NAME[:SIZE]] [--json FILE] [--presets FILE]\n" +
         "       [--state-every 1,0]      S every N frames; 0 = never (no state save in the run). A list runs each (default: 1,0; with --plant: 1)\n" +
-        "       [--drain-every 1]        the audio drain every N frames (0 = never)\n" +
+        "       [--drain-every 1]        the audio drain every N frames (0 = never: A and U are then compared as streams, not frame by frame)\n" +
         "       [--reload-every N]       both machines save and load their state every N frames\n" +
         "       --selftest [--preset bench] [--frames 3600] [--plants a,b,..]   null runs + every planted divergence on every ROM, with the pass rule\n" +
         "       --selftest-from A.json,B.json     the pass rule over the --json results of earlier --selftest runs (ROMs split over processes)\n" +
-        "       --mmc5fuzz [--preset cv3] [--seed 1] [--ops 200000] [--switches MMC5DEBT | --plant mmc5skip|mmc5frame]   MMC5 sound, register level\n" +
+        "       --mmc5fuzz [--preset cv3] [--seed 1] [--ops 200000] [--switches MMC5DEBT | --plant mmc5skip|mmc5frame|mmc5mix]   MMC5 sound, register level\n" +
+        "       --write-probe KEY FILE   write a built-in probe ROM (frameirq) to a file\n" +
         "       --list-plants";
 
     private sealed record PlantDef(string Name, int Default, string Origin, string What);
@@ -64,6 +65,7 @@ internal static class NesTwinCli
         new("muted", 1, "skeptic", "pulse timers stand still while their channel is silent"),
         new("mmc5skip", 1, "skeptic", "the MMC5's sound is never stepped"),
         new("mmc5frame", 1, "fuzz", "the MMC5 sound's frame counter reloads N cycles late (--mmc5fuzz only)"),
+        new("mmc5mix", 1, "fuzz", "the MMC5 level mixed into the samples Bus.GetAudioSamples returns is one drain old (--mmc5fuzz only)"),
     };
     public static readonly string[] Plants = PlantDefs.Where(p => p.Origin != "fuzz").Select(p => p.Name).ToArray();
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -84,6 +86,8 @@ internal static class NesTwinCli
         public string BusStreams = "", EventStreams = "";
         public long[] Counts = new long[NesTwinTap.Streams];
         public long Fired, SyncDots, SyncApu, SyncCpu; public string? Error;
+        /// <summary>Only the candidate crashed (in frame <see cref="FirstBusFrame"/>): a difference, with the record where the two runs part.</summary>
+        public string? CandidateCrash; public bool CrashOnly;
         public string? StateDiff, BusRecord, EventRecord; public List<string> Detail = new();
         public bool? RightBus, RightEvent, RightState;
         public bool Mismatch => FirstStateFrame >= 0 || FirstEventFrame >= 0 || FirstBusFrame >= 0;
@@ -117,6 +121,7 @@ internal static class NesTwinCli
                     case "--seed": seed = int.Parse(args[++i]); break;
                     case "--ops": ops = int.Parse(args[++i]); break;
                     case "--selftest-from": return SelfTestFrom(args[++i].Split(',', StringSplitOptions.RemoveEmptyEntries));
+                    case "--write-probe": { string key = args[++i], file = args[++i]; byte[] bytes = NesProbeRom.Build(key); File.WriteAllBytes(file, bytes); Console.WriteLine($"{key}: {bytes.Length} bytes, sha256 {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()} -> {file}"); return 0; }
                     case "--list-plants": foreach (var p in PlantDefs) Console.WriteLine($"{p.Name,-10} default {p.Default,-7} {p.Origin,-8} {p.What}"); return 0;
                     default: Console.Error.WriteLine($"Unknown argument: {args[i]}\n{Usage}"); return 2;
                 }
@@ -150,7 +155,8 @@ internal static class NesTwinCli
                 else
                 {
                     // the null runs: with the state every frame, with no state at all, and with both machines reloaded every 300 frames
-                    foreach (var (se, re) in new[] { (1, 0), (0, 0), (1, 300) }) { var r0 = Twin(key, bytes, name, full, preroll, n, "", "none", se, drainEvery, re); Print(r0); results.Add(r0); }
+                    // and with no state and no drain at all (A and U compared as streams)
+                    foreach (var (se, re, de) in new[] { (1, 0, drainEvery), (0, 0, drainEvery), (1, 300, drainEvery), (0, 0, 0) }) { var r0 = Twin(key, bytes, name, full, preroll, n, "", "none", se, de, re); Print(r0); results.Add(r0); }
                     foreach (string pl in selfPlants) { var r = Twin(key, bytes, name, full, preroll, n, "", pl, 1, drainEvery, 0); Print(r); results.Add(r); }
                 }
             }
@@ -162,7 +168,7 @@ internal static class NesTwinCli
                 first_bus_frame = r.FirstBusFrame, first_event_frame = r.FirstEventFrame, first_state_frame = r.FirstStateFrame, last_state_frame = r.LastStateFrame, state_frames = r.StateFrames,
                 bus_streams = r.BusStreams, event_streams = r.EventStreams, bus_record = r.BusRecord, event_record = r.EventRecord, state_diff = r.StateDiff,
                 right_bus = r.RightBus, right_event = r.RightEvent, right_state = r.RightState,
-                sync_dots = r.SyncDots, sync_apu_cycles = r.SyncApu, sync_cpu_cycles = r.SyncCpu, detail = r.Detail, error = r.Error,
+                sync_dots = r.SyncDots, sync_apu_cycles = r.SyncApu, sync_cpu_cycles = r.SyncCpu, detail = r.Detail, error = r.Error, candidate_crash = r.CandidateCrash,
                 records = NesTwinTap.StreamNames.Select((nm, i) => new { stream = nm, count = r.Counts[i] }),
             }), new JsonSerializerOptions { WriteIndented = true }));
             Console.Out.Flush();
@@ -205,6 +211,7 @@ internal static class NesTwinCli
                 case "muted": if (apu != null) { apu.TwinPlantMuted = 1; applied = "APU_FIX: pulse timers stand still while their channel is silent"; } break;
                 case "mmc5skip": s.Bus.TwinPlantMmc5Skip = 1; applied = "Bus: the MMC5's sound is never stepped"; break;
                 case "mmc5frame": s.Bus.TwinPlantMmc5Frame = size; applied = $"MMC5Audio: the frame counter reloads {size} cycle(s) late"; break;
+                case "mmc5mix": s.Bus.TwinPlantMmc5Mix = 1; applied = "Bus: the MMC5 level mixed into the drained samples is one drain old"; break;
             }
         }
         if (tap) s.Bus.Twin = s.Tap;
@@ -247,14 +254,27 @@ internal static class NesTwinCli
         if (plant != "none" && res.PlantApplied.Length == 0) { res.Error = $"plant '{plant}' does not apply to this machine ({b.Bus.cartridge.mapper.GetType().Name})"; return res; }
         var padA = new NesBenchPresets.Pad(script); var padB = new NesBenchPresets.Pad(script);
         bool isPlant = plant != "none";
+        // With no drain a lazy APU may carry its debt over a frame end: it makes the same samples and the same events, some of them a frame later.
+        // So A and U are then compared as streams (record against record, whatever frame each machine made it in), not by their per-frame
+        // hashes and counts; the run's end levels both machines (a state save) and nothing may be left over.
+        var lag = drainEvery == 0 ? new StreamLag() : null;
         for (int f = 0; f < total; f++)
         {
             Frame(a, padA.For(f), f, stateEvery, drainEvery, reloadEvery); Frame(b, padB.For(f), f, stateEvery, drainEvery, reloadEvery);
             res.FramesRun = f + 1;
-            if (a.Nes.IsCrashed() || b.Nes.IsCrashed()) { res.Error = $"crashed at frame {f} (reference {a.Nes.IsCrashed()}: {a.Nes.GetCrashInfo()}; candidate {b.Nes.IsCrashed()})"; break; }
+            // The reference crashed: nothing can be judged. Only the candidate crashed: that is a difference; this frame is compared like any
+            // other, so the record where the two runs part is named.
+            if (a.Nes.IsCrashed()) { res.Error = $"the reference crashed at frame {f}: {a.Nes.GetCrashInfo()} (candidate crashed: {b.Nes.IsCrashed()})"; break; }
+            if (b.Nes.IsCrashed()) res.CandidateCrash = $"the candidate crashed in frame {f}: {b.Nes.GetCrashInfo()}";
             var busNames = new List<string>(); var evNames = new List<string>();
             for (int i = 0; i < NesTwinTap.Streams; i++)
-                if (i != NesTwinTap.S && (a.Tap.Hash[i] != b.Tap.Hash[i] || a.Tap.Count[i] != b.Tap.Count[i])) (NesTwinTap.IsBus(i) ? busNames : evNames).Add(NesTwinTap.StreamNames[i]);
+                if (i != NesTwinTap.S && !(lag != null && i is NesTwinTap.A or NesTwinTap.U) && (a.Tap.Hash[i] != b.Tap.Hash[i] || a.Tap.Count[i] != b.Tap.Count[i])) (NesTwinTap.IsBus(i) ? busNames : evNames).Add(NesTwinTap.StreamNames[i]);
+            if (lag != null)
+            {
+                lag.Take(a.Tap.Log!, b.Tap.Log!);
+                if (lag.Diff[0] != null) busNames.Add("A");
+                if (lag.Diff[1] != null) evNames.Add("U");
+            }
             // the state: this frame's own (not a rolling hash), so a difference that heals shows as a short one
             if (a.StateTaken && a.Tap.LastState != b.Tap.LastState)
             {
@@ -264,16 +284,30 @@ internal static class NesTwinCli
             if (evNames.Count > 0 && res.FirstEventFrame < 0)
             {
                 res.FirstEventFrame = f; res.EventStreams = string.Join(",", evNames);
-                res.EventRecord = FirstDifference(a.Tap.Log!, b.Tap.Log!, r => NesTwinTap.IsEvent(r.Stream), true, out _, out _);
+                res.EventRecord = FirstDifference(a.Tap.Log!, b.Tap.Log!, r => lag != null ? r.Stream == NesTwinTap.P : NesTwinTap.IsEvent(r.Stream), true, out _, out _) ?? lag?.Diff[1];
             }
             if (busNames.Count > 0)
             {
                 res.FirstBusFrame = f; res.BusStreams = string.Join(",", busNames);
-                CompareBus(res, a.Tap.Log!, b.Tap.Log!);
+                CompareBus(res, a.Tap.Log!, b.Tap.Log!, lag);
+                break;
+            }
+            if (res.CandidateCrash != null)
+            {   // crashed with every record of the frame equal so far (the crash itself is the first difference)
+                res.FirstBusFrame = f; res.BusStreams = "crash"; res.BusRecord = res.CandidateCrash + "; no record differs before it"; res.CrashOnly = true;
                 break;
             }
             // a real check stops at the first difference of any class; a planted bug runs on, to see whether the bus ever shows it
             if (!isPlant && res.Mismatch) break;
+        }
+        if (lag != null && res.Error == null && res.FirstBusFrame < 0 && res.FramesRun == total)
+        {
+            // the end of a run with no drain: level both machines (the state save is a sync point of every lazy stage), then the streams must be equal to the last record
+            a.Tap.Log!.Clear(); b.Tap.Log!.Clear();
+            a.Nes.SaveState(); a.Bus.TwinExtraState(); b.Nes.SaveState(); b.Bus.TwinExtraState();
+            lag.Take(a.Tap.Log!, b.Tap.Log!); lag.End();
+            if (lag.Diff[1] != null && res.FirstEventFrame < 0) { res.FirstEventFrame = total - 1; res.EventStreams = "U"; res.EventRecord = lag.Diff[1]; }
+            if (lag.Diff[0] != null) { res.FirstBusFrame = total - 1; res.BusStreams = "A"; res.BusRecord = lag.Diff[0]; busRef = lag.Ref[0]; busCand = lag.Cand[0]; }
         }
         Array.Copy(a.Tap.Count, res.Counts, NesTwinTap.Streams);
         res.Fired = b.Bus.TwinFired + (b.Bus.cartridge.mapper is Mapper4 m4 ? m4.TwinFired : 0);
@@ -344,13 +378,51 @@ internal static class NesTwinCli
     }
 
     private static NesTwinTap.Record? busRef, busCand;   // the bus record named last (for Judge; one run at a time)
-    private static void CompareBus(Result res, List<NesTwinTap.Record> a, List<NesTwinTap.Record> b)
+    private static void CompareBus(Result res, List<NesTwinTap.Record> a, List<NesTwinTap.Record> b, StreamLag? lag)
     {
         // R, W and I are one ordered story (the bus); A and V are each their own
         res.BusRecord = FirstDifference(a, b, r => r.Stream <= NesTwinTap.I, false, out busRef, out busCand);
-        string? av = FirstDifference(a, b, r => r.Stream is NesTwinTap.A or NesTwinTap.V, true, out var ar, out var ac);
+        string? av = FirstDifference(a, b, r => r.Stream == NesTwinTap.V || (lag == null && r.Stream == NesTwinTap.A), true, out var ar, out var ac);
+        if (av == null && lag?.Diff[0] != null) { av = lag.Diff[0]; ar = lag.Ref[0]; ac = lag.Cand[0]; }   // A as a stream (no drain)
         if (res.BusRecord == null) { res.BusRecord = av; busRef = ar; busCand = ac; }
         else if (av != null) res.Detail.Add("also: " + av);
+    }
+
+    /// <summary>A and U compared as streams (<c>--drain-every 0</c>): each machine's records wait until the other has made its own; equal
+    /// heads leave together, the first unequal pair is the difference. What one machine has not made yet is a debt, not a difference,
+    /// until the run's end (<see cref="End"/>).</summary>
+    private sealed class StreamLag
+    {
+        private static readonly int[] Which = { NesTwinTap.A, NesTwinTap.U };
+        private readonly Queue<NesTwinTap.Record>[] qa = { new(), new() }, qb = { new(), new() };
+        private readonly long[] matched = new long[2];
+        public readonly string?[] Diff = new string?[2]; public readonly NesTwinTap.Record?[] Ref = new NesTwinTap.Record?[2], Cand = new NesTwinTap.Record?[2];
+        public long MaxLag;   // the most records one machine was ahead of the other after a frame
+        public void Take(List<NesTwinTap.Record> a, List<NesTwinTap.Record> b)
+        {
+            for (int k = 0; k < 2; k++)
+            {
+                if (Diff[k] != null) continue;
+                foreach (var r in a) if (r.Stream == Which[k]) qa[k].Enqueue(r);
+                foreach (var r in b) if (r.Stream == Which[k]) qb[k].Enqueue(r);
+                while (qa[k].Count > 0 && qb[k].Count > 0)
+                {
+                    var x = qa[k].Peek(); var y = qb[k].Peek();
+                    if (!x.SameAs(y)) { Diff[k] = $"record {matched[k] + 1} of the stream: reference {Rec(x)} | candidate {Rec(y)}"; Ref[k] = x; Cand[k] = y; break; }
+                    qa[k].Dequeue(); qb[k].Dequeue(); matched[k]++;
+                }
+                MaxLag = Math.Max(MaxLag, Math.Max(qa[k].Count, qb[k].Count));
+            }
+        }
+        public void End()
+        {
+            for (int k = 0; k < 2; k++)
+            {
+                if (Diff[k] != null || (qa[k].Count == 0 && qb[k].Count == 0)) continue;
+                if (qa[k].Count > 0) { Ref[k] = qa[k].Peek(); Diff[k] = $"record {matched[k] + 1} of the stream: reference {Rec(qa[k].Peek())} | the candidate never made it ({qa[k].Count} record(s) short at the run's end, after both machines were levelled)"; }
+                else { Cand[k] = qb[k].Peek(); Diff[k] = $"record {matched[k] + 1} of the stream: the reference has no more records | candidate {Rec(qb[k].Peek())} ({qb[k].Count} more at the run's end, after both machines were levelled)"; }
+            }
+        }
     }
 
     // The planted bug's own signature: is the record (and the state field) the twin named one the bug touches?
@@ -380,7 +452,7 @@ internal static class NesTwinCli
                 "status" or "preread" or "ppuwrite" or "dmc" or "openbus" => true,   // these move the CPU against the PPU or the APU: any stamp can be the first
                 _ => false,   // flip, muted, mmc5skip touch no event
             };
-        if (r.FirstBusFrame >= 0)
+        if (r.FirstBusFrame >= 0 && !r.CrashOnly)   // a crash with no differing record: found, nothing to judge
         {
             // The two machines can name different records at the first difference (a record one side has earlier): either may be the right one.
             var rr = busRef; var rc = busCand;
@@ -493,6 +565,7 @@ internal static class NesTwinCli
         if (r.Plant != "none") sb.Append(r.Wrong ? "  WRONG RECORD" : "  RIGHT RECORD");
         sb.AppendLine();
         if (r.PlantApplied.Length > 0) sb.AppendLine($"    planted: {r.PlantApplied}{fired}");
+        if (r.CandidateCrash != null && !r.CrashOnly) sb.AppendLine($"    {r.CandidateCrash}");
         if (r.BusRecord != null) sb.AppendLine($"    bus, frame {r.FirstBusFrame}: {r.BusRecord}");
         if (r.EventRecord != null) sb.AppendLine($"    event, frame {r.FirstEventFrame}: {r.EventRecord}");
         if (r.StateDiff != null) sb.AppendLine($"    state, frame {r.FirstStateFrame}: {r.StateDiff}");
@@ -514,6 +587,8 @@ internal static class NesTwinCli
                 {
                     Key = e.GetProperty("preset").GetString()!, Plant = e.GetProperty("plant").GetString()!, Frames = e.GetProperty("frames").GetInt32(), FramesRun = e.GetProperty("frames_run").GetInt32(),
                     StateEvery = e.GetProperty("state_every").GetInt32(), ReloadEvery = e.GetProperty("reload_every").GetInt32(), Fired = e.GetProperty("fired").GetInt64(),
+                    DrainEvery = e.TryGetProperty("drain_every", out var de) ? de.GetInt32() : 1,
+                    CandidateCrash = e.TryGetProperty("candidate_crash", out var cc) && cc.ValueKind == JsonValueKind.String ? cc.GetString() : null,
                     FirstStateFrame = e.GetProperty("first_state_frame").GetInt32(), FirstEventFrame = e.GetProperty("first_event_frame").GetInt32(), FirstBusFrame = e.GetProperty("first_bus_frame").GetInt32(),
                     StateFrames = e.GetProperty("state_frames").GetInt32(), RightBus = B("right_bus"), RightEvent = B("right_event"), RightState = B("right_state"),
                     Error = e.GetProperty("error").ValueKind == JsonValueKind.String ? e.GetProperty("error").GetString() : null,
@@ -533,12 +608,13 @@ internal static class NesTwinCli
         Console.WriteLine();
         Console.WriteLine($"nestwin selftest: {keys.Count} ROMs. Cell: bFRAME = first frame the bus shows it, eFRAME = first frame an event stamp shows it, sFRAME = first frame the state shows it; '!' = a wrong record was named;");
         Console.WriteLine("  same = nothing found although the plant fired (a MISS); unused = the plant never changed the machine on this ROM (0 fired); n/a = the plant does not apply to this board; (n) = times the plant fired");
+        Console.WriteLine("  crash bFRAME = only the candidate crashed, in that frame (found, counted on the bus). Null rows: null = state every frame; null-S = no state; null+load = reload every 300; null-S-D = no state, no drain (A and U as streams)");
         Console.WriteLine("  " + "plant".PadRight(10) + string.Join("", keys.Select(k => k.PadRight(W))) + "result");
         var nulls = results.Where(r => r.Plant == "none").ToList();
-        foreach (var grp in nulls.GroupBy(r => (r.StateEvery, r.ReloadEvery)))
+        foreach (var grp in nulls.GroupBy(r => (r.StateEvery, r.ReloadEvery, r.DrainEvery == 0)))
         {
             bool nullOk = keys.All(k => grp.Any(r => r.Key == k)) && grp.All(r => !r.Mismatch && r.Error == null && r.FramesRun == r.Frames);
-            string label = grp.Key.ReloadEvery > 0 ? "null+load" : grp.Key.StateEvery == 0 ? "null-S" : "null";
+            string label = grp.Key.ReloadEvery > 0 ? "null+load" : grp.Key.Item3 ? "null-S-D" : grp.Key.StateEvery == 0 ? "null-S" : "null";
             Console.WriteLine("  " + label.PadRight(10) + string.Join("", keys.Select(k => { var r = grp.FirstOrDefault(x => x.Key == k); return (r == null ? "not run" : r.Error != null ? "ERROR" : r.Mismatch ? $"DIFF@{new[] { r.FirstBusFrame, r.FirstEventFrame, r.FirstStateFrame }.Where(x => x >= 0).Min()}" : $"same {r.FramesRun}").PadRight(W); })) + (nullOk ? "PASS" : "FAIL"));
             ok &= nullOk;
         }
@@ -559,7 +635,7 @@ internal static class NesTwinCli
                 {
                     if (r.Wrong) wrong++;
                     if (r.FirstBusFrame >= 0) bus++; else if (r.FirstEventFrame >= 0) ev++; else stateOnly++;
-                    c = string.Join(" ", new[] { r.FirstBusFrame >= 0 ? "b" + r.FirstBusFrame : null, r.FirstEventFrame >= 0 ? "e" + r.FirstEventFrame : null, r.FirstStateFrame >= 0 ? "s" + r.FirstStateFrame : null }.Where(x => x != null)) + (r.Wrong ? "!" : "") + $" ({r.Fired})";
+                    c = string.Join(" ", new[] { r.FirstBusFrame >= 0 ? (r.CandidateCrash != null ? "crash b" : "b") + r.FirstBusFrame : null, r.FirstEventFrame >= 0 ? "e" + r.FirstEventFrame : null, r.FirstStateFrame >= 0 ? "s" + r.FirstStateFrame : null }.Where(x => x != null)) + (r.Wrong ? "!" : "") + $" ({r.Fired})";
                 }
                 cells.Add(c.PadRight(W));
             }
@@ -576,8 +652,10 @@ internal static class NesTwinCli
     // ---- MMC5 sound, register level (ticket t002) ------------------------------------------------------------------------------------------
     // No ROM in the store plays the MMC5's sound, so a game run proves nothing about it. Here two machines (reference: switches off; candidate:
     // --switches or a plant) get the same random stream of $5000-$5015 writes, $5010 / $5015 reads, PRG reads at $8000-$BFFF (the PCM read
-    // mode's trigger), APU steps of random length, audio taps and state looks, and every value that comes back is compared. The state look
-    // (Bus.TwinExtraState) is rare on purpose: a core with debt must be level when it answers, so looking after every step would hide a debt bug.
+    // mode's trigger), APU steps of random length, audio taps, audio drains and state looks, and every value that comes back is compared. The
+    // state look (Bus.TwinExtraState) is rare on purpose: a core with debt must be level when it answers, so looking after every step would
+    // hide a debt bug. The audio drain is Bus.GetAudioSamples, the call the app's sound makes: the samples it returns carry the MMC5's level
+    // mixed in by the bus, and that mix is a catch-up point of its own (the tap, Bus.GetExpansionAudioSample, is another path).
     private static int Mmc5Fuzz(string? presetsFile, string preset, string switches, string plant, int seed, int ops)
     {
         var p = NesBenchPresets.Select(NesBenchPresets.Load(presetsFile), preset).Single();
@@ -589,7 +667,7 @@ internal static class NesTwinCli
         Console.WriteLine($"nestwin mmc5fuzz: {Path.GetFileName(path)} seed={seed} ops={ops} candidate: {(plant != "none" ? applied : switches.Length > 0 ? "switches " + switches : "the reference again (null)")}");
         var rng = new Random(seed);
         ushort[] regs = { 0x5000, 0x5001, 0x5002, 0x5003, 0x5004, 0x5005, 0x5006, 0x5007, 0x5010, 0x5011, 0x5015 };
-        long writes = 0, reads = 0, steps = 0, cycles = 0, taps = 0, looks = 0;
+        long writes = 0, reads = 0, steps = 0, cycles = 0, taps = 0, looks = 0, drains = 0, drained = 0, mixed = 0;
         for (int n = 0; n < ops; n++)
         {
             int k = rng.Next(100); string what; string va, vb;
@@ -608,7 +686,17 @@ internal static class NesTwinCli
                 a.Bus.StepAPU(c); b.Bus.StepAPU(c); steps++; cycles += c;
                 continue;
             }
-            else if (k < 97) { what = "audio tap"; va = BitConverter.SingleToInt32Bits(a.Bus.GetExpansionAudioSample()).ToString("X8"); vb = BitConverter.SingleToInt32Bits(b.Bus.GetExpansionAudioSample()).ToString("X8"); taps++; }
+            else if (k < 92) { what = "audio tap"; va = BitConverter.SingleToInt32Bits(a.Bus.GetExpansionAudioSample()).ToString("X8"); vb = BitConverter.SingleToInt32Bits(b.Bus.GetExpansionAudioSample()).ToString("X8"); taps++; }
+            else if (k < 97)
+            {
+                // the drain: every sample Bus.GetAudioSamples returns (the APU's own samples + the MMC5 level the bus mixes in), bit for bit
+                what = "audio drain (Bus.GetAudioSamples)";
+                float pure = a.Bus.GetExpansionAudioSample() == 0f ? 0f : 1f;   // the reference's own level, only to count the drains that mixed something in
+                float[] sa = a.Bus.GetAudioSamples(), sb = b.Bus.GetAudioSamples(); drains++; drained += sa.Length; if (pure != 0f && sa.Length > 0) mixed++;
+                int at = -1; for (int i = 0; i < Math.Min(sa.Length, sb.Length); i++) if (BitConverter.SingleToInt32Bits(sa[i]) != BitConverter.SingleToInt32Bits(sb[i])) { at = i; break; }
+                va = at >= 0 ? $"sample {at} of {sa.Length} = {BitConverter.SingleToInt32Bits(sa[at]):X8} ({sa[at].ToString("R", Inv)})" : $"{sa.Length} samples";
+                vb = at >= 0 ? $"sample {at} of {sb.Length} = {BitConverter.SingleToInt32Bits(sb[at]):X8} ({sb[at].ToString("R", Inv)})" : $"{sb.Length} samples";
+            }
             else { what = "state look"; va = a.Bus.TwinExtraState(); vb = b.Bus.TwinExtraState(); looks++; }
             if (va != vb)
             {
@@ -618,7 +706,7 @@ internal static class NesTwinCli
         }
         string ea = a.Bus.TwinExtraState(), eb = b.Bus.TwinExtraState();
         if (ea != eb) { Console.WriteLine($"nestwin mmc5fuzz: DIFFERENT at the end (state): reference {ea} | candidate {eb}"); return 1; }
-        Console.WriteLine($"nestwin mmc5fuzz: SAME over {ops} ops ({writes} writes, {reads} reads, {steps} steps = {cycles} cycles, {taps} audio taps, {looks} state looks)");
+        Console.WriteLine($"nestwin mmc5fuzz: SAME over {ops} ops ({writes} writes, {reads} reads, {steps} steps = {cycles} cycles, {taps} audio taps, {drains} audio drains = {drained} samples ({mixed} drains with the MMC5 sounding), {looks} state looks)");
         return 0;
     }
 }

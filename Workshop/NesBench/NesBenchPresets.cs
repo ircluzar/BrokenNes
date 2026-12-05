@@ -27,6 +27,8 @@ internal sealed class NesBenchPreset
 internal static class NesBenchPresets
 {
     public static int Warm = 600, Timed = 3000;
+    /// <summary>A preset whose <c>rom</c> is <c>builtin:KEY</c> names a probe ROM of <see cref="NesProbeRom"/> (built in memory, no file).</summary>
+    public const string Builtin = "builtin:";
 
     public static List<NesBenchPreset> Load(string? file)
     {
@@ -68,9 +70,14 @@ internal static class NesBenchPresets
     /// <summary>The preset's ROM bytes from the local store, checked against its sha256. Throws with the reason when it is not there or differs.</summary>
     public static byte[] ReadRom(NesBenchPreset p, out string path)
     {
-        path = RomStore.Map(p.Rom);
-        if (!File.Exists(path)) throw new FileNotFoundException(RomStore.Why(path));
-        byte[] bytes = File.ReadAllBytes(path);
+        byte[] bytes;
+        if (p.Rom.StartsWith(Builtin, StringComparison.OrdinalIgnoreCase)) { path = p.Rom; bytes = NesProbeRom.Build(p.Rom[Builtin.Length..]); }   // a probe ROM built in memory
+        else
+        {
+            path = RomStore.Map(p.Rom);
+            if (!File.Exists(path)) throw new FileNotFoundException(RomStore.Why(path));
+            bytes = File.ReadAllBytes(path);
+        }
         string sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         if (p.Sha256.Length > 0 && sha != p.Sha256.ToLowerInvariant()) throw new InvalidDataException($"sha256 of {Path.GetFileName(path)} is {sha}, the preset '{p.Key}' names {p.Sha256}");
         return bytes;
