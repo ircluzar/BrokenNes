@@ -40,6 +40,18 @@ switch (args[0])
     case "imodel-test":
         return ImodelChecks.Main(args);
 
+    case "preset-read":        // preset-read <file.bn2preset>...: each file through PresetFile.Read (every check a fresh instance makes) -> "ok <file>" or "BAD <file>: <problem>"; exit 1 on any BAD (2026-12-05, the rip gate's tests)
+    {
+        int bad = 0;
+        foreach (var f in args[1..])
+        {
+            var r = BrokenNes2.Presets.PresetFile.Read(File.ReadAllBytes(f));
+            Console.WriteLine(r.Ok ? $"ok {f}" : $"BAD {f}: {r.Problem}");
+            if (!r.Ok) bad++;
+        }
+        return bad == 0 ? 0 : 1;
+    }
+
     case "preset-test":
         return PresetChecks.Main(args);
 

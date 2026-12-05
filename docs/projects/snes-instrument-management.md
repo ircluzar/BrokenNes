@@ -385,3 +385,14 @@ The user (2026-12-05): "start the instrument library now, add to the list megama
 - **Tempo automation** was a reader caveat; a real rework will change tempo. Added to F1 with test 11.
 - **Read-only album presets** would not show in other projects. Fixed: extra library roots (4).
 - **Remaining risks, not fixed by design:** a driver that changes SRCN mid-note (the ring sees it; the rip keeps the key-on sample only and says so); real FL 2026 format details only a real save will show; whether FL 2026 delivers WM_DROPFILES to a plugin window (fallback: the existing Import button); SNESMOD's sound RAM fitting several large game samples (the build's budget check reports it; the user chooses what to drop).
+
+## Rip gate (2026-12-05): is a ripped instrument the right one, or a glitch?
+
+`tools/instrlib/rip_gate.py <library> --rom-dir <snes roms> --work <rip work dir> [--plant] [--apply] [--json out]` (tests: `tools/instrlib/test_rip_gate.py`, 24 tests + 11 deliberate bugs, each caught). Every preset must pass:
+
+- **HEARD**: the preset's envelope (S-DSP rates simulated) and weights make a sound above 3 % for 30 ms (10 ms for a no-pitch drum); ADSR off + GAIN direct 0 (`00 00 00`), a decreasing GAIN from silence, both weights 0, or a silent sample = rejected. The rip itself now flags these too (`FruityHost rip`: `silent_envelope` in the report and a FAIL line, `SelfTest.SilentEnvelope`).
+- **SANE**: whole 9-byte blocks, END only on the last block, loop pointer on a block inside the sample, no 16-bit overflow / 15-bit wrap noise, not constant / DC, not white-noise static unless a drum, at least 4 blocks when it does not loop. Two hardware tricks pass only when Mesen proves the game plays those exact bytes: shift 13-15 blocks (ALttP #3) and overflow noise on a no-pitch drum (FF6 #4).
+- **CROSS**: Mesen 2 (headless `--testRunner`, `tools/instrlib/mesen_keys.py`, the SNES_Album_dev `mesen_dsp_check.py` approach) plays the ROM with the rip's own `--pad` to the rip's frame; in the rip's 30 s window it must key the preset's SRCN (or the same bytes from another slot) with the same BRR (SHA-1 at the end, or FNV-1a hashed at the key-on, for a sample replaced later), and the game's voices must drive ENVX above 64. Stock SNES chip only.
+- **KIND**: drum (no pitch, noise spectrum, short one-shot), sfx (the game keys it off any semitone grid: pitch-varied effects), melodic (the rest).
+
+Kept presets move to `<game>/<kind>/`, failures to `rejected/<game>/` with `<name>.reason.txt` (never deleted). `--plant` writes five valid-file garbage controls (GAIN 0, overflow noise, DC, loop outside, a glitch slot the game never keys) that must all be rejected (exit 1 otherwise). `tools/instrlib/mkindex.py` writes INDEX.md (kept by kind, rejected with reasons, the rip windows with reused zoned files named by their file). `FruityHost preset-read <files>` runs PresetFile.Read on files (the controls and root fixes are proven loadable with it).

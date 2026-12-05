@@ -150,6 +150,9 @@ public sealed unsafe partial class SelfTest
             var f = SnesRip.Analyse(run.Snap, srcn, use, out string? why);
             if (f == null) { t.Expect(false, $"#{srcn}: {why}"); continue; }
             string name = SnesRip.Name(run.Name, f);
+            // (2026-12-05, the rip gate) an envelope that never makes a sound: the preset is still written (the gate, tools/instrlib/rip_gate.py, moves it to rejected/), but the rip says so
+            string? silent = SilentEnvelope(f.Adsr1, f.Adsr2, f.Gain);
+            if (silent != null) { t.Expect(false, $"#{srcn}: silent envelope {f.Adsr1:X2} {f.Adsr2:X2} {f.Gain:X2} ({silent}): a glitch slot, not an instrument"); Console.WriteLine($"#{srcn}: SILENT envelope {f.Adsr1:X2} {f.Adsr2:X2} {f.Gain:X2}: {silent}"); }
             var d = SnesRip.MakePreset(run.Snap, f, name, run.Name, "", 0, run.Frames, stats.WindowSeconds, out string? problem);
             if (d == null) { t.Expect(false, $"#{srcn}: {problem}"); continue; }
             var (added, reusedVariant) = AddWithDup(store, d, dupMode, srcn, name, duplicates);
@@ -176,7 +179,7 @@ public sealed unsafe partial class SelfTest
                 ["srcn"] = srcn, ["name"] = name, ["id"] = added.Id, ["notes_heard"] = f.Notes, ["root"] = f.HasRoot ? Math.Round(f.RootMidi, 2) : null, ["root_how"] = f.RootHow, ["tune_cents"] = f.TuneCents,
                 ["driver_cents"] = Math.Round(f.DriverCents, 1), ["driver_concentration"] = Math.Round(f.DriverConcentration, 3), ["envelope"] = $"{f.Adsr1:X2} {f.Adsr2:X2} {f.Gain:X2}", ["envelope_source"] = f.EnvelopeSource,
                 ["played"] = double.IsNaN(f.PlayedLo) ? null : $"{BrokenNes2.Record.RecRoot.NoteName((int)Math.Round(f.PlayedLo))}..{BrokenNes2.Record.RecRoot.NoteName((int)Math.Round(f.PlayedHi))}", ["loop_bytes_equal"] = sameBytes,
-                ["drum"] = f.Drum, ["brr_sha1"] = f.BrrSha1,
+                ["drum"] = f.Drum, ["brr_sha1"] = f.BrrSha1, ["silent_envelope"] = silent,
             };
             Console.WriteLine($"#{srcn} \"{name}\": {f.RootText}, tuning {f.TuneCents:+0;-0;0}, envelope {f.Adsr1:X2}{f.Adsr2:X2}/{f.Gain:X2} ({f.EnvelopeSource}), {(f.LoopOffset >= 0 ? "loops" : "one-shot")}, {f.Notes} notes heard");
 
@@ -570,5 +573,16 @@ public sealed unsafe partial class SelfTest
         double aa = dn[best - 1], bb = dn[best], cc = dn[best + 1], den = aa - 2 * bb + cc;
         double r = best + (Math.Abs(den) > 1e-12 ? Math.Clamp(0.5 * (aa - cc) / den, -0.5, 0.5) : 0);
         return rate / r;
+    }
+
+    /// <summary>Why an S-DSP envelope (ADSR1, ADSR2, GAIN) is silent after a key-on, or null when it sounds: ADSR off with a direct GAIN of 0 (the "00 00 00" glitch slots), a decreasing GAIN curve
+    /// (it starts from 0 at key-on and can only stay there), an increasing curve with rate 0 (never moves), or a direct level under 1/64 of full.</summary>
+    internal static string? SilentEnvelope(int adsr1, int adsr2, int gain)
+    {
+        if ((adsr1 & 0x80) != 0) return null;                              // ADSR: the attack always rises (rate 0 takes 4 s, still a sound)
+        if ((gain & 0x80) == 0) return (gain & 0x7F) == 0 ? "GAIN direct level 0" : (gain & 0x7F) < 2 ? $"GAIN direct level {gain & 0x7F}/127" : null;
+        int curve = gain >> 5 & 3, rate = gain & 31;
+        if (curve < 2) return "a decreasing GAIN curve from silence";
+        return rate == 0 ? "an increasing GAIN curve with rate 0 (never rises)" : null;
     }
 }
