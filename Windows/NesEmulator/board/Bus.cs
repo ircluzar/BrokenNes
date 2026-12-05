@@ -140,6 +140,9 @@ public class Bus : IBus
 		public string TwinExtraState() => "mmc5audio{" + (mmc5Audio?.TwinState() ?? "") + "} ppu{" + ((ppu as PPU_FIX)?.TwinExtraState() ?? "") + "}";
 		/// <summary>The MMC5 sound's planted divergence (its frame counter reloads N cycles late). Test only.</summary>
 		public int TwinPlantMmc5Frame { set { if (mmc5Audio != null) mmc5Audio.TwinPlantFrame = value; } }
+		/// <summary>Planted bug for <c>--mmc5fuzz</c>'s drain operation: the MMC5 level mixed into the samples <see cref="GetAudioSamples"/> returns is the one of
+		/// the drain before. Nothing else shows it (not $5015, not <see cref="GetExpansionAudioSample"/>, not the state).</summary>
+		public int TwinPlantMmc5Mix; private float twinLastMix;
 #endif
 		public void ResetInstrumentation() => instr.Reset();
 		// Open bus: real hardware has no "return 0" for unmapped reads - the data bus simply
@@ -1311,6 +1314,7 @@ public class Bus : IBus
 		if (samples.Length == 0 || mmc5Audio == null || activeApu is IApuExpansionAudio) return samples;
 		float add = mmc5Audio.GetCurrentSample();
 #if NES_TWIN
+		if (TwinPlantMmc5Mix != 0) { float now = add; add = twinLastMix; twinLastMix = now; TwinFired++; }   // the planted bug: the mix is one drain old (0 unless the fuzz set it)
 		Twin?.OnAudioMix(this, add, samples.Length);
 #endif
 		if (add == 0f) return samples;

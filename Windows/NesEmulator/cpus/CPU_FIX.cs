@@ -463,11 +463,10 @@ public class CPU_FIX : ICPU {
 			case 0x78: return FSC(FLAG_I, true, Implied, 2);
 
 			// === Unofficial "combined" opcodes (stable, well-documented, seen in real compiled
-			// and hand-written code - e.g. cc65-generated NESmaker games use LAX). The genuinely
-			// unstable ones (ANE/XAA, SHA/SHX/SHY/TAS, LAS) vary between real 2A03 revisions and
-			// are deliberately NOT implemented here - real games don't rely on those. LXA (0xAB)
-			// is the one exception: it is unstable too, but real compiled code does emit it, so it
-			// is approximated below rather than left to crash.
+			// and hand-written code - e.g. cc65-generated NESmaker games use LAX). The unstable
+			// ones (ANE/XAA, LXA, SHA/SHX/SHY/TAS, LAS) vary between real 2A03 revisions; they are
+			// modelled further down the way Mesen 2 and AccuracyCoin's tests describe them, rather
+			// than left to crash (AccuracyCoin died on SHA (zp),Y: "Bad opcode 93 at AAD9").
 			case 0xA7: return LAX(ZeroPage, 3);
 			case 0xB7: return LAX(ZeroPageY, 4);
 			case 0xAF: return LAX(Absolute, 4);
@@ -541,6 +540,17 @@ public class CPU_FIX : ICPU {
 			// USBC (SBC immediate, unofficial encoding): an exact alias of the official 0xE9 - same
 			// operation, same flags, same 2 cycles. Compilers/assemblers do emit it. Stable.
 			case 0xEB: return SBC(Immediate, 2);
+			// The unstable stores SHA (AHX), SHX, SHY, TAS (SHS): the register ANDed with the high byte of the
+			// operand's base address + 1 (see ShStore). Fixed cycle counts, like every indexed store.
+			case 0x9F: return ShStore(Fetch16Bits(), Y, (byte)(A & X), 5);
+			case 0x93: { byte zp = Fetch(); ushort baseAddr = (ushort)(bus.Read(zp) | (bus.Read((byte)(zp + 1)) << 8)); return ShStore(baseAddr, Y, (byte)(A & X), 6); }
+			case 0x9E: return ShStore(Fetch16Bits(), Y, X, 5);
+			case 0x9C: return ShStore(Fetch16Bits(), X, Y, 5);
+			case 0x9B: SP = (byte)(A & X); return ShStore(Fetch16Bits(), Y, (byte)SP, 5);
+			// LAS (LAR): memory AND the stack pointer into A, X and the stack pointer. A load: the page-cross cycle is conditional.
+			case 0xBB: return LAS(AbsoluteY, 4);
+			// ANE (XAA): A = (A | magic) & X & immediate, with the same magic ($FF) LXA uses above.
+			case 0x8B: return ANE(Immediate, 2);
 			default:
 				if (IgnoreInvalidOpcodes)
 				{
@@ -934,6 +944,39 @@ public class CPU_FIX : ICPU {
 		byte value = bus.Read(addr.address);
 		A = value;
 		X = value;
+		SetZN(A);
+		return baseCycles;
+	}
+
+	// SHA / SHX / SHY / TAS, as Mesen 2 models them (NesCpu::SyaSxaAxa) and AccuracyCoin tests them: the value written is the register
+	// ANDed with (high byte of the base address + 1); when the index crosses a page, the high byte of the address written to is ANDed
+	// with the register too; and when a DMA halted the CPU on the dummy read (the cycle before the write), the value is the register alone.
+	private int ShStore(ushort baseAddr, byte index, byte reg, int cycles) {
+		ushort effective = (ushort)(baseAddr + index);
+		bool crossed = ((baseAddr ^ effective) & 0xFF00) != 0;
+		int stallBefore = bus.InstructionStallCycles;
+		bus.Read((ushort)((baseAddr & 0xFF00) | (effective & 0x00FF))); // the dummy read at the not-yet-fixed-up address
+		bool hadDma = bus.InstructionStallCycles != stallBefore;
+		byte high = (byte)(effective >> 8);
+		if (crossed) high &= reg;
+		byte value = hadDma ? reg : (byte)(reg & ((baseAddr >> 8) + 1));
+		bus.Write((ushort)((high << 8) | (effective & 0x00FF)), value);
+		return cycles;
+	}
+
+	// LAS (LAR): A = X = SP = memory & SP.
+	private int LAS(Func<AddrResult> mode, int baseCycles) {
+		var addr = mode();
+		byte value = (byte)(bus.Read(addr.address) & SP);
+		A = value; X = value; SP = value;
+		SetZN(value);
+		return baseCycles + addr.extraCycles;
+	}
+
+	// ANE (XAA): see the call site - A = (A | $FF) & X & immediate, which is X & immediate.
+	private int ANE(Func<AddrResult> mode, int baseCycles) {
+		var addr = mode();
+		A = (byte)(X & bus.Read(addr.address));
 		SetZN(A);
 		return baseCycles;
 	}

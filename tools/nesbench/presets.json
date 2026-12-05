@@ -210,6 +210,17 @@
    "note": "AccuracyCoin: Start runs every test (the unofficial-opcode tests are not skipped here: this is a twin run, not the graded one)."
   },
   {
+   "key": "frameirq",
+   "set": "probe",
+   "rom": "builtin:frameirq",
+   "mapper": 0,
+   "twin_frames": 900,
+   "sha256": "a34d5747bd78bd7362ab00f23ebeb0c711b105e6d4de2f0612b3c9738a3046fa",
+   "play_from": 0,
+   "input": "",
+   "note": "Built in memory (Workshop/NesBench/NesProbeRom.cs, no file): the CPU takes the APU frame IRQ with I clear about once a frame, on changing instruction phases, behind SEI / CLI, and after $4017 restarts (ticket t004's horizon; no game ROM of the set does it)."
+  },
+  {
    "key": "nobu2",
    "set": "probe",
    "rom": "X:/EMULATION/Nintendo Entertainment System/Nobunaga's Ambition 2 (U).nes",
