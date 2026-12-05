@@ -69,6 +69,8 @@ public sealed class PPU_GB
     public int Mode => visMode;
     public int LY => ly;
     public int Dot => dot;
+    /// <summary>Inside Tick: dots of the current M-cycle still to run after the event being handled.</summary>
+    public int TickDotsLeft => tickEnd - dot;
 
     // =================================================================================== line state
     private int ly;                   // internal line 0-153
