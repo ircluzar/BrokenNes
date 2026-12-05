@@ -1,0 +1,245 @@
+﻿{
+    "schema":  1,
+    "suite":  "cx4",
+    "description":  "Capcom Cx4 (Mega Man X2 / X3) through the SNES session: picture + sound goldens at four checkpoints per game and a rewind (save state) case per game that must equal its plain twin. Recorded from the HLE port of bsnes v063 chip/cx4 (no firmware). ROM sha256 pinned.",
+    "roots":  {
+                  "snes":  "C:/BrokenNes-work/romstore/lib/snes"
+              },
+    "cases":  [
+                  {
+                      "id":  "cx4-mmx2-f0600",
+                      "description":  "Mega Man X 2 (U) [!]: 600 frames of scripted play (Start every 150 frames from 900) through the Cx4 (HLE): logo, title, intro stage; the Cx4 builds the sprite lists (OAM command) and the wireframe / rotation effects.",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 2 (U) [!].smc",
+                      "frames":  600,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "chip"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "C72C4AE474385E68",
+                                     "audioHash":  "D208DB5C02F36D4A",
+                                     "framesRun":  600,
+                                     "distinctColors":  80,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "f3246755f608a1e1dc9c848b61da3b824c7853b29b3be40df6fc7f2793a887ed"
+                  },
+                  {
+                      "id":  "cx4-mmx2-f1400",
+                      "description":  "Mega Man X 2 (U) [!]: 1400 frames of scripted play (Start every 150 frames from 900) through the Cx4 (HLE): logo, title, intro stage; the Cx4 builds the sprite lists (OAM command) and the wireframe / rotation effects.",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 2 (U) [!].smc",
+                      "frames":  1400,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "chip"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "CA18F5AE081D0C46",
+                                     "audioHash":  "C40DD3C5F8F8C7F2",
+                                     "framesRun":  1400,
+                                     "distinctColors":  877,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "f3246755f608a1e1dc9c848b61da3b824c7853b29b3be40df6fc7f2793a887ed"
+                  },
+                  {
+                      "id":  "cx4-mmx2-f2400",
+                      "description":  "Mega Man X 2 (U) [!]: 2400 frames of scripted play (Start every 150 frames from 900) through the Cx4 (HLE): logo, title, intro stage; the Cx4 builds the sprite lists (OAM command) and the wireframe / rotation effects.",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 2 (U) [!].smc",
+                      "frames":  2400,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "chip"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "C1A9FB9D03A9514A",
+                                     "audioHash":  "5DB9DB5396751591",
+                                     "framesRun":  2400,
+                                     "distinctColors":  1042,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "f3246755f608a1e1dc9c848b61da3b824c7853b29b3be40df6fc7f2793a887ed"
+                  },
+                  {
+                      "id":  "cx4-mmx2-f3600",
+                      "description":  "Mega Man X 2 (U) [!]: 3600 frames of scripted play (Start every 150 frames from 900) through the Cx4 (HLE): logo, title, intro stage; the Cx4 builds the sprite lists (OAM command) and the wireframe / rotation effects.",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 2 (U) [!].smc",
+                      "frames":  3600,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "chip"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "8FDF786779D3C325",
+                                     "audioHash":  "7E97B3C9232FF516",
+                                     "framesRun":  3600,
+                                     "distinctColors":  1517,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "f3246755f608a1e1dc9c848b61da3b824c7853b29b3be40df6fc7f2793a887ed"
+                  },
+                  {
+                      "id":  "cx4-mmx2-rewind",
+                      "description":  "Mega Man X 2 (U) [!]: the f2400 case again, but a save state is taken after frame 1500 and loaded back after frame 1900: must end on the f2400 case\u0027s golden (the Cx4 state is complete).",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 2 (U) [!].smc",
+                      "frames":  2400,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "rewind":  "1500:1900",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "state",
+                                   "rewind"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "C1A9FB9D03A9514A",
+                                     "audioHash":  "5DB9DB5396751591",
+                                     "framesRun":  2400,
+                                     "distinctColors":  1042,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "f3246755f608a1e1dc9c848b61da3b824c7853b29b3be40df6fc7f2793a887ed"
+                  },
+                  {
+                      "id":  "cx4-mmx3-f0600",
+                      "description":  "Mega Man X 3 (U) [!]: 600 frames of scripted play (Start every 150 frames from 900) through the Cx4 (HLE): logo, title, intro stage; the Cx4 builds the sprite lists (OAM command) and the wireframe / rotation effects.",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 3 (U) [!].smc",
+                      "frames":  600,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "chip"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "C72C4AE474385E68",
+                                     "audioHash":  "3C0A456728190BD6",
+                                     "framesRun":  600,
+                                     "distinctColors":  80,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "65b03268afac296330e8ff8d60dd0825879e13ed658b37713c034a3bd074f1d7"
+                  },
+                  {
+                      "id":  "cx4-mmx3-f1400",
+                      "description":  "Mega Man X 3 (U) [!]: 1400 frames of scripted play (Start every 150 frames from 900) through the Cx4 (HLE): logo, title, intro stage; the Cx4 builds the sprite lists (OAM command) and the wireframe / rotation effects.",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 3 (U) [!].smc",
+                      "frames":  1400,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "chip"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "6AD46E850A7CDACF",
+                                     "audioHash":  "07B9218F7BFD2A13",
+                                     "framesRun":  1400,
+                                     "distinctColors":  481,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "65b03268afac296330e8ff8d60dd0825879e13ed658b37713c034a3bd074f1d7"
+                  },
+                  {
+                      "id":  "cx4-mmx3-f2400",
+                      "description":  "Mega Man X 3 (U) [!]: 2400 frames of scripted play (Start every 150 frames from 900) through the Cx4 (HLE): logo, title, intro stage; the Cx4 builds the sprite lists (OAM command) and the wireframe / rotation effects.",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 3 (U) [!].smc",
+                      "frames":  2400,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "chip"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "21ADEA923DA8AAD4",
+                                     "audioHash":  "0010C10D8E5A58D7",
+                                     "framesRun":  2400,
+                                     "distinctColors":  639,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "65b03268afac296330e8ff8d60dd0825879e13ed658b37713c034a3bd074f1d7"
+                  },
+                  {
+                      "id":  "cx4-mmx3-f3600",
+                      "description":  "Mega Man X 3 (U) [!]: 3600 frames of scripted play (Start every 150 frames from 900) through the Cx4 (HLE): logo, title, intro stage; the Cx4 builds the sprite lists (OAM command) and the wireframe / rotation effects.",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 3 (U) [!].smc",
+                      "frames":  3600,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "chip"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "63AA6B62A7D27F07",
+                                     "audioHash":  "03A02ED4DD39D511",
+                                     "framesRun":  3600,
+                                     "distinctColors":  742,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "65b03268afac296330e8ff8d60dd0825879e13ed658b37713c034a3bd074f1d7"
+                  },
+                  {
+                      "id":  "cx4-mmx3-rewind",
+                      "description":  "Mega Man X 3 (U) [!]: the f2400 case again, but a save state is taken after frame 1500 and loaded back after frame 1900: must end on the f2400 case\u0027s golden (the Cx4 state is complete).",
+                      "kind":  "session",
+                      "rom":  "{snes}/Mega Man X 3 (U) [!].smc",
+                      "frames":  2400,
+                      "input":  "900:Start,908:,1050:Start,1058:,1200:Start,1208:,1350:Start,1358:,1500:Start,1508:,1650:Start,1658:,1800:Start,1808:,1950:Start,1958:,2100:Start,2108:,2250:Start,2258:,2400:Start,2408:,2550:Start,2558:,2700:Start,2708:,2850:Start,2858:,3000:Start,3008:,3150:Start,3158:,3300:Start,3308:",
+                      "rewind":  "1500:1900",
+                      "pinRom":  true,
+                      "tags":  [
+                                   "cx4",
+                                   "snes",
+                                   "state",
+                                   "rewind"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "21ADEA923DA8AAD4",
+                                     "audioHash":  "0010C10D8E5A58D7",
+                                     "framesRun":  2400,
+                                     "distinctColors":  639,
+                                     "result":  "ok"
+                                 },
+                      "romSha256":  "65b03268afac296330e8ff8d60dd0825879e13ed658b37713c034a3bd074f1d7"
+                  }
+              ],
+    "goldenGeneratedUtc":  "2026-12-05T23:11:23Z"
+}

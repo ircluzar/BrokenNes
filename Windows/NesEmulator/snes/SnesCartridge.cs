@@ -38,6 +38,8 @@ public sealed partial class SnesCartridge
             0 => SnesChip.Dsp,
             1 => SnesChip.SuperFx,
             3 => SnesChip.Sa1,
+            // $Fx = custom chip named by the extended header's subtype ($FFBF); $10 is Capcom's Cx4 (Mega Man X2 / X3)
+            0xF when !hiRom && !exHiRom && rom[h - 0x01] == 0x10 => SnesChip.Cx4,
             _ => SnesChip.Other,
         };
         if (Chip == SnesChip.SuperFx)

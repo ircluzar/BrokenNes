@@ -76,6 +76,13 @@ public sealed partial class BOARD_SFC
         Ppu.LoadState(r);
         Cart.LoadState(r);
         bool hasChip = r.ReadBoolean();
+        if (!hasChip && Coprocessor is CX4_SFC)
+        {
+            // A Mega Man X2 / X3 state saved before the Cx4 existed (the game sat at a black screen then): the chip starts from reset.
+            Coprocessor.Reset();
+            BuildPageTable();
+            return;
+        }
         if (hasChip != (Coprocessor != null)) throw new InvalidDataException(hasChip ? "The state was saved with a cartridge chip; this game is running without one." : "The state was saved without a cartridge chip; this game is running with one.");
         if (Coprocessor != null)
         {

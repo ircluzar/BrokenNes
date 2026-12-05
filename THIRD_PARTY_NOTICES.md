@@ -59,6 +59,7 @@ code (`SOURCE.txt` there records its origin and hashes).; code (`SOURCE.txt` the
 | **S-DSP** ported from blargg's `snes_spc` (LGPL 2.1 or later) | `Windows/NesEmulator/snes/DSP_SFC.cs` | A documented **LGPL exception**, kept for now (decision of 2026-10-03). The SFC ledger plans a from-scratch replacement written without that source; the current core stays as the reference. |; the current core stays as the reference. |
 | SPC700 cycle table (hardware timing data, copied) | `Windows/NesEmulator/snes/SMP_SFC.cs` | From snes9x (non-commercial / GPL lineage); the data is hardware timing. Details in the SFC ledger. |; the data is hardware timing. Details in the SFC ledger. |
 | CGB compatibility palette tables (data) | `Windows/NesEmulator/gb/GbCompatPalettes.cs` | Transcribed from ISSOtm's `gb-bootroms` disassembly; tables only. Details in the GB ledger. |; tables only. Details in the GB ledger. |
+| **Capcom Cx4** (HLE) ported line by line from bsnes v063 `src/chip/cx4` (GPL-2; "Portions (c) anomie, Overload, zsKnight, Nach, byuu") | `Windows/NesEmulator/snes/CX4_SFC.cs`, `CX4_SFC.State.cs` | A documented **GPL exception** (2026-12-05), needed for Mega Man X2 / X3; no firmware (the tables are bsnes's HLE math tables). A clean-room replacement would be needed to sell. Details in the SFC ledger. |
 ; 
 ; 
 ### 2a. Foreign APU project cores, by license; by license

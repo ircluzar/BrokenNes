@@ -37,6 +37,9 @@ public static class SnesChips
             case SnesChip.Sa1:
                 note = "SA-1";
                 return new SA1_SFC(cart);
+            case SnesChip.Cx4:
+                note = "Cx4 (HLE, no firmware)";
+                return new CX4_SFC();
             case SnesChip.SuperFx:
             {
                 var gsu = new GSU_SFC(cart);

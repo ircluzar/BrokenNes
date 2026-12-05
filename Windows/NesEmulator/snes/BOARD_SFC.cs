@@ -86,6 +86,7 @@ public sealed partial class BOARD_SFC : ISnesBus
         Cpu = cpuFactory?.Invoke(this) ?? new CPU_SFC(this);
         Coprocessor?.Attach(level => { chipIrq = level; Cpu.SetIrq(irqFlag || chipIrq); }, BuildPageTable);
         Coprocessor?.AttachBusProbe(() => busAddress);
+        Coprocessor?.AttachBusReader(a => ReadNoTick((a >> 16) & 0xFF, a & 0xFFFF));
         for (int i = 0; i < 0x80; i++) dmaRegs[i] = 0xFF;
         wramHigh = cart.WideMessMap ? new byte[WramHighBytes] : null;   // the WideMess map's work RAM (a .wms game only)
         Reset();

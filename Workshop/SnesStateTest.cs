@@ -81,6 +81,8 @@ internal static class SnesStateTest
         new("kss", "Kirby Super Star", "Kirby Super Star (U) [!].smc", "SA-1", Mash(150, 2600, 45, "Start", "A", "A", "Start", "Right", "B"), new[] { 800, 2000 }),
         new("smrpg", "Super Mario RPG", "Super Mario RPG - Legend of the Seven Stars (U) [!].smc", "SA-1", Mash(150, 2600, 45, "Start", "A", "A", "B", "Start"), new[] { 800, 2000 }),
         new("starfox", "Star Fox", "Star Fox (U) (V1.2) [!].smc", "Super FX", "200:Start,208:,400:Start,408:," + Mash(600, 2600, 50, "A", "Start", "Right", "Left", "B"), new[] { 700, 1800 }),
+        new("mmx2", "Mega Man X2", "Mega Man X 2 (U) [!].smc", "Cx4", Mash(900, 2600, 150, "Start"), new[] { 1000, 1700 }),
+        new("mmx3", "Mega Man X3", "Mega Man X 3 (U) [!].smc", "Cx4", Mash(900, 2600, 150, "Start"), new[] { 1000, 1700 }),
         new("yoshi", "Yoshi's Island", "Super Mario World 2 - Yoshi's Island (U) (M3) (V1.1).smc", "Super FX", Mash(150, 2600, 45, "Start", "A", "A", "B", "Right", "Start"), new[] { 800, 2000 }),
     };
 
@@ -190,6 +192,7 @@ internal static class SnesStateTest
                     case GSU_SFC gsu: GetField<ushort[]>(gsu, "r")[3] ^= 1; break;
                     case SA1_SFC sa1: GetField<byte[]>(sa1, "mmc")[1] ^= 1; break;
                     case DSP1_SFC d1: SetField(d1, "inputCount", GetField<int>(d1, "inputCount") ^ 1); break;
+                    case CX4_SFC cx4: GetField<byte[]>(cx4, "ram")[0x220] ^= 1; break;
                     case NECDSP_SFC nec: SetField(nec, "a", (ushort)(GetField<ushort>(nec, "a") ^ 1)); break;
                 }
                 break;

@@ -12,8 +12,10 @@ attack, X/A = menus, L/R = cycle items, Start = pause. Mouse and Super Scope gam
 - Licensor logos and splash screens: 150-400 frames. Many intros run 1,000-3,000 frames: Start skips most of them.
 - Press Start for 5 frames, wait 30, look. File-select screens (Super Mario World, Zelda ALttP, EarthBound, Chrono Trigger): pick the
   first empty slot, confirm, accept the default name (move to END / OK).
-- Enhancement chips (SuperFX, SA-1, DSP-1..4, Cx4, S-DD1, SPC7110, ST010/011, OBC1, S-RTC) are supported; a chip game showing a black
-  screen while the reference plays = Broken, tag `mapper`.
+- Enhancement chips emulated: Super FX / GSU-2, SA-1, DSP-1 (homemade, or the real firmware when present) and Cx4 (HLE, since
+  2026-12-05: Mega Man X2 / X3). NOT emulated: DSP-2..4, S-DD1, SPC7110, ST010/011/018, OBC1, S-RTC (a game on one of these shows a
+  black screen or garbage: Broken, tag `mapper`, note "chip not emulated"). A supported-chip game showing a black screen while the
+  reference plays = Broken, tag `mapper`.
 
 ## Progress RAM (bus addresses 7E:xxxx; community addresses, check one against the picture first)
 | Game / engine | Watches |

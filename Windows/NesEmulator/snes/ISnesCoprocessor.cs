@@ -22,6 +22,9 @@ public interface ISnesCoprocessor
     /// <summary>Called once by the board: the SNES CPU's current bus address, for bus-conflict timing (SA-1).</summary>
     void AttachBusProbe(Func<uint> snesBusAddress) { }
 
+    /// <summary>Called once by the board: reads the SNES bus without timing side effects, for a chip that fetches data itself (Cx4 DMA, sprite lists, wireframes).</summary>
+    void AttachBusReader(Func<uint, byte> read) { }
+
     /// <summary>True when this chip answers at bank:offset (read or write).</summary>
     bool Owns(uint bank, uint offset);
 
@@ -56,4 +59,4 @@ public interface ISnesCoprocessor
 }
 
 /// <summary>What the cartridge header says is on the board besides ROM/SRAM.</summary>
-public enum SnesChip { None, Dsp, SuperFx, Sa1, Other }
+public enum SnesChip { None, Dsp, SuperFx, Sa1, Cx4, Other }
