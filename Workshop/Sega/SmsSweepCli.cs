@@ -151,6 +151,9 @@ internal static class SweepSource
 
     private static string? SevenZipExe()
     {
+        // BROKENNES_7Z: a 7z.exe that is not installed in Program Files (the fleet PCs keep one under C:\brokennes)
+        string? env = Environment.GetEnvironmentVariable("BROKENNES_7Z");
+        if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
         foreach (var p in new[] { @"C:\Program Files\7-Zip\7z.exe", @"C:\Program Files (x86)\7-Zip\7z.exe" }) if (File.Exists(p)) return p;
         return null;
     }

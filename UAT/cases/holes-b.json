@@ -1,0 +1,202 @@
+{
+  "suite": "holes-b",
+  "description": "RIG-GATE Stage B hole closers: cases added because a planted bug (tools/coggate/mutants.json) survived the suite. Goldens are what the build of 2026-12-04 did; they prove nothing moved, not that the picture is right. Only the cases that killed a surviving mutant in RIG-GATE t102/t103 are kept here.",
+  "roots": {
+    "lib": "X:/EMULATION/Nintendo Entertainment System",
+    "snes": "X:/EMULATION/Super Nintendo/Super Nintendo (U)",
+    "gb": "X:/EMULATION/GameBoy",
+    "gbc": "X:/EMULATION/GameBoy Color",
+    "sms": "X:/EMULATION/Sega Master System",
+    "md": "X:/EMULATION/Sega Genesis",
+    "tests": "C:/BrokenNes-work/romstore/tests"
+  },
+  "cases": [
+    {
+      "id": "hb-nes-paperboy2-unrom256",
+      "description": "A 256K UNROM cartridge (16 PRG banks): PRG bank bit 3 is live, unlike Mega Man (128K).",
+      "kind": "romtest",
+      "rom": "{lib}/Paperboy 2 (U).nes",
+      "cpu": "FIX",
+      "ppu": "FIX",
+      "apu": "FIX",
+      "frames": 1200,
+      "input": "200:Start,210:,400:Start,410:,600:Start,610:,700:A,710:,800:Right",
+      "tags": [
+        "holes-b",
+        "nes"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "DA7E4F3D6E5F4CFF",
+        "framesRun": 1200,
+        "distinctColors": 8,
+        "result": "ok",
+        "crashInfo": ""
+      }
+    },
+    {
+      "id": "hb-nes-accuracycoin",
+      "description": "AccuracyCoin (MIT, in the ROM store since 2026-12-04): Start on the first page runs its tests; the picture pins the results table this build produces. Not a claim that every test passes.",
+      "kind": "romtest",
+      "rom": "{tests}/accuracycoin/AccuracyCoin.nes",
+      "cpu": "FIX",
+      "ppu": "FIX",
+      "apu": "FIX",
+      "frames": 3000,
+      "input": "120:Start,130:",
+      "tags": [
+        "holes-b",
+        "nes"
+      ],
+      "expect": {
+        "exitCode": 1,
+        "frameBufferHash": "2AEE62E0337CCDC5",
+        "framesRun": 313,
+        "distinctColors": 2,
+        "result": "crashed",
+        "crashInfo": "Bad opcode 93 at AAD9 PC=AADA"
+      }
+    },
+    {
+      "id": "hb-snes-war3010",
+      "description": "War 3010: hung black before the mid-vblank NMITIMEN fix (dfe2e038).",
+      "kind": "session",
+      "rom": "{snes}/War 3010 - The Revolution (U).smc",
+      "frames": 600,
+      "input": "300:Start,308:",
+      "tags": [
+        "holes-b",
+        "snes"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "21D88CA2D9EDB980",
+        "audioHash": "1A7331863DB0C01D",
+        "framesRun": 600,
+        "distinctColors": 143,
+        "result": "ok"
+      }
+    },
+    {
+      "id": "hb-snes-nhl94",
+      "description": "NHL '94: waited for ever on the EA logo before the auto-joypad fix (6a2ea9b7).",
+      "kind": "session",
+      "rom": "{snes}/NHL '94 (U) [!].smc",
+      "frames": 1200,
+      "input": "300:Start,308:,600:Start,608:,900:Start,908:",
+      "tags": [
+        "holes-b",
+        "snes"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "0BF1020527A7B5CF",
+        "audioHash": "62293C4F38F46BAD",
+        "framesRun": 1200,
+        "distinctColors": 113,
+        "result": "ok"
+      }
+    },
+    {
+      "id": "hb-snes-smrpg-sa1",
+      "description": "Super Mario RPG: a second SA-1 game.",
+      "kind": "session",
+      "rom": "{snes}/Super Mario RPG - Legend of the Seven Stars (U) [!].smc",
+      "frames": 1200,
+      "input": "400:Start,408:,700:A,708:,900:A,908:",
+      "tags": [
+        "holes-b",
+        "snes"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "92B0453E5C6ED879",
+        "audioHash": "C3F74A1588C1E0D9",
+        "framesRun": 1200,
+        "distinctColors": 1161,
+        "result": "ok"
+      }
+    },
+    {
+      "id": "hb-snes-pilotwings-dsp1",
+      "description": "Pilotwings: DSP-1 in the title roll.",
+      "kind": "session",
+      "rom": "{snes}/Pilotwings (U) [!].smc",
+      "frames": 1500,
+      "input": "300:Start,308:,600:Start,608:,900:Start,908:,1200:A,1208:",
+      "tags": [
+        "holes-b",
+        "snes"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "8968D62C30A8ECF6",
+        "audioHash": "01D6DE56F044ACFE",
+        "framesRun": 1500,
+        "distinctColors": 220,
+        "result": "ok"
+      }
+    },
+    {
+      "id": "hb-gb-kirby",
+      "description": "Kirby's Dream Land: a second Game Boy game, with a HUD.",
+      "kind": "session",
+      "rom": "{gb}/Kirby's Dream Land (UE) [!].zip",
+      "frames": 900,
+      "input": "200:Start,208:,400:Start,408:,600:Right",
+      "tags": [
+        "holes-b",
+        "gb"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "84A880FD9F4F4D4C",
+        "audioHash": "F51396AC630230D6",
+        "framesRun": 900,
+        "distinctColors": 4,
+        "result": "ok"
+      }
+    },
+    {
+      "id": "hb-gbc-zelda-dx",
+      "description": "The first Game Boy Color case of the suite: VRAM bank 1 attributes, work RAM banks, colour palettes.",
+      "kind": "session",
+      "rom": "{gbc}/Legend of Zelda, The - Link's Awakening DX (USA, Europe) (Rev 2) (SGB Enhanced) (GB Compatible).gbc",
+      "frames": 900,
+      "input": "200:Start,208:,400:Start,408:,600:A,608:",
+      "tags": [
+        "holes-b",
+        "gbc"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "5586F127BD90F4F6",
+        "audioHash": "507134918B4905F5",
+        "framesRun": 900,
+        "distinctColors": 37,
+        "result": "ok"
+      }
+    },
+    {
+      "id": "hb-md-ecco",
+      "description": "Ecco: H-int water line.",
+      "kind": "session",
+      "rom": "{md}/ECCO (U) [!].bin",
+      "frames": 900,
+      "input": "300:Start,308:,600:Start,608:",
+      "tags": [
+        "holes-b",
+        "md"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "frameBufferHash": "82E072C6EF758DB9",
+        "audioHash": "A9D6FCD499DFB151",
+        "framesRun": 900,
+        "distinctColors": 87,
+        "result": "ok"
+      }
+    }
+  ],
+  "goldenGeneratedUtc": "2026-12-05T01:03:55Z"
+}

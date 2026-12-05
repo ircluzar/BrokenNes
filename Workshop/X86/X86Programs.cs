@@ -11,6 +11,7 @@ internal static class Programs
     public static IEnumerable<X86Case> All()
     {
         yield return Alu();
+        yield return Bcd();
         yield return MulDiv();
         yield return Shifts();
         yield return Strings();
@@ -53,6 +54,23 @@ internal static class Programs
     private static Asm MovMemEax(Asm a, uint addr) => a.B(0x66, 0xa3).W(addr);              // mov [addr], eax (16-bit code)
 
     // ---- programs ----
+
+    // RIG-GATE t103: closes the mutation holes x86-cwde and x86-daa-threshold (no earlier program ran CWDE or DAA with AL in 9Ah..9Fh).
+    private static X86Case Bcd()
+    {
+        var a = new Asm(Org);
+        a.B(0x66, 0xb8).W(0x8000).W(0x1234).B(0x66, 0x98);       // mov eax,12348000h ; cwde
+        MovMemEax(a, 0x9300);
+        a.B(0xf8, 0xb0, 0x9a, 0x27); MovMemAl(a, 0x9304); PushfTo(a, 0x9306);   // clc ; mov al,9a ; daa  -> 00, CF
+        a.B(0xf8, 0xb0, 0x90, 0x04, 0x09, 0x27); MovMemAl(a, 0x9308); PushfTo(a, 0x930a);   // clc ; mov al,90 ; add al,9 (AF, CF clear) ; daa  -> 99, no CF
+        a.B(0xf4);
+        return Make("bcd", a, 64, k =>
+        {
+            k.Eq("cwde sign-extends", k.M32(0x9300), 0xffff8000);
+            k.Eq("daa 9a", k.M8(0x9304), 0x00); k.Eq("daa 9a CF", k.M16(0x9306) & 1, 1);
+            k.Eq("daa 99", k.M8(0x9308), 0x99); k.Eq("daa 99 CF", k.M16(0x930a) & 1, 0);
+        });
+    }
 
     private static X86Case Alu()
     {
