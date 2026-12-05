@@ -106,6 +106,7 @@ internal static class NesBenchCli
             Console.WriteLine($"nesbench: preset={key} rom=\"{Path.GetFileName(romPath)}\" mapper={bus.cartridge.mapper.GetType().Name} cores={nes.GetCpuCoreId()}/{nes.GetPpuCoreId()}/{nes.GetApuCoreId()} preroll={preroll} warm={warm} timed={timed} twin_hooks={TwinHooks} switches=[{bus.Lazy.Describe()}] switch_flavour={NesLazySwitches.Flavour}{(census ? " CENSUS (not a timed run)" : "")}");
 
             const int Blocks = 10;
+            bool plant = BrokenNes.CogRig.CogPlant.Active;   // static readonly behind it: one predictable test per frame when off
             long[] blockTicks = new long[Blocks]; int[] blockFrames = new int[Blocks];
             long warmTicks = 0, timedTicks = 0, headTicks = 0, cycles0 = 0;
             ulong rolling = 0xCBF29CE484222325UL, frameHash = 0, audioHash = 0;
@@ -123,6 +124,7 @@ internal static class NesBenchCli
                     // a clean heap at the boundary: nothing the title screen or the tiered JIT left behind is collected inside the measured window
                     GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
                     cycles0 = nes.DebugCpuCycle; proc.Refresh(); cpu0 = proc.TotalProcessorTime;
+                    BrokenNes.CogRig.CogPlant.ResetClock();   // the plant's stopwatch covers the measured window only
                     for (int g = 0; g < 3; g++) gc0[g] = GC.CollectionCount(g);
 #if NES_TWIN
                     if (census)
@@ -136,6 +138,7 @@ internal static class NesBenchCli
                 nes.SetInputs(pad.For(f + preroll), null);
                 long t0 = Stopwatch.GetTimestamp();
                 nes.RunFrame();
+                if (plant) BrokenNes.CogRig.CogPlant.Burn();   // the timing rig's planted work (COGRIG_PLANT=1): inside the frame's timed span, changes no state
                 long dt = Stopwatch.GetTimestamp() - t0;
                 if (nes.IsCrashed()) { Console.Error.WriteLine($"crashed at frame {f}: {nes.GetCrashInfo()}"); return 1; }
                 // outside the stopwatch: the frame's audio and the hashes
@@ -183,7 +186,8 @@ internal static class NesBenchCli
             Console.WriteLine($"nesbench: frame_hash={frameHash:X16} audio_hash={audioHash:X16} state_hash={stateHash:X16} rolling_hash={rolling:X16} leg_hash={legHash:X16} cpu_cycles={work}");
             string gc = $"{GC.CollectionCount(0) - gc0[0]}/{GC.CollectionCount(1) - gc0[1]}/{GC.CollectionCount(2) - gc0[2]}";
             if (showTime)
-                Console.WriteLine(string.Create(Inv, $"COGRIG v1 key={key} ms={wallMs:F3} clock=wall units={timed} hash={legHash:X16} work={work} cpu_ms={cpuMs:F3} wall_ms={wallMs:F3} warm_ms={ms(warmTicks):F3} head_ms={ms(headTicks):F3} gc={gc}"));
+                Console.WriteLine(string.Create(Inv, $"COGRIG v1 key={key} ms={wallMs:F3} clock=wall units={timed} hash={legHash:X16} work={work} cpu_ms={cpuMs:F3} wall_ms={wallMs:F3} warm_ms={ms(warmTicks):F3} head_ms={ms(headTicks):F3}{(plant ? string.Create(Inv, $" plant_ms={BrokenNes.CogRig.CogPlant.PlantMs:F3}") : "")} gc={gc}"));
+            if (BrokenNes.CogRig.CogPlant.NullSwitch) Console.WriteLine("nesbench: cogrig_null 1");   // proof that the true-null switch was read
 
             object? censusObj = null;
 #if NES_TWIN
