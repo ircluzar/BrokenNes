@@ -78,6 +78,7 @@ public sealed class GbDebugMachine : DebugMachine, IGbInstructionHook, IGbBusDeb
         public byte PendingInterrupts => Real.PendingInterrupts;
         public void AcknowledgeInterrupt(int bit) => Real.AcknowledgeInterrupt(bit);
         public bool Stop() => Real.Stop();
+        public void StopOpcode() => Real.StopOpcode();
     }
 
     void IGbInstructionHook.BeforeInstruction()
