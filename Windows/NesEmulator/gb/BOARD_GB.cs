@@ -204,7 +204,6 @@ public sealed class BOARD_GB : IGbCpuBus
         CycleCount++;
         irqNew = 0; irqLate = Model == GbModel.Cgb && DoubleSpeed ? irqLateNow : (byte)0; irqLateNow = 0;
         int dots = DoubleSpeed ? 2 : 4;
-        if (preTicked) { preTicked = false; dots--; }
         if (CpuClockFactor != 1.0) { dotAcc += dots / CpuClockFactor; dots = (int)dotAcc; dotAcc -= dots; }
         clockAccumulator += dots;
 
@@ -212,8 +211,10 @@ public sealed class BOARD_GB : IGbCpuBus
         TickSerial();
         TickOamDma();
         int hd = hdmaDelay;
-        Ppu.Tick(dots);
-        if (hd > 0 && hdmaDelay > 0) { hdmaDelay -= dots; if (hdmaDelay <= 0) { hdmaDelay = 0; if (hdmaActive) hdmaRequest = true; } }
+        int pdots = dots;
+        if (preTicked) { preTicked = false; pdots--; }   // t016: a mid-dot write already ran this dot
+        Ppu.Tick(pdots);
+        if (hd > 0 && hdmaDelay > 0) { hdmaDelay -= pdots; if (hdmaDelay <= 0) { hdmaDelay = 0; if (hdmaActive) hdmaRequest = true; } }
         Apu.Tick(dots);
     }
 
@@ -283,7 +284,7 @@ public sealed class BOARD_GB : IGbCpuBus
     {
         if (!halfPhase) return;
         if (!(a >= 0x8000 && a < 0xA000 || a >= 0xFE00 && a < 0xFEA0 || a >= 0xFF40 && a <= 0xFF4F || a >= 0xFF68 && a <= 0xFF6B)) return;
-        Ppu.Tick(1); Apu.Tick(1);
+        Ppu.Tick(1);   // the picture chip only: the sound unit keeps its own schedule
         preTicked = true;
     }
     private bool stopDivReset;   // only true between StopOpcode and Stop inside one STOP instruction: not state
@@ -302,10 +303,13 @@ public sealed class BOARD_GB : IGbCpuBus
         stopDivReset = false;
         if (sw)
         {
+            bool wasPre = preTicked;
             int total = (halfPhase ? 1 : 0) + (DoubleSpeed ? HalfDotsToSingle : HalfDotsToDouble) - (preTicked ? 2 : 0);
             preTicked = false;
             int x = total >> 1;
-            if (x > 0) { Ppu.Tick(x); Apu.Tick(x); }
+            if (x > 0) Ppu.Tick(x);
+            int ax = x + (wasPre ? 1 : 0);   // the sound unit was not pre-ticked
+            if (ax > 0) Apu.Tick(ax);
             DoubleSpeed = !DoubleSpeed; Ppu.DoubleSpeedClock = DoubleSpeed;
             key1 = 0;
             // An OAM DMA transfer stands still with the CPU, with the same lag as for HALT (gambatte
