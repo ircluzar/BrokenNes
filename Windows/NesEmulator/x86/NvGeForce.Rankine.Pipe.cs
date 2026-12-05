@@ -532,6 +532,20 @@ public sealed partial class NvGeForce
 
     private void RankineFlush(uint inst)
     {
+        if (PcProbe.On || PcProbe.Planted)
+        {   // (PcProbe.cs: a draw's vertex side - fetch, T&L, clip, setup, batch - timed as a whole)
+            if (_rPrim == 0) return;
+            long t0 = PcProbe.On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; int d = PcProbe.Depth; PcProbe.Depth = 2;
+            try { if (PcProbe.PlantFlush != 0) PcProbe.Burn(PcProbe.PlantFlush); RankineFlushBody(inst); }
+            finally { PcProbe.Depth = d; }
+            if (PcProbe.On) { PcProbe.FlushTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PcProbe.Flushes++; }
+            return;
+        }
+        RankineFlushBody(inst);
+    }
+
+    private void RankineFlushBody(uint inst)
+    {
         if (_rPrim == 0) return;
         if (NoRaster) return;   // (X86_NVNORASTER: no vertex fetch either - it only reads memory)
         int nv = RankineVertices(inst, out var vin);
@@ -1214,6 +1228,7 @@ public sealed partial class NvGeForce
         q.FinMask = OpLog != null ? 0xffe : ((useRc ? 0 : _fpFinMask) | (rcRuns ? 0b1110 : 0) | (rcRuns && (useRc || (_fpPacks && PackNative)) ? 0xf0 : 0)) & 0xffe;
         q.Inv = 1 / area;
         if (Mt is { } mt) { MtRankineTri(mt, inst, a, b, c, ref q, ramin); return; }
+        if (PcProbe.NoPix) return;   // (X86_NVNOPIX: the ceiling test, PcProbe.cs)
         RPix(inst, a, b, c, ref q, y0, y1);
     }
 
@@ -1224,6 +1239,7 @@ public sealed partial class NvGeForce
     /// producer for the whole bbox, or by a raster worker for its bands).</summary>
     private void RPix(uint inst, RVert a, RVert b, RVert c, ref RSet q, int ya, int yb)
     {
+        if (PcProbe.NoPixLoops) return;   // (X86_NVNOPIX=2: the ceiling test, PcProbe.cs)
         ref readonly var s = ref _rs.Rt;
         int cfmt = s.Cfmt, cbpp = s.Cbpp;
         bool z16 = s.Z16;

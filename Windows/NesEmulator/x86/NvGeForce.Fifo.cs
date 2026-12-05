@@ -158,9 +158,20 @@ public sealed partial class NvGeForce
         if (_inPusher) return;
         if ((Reg(0x003204) & 0x100) == 0 || (Reg(0x003220) & 1) == 0 || (Reg(0x003200) & 1) == 0) return;   // not DMA mode / pusher off / push access off
         if (PcMachine.TimeProbe) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), a0 = GC.GetAllocatedBytesForCurrentThread(); _inPusher = true; try { RunPusherBody(); } finally { _inPusher = false; } PusherTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PusherAlloc += GC.GetAllocatedBytesForCurrentThread() - a0; PusherRuns++; return; }
+        if (PcProbe.On || PcProbe.Planted) { RunPusherProbed(); return; }
         _inPusher = true;
         try { RunPusherBody(); }
         finally { _inPusher = false; }
+        RasterKick();
+    }
+    /// <summary>X86_PRODPROBE / X86_PROBEPLANT (PcProbe.cs): one pusher run, timed as a whole (two timestamps per PUT store).</summary>
+    private void RunPusherProbed()
+    {
+        long t0 = PcProbe.On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        _inPusher = true; PcProbe.Depth = 1;
+        try { if (PcProbe.PlantPusher != 0) PcProbe.Burn(PcProbe.PlantPusher); RunPusherBody(); }
+        finally { _inPusher = false; PcProbe.Depth = 0; }
+        if (PcProbe.On) { PcProbe.PusherTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PcProbe.PusherRuns++; }
         RasterKick();
     }
     /// <summary>X86_TIMEPROBE: wall ticks inside the pusher and its runs.</summary>

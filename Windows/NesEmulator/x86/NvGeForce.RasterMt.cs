@@ -95,6 +95,9 @@ public sealed partial class NvGeForce
 
     /// <summary>Waits until every queued raster batch has drawn (no-op when nothing is queued).</summary>
     public void RasterJoin(string reason = "ext") { _mt?.Join(reason); }
+    /// <summary>Diagnostics (PcProbe.cs): raster batches published, and triangles drawn on the emulation thread after a join.</summary>
+    public long RasterPublished => _mt?.Published ?? 0;
+    public long RasterSyncTris => _mt?.SyncTris ?? 0;
 
     /// <summary>The producer reads (write = false) or writes VRAM bytes [lo, hi): waits for the batches that touch them.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -307,6 +310,7 @@ public sealed partial class NvGeForce
         }
         p.SyncTris++;
         p.Join(OpLog != null ? "tri-log" : ramin ? p.LastWhy + "-ramin" : p.LastWhy);
+        if (PcProbe.NoPix) return;   // (X86_NVNOPIX: the ceiling test, PcProbe.cs)
         RPix(inst, a, b, c, ref q, q.Y0, q.Y1);
     }
 
@@ -614,6 +618,26 @@ public sealed partial class NvGeForce
             if (hit) JoinPublished(reason);
         }
 
+        /// <summary>X86_PRODPROBE (PcProbe.cs), at a frame end before the scanout syncs: the batches still in flight, and how many of them
+        /// (a prefix: the workers take batches in order) write bytes the message-text probe [0, 8000) or scanout [lo, hi) + the cursor read.</summary>
+        public void ProbeBacklog(long lo, long hi, long cur)
+        {
+            long d = MinDone(), t = _tail;
+            PcProbe.ScanFrames++;
+            if (d >= t) return;
+            long needText = d, needScan = d, acc = 0, pixText = 0, pixScan = 0;
+            for (long s = d; s < t; s++)
+            {
+                var b = _ring[s % Ring]!; acc += b.PixEst;
+                if (Hits(b, 0, 8000)) { needText = s + 1; pixText = acc; }
+                if (Hits(b, lo, hi) || (cur >= 0 && Hits(b, cur, cur + 2048))) { needScan = s + 1; pixScan = acc; }
+            }
+            PcProbe.ScanBusy++; PcProbe.ScanBacklog += t - d; PcProbe.ScanNeedText += needText - d; PcProbe.ScanNeedScan += needScan - d;
+            PcProbe.ScanPix += acc; PcProbe.ScanPixText += pixText; PcProbe.ScanPixScan += pixScan;
+            if (needText > d || needScan > d) PcProbe.ScanNeedAny++;
+        }
+        private static bool Hits(RBatch b, long lo, long hi) => (b.HasCol && b.Col.Lo < hi && lo < b.Col.Hi) || (b.HasZeta && b.Zeta.Lo < hi && lo < b.Zeta.Hi);
+
         /// <summary>Full join: the open batch published, every batch drawn, the workers' pixel counts folded in, a worker error rethrown.</summary>
         public void Join(string reason)
         {
@@ -641,7 +665,7 @@ public sealed partial class NvGeForce
         private void WaitDone(long target, string reason)
         {
             if (MinDone() >= target) return;
-            long t0 = MtSyncLog ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            long t0 = MtSyncLog || PcProbe.On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             Wake();
             var sw = new SpinWait();
             for (int i = 0; i < SpinIters * 4 && MinDone() < target; i++) sw.SpinOnce(-1);
@@ -656,6 +680,7 @@ public sealed partial class NvGeForce
             }
             Interlocked.Exchange(ref _pw, 0);
             if (MtSyncLog) Note(reason, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+            if (PcProbe.On) { int pd = PcProbe.Depth; PcProbe.WaitTicks[pd] += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PcProbe.Waits[pd]++; }
         }
 
         // ---- the workers ----
@@ -674,7 +699,14 @@ public sealed partial class NvGeForce
                         try
                         {
                             if (MtStressPm != 0) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; if (rng % 1000 < MtStressPm) { if ((rng & 0x100) != 0) Thread.Sleep(0); else Thread.SpinWait((int)(rng >> 20) & 4095); } }
-                            Run(ctx, b, w);
+                            if (PcProbe.On || PcProbe.Planted)
+                            {   // (PcProbe.cs: this worker's time in the batch; each worker writes only its own padded slot)
+                                long t0 = PcProbe.On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                                if (PcProbe.PlantWorker != 0) PcProbe.Burn(PcProbe.PlantWorker);
+                                Run(ctx, b, w);
+                                if (PcProbe.On) { PcProbe.WorkerTicks[w * PcProbe.Pad] += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PcProbe.WorkerBatches[w * PcProbe.Pad]++; }
+                            }
+                            else Run(ctx, b, w);
                         }
                         catch (Exception e) { Interlocked.CompareExchange(ref _err, new InvalidOperationException($"batch {b.Seq} ({(b.Kind == 0 ? "Rankine" : b.Kind == 1 ? "Celsius" : b.Kind == 2 ? "clear" : "2D fill")}, worker {w}): {e.GetType().Name}: {e.Message}", e), null); }
                     }
@@ -699,6 +731,7 @@ public sealed partial class NvGeForce
 
         private void Run(NvGeForce ctx, RBatch b, int w)
         {
+            if (PcProbe.NoPix) return;   // (X86_NVNOPIX: the ceiling test - the batch counts as drawn)
             int sh = MtBandShift, n = N;
             if (b.Kind == 0)
             {
