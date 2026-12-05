@@ -1442,7 +1442,7 @@ def part_e2e(rep, seed, log, with_cert=True):
             sdir = session(c3, "memslow", sd, sd)
             rc_s, v_s, _ = drive(sdir)
             probe()
-            rec("certified memory canary: 2% off (another process's pages) is timed, 4% off is not idle (mem_xproc_tol)",
+            rec("certified memory canary: 2% off (another process's pages) is timed, 4% off is not idle (mem_canary_tol)",
                 n_m > 0 and (v_m or {}).get("reason") != "rig_not_idle" and rc_s == 30 and (v_s or {}).get("reason") == "rig_not_idle"
                 and "mem canary reference" in ((v_s or {}).get("reason_detail") or ""),
                 "rc %s lines %d reason %s / rc %s %s" % (rc_m, n_m, (v_m or {}).get("reason"), rc_s, ((v_s or {}).get("reason_detail") or "")[:90]))

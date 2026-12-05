@@ -244,6 +244,7 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
 
     # ---- the canary reference: guarded by a passing load sample, and one per SESSION
     retries, wait_s, tol = cfg.get("retries", 10), cfg.get("retry_wait_s", 30), cfg["canary_tol"]
+    mtol = cfg.get("mem_canary_tol", tol)
     first = [p for p in plog if p.get("event") == "reference" and p.get("session_ref")]
     sess_ref = (first[0]["canary_ms"], first[0]["mem_canary_ms"]) if first else None
     cell_ref = session.get("canary_ref")
@@ -266,7 +267,7 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
                 got = (E.median([r[0] for r in refs]), E.median([r[1] for r in refs]))
                 for nm, base in (("session's first", sess_ref), ("cell's certified", cell_ref)):
                     for i, cn in ((0, "cpu"), (1, "mem")):
-                        lim = cfg.get("mem_xproc_tol", tol) if i == 1 else tol
+                        lim = mtol if i == 1 else tol
                         if base and abs(got[i] / base[i] - 1) > lim:
                             why.append("%s canary reference %.3f ms vs the %s %.3f" % (cn, got[i], nm, base[i]))
                 if not why:
@@ -290,7 +291,7 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
         log("reference_check", canary_ms=got[0], mem_canary_ms=got[1], session_canary_ms=sess_ref[0],
             session_mem_canary_ms=sess_ref[1])
     # cpu: the session's first reference; mem: this chunk's own reference (its level is per process, see rule.json
-    # mem_xproc_note); the chunk's reference itself agreed with the session's first within mem_xproc_tol above
+    # mem_canary_note); the chunk's reference itself agreed with the session's first within mem_canary_tol above
     ref = (sess_ref[0], got[1])
     added = 0
     while True:
@@ -367,9 +368,9 @@ def _run(sdir, session, sha, cfg, probe, s0, budget_s, say, max_quads=None):
         if smp["busy"] > cfg["busy_max"]:
             reasons.append("post busy %.3f" % smp["busy"])
         for i, nm in ((0, "cpu"), (1, "mem")):
-            if abs(can[i] / ref[i] - 1) > tol:
+            if abs(can[i] / ref[i] - 1) > (tol, mtol)[i]:
                 reasons.append("post %s canary %.3f vs reference %.3f" % (nm, can[i], ref[i]))
-            elif abs(can[i] / (pre["canary_ms"], pre["mem_canary_ms"])[i] - 1) > tol:
+            elif abs(can[i] / (pre["canary_ms"], pre["mem_canary_ms"])[i] - 1) > (tol, mtol)[i]:
                 reasons.append("%s canary moved %.3f -> %.3f" % (nm, (pre["canary_ms"], pre["mem_canary_ms"])[i], can[i]))
         rebooted = smp["uptime_s"] < pre["uptime_s"]
         if rebooted:

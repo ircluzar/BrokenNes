@@ -443,7 +443,7 @@ def pre_check(sample, canary, ref, cfg, min_free_mb):
     if ref and canary:
         if abs(canary[0] / ref[0] - 1) > tol:
             why.append("cpu canary %.3f ms vs reference %.3f" % (canary[0], ref[0]))
-        if abs(canary[1] / ref[1] - 1) > tol:
+        if abs(canary[1] / ref[1] - 1) > cfg.get("mem_canary_tol", tol):
             why.append("mem canary %.3f ms vs reference %.3f" % (canary[1], ref[1]))
     return why
 

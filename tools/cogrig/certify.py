@@ -164,7 +164,7 @@ def plant_check(rows, delta, s_cert=None):
 def loosened(cell):
     """Idle limits of the cell that are looser than the rule's: such a cell is never certified."""
     idl, base, out = cell.get("idle") or {}, RULE["idle"], []
-    for k in ("busy_max", "foreign_max", "canary_tol", "mem_xproc_tol"):
+    for k in ("busy_max", "foreign_max", "canary_tol", "mem_canary_tol"):
         if k in base and idl.get(k, base[k]) > base[k] * (1 + 1e-9):
             out.append("%s %s > %s" % (k, idl[k], base[k]))
     if "foreign_names" in idl and not set(n.lower() for n in base["foreign_names"]) <= set(n.lower() for n in idl["foreign_names"]):
