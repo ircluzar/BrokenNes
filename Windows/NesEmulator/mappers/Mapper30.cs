@@ -27,6 +27,7 @@ public class Mapper30 : IMapper, Bus.IMapperRegisterProbe
     private int chr;                  // currently selected 8KB CHR-RAM bank (0-3)
     private readonly int prgBankMask; // (16KB bank count - 1)
     private readonly bool useFlash;   // true for the battery-backed, self-flashing variant
+    internal bool UsesFlash => useFlash;   // NESLAZY_PRGPAGES: the flash variant's reads (ID mode, overlay) stay on the slow path
 
     // Which mirroring variant of the board this cartridge is - decided once from the header and
     // never again, because it is a solder jumper, not state. See the header comment above.

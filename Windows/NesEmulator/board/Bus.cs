@@ -543,6 +543,38 @@ public class Bus : IBus
 		TryInitializeCores();
 		// Initialize MMC5 audio with IRQ callback into CPU
 		mmc5Audio = new MMC5Audio((irq) => { if (irq) cpu?.RequestIRQ(true); });
+		if (Lazy.PrgPages) RefreshPrgPages();
+	}
+
+	// === NESLAZY_PRGPAGES (NES-LAZY ticket t003, docs: C:/BrokenNes-work/cog/NES-LAZY/MODEL.md) ===
+	// PRG ROM reads at $8000-$FFFF served by the page table (pages[0x80..0xFF] point into cartridge.prgROM) instead of
+	// ReadSlow -> Cartridge.CPURead -> IMapper.CPURead. Only for mapper types whose PRG read is a pure function of
+	// (bank registers, address) with no side effect and no open bus at $8000+: exactly Mapper0, 1, 2, 3, 4, 7 and 30 without
+	// flash (subclasses such as Mapper64/118/119/47 do not qualify: exact type). The pages are rebuilt after every
+	// write to $8000-$FFFF (bank registers) and $5000-$5015 (the MMC5 audio PCM read mode, which watches PRG reads), on state
+	// load, and when Butchering mode or the debugger tap comes or goes; while either is attached, or the MMC5 PCM read mode
+	// is on, every PRG page stays on the slow path. The page record a twin sees is the same as the slow path's (see Read).
+	/// <summary>Rebuilds the PRG ROM pages (NESLAZY_PRGPAGES; a no-op layout of slow-path pages when the mapper does not qualify). Public for hosts that swap the mapper.</summary>
+	public void RefreshPrgPages()
+	{
+		var m = cartridge?.mapper;
+		byte[]? rom = cartridge?.prgROM;
+		bool ok = Lazy.PrgPages && m != null && rom != null && rom.Length > 0 && butcher == null && debugTap == null
+			&& (mmc5Audio == null || !mmc5Audio.PcmReadMode) && PrgPagesExactMapper(m);
+		for (int c = 0x80; c < 0x100; c += 0x20)   // 8 KB chunks: every qualifying mapper banks in units of 8 KB or more
+		{
+			ushort a = (ushort)(c << 8);
+			if (ok && m!.TryCpuToPrgIndex(a, out int i0) && m.TryCpuToPrgIndex((ushort)(a + 0x1FFF), out int i1) && i1 == i0 + 0x1FFF && i0 >= 0 && i1 < rom!.Length)
+				for (int p = 0; p < 0x20; p++) { pages[c + p].data = rom; pages[c + p].offset = i0 + p * 0x100; pages[c + p].writable = false; }
+			else
+				for (int p = 0; p < 0x20; p++) pages[c + p] = default;
+		}
+	}
+	private static bool PrgPagesExactMapper(IMapper m)
+	{
+		var t = m.GetType();
+		return t == typeof(Mapper0) || t == typeof(Mapper2) || t == typeof(Mapper3) || t == typeof(Mapper7)
+			|| t == typeof(Mapper1) || t == typeof(Mapper4) || (t == typeof(Mapper30) && !((Mapper30)m).UsesFlash);
 	}
 
 	/// <summary>
@@ -904,6 +936,7 @@ public class Bus : IBus
 			page.data[page.offset + (address & 0xFF)] = value; return; // RAM fast path (mirrors handled)
 		}
 		WriteSlow(address, value);
+		if (Lazy.PrgPages && (address >= 0x8000 || (address >= 0x5000 && address <= 0x5015))) RefreshPrgPages();   // bank registers / MMC5 PCM read mode
 	}
 
 	private void WriteSlow(ushort address, byte value)
@@ -1018,7 +1051,8 @@ public class Bus : IBus
 	// If source page is internal RAM (0x0000-0x1FFF mirrors) perform a single BlockCopy instead of 256 bus.Read calls.
 	// For now only RAM pages fast path; future: detect linear PRG ROM banks for immediate copy.
 	/// <summary>Butchering mode (corruption/Butcher.cs). Null when off: one null test on the slow paths it filters.</summary>
-	public Butcher? Butcher;
+	public Butcher? Butcher { get => butcher; set { butcher = value; if (Lazy.PrgPages) RefreshPrgPages(); } }   // NESLAZY_PRGPAGES: Butchering mode's CPU pins need the slow path
+	private Butcher? butcher;
 	/// <summary>Butchering mode's own APU writes (a channel drop-out, a stutter replay): straight to the chip, not filtered.</summary>
 	public void ButcherApuWrite(ushort address, byte value) { SyncApu(); activeApu.WriteAPURegister(address, value); }
 
@@ -1235,7 +1269,8 @@ public class Bus : IBus
 	// Null unless the debugger has a read or write watch set. ReadSlow and WriteSlow test it first; the RAM fast path never sees it, so a
 	// watch on RAM masks the RAM pages (DebugMaskRam) and RAM accesses then come through the slow path too. Everything the machine does is
 	// unchanged with the tap on: the same values land in the same places on the same cycles (the debugger's checks prove it frame by frame).
-	public IBusDebugTap? DebugTap;
+	public IBusDebugTap? DebugTap { get => debugTap; set { debugTap = value; if (Lazy.PrgPages) RefreshPrgPages(); } }   // NESLAZY_PRGPAGES: a watch sees PRG reads only on the slow path
+	private IBusDebugTap? debugTap;
 	private bool debugTapBusy;   // re-entry guard: the tapped path calls the original one
 
 	/// <summary>Sends RAM accesses ($0000-$1FFF) through the slow path (where <see cref="DebugTap"/> sees them), or back to the page table.</summary>

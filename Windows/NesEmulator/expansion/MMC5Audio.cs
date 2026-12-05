@@ -140,6 +140,8 @@ namespace NesEmulator
         private const int FrameReload = 7458; // approx
         private int frame;
         private bool PCMRead;
+        /// <summary>True while PRG reads at $8000-$BFFF feed the PCM channel (NESLAZY_PRGPAGES keeps PRG on the slow path then).</summary>
+        public bool PcmReadMode => PCMRead;
         private bool PCMEnableIRQ;
         private bool PCMIRQTriggered;
         private byte PCMVal; // current latched value

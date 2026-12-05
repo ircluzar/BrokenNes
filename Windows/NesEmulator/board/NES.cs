@@ -827,6 +827,7 @@ namespace NesEmulator
 				}
 				else if (st.liveFrame.Length > 0) presentedValid = false;   // the state had nothing on show yet: neither does the reloaded machine
 			} catch { }
+			if (bus.Lazy.PrgPages) bus.RefreshPrgPages();   // NESLAZY_PRGPAGES: the loaded bank registers
 			StateLoaded?.Invoke();
 			#if DIAG_LOG
 			try {
