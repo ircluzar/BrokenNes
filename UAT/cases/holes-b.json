@@ -49,12 +49,11 @@
         "nes"
       ],
       "expect": {
-        "exitCode": 1,
-        "frameBufferHash": "2AEE62E0337CCDC5",
-        "framesRun": 313,
-        "distinctColors": 2,
-        "result": "crashed",
-        "crashInfo": "Bad opcode 93 at AAD9 PC=AADA"
+        "exitCode": 0,
+        "frameBufferHash": "7A3E699B87E2160D",
+        "framesRun": 3000,
+        "distinctColors": 5,
+        "result": "ok"
       }
     },
     {
@@ -151,7 +150,7 @@
       "expect": {
         "exitCode": 0,
         "frameBufferHash": "84A880FD9F4F4D4C",
-        "audioHash": "F51396AC630230D6",
+        "audioHash": "91F4E405FC8CED50",
         "framesRun": 900,
         "distinctColors": 4,
         "result": "ok"
@@ -171,7 +170,7 @@
       "expect": {
         "exitCode": 0,
         "frameBufferHash": "5586F127BD90F4F6",
-        "audioHash": "507134918B4905F5",
+        "audioHash": "8D616C8E601F270D",
         "framesRun": 900,
         "distinctColors": 37,
         "result": "ok"
