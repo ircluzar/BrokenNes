@@ -37,7 +37,7 @@ def in_scope(scope, suite, case):
     kind = case.get('kind', 'romtest')
     if kind == 'benchmark':
         return False
-    if scope == 'hb':
+    if scope in ('hb', 'hc'):
         return True
     nes = kind in ('romtest', 'savestate')
     walls = suite == 'walls'
@@ -59,7 +59,7 @@ def make_cases(root, scope, dst):
     """Writes the scoped copies of the manifests; returns the case ids."""
     os.makedirs(dst, exist_ok=True)
     ids = []
-    src = os.path.join(root, 'repo', 'UAT', 'cases_hb' if scope == 'hb' else 'cases')      # hb: the candidate hole closers (suite holes-b), kept apart from the golden suite
+    src = os.path.join(root, 'repo', 'UAT', 'cases_' + scope if scope in ('hb', 'hc') else 'cases')   # hc: the t104 candidates      # hb: the candidate hole closers (suite holes-b), kept apart from the golden suite
     for f in sorted(os.listdir(src)):
         if not f.endswith('.json'):
             continue

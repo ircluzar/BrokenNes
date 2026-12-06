@@ -25,7 +25,8 @@ p = 'ppus/PPU_FIX.cs'
 op('nes-ppu-oddframe-skip', 'nes', 'nesx', p, 'if (scanline == 261 && scanlineCycle == 340 && oddFrame && (PPUMASK & 0x18) != 0)', 'if (scanline == 261 && scanlineCycle == 340 && !oddFrame && (PPUMASK & 0x18) != 0)', 'the skipped dot falls on even frames')
 op('nes-ppu-finex', 'nes', 'nesx', p, 'fineX = (byte)(value & 0x07);', 'fineX = (byte)(value & 0x03);', 'fine X scroll loses bit 2')
 op('nes-ppu-status-overflow-bit', 'nes', 'nesx', p, 'result = (byte)((status & 0xE0) | (ReadPpuOpenBus() & 0x1F));', 'result = (byte)((status & 0xC0) | (ReadPpuOpenBus() & 0x3F));', '$2002 no longer drives the sprite overflow bit')
-op('nes-ppu-sprite0-x255', 'nes', 'nesx', p, 'if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255) PPUSTATUS |= 0x40;', 'if (i == 0 && sprZeroOnLine && bgPix != 0) PPUSTATUS |= 0x40;', 'sprite 0 hit allowed at x=255')
+# t104: re-targeted. The Workshop defines NES_TWIN, so the #else line t101 changed is not compiled there (an equivalent mutant in every gate run); the #if NES_TWIN copy is the live one.
+op('nes-ppu-sprite0-x255', 'nes', 'nesx', p, 'if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255)', 'if (i == 0 && sprZeroOnLine && bgPix != 0)', 'sprite 0 hit allowed at x=255', nth=1)
 op('nes-ppu-vbl-suppress-dot', 'nes', 'nesx', p, 'if (scanline == 241 && scanlineCycle == 1) suppressVblank = true;', 'if (scanline == 241 && scanlineCycle == 0) suppressVblank = true;', '$2002 race: suppression one dot early')
 op('nes-ppu-8sprite-limit', 'nes', 'nesx', p, 'if (nSprCount == 8)', 'if (nSprCount == 9)', 'nine sprites per line', expect='maybe hole')
 op('nes-state-ppu-oddframe', 'nes', 'nesx', p, ' staticFrameCounter=s.staticFrameCounter; oddFrame=s.oddFrame; RefreshColorMask();', ' staticFrameCounter=s.staticFrameCounter; RefreshColorMask();', 'save state load forgets the odd-frame flag')
@@ -59,7 +60,8 @@ rev('rev-nes-mmc1-consecutive', 'nes', 'nesx', 'd32233e71', 'MMC1 ignores consec
 rev('rev-nes-mmc5-irq-restart', 'nes', 'nes', '11e9ae30b', 'MMC5 scanline IRQ counter restarts every frame (Castlevania III)', 'corpus-m005-mmc5-cv3')
 rev('rev-nes-map33-90', 'nes', 'nes', '682f62c21', 'mappers 33/90 CHR bits and IRQ', 'hole: no case (noted untested when made)')
 rev('rev-nes-2002-3dots', 'nes', 'nesx', 'a547661c5', 'PPUSTATUS reads see the PPU 3 dots later', '')
-rev('rev-nes-4016-openbus', 'nes', 'nesx', 'e7aa2cfb8', '$4016/$4017 open-bus bits 6-7', '')
+# t104: the revert of e7aa2cfb8 no longer compiles (Read4016's signature moved on); the same fix taken out as an operator
+op('rev-nes-4016-openbus', 'nes', 'nesx', 'board/Input.cs', 'result |= (byte)(openBus & 0xC0);', 'result |= 0;', '$4016/$4017 open-bus bits 6-7 (e7aa2cfb8, as an operator)')
 rev('rev-nes-state-undo', 'nes', 'nesx', '5eb468c37', 'save states: CPU_FIX interrupt bookkeeping rides in the state', 'savestate cases')
 rev('rev-nes-poweron-state', 'nes', 'nesx', 'e180872df', 'a power-on state carries its pending reset sequence', 'maybe hole (timeflow replay only)')
 
@@ -112,23 +114,26 @@ rev('rev-gg-shining-force-boot', 'gg', 'console', '89ab48575', 'Shining Force II
 rev('rev-sms-postbios-shadow', 'sms', 'console', 'c6ab26932', 'post-BIOS shadow registers', '')
 rev('rev-sms-fm-hotswap-crash', 'sms', 'console', '7cd7e7a88', 'NES-FM:FIX crash after a hot swap', 'sega-sms-sonic-fm-on-nes / hot-swaps')
 rev('rev-sms-fm-state', 'sms', 'console', '1912d8dfd', 'Japanese FM keeps instruments across a state load or core swap', '')
-rev('rev-psg-nuked-verified', 'sms', 'console', '4760b2733', 'SN76489 verified against Nuked-PSG; Genesis variant', '')
+# t104: 4760b2733 no longer reverts; its core change (the Genesis PSG variant) taken out of the Genesis sound unit as an operator
+op('rev-psg-nuked-verified', 'md', 'console', 'md/MdSoundUnit.cs', 'psg = new Sn76489(t.MasterHz / t.Psg.Divider, machine.SampleRate, PsgVariant.MegaDrive);', 'psg = new Sn76489(t.MasterHz / t.Psg.Divider, machine.SampleRate, PsgVariant.Sega);', 'Genesis PSG variant (period 0/1 flips) lost: the Sega part instead (4760b2733, as an operator)')
 
 # ---------------- Genesis
 m = 'md/'
 op('md-cpu-mulu', 'md', 'console', m+'M68k.Ops2.cs', 'uint result = source * target;', 'uint result = (source * target) & 0x7FFFFFFF;', 'MULU loses bit 31', nth=1)
 op('md-vdp-hint-reload', 'md', 'console', m+'MdVdp.cs', 'else hintCounter = Reg[10];', 'else hintCounter = 0;', 'H-int counter outside the picture is 0')
-op('md-vdp-plane-width', 'md', 'console', m+'MdVdp.cs', 'int widthCells = (Reg[16] & 3) switch { 0 => 32, 1 => 64, 3 => 128, _ => 32 };', 'int widthCells = (Reg[16] & 3) switch { 0 => 32, 1 => 64, 3 => 64, _ => 32 };', '128-cell planes are 64 wide', nth=1, expect='maybe hole')
-op('md-vdp-sat-mask', 'md', 'console', m+'MdVdp.cs', 'int sat = (Reg[5] & (H40 ? 0x7E : 0x7F)) << 9;', 'int sat = (Reg[5] & (H40 ? 0x7C : 0x7F)) << 9;', 'sprite table base loses a bit in H40', nth=1)
+# t104: re-targeted. The t101 site (MdVdp.RenderPlaneDump) is a debugging picture the apps never draw: an equivalent mutant there.
+op('md-vdp-plane-width', 'md', 'console', m+'MdVdpRender.cs', 'int wCells = ws == 1 ? 64 : ws == 3 ? 128 : 32;', 'int wCells = ws == 1 ? 64 : ws == 3 ? 64 : 32;', '128-cell planes are 64 wide (picture renderer)', expect='maybe hole')
+# t104: re-targeted. The t101 site (MdVdp.RebuildSpriteCache) only runs for tools that set the memories directly: an equivalent mutant there.
+op('md-vdp-sat-mask', 'md', 'console', m+'MdVdpRender.cs', 'int sat = (Reg[5] & (H40 ? 0x7E : 0x7F)) << 9;', 'int sat = (Reg[5] & (H40 ? 0x7C : 0x7F)) << 9;', 'sprite table base loses a bit in H40 (sprite line evaluation)', nth=1)
 op('md-ym-dac-enable-bit', 'md', 'console', 'sega/Ym2612.cs', 'else if (address == 0x2B) dacEnable = (value & 0x80) != 0;', 'else if (address == 0x2B) dacEnable = (value & 0x40) != 0;', 'DAC enable from the wrong bit (sound only)')
 op('md-ym-lfo-enable-bit', 'md', 'console', 'sega/Ym2612.cs', 'bool lfoOn = (regs[0x22] & 8) != 0;', 'bool lfoOn = (regs[0x22] & 4) != 0;', 'LFO enable from the wrong bit (sound only)', expect='maybe hole')
 op('md-busreq-polarity', 'md', 'console', m+'BOARD_MD.cs', '(Sound.IsBusGranted(now) ? 0x0000 : 0x0100)', '(Sound.IsBusGranted(now) ? 0x0100 : 0x0000)', 'BUSREQ read polarity', nth=1)
 op('md-svp-regwrite', 'md', 'console', m+'MdSvp.cs', 'case 0x04: tmpv = iramRom[pc]; pc = (pc + 1) & 0xFFFF; RegWrite((op & 0xF0) >> 4, tmpv); break;', 'case 0x04: tmpv = iramRom[pc]; pc = (pc + 1) & 0xFFFF; RegWrite((op & 0x70) >> 4, tmpv); break;', 'SVP load-immediate picks the wrong register', expect='Virtua Racing')
 op('md-state-hint-counter', 'md', 'console', m+'MdVdpState.cs', 'hintCounter = r.ReadInt32();', 'hintCounter = 0 * r.ReadInt32();', 'state load forgets the H-int counter', expect='maybe hole')
-rev('rev-md-titan-refresh', 'md', 'console', '95bb27908', 'refresh due in a VDP port bus cycle is dropped (Titan Overdrive)', 'maybe hole')
-rev('rev-md-hint-pending', 'md', 'console', '536387037', 'H-int counter zero while disabled stays pending', 'maybe hole')
-rev('rev-md-flipped-sprite-limit', 'md', 'console', '9a182b28c', 'flipped sprite cut by the per-line limit', 'maybe hole')
-rev('rev-md-shadow-colour15', 'md', 'console', '7b5834d82', 'low-priority sprite colour 15 follows the shadow state', 'maybe hole')
+# t104: DROPPED rev-md-titan-refresh (95bb27908): the commit adds an experiment that is off by default (RefreshSkipVdp = false, VdpQuantumPhase = 0); taking it out changes nothing the apps run, so it is an equivalent mutant, not a hole
+op('rev-md-hint-pending', 'md', 'console', 'md/MdVdp.cs', 'public static bool HintKeepNonzero = true;', 'public static bool HintKeepNonzero = false;', 'H-int counter zero while disabled stays pending (536387037, its own switch off)')
+op('rev-md-flipped-sprite-limit', 'md', 'console', 'md/MdVdpRender.cs', 'public static bool SpriteCutByTile = true;', 'public static bool SpriteCutByTile = false;', 'flipped sprite cut by the per-line limit (9a182b28c, its own switch off)')
+op('rev-md-shadow-colour15', 'md', 'console', 'md/MdVdpRender.cs', 'public static int SpriteNormalToColour = 14;', 'public static int SpriteNormalToColour = 15;', 'low-priority sprite colour 15 follows the shadow state (7b5834d82, the old range 14-15)')
 rev('rev-md-eeprom-scl-sda', 'md', 'console', 'a45a9aecd', 'EEPROM SCL falling before SDA (NBA Jam)', 'hole: no EEPROM case')
 rev('rev-md-busreq-reentry', 'md', 'console', '84852c7b9', 'sound unit re-entry guard during BUSREQ grant latency', '')
 rev('rev-md-blst-ch3', 'md', 'console', '83e9143e6', 'BLST YM2612 channel-3 special mode crash', 'hole: harvest sound core')
@@ -139,7 +144,7 @@ op('x86-parity-table', 'x86', 'x86', x+'I386.cs', '(byte)((System.Numerics.BitOp
 op('x86-daa-threshold', 'x86', 'x86', x+'I386.Exec.cs', 'if (al > 0x99 || cf != 0) { S8(0, L8(0) + 0x60); Flags |= CF; }', 'if (al > 0x9f || cf != 0) { S8(0, L8(0) + 0x60); Flags |= CF; }', 'DAA high-digit threshold')
 op('x86-cwde', 'x86', 'x86', x+'I386.Exec.cs', 'else R[0] = Sext16(L16(0)); return OK;', 'else R[0] = L16(0); return OK;', 'CWDE zero-extends')
 op('x86-ata-count-zero', 'x86', 'x86', x+'Ata.cs', '_left = _count == 0 ? 256 : _count;', '_left = _count == 0 ? 255 : _count;', 'sector count 0 reads 255 sectors', nth=1, expect='maybe hole')
-rev('rev-x86-pit-missed-periods', 'x86', 'x86', '9be5d42de', 'PIT periods missed while IRQ 0 was masked are dropped', 'maybe hole')
+op('rev-x86-pit-missed-periods', 'x86', 'x86', 'x86/Pit8254.cs', 'public static bool NoTickDrop = Environment.GetEnvironmentVariable("X86_NOTICKDROP") == "1";', 'public static bool NoTickDrop = true;', 'PIT periods missed while IRQ 0 was masked are dropped (9be5d42de, its own switch on)')
 rev('rev-x86-bios-63h', 'x86', 'x86', '088c431ad', 'fixed 63h byte at F000:FFE0 (Win98 VMM)', 'hole: needs Win98')
 
 ids = [m_['id'] for m_ in M]

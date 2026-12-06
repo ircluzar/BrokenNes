@@ -147,9 +147,9 @@
    "kind": "operator",
    "scope": "nesx",
    "file": "Windows/NesEmulator/ppus/PPU_FIX.cs",
-   "find": "if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255) PPUSTATUS |= 0x40;",
-   "replace": "if (i == 0 && sprZeroOnLine && bgPix != 0) PPUSTATUS |= 0x40;",
-   "nth": 0,
+   "find": "if (i == 0 && sprZeroOnLine && bgPix != 0 && x != 255)",
+   "replace": "if (i == 0 && sprZeroOnLine && bgPix != 0)",
+   "nth": 1,
    "why": "sprite 0 hit allowed at x=255",
    "expect": ""
   },
@@ -480,10 +480,13 @@
   {
    "id": "rev-nes-4016-openbus",
    "family": "nes",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "nesx",
-   "commit": "e7aa2cfb8",
-   "why": "$4016/$4017 open-bus bits 6-7",
+   "file": "Windows/NesEmulator/board/Input.cs",
+   "find": "result |= (byte)(openBus & 0xC0);",
+   "replace": "result |= 0;",
+   "nth": 0,
+   "why": "$4016/$4017 open-bus bits 6-7 (e7aa2cfb8, as an operator)",
    "expect": ""
   },
   {
@@ -965,11 +968,14 @@
   },
   {
    "id": "rev-psg-nuked-verified",
-   "family": "sms",
-   "kind": "revert",
+   "family": "md",
+   "kind": "operator",
    "scope": "console",
-   "commit": "4760b2733",
-   "why": "SN76489 verified against Nuked-PSG; Genesis variant",
+   "file": "Windows/NesEmulator/md/MdSoundUnit.cs",
+   "find": "psg = new Sn76489(t.MasterHz / t.Psg.Divider, machine.SampleRate, PsgVariant.MegaDrive);",
+   "replace": "psg = new Sn76489(t.MasterHz / t.Psg.Divider, machine.SampleRate, PsgVariant.Sega);",
+   "nth": 0,
+   "why": "Genesis PSG variant (period 0/1 flips) lost: the Sega part instead (4760b2733, as an operator)",
    "expect": ""
   },
   {
@@ -1001,11 +1007,11 @@
    "family": "md",
    "kind": "operator",
    "scope": "console",
-   "file": "Windows/NesEmulator/md/MdVdp.cs",
-   "find": "int widthCells = (Reg[16] & 3) switch { 0 => 32, 1 => 64, 3 => 128, _ => 32 };",
-   "replace": "int widthCells = (Reg[16] & 3) switch { 0 => 32, 1 => 64, 3 => 64, _ => 32 };",
-   "nth": 1,
-   "why": "128-cell planes are 64 wide",
+   "file": "Windows/NesEmulator/md/MdVdpRender.cs",
+   "find": "int wCells = ws == 1 ? 64 : ws == 3 ? 128 : 32;",
+   "replace": "int wCells = ws == 1 ? 64 : ws == 3 ? 64 : 32;",
+   "nth": 0,
+   "why": "128-cell planes are 64 wide (picture renderer)",
    "expect": "maybe hole"
   },
   {
@@ -1013,11 +1019,11 @@
    "family": "md",
    "kind": "operator",
    "scope": "console",
-   "file": "Windows/NesEmulator/md/MdVdp.cs",
+   "file": "Windows/NesEmulator/md/MdVdpRender.cs",
    "find": "int sat = (Reg[5] & (H40 ? 0x7E : 0x7F)) << 9;",
    "replace": "int sat = (Reg[5] & (H40 ? 0x7C : 0x7F)) << 9;",
    "nth": 1,
-   "why": "sprite table base loses a bit in H40",
+   "why": "sprite table base loses a bit in H40 (sprite line evaluation)",
    "expect": ""
   },
   {
@@ -1081,40 +1087,40 @@
    "expect": "maybe hole"
   },
   {
-   "id": "rev-md-titan-refresh",
-   "family": "md",
-   "kind": "revert",
-   "scope": "console",
-   "commit": "95bb27908",
-   "why": "refresh due in a VDP port bus cycle is dropped (Titan Overdrive)",
-   "expect": "maybe hole"
-  },
-  {
    "id": "rev-md-hint-pending",
    "family": "md",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "console",
-   "commit": "536387037",
-   "why": "H-int counter zero while disabled stays pending",
-   "expect": "maybe hole"
+   "file": "Windows/NesEmulator/md/MdVdp.cs",
+   "find": "public static bool HintKeepNonzero = true;",
+   "replace": "public static bool HintKeepNonzero = false;",
+   "nth": 0,
+   "why": "H-int counter zero while disabled stays pending (536387037, its own switch off)",
+   "expect": ""
   },
   {
    "id": "rev-md-flipped-sprite-limit",
    "family": "md",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "console",
-   "commit": "9a182b28c",
-   "why": "flipped sprite cut by the per-line limit",
-   "expect": "maybe hole"
+   "file": "Windows/NesEmulator/md/MdVdpRender.cs",
+   "find": "public static bool SpriteCutByTile = true;",
+   "replace": "public static bool SpriteCutByTile = false;",
+   "nth": 0,
+   "why": "flipped sprite cut by the per-line limit (9a182b28c, its own switch off)",
+   "expect": ""
   },
   {
    "id": "rev-md-shadow-colour15",
    "family": "md",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "console",
-   "commit": "7b5834d82",
-   "why": "low-priority sprite colour 15 follows the shadow state",
-   "expect": "maybe hole"
+   "file": "Windows/NesEmulator/md/MdVdpRender.cs",
+   "find": "public static int SpriteNormalToColour = 14;",
+   "replace": "public static int SpriteNormalToColour = 15;",
+   "nth": 0,
+   "why": "low-priority sprite colour 15 follows the shadow state (7b5834d82, the old range 14-15)",
+   "expect": ""
   },
   {
    "id": "rev-md-eeprom-scl-sda",
@@ -1194,11 +1200,14 @@
   {
    "id": "rev-x86-pit-missed-periods",
    "family": "x86",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "x86",
-   "commit": "9be5d42de",
-   "why": "PIT periods missed while IRQ 0 was masked are dropped",
-   "expect": "maybe hole"
+   "file": "Windows/NesEmulator/x86/Pit8254.cs",
+   "find": "public static bool NoTickDrop = Environment.GetEnvironmentVariable(\"X86_NOTICKDROP\") == \"1\";",
+   "replace": "public static bool NoTickDrop = true;",
+   "nth": 0,
+   "why": "PIT periods missed while IRQ 0 was masked are dropped (9be5d42de, its own switch on)",
+   "expect": ""
   },
   {
    "id": "rev-x86-bios-63h",
