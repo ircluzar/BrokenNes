@@ -1,0 +1,91 @@
+{
+ "rule_id": "cogrig-hl3",
+ "note": "Any change to a value in this file needs a new rule_id and re-certification of every cell.",
+ "looks": [
+  6,
+  9,
+  12,
+  16
+ ],
+ "T": [
+  0,
+  2,
+  7,
+  21
+ ],
+ "levels_one_sided": [
+  "1/64",
+  "3/512",
+  "19/4096",
+  "429/65536"
+ ],
+ "fixed_alpha_one_sided": 0.025,
+ "keep_floor_frac": 0.6666666666666666,
+ "c_tau": 2.3,
+ "drift_factor": 2.0,
+ "drift_min_n": 9,
+ "dirty_min": 2,
+ "dirty_frac": 0.25,
+ "replacement_min": 2,
+ "replacement_frac": 0.25,
+ "q_max": 4,
+ "idle": {
+  "busy_max": 0.03,
+  "foreign_max": 0.08,
+  "foreign_scope": "the runner's frames span (fgn_cpu) when it reports one, else the whole leg",
+  "canary_note": "memory canary: 16 MiB copies in a fixed layout inside 8 blocks the process keeps (locked), mean without the fastest and slowest block; fresh buffers measure the allocator; the tolerance is unchanged",
+  "canary_tol": 0.01,
+  "mem_canary_tol": 0.03,
+  "mem_canary_note": "canary_tol is for the cpu canary; every memory canary check uses mem_canary_tol. Measured on QUARTZ (x86-sc98 aa_c5/aa_c6, 2026-12-05): inside one chunk process the clean pre/post samples span 1.6% (sd 0.3-0.5%), process references were 1.349, 1.356, 1.363, 1.365-1.381 ms (spread 2.4%); at 1% 13 of 54 A/A quads were dropped, 9 of them for the memory canary alone, and the session ended rig_dirty. A foreign memory load showed as +5..9% (pilot outliers 1.43-1.48 ms). The memory reference of a chunk is its own (cpu: the session's first)",
+  "min_uptime_s": 600,
+  "sample_s": 5,
+  "settle_s": 10,
+  "retry_wait_s": 30,
+  "retries": 10,
+  "primer_gap_s": 900,
+  "foreign_names": [
+   "workshop",
+   "dotnet",
+   "mesen",
+   "emuhawk",
+   "cor64",
+   "node",
+   "chrome",
+   "python",
+   "pwsh",
+   "powershell",
+   "brokennes.mcp"
+  ],
+  "foreign_proc_cpu_s": 0.05
+ },
+ "timeout_factor": 3.0,
+ "cert_days": 14,
+ "cdc_grid": [
+  0.005,
+  0.0075,
+  0.01,
+  0.015,
+  0.02,
+  0.03,
+  0.05
+ ],
+ "cert_keep_at_cdc": 0.93,
+ "cert_s_inflate": 1.10,
+ "cert_keep_at_2cdc": 0.99,
+ "cert_unclear_max": 0.1,
+ "cert_mean_se": 2.6,
+ "cert_sign_p": 0.01,
+ "cert_tail_ratio": 1.5,
+ "cert_tail_block_s": 5.0,
+ "tau_chi2_p20_df6": 3.0701,
+ "head_frac": 0.1,
+ "head_leak_frac_of_cdc": 0.5,
+ "any_look_iid_one_sided": "2.40%",
+ "any_look_worst_one_sided": "1843/65536",
+ "diag": {
+  "twin_k": 4.5,
+  "twin_min": 2,
+  "effect_frac_of_delta": 0.75
+ },
+ "hard_margin_s": 45
+}

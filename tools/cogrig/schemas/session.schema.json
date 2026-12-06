@@ -1,0 +1,229 @@
+{
+ "type": "object",
+ "required": [
+  "schema",
+  "rule_id",
+  "session",
+  "cell",
+  "cert_sha256",
+  "mode",
+  "arms",
+  "runner",
+  "presets",
+  "weights",
+  "q",
+  "seed",
+  "schedule",
+  "looks",
+  "T",
+  "cdc",
+  "delta",
+  "phi",
+  "tau",
+  "expect",
+  "guard",
+  "fixed",
+  "chunk_limit_s",
+  "budget_s",
+  "recipe",
+  "idle",
+  "created",
+  "canary_ref"
+ ],
+ "properties": {
+  "schema": {
+   "enum": [
+    1
+   ]
+  },
+  "rule_id": {
+   "type": "string"
+  },
+  "session": {
+   "type": "string"
+  },
+  "cell": {
+   "type": "string"
+  },
+  "cert_sha256": {
+   "type": "string"
+  },
+  "mode": {
+   "enum": [
+    "switch",
+    "build"
+   ]
+  },
+  "clock": {
+   "enum": [
+    "cpu",
+    "wall"
+   ]
+  },
+  "arms": {
+   "type": "object",
+   "required": [
+    "A",
+    "B"
+   ],
+   "properties": {
+    "A": {
+     "type": "object",
+     "required": [
+      "build",
+      "env"
+     ],
+     "properties": {
+      "build": {
+       "type": "string"
+      },
+      "exe_sha256": [
+       "string",
+       "null"
+      ],
+      "env": {
+       "type": "object"
+      }
+     }
+    },
+    "B": {
+     "type": "object",
+     "required": [
+      "build",
+      "env"
+     ],
+     "properties": {
+      "build": {
+       "type": "string"
+      },
+      "exe_sha256": [
+       "string",
+       "null"
+      ],
+      "env": {
+       "type": "object"
+      }
+     }
+    }
+   }
+  },
+  "runner": {
+   "type": "string"
+  },
+  "presets": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "weights": {
+   "type": "array",
+   "items": {
+    "type": "number"
+   }
+  },
+  "q": {
+   "type": "integer"
+  },
+  "seed": {
+   "type": "string"
+  },
+  "schedule": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "quad",
+     "order"
+    ],
+    "properties": {
+     "quad": {
+      "type": "integer"
+     },
+     "block": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "preset": [
+      "string",
+      "null"
+     ],
+     "order": {
+      "enum": [
+       "ABBA",
+       "BAAB"
+      ]
+     },
+     "replacement": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  "looks": {
+   "type": "array",
+   "items": {
+    "type": "integer"
+   }
+  },
+  "T": {
+   "type": "array",
+   "items": {
+    "type": "integer"
+   }
+  },
+  "cdc": {
+   "type": "number"
+  },
+  "delta": {
+   "type": "number"
+  },
+  "phi": {
+   "type": "number"
+  },
+  "tau": {
+   "type": "number"
+  },
+  "expect": {
+   "enum": [
+    "identical",
+    "different",
+    null
+   ]
+  },
+  "guard": {
+   "type": "boolean"
+  },
+  "fixed": {
+   "type": [
+    "integer",
+    "null"
+   ]
+  },
+  "chunk_limit_s": {
+   "type": "number"
+  },
+  "budget_s": {
+   "type": "number"
+  },
+  "recipe": {
+   "type": "object"
+  },
+  "idle": {
+   "type": "object"
+  },
+  "created": {
+   "type": "string"
+  },
+  "canary_ref": {
+   "type": [
+    "object",
+    "null"
+   ]
+  }
+ },
+ "title": "cogrig session.json: the pre-registration; its sha256 goes in every blocks line and verdict",
+ "$schema": "http://json-schema.org/draft-07/schema#"
+}

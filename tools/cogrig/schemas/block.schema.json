@@ -1,0 +1,304 @@
+{
+ "type": "object",
+ "required": [
+  "quad",
+  "block",
+  "preset",
+  "order",
+  "chunk",
+  "boot_id",
+  "session_sha256",
+  "legs",
+  "pre",
+  "post",
+  "twin_spread",
+  "dirty",
+  "reasons",
+  "y",
+  "rig",
+  "primer"
+ ],
+ "properties": {
+  "quad": {
+   "type": "integer"
+  },
+  "block": {
+   "type": "integer"
+  },
+  "preset": {
+   "type": "string"
+  },
+  "order": {
+   "enum": [
+    "ABBA",
+    "BAAB"
+   ]
+  },
+  "chunk": {
+   "type": "integer"
+  },
+  "boot_id": {
+   "type": "string"
+  },
+  "session_sha256": {
+   "type": "string"
+  },
+  "legs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "pos",
+     "arm",
+     "ms",
+     "rc",
+     "wall_s",
+     "foreign_cpu",
+     "top_foreign",
+     "t0",
+     "t1"
+    ],
+    "properties": {
+     "pos": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "arm": {
+      "enum": [
+       "A",
+       "B"
+      ]
+     },
+     "ms": [
+      "number",
+      "null"
+     ],
+     "clock": {
+      "enum": [
+       "cpu",
+       "wall",
+       null
+      ]
+     },
+     "units": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "hash": [
+      "string",
+      "null"
+     ],
+     "work": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "cpu_ms": [
+      "number",
+      "null"
+     ],
+     "wall_ms": [
+      "number",
+      "null"
+     ],
+     "plant_ms": [
+      "number",
+      "null"
+     ],
+     "warm_ms": [
+      "number",
+      "null"
+     ],
+     "gc": [
+      "string",
+      "null"
+     ],
+     "rc": {
+      "type": "integer"
+     },
+     "wall_s": [
+      "number",
+      "null"
+     ],
+     "tree_cpu_s": [
+      "number",
+      "null"
+     ],
+     "foreign_cpu": [
+      "number",
+      "null"
+     ],
+     "top_foreign": {
+      "type": "array"
+     },
+     "t0": {
+      "type": "string"
+     },
+     "t1": [
+      "string",
+      "null"
+     ],
+     "error": {
+      "type": "string"
+     },
+     "priority": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "head_ms": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "foreign_src": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   }
+  },
+  "pre": {
+   "type": "object",
+   "required": [
+    "busy",
+    "free_mb",
+    "uptime_s",
+    "canary_ms",
+    "mem_canary_ms"
+   ],
+   "properties": {
+    "busy": {
+     "type": "number"
+    },
+    "free_mb": {
+     "type": "number"
+    },
+    "uptime_s": {
+     "type": "number"
+    },
+    "canary_ms": {
+     "type": "number"
+    },
+    "mem_canary_ms": {
+     "type": "number"
+    },
+    "waited_s": {
+     "type": "number"
+    }
+   }
+  },
+  "post": {
+   "type": "object",
+   "required": [
+    "busy",
+    "free_mb",
+    "uptime_s",
+    "canary_ms",
+    "mem_canary_ms"
+   ],
+   "properties": {
+    "busy": {
+     "type": "number"
+    },
+    "free_mb": {
+     "type": "number"
+    },
+    "uptime_s": {
+     "type": "number"
+    },
+    "canary_ms": {
+     "type": "number"
+    },
+    "mem_canary_ms": {
+     "type": "number"
+    },
+    "waited_s": {
+     "type": "number"
+    }
+   }
+  },
+  "twin_spread": [
+   "number",
+   "null"
+  ],
+  "dirty": {
+   "type": "boolean"
+  },
+  "reasons": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "y": [
+   "number",
+   "null"
+  ],
+  "replaces": {
+   "type": "integer"
+  },
+  "rig": {
+   "type": "object",
+   "required": [
+    "host",
+    "probe",
+    "rig_sha",
+    "python",
+    "priority",
+    "dotnet_env",
+    "build_sha"
+   ],
+   "properties": {
+    "host": {
+     "type": "string"
+    },
+    "probe": {
+     "enum": [
+      "real",
+      "fake"
+     ]
+    },
+    "rig_sha": {
+     "type": "string"
+    },
+    "python": {
+     "type": "string"
+    },
+    "priority": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "dotnet_env": {
+     "type": "object"
+    },
+    "build_sha": {
+     "type": "object",
+     "required": [
+      "A",
+      "B"
+     ]
+    }
+   }
+  },
+  "primer": {
+   "type": [
+    "object",
+    "null"
+   ]
+  }
+ },
+ "title": "cogrig blocks.jsonl: one line per quad (a dirty quad may hold fewer than 4 legs)",
+ "$schema": "http://json-schema.org/draft-07/schema#"
+}

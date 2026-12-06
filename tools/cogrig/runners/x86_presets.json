@@ -1,0 +1,170 @@
+{
+ "aoe": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--apu",
+   "SB16_D072",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\hd_aoeC.img",
+   "--hdd2",
+   "C:\\BrokenNes-work\\x86bench\\states\\hd_aoeD.img",
+   "--cd",
+   "C:\\BrokenNes-work\\x86_cds\\age_of_empires.iso"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\aoe_st_a23.bin"
+ },
+ "gf256": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--video",
+   "geforce",
+   "--apu",
+   "SB16_D072",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\gf256_q2_c.img",
+   "--cd",
+   "C:\\BrokenNes-work\\x86_cds\\quake2.cue"
+  ],
+  "env": {},
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\gf256_q2_timedemo.bin"
+ },
+ "q2": {
+  "args": [
+   "--machine",
+   "WIN98-P3-866",
+   "--video",
+   "fx5200",
+   "--mem",
+   "256",
+   "--apu",
+   "SB16_D072",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\q2_win98_fx5200_2gb.img",
+   "--hdd2",
+   "C:\\BrokenNes-work\\x86bench\\states\\q2_game.n98d"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\q2_demostart.bin"
+ },
+ "qdos": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\qdos_quakedos.img"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\qdos_p166_f4500.bin"
+ },
+ "qdos_386": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--cpu",
+   "386DX+387",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\qdos_quakedos.img"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\qdos_386_s30000.bin"
+ },
+ "qdos_486": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--cpu",
+   "486DX2",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\qdos_quakedos.img"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\qdos_486dx2_s9000.bin"
+ },
+ "qdos_dx4": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--cpu",
+   "486DX4",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\qdos_quakedos.img"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\qdos_486dx4_s6000.bin"
+ },
+ "qdos_p2": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--cpu",
+   "P2",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\qdos_quakedos.img"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\qdos_p2_s701.bin"
+ },
+ "qdos_p3": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--cpu",
+   "P3",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\qdos_quakedos.img"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\qdos_p3_s301.bin"
+ },
+ "sc98": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--apu",
+   "SB16_D072",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\hd_scpairC_256.img",
+   "--hdd2",
+   "C:\\BrokenNes-work\\x86bench\\states\\hd_scpairD.img",
+   "--cd",
+   "C:\\BrokenNes-work\\x86_cds\\starcraft_xp_cd1.iso"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\sc98_st_sbingame2.bin"
+ },
+ "voodoo": {
+  "args": [
+   "--machine",
+   "WIN98-P166-VOODOO",
+   "--hdd",
+   "C:\\BrokenNes-work\\x86bench\\states\\voodoo_hd_q2.img",
+   "--cd",
+   "C:\\BrokenNes-work\\x86_cds\\quake2.cue"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "state": "C:\\BrokenNes-work\\x86bench\\states\\voodoo_st_q16.bin"
+ }
+}
