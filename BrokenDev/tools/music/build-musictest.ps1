@@ -17,6 +17,9 @@
                   format, the bend decoders, the PRG offset of each array, the title and the loop-length bytes, the region size, the
                   period table's hash, the ROM's hash) and <Out>\musictest.mlb. NESFab does not build byte-for-byte reproducibly (a few
                   strings change places), so FruityHost midi-test compares the bundled template with a fresh build by what it does.
+  -Mode album     a FULL REBUILD of a many-song AudioPlayer (its track picker): -Mid lists the MIDIs in play order, each track named after
+                  its file (lowercase identifier, at most 24 characters); built as -Mode song builds one song (VRUN's converter, its 1280-byte
+                  channel cap, bends/duty/noise volume on). Writes <Out>\<Name>.nes, .mlb, music_data.fab and build_report.json.
   -Mode song      a FULL REBUILD of a one-song AudioPlayer for -Mid (no padding, bends on, bend decoders where its streams have
                   bend opcodes, as the game would build it): the reference the template + patch path is compared with. Writes <Out>\<Name>.nes, <Out>\<Name>.mlb, <Out>\music_data.fab, <Out>\build_report.json.
 
@@ -28,10 +31,10 @@
   BrokenDev\tools\music\build-musictest.ps1 -Mode song -Mid P:\...\think.mid -Name think -Out C:\temp\think
 #>
 param(
-    [ValidateSet('template', 'song')][string]$Mode = 'template',
+    [ValidateSet('template', 'song', 'album')][string]$Mode = 'template',
     [string]$Vrun = '',
     [string]$Out = '',
-    [string]$Mid = '',
+    [string[]]$Mid = @(),
     [string]$Name = 'song',
     [string]$Work = ''
 )
@@ -86,9 +89,9 @@ if (-not $bash) { Write-Host 'missing prerequisite: Git Bash'; exit 2 }
 $py = $null
 foreach ($cand in (Get-BdPythonCandidates)) { $r = Invoke-BdProcess -FilePath $cand -Arguments @('-I', '-c', 'import sys; print(sys.version_info[0])') -TimeoutSec 60; if ($r.ExitCode -eq 0 -and $r.Output -match '^3') { $py = $cand; break } }
 if (-not $py) { Write-Host 'missing prerequisite: Python 3'; exit 2 }
-if ($Mode -eq 'song') {
-    if (-not $Mid -or -not (Test-Path -LiteralPath $Mid)) { Write-Host "-Mode song needs -Mid <file.mid> (got '$Mid')"; exit 2 }
-    $Mid = (Resolve-Path -LiteralPath $Mid).Path
+if ($Mode -ne 'template') {
+    if ($Mid.Count -eq 0 -or ($Mode -eq 'song' -and $Mid.Count -ne 1)) { Write-Host "-Mode $Mode needs -Mid <file.mid>$(if ($Mode -eq 'album') { ',<file.mid>...' }) (got '$($Mid -join ',')')"; exit 2 }
+    $Mid = @($Mid | ForEach-Object { if (-not (Test-Path -LiteralPath $_)) { Write-Host "no such MIDI: $_"; exit 2 }; (Resolve-Path -LiteralPath $_).Path })
 }
 
 # ---- the scratch copy: only what the AudioPlayer build reads (the VRUN tree itself is never written) ----
@@ -134,14 +137,27 @@ $track = if ($Mode -eq 'template') { 'song' } else { $Name }
 if ($Mode -eq 'template') {
     $r = Invoke-BdProcess -FilePath $py -Arguments @('-I', (Join-Path $here 'make_test_mid.py'), (Join-Path $proj 'song.mid')) -TimeoutSec 60
     if ($r.ExitCode -ne 0) { Write-Host $r.Output; exit 1 }
-} else { Copy-Item -LiteralPath $Mid -Destination (Join-Path $proj 'song.mid') -Force }
+} elseif ($Mode -eq 'song') { Copy-Item -LiteralPath $Mid[0] -Destination (Join-Path $proj 'song.mid') -Force }
 # The template's title is the longest the player draws (24 characters): the plugin writes the song's own name over it.
 $title = if ($Mode -eq 'template') { $TemplateTitle } else { $Name.ToUpperInvariant() }
 # Pitch bends: the plugin converts every song with bends on (a song without bends converts exactly as without), so both modes ask VRUN's build
 # for them. The template gets the bend decoders on its three tonal channels whatever its own song holds (any song can be patched in); a full
 # rebuild gets them where its streams have bend opcodes, as the game would.
 $bendKeys = if ($Mode -eq 'template') { ', "bends": true, "bend_decoders": "all", "duty": true, "duty_decoders": "all", "noise_volume": true, "noise_volume_decoders": "all"' } else { ', "bends": true, "duty": true, "noise_volume": true' }
+if ($Mode -eq 'album') {
+    $tr = New-Object System.Collections.Generic.List[string]; $seen = @{}
+    for ($i = 0; $i -lt $Mid.Count; $i++) {
+        $tn = ([System.IO.Path]::GetFileName($Mid[$i]) -split '\.')[0].ToLowerInvariant() -replace '[^a-z0-9_]', '_'
+        if ($tn -notmatch '^[a-z]') { $tn = "t$tn" }
+        if ($tn.Length -gt 24) { $tn = $tn.Substring(0, 24) }
+        if ($seen.ContainsKey($tn)) { Write-Host "two album MIDIs give the track name '$tn'"; exit 2 }; $seen[$tn] = 1
+        Copy-Item -LiteralPath $Mid[$i] -Destination (Join-Path $proj "song$i.mid") -Force
+        $tr.Add('{"name": "' + $tn + '", "title": "' + $tn.ToUpperInvariant().Replace('_', ' ') + '", "midi": "song' + $i + '.mid"' + $bendKeys + '}')
+    }
+    [System.IO.File]::WriteAllText((Join-Path $proj 'roster.json'), ('{ "title": "' + $Name.ToUpperInvariant().Replace('_', ' ') + '", "tracks": [ ' + ($tr -join ', ') + ' ] }'), $utf8)
+} else {
 [System.IO.File]::WriteAllText((Join-Path $proj 'roster.json'), ('{ "title": "BROKENNES2 MIDI TEST", "tracks": [ {"name": "' + $track + '", "title": "' + $title + '", "midi": "song.mid"' + $bendKeys + '} ] }'), $utf8)
+}
 $basePre = [System.IO.File]::ReadAllText((Join-Path $scratch 'src\audioplayer\prebuild.sh')).Replace("`r`n", "`n")
 
 # ---- build with VRUN's own build.sh (the template twice, with two loop-length sentinels: see set_loop_frames.py) ----
@@ -194,7 +210,7 @@ if ($Mode -eq 'template') {
 $b = Invoke-Build $SentinelA 'build.log'
 $romBytes = [System.IO.File]::ReadAllBytes($rom)
 
-if ($Mode -eq 'song') {
+if ($Mode -ne 'template') {
     Copy-Item -LiteralPath $rom -Destination (Join-Path $Out "$Name.nes") -Force
     Copy-Item -LiteralPath $mlb -Destination (Join-Path $Out "$Name.mlb") -Force
     Copy-Item -LiteralPath (Join-Path $proj 'music_data.fab') -Destination (Join-Path $Out 'music_data.fab') -Force
