@@ -111,6 +111,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Config = config with { MemoryMB = Math.Max(1, memBytes >> 20) };
         MemKb = memBytes / 1024;
         Cpu = cpu == null || cpu.Legacy ? new I386(config.CpuGen, memBytes, this) : new I386(cpu, memBytes, this);
+        if (Cpu.Strict) Cpu.OnShutdown = CpuResetRequest;   // NT strict: a shutdown cycle (triple fault) resets the machine, as the chipset does
         if (cpu != null && !cpu.Legacy)
         {
             InstructionsPerSecond = cpu.Ips;

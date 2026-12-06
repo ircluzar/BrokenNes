@@ -1003,7 +1003,7 @@ public sealed partial class I386
         }
         Flags &= FlagsMask; Flags |= 2;
         _ccMask = 0;
-        return Intr && (Flags & IF) != 0 ? END : OK;
+        return (Intr && (Flags & IF) != 0) || _strict ? END : OK;
     }
 
     private bool Enter(uint allocsz, int level)
@@ -1188,7 +1188,7 @@ public sealed partial class I386
             SetSp(sp + (uint)(3 * n), _spm);
             NextIp = newip;
         }
-        return Intr && (Flags & IF) != 0 ? END : OK;
+        return (Intr && (Flags & IF) != 0) || _strict ? END : OK;
     }
 
     private bool Int(uint no)
@@ -1819,6 +1819,7 @@ public sealed partial class I386
             case 0xee: return K(Out(8, (int)L16(2)));
             case 0xef: return K(Out(V, (int)L16(2)));
 
+            case 0xf1: if (_strict) return Icebp(); return K(Throw0(EX_UD));
             case 0xf4: if (Cpl != 0) return K(Throw(EX_GP, 0)); Halt = true; return END;
             case 0xf5: { int cf = GetCF(); _ccMask &= ~CF; Flags = SetBit(Flags, cf == 0, CF); return OK; }
             case 0xf6: return K(Grp3(8));
@@ -1937,6 +1938,7 @@ public sealed partial class I386
                 {
                     case 0:
                         uint nc = R[rm];
+                        if (_strict && (nc & 0x80000001) == 0x80000000 && !Mut("no_pgpe")) return K(Throw(EX_GP, 0));   // PG without PE
                         if (_hasFpu) nc |= 0x10;   // ET is hardwired on a chip with its FPU
                         if (((nc ^ Cr0) & (CR0_PG | CR0_WP | 1)) != 0) TlbClear();
                         Cr0Log?.Invoke(Cr0, nc);
@@ -1949,8 +1951,8 @@ public sealed partial class I386
                 }
                 return OK;
             }
-            case 0x21: { if (!Fetch8(out uint modrm)) return FAIL; R[modrm & 7] = Dr[(modrm >> 3) & 7]; return OK; }
-            case 0x23: { if (!Fetch8(out uint modrm)) return FAIL; Dr[(modrm >> 3) & 7] = R[modrm & 7]; return OK; }
+            case 0x21: { if (_strict) return MovDrStrict(false); if (!Fetch8(out uint modrm)) return FAIL; R[modrm & 7] = Dr[(modrm >> 3) & 7]; return OK; }
+            case 0x23: { if (_strict) return MovDrStrict(true); if (!Fetch8(out uint modrm)) return FAIL; Dr[(modrm >> 3) & 7] = R[modrm & 7]; return OK; }
             case 0x24: case 0x26: return K(Fetch8(out _));
             case 0x31: return Rdtsc(); // RDTSC: legacy = the instruction count (deterministic; tiny386 reads the host clock), a model = its clock
             case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: case 0x48: case 0x49: case 0x4a: case 0x4b: case 0x4c: case 0x4d: case 0x4e: case 0x4f: // CMOVcc (P6)
@@ -2087,7 +2089,7 @@ public sealed partial class I386
             case 0: if (_mod == 3) SReg(V, _rm, SegSel[SEG_LDT]); else Store16(ref _meml, SegSel[SEG_LDT]); return OK;
             case 1: if (_mod == 3) SReg(V, _rm, SegSel[SEG_TR]); else Store16(ref _meml, SegSel[SEG_TR]); return OK;
             case 2: if (Cpl != 0) return K(Throw(EX_GP, 0)); return K(SetSeg(SEG_LDT, v));
-            case 3: if (Cpl != 0) return K(Throw(EX_GP, 0)); return K(SetSeg(SEG_TR, v));
+            case 3: if (Cpl != 0) return K(Throw(EX_GP, 0)); if (_strict) return K(LtrStrict(v)); return K(SetSeg(SEG_TR, v));
             default:
             {
                 if (!VerRW(v, _reg == 5, out bool zf)) return FAIL;

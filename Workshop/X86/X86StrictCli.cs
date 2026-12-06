@@ -50,6 +50,10 @@ public static class X86StrictCli
     }
 
     private const uint CodeLin = 0x10000;
+    /// <summary>--nt: the cells run on the NT-strict P3 (CpuModel.PentiumIIINt) instead of the Pentium II baseline.</summary>
+    private static CpuModel Model = CpuModel.PentiumII;
+    /// <summary>--mutants: the strict mutant id the next cell runs with (I386.StrictMutant).</summary>
+    private static int Mutant;
     private static byte[] Cat(params byte[][] parts) => parts.SelectMany(p => p).ToArray();
     private static byte[] B(params byte[] b) => b;
     private static byte[] D(uint v) => new[] { (byte)v, (byte)(v >> 8), (byte)(v >> 16), (byte)(v >> 24) };
@@ -60,7 +64,7 @@ public static class X86StrictCli
     private static (I386 c, Bus bus) MakeReal()
     {
         var bus = new Bus();
-        var c = new I386(CpuModel.PentiumII, 2 * 1024 * 1024, bus);
+        var c = new I386(Model, 2 * 1024 * 1024, bus) { StrictMutant = Mutant };
         for (int n = 0; n < 32; n++)
         {
             uint stub = 0x600 + (uint)n * 8;
@@ -110,7 +114,7 @@ public static class X86StrictCli
     private static (I386 c, Bus bus) MakePm()
     {
         var bus = new Bus();
-        var c = new I386(CpuModel.PentiumII, 2 * 1024 * 1024, bus);
+        var c = new I386(Model, 2 * 1024 * 1024, bus) { StrictMutant = Mutant };
         c.ResetPm(CodeLin);
         Desc(c, 0x08, 0, 0xfffff, 0x9a, 0xc);
         Desc(c, 0x10, 0, 0xfffff, 0x92, 0xc);
@@ -137,7 +141,21 @@ public static class X86StrictCli
     private static readonly byte[] Ltr18 = Cat(B(0xb8), D(0x18), B(0x0f, 0x00, 0xd8));   // MOV EAX,18h; LTR AX
     private static byte[] JmpFar(uint sel) => Cat(B(0xea), D(0), B((byte)sel, 0));
 
-    private sealed record Cell(string Id, string Group, bool Control, string Rule, Func<(bool pass, string seen)> Run);
+    private sealed record Cell(string Id, string Group, bool Control, string Rule, Func<(bool pass, string seen)> Run, string? Mut = null);
+
+    /// <summary>Gates 0-19 to the landing pads (EBX = EEEE00nn; HLT).</summary>
+    private static void Gates(I386 c) { for (int n = 0; n < 20; n++) Gate(c, n, CodeLin + 0x200 + (uint)n * 16); }
+
+    /// <summary>Paging on: page directory 4000h, one page table 5000h identity-mapping 0-4 MB (present, writable, user), except page
+    /// 20000h (read-only) and page 21000h (not present). CR0.WP on.</summary>
+    private static void Paging(I386 c)
+    {
+        Put32(c, 0x4000, 0x5000 | 7);
+        for (uint p = 0; p < 1024; p++) Put32(c, 0x5000 + p * 4, (p << 12) | 7);
+        Put32(c, 0x5000 + 0x20 * 4, 0x20000 | 5);
+        Put32(c, 0x5000 + 0x21 * 4, 0);
+        c.Cr3 = 0x4000; c.Cr0 |= 0x80010000;
+    }
 
     /// <summary>FNINIT; FLDCW [200h]; FLD1; FLD qword [210h] (3.0); FDIVP; then <paramref name="tail"/>.</summary>
     private static Ran Third(ushort cw, byte[] tail) => Real(Cat(B(0xdb, 0xe3, 0xd9, 0x2e, 0x00, 0x02, 0xd9, 0xe8, 0xdd, 0x06, 0x10, 0x02, 0xde, 0xf9), tail), c =>
@@ -335,11 +353,104 @@ public static class X86StrictCli
             uint sw = Get16(r.C, CodeLin + 0x240);
             return ((sw & 0x241) == 0x241, r.Seen + $", FSW {sw:x4}");
         }),
+
+        // ---------------- W1: NT strictness (error codes, #DF task gate, RF, TSC, CPUID) ----------------
+        new("exc.pf_err_w", "errcodes", false, "#PF on a write to a read-only page with CR0.WP at CPL 0: error code 3 (P | W), CR2 = the address", () =>
+        {
+            var r = Pm(Cat(B(0xa3), D(0x20004)), c => { Gates(c); Paging(c); });
+            return (r.FirstExc == 14 && r.Exc[0].err == 3 && r.C.Cr2 == 0x20004 && r.C.R[3] == 0xeeee000e, r.Seen + $", err {(r.Exc.Count > 0 ? r.Exc[0].err : 0):x} CR2 {r.C.Cr2:x}");
+        }, "pf_err_nowrite"),
+        new("exc.pf_err_u", "errcodes", false, "#PF on a user read of a not-present page: error code 4 (U, not P)", () =>
+        {
+            var r = Pm(Cat(B(0xa1), D(0x21000)), c => { Gates(c); Paging(c); c.Cpl = 3; });
+            return (r.FirstExc == 14 && r.Exc[0].err == 4 && r.C.Cr2 == 0x21000, r.Seen + $", err {(r.Exc.Count > 0 ? r.Exc[0].err : 0):x} CR2 {r.C.Cr2:x}");
+        }, "pf_err_nouser"),
+        new("exc.gp_err", "errcodes", false, "MOV DS with a selector past the GDT limit: #GP(selector)", () =>
+        {
+            var r = Pm(Cat(B(0xb8), D(0x48), B(0x8e, 0xd8)), Gates);
+            return (r.FirstExc == 13 && r.Exc[0].err == 0x48 && r.C.R[3] == 0xeeee000d, r.Seen + $", err {(r.Exc.Count > 0 ? r.Exc[0].err : 0):x}");
+        }, "segerr_zero"),
+        new("exc.np_err", "errcodes", false, "MOV DS with a not-present data descriptor: #NP(selector)", () =>
+        {
+            var r = Pm(Cat(B(0xb8), D(0x30), B(0x8e, 0xd8)), c => { Gates(c); Desc(c, 0x30, 0, 0xfffff, 0x12, 0xc); c.GdtLimit = 0x3f; });
+            return (r.FirstExc == 11 && r.Exc[0].err == 0x30 && r.C.R[3] == 0xeeee000b, r.Seen + $", err {(r.Exc.Count > 0 ? r.Exc[0].err : 0):x}");
+        }, "segerr_zero"),
+        new("exc.ss_err", "errcodes", false, "MOV SS with a not-present stack descriptor: #SS(selector)", () =>
+        {
+            var r = Pm(Cat(B(0xb8), D(0x38), B(0x8e, 0xd0)), c => { Gates(c); Desc(c, 0x38, 0, 0xfffff, 0x12, 0xc); c.GdtLimit = 0x3f; });
+            return (r.FirstExc == 12 && r.Exc[0].err == 0x38 && r.C.R[3] == 0xeeee000c, r.Seen + $", err {(r.Exc.Count > 0 ? r.Exc[0].err : 0):x}");
+        }, "segerr_zero"),
+        new("exc.df_err", "exceptions", false, "#DF pushes error code 0 and the faulting EIP; #GP / #NP pair as in exc.df", () =>
+        {
+            var r = Pm(Cat(B(0xb8), D(0x30), B(0x8e, 0xe0)), c => { Gates(c); Gate(c, 13, 0, false); Gate(c, 11, 0, false); });
+            uint esp = r.C.R[4];
+            return (r.C.R[3] == 0xeeee0008 && Get32(r.C, esp) == 0 && Get32(r.C, esp + 4) == CodeLin + 5, r.Seen + $", [esp] {Get32(r.C, esp):x} [esp+4] {Get32(r.C, esp + 4):x}");
+        }, "df_err_one"),
+        new("exc.df_taskgate", "exceptions", false, "NT's #DF: gate 8 is a task gate (TSS B): the double fault runs in its own task", () =>
+        {
+            var r = Pm(Cat(Ltr18, B(0xb8), D(0x30), B(0x8e, 0xe0)), c =>
+            {
+                Gates(c); Gate(c, 13, 0, false); Gate(c, 11, 0, false);
+                Put32(c, 0x1000 + 8 * 8, 0x20u << 16); Put32(c, 0x1000 + 8 * 8 + 4, 0x8500);
+            });
+            return (r.C.R[3] == 0xcafe0001 && r.C.SegSel[I386.SEG_TR] == 0x20 && r.Abort == null, r.Seen + $", EBX {r.C.R[3]:x} TR {r.C.SegSel[I386.SEG_TR]:x}");
+        }, "no_df"),
+        new("exc.restore", "exceptions", false, "a delivery that faults leaves no trace: CPL 3 #UD into a ring-0 gate whose TSS stack (SS0 = a 4 KB segment, ESP0 = 10h) faults; #SS twice -> #DF -> shutdown, ESP / SS still the ring-3 ones", () =>
+        {
+            uint ss0 = 0;
+            var r = Pm(B(0x0f, 0x0b), c =>
+            {
+                Gates(c); Desc(c, 0x38, 0, 0xfff, 0x92, 0x4); c.GdtLimit = 0x3f;
+                c.SegSel[I386.SEG_TR] = 0x18; c.SegBase[I386.SEG_TR] = 0x2000; c.SegLimit[I386.SEG_TR] = 0x67; c.SegFlags[I386.SEG_TR] = 0x89;
+                Put32(c, 0x2004, 0x10); Put32(c, 0x2008, 0x38);
+                c.Cpl = 3; ss0 = c.SegSel[I386.SEG_SS];
+            });
+            return (r.C.InShutdown && r.C.R[4] == 0x9000 && r.C.SegSel[I386.SEG_SS] == ss0, r.Seen + $", shutdown {r.C.InShutdown}, ESP {r.C.R[4]:x} SS {r.C.SegSel[I386.SEG_SS]:x}");
+        }, "no_restore"),
+        new("dbg.rf", "debug", false, "execute breakpoint, handler sets RF in the pushed EFLAGS and IRETs: the instruction runs once, one #DB", () =>
+        {
+            // MOV EAX, target; MOV DR0, EAX; MOV EAX, 1; MOV DR7, EAX; target: NOP; MOV EBX, 5555h; HLT. Gate 1 -> 10400h: OR dword [ESP+8], 10000h; IRETD
+            var code = Cat(B(0xb8), D(CodeLin + 16), B(0x0f, 0x23, 0xc0), B(0xb8), D(1), B(0x0f, 0x23, 0xf8), B(0x90), B(0xbb), D(0x5555));
+            var r = Pm(code, c => { Gates(c); Gate(c, 1, CodeLin + 0x400); Array.Copy(B(0x81, 0x4c, 0x24, 0x08, 0x00, 0x00, 0x01, 0x00, 0xcf), 0, c.Mem, CodeLin + 0x400, 9); });
+            int dbs = r.Exc.Count(e => e.no == 1);
+            return (r.C.R[3] == 0x5555 && dbs == 1, r.Seen + $", EBX {r.C.R[3]:x}, #DB x{dbs}");
+        }, "no_rf"),
+        new("dbg.tf_int", "debug", false, "TF set, then INT 5: no single-step trap after INT n (the handler starts with TF clear)", () =>
+        {
+            var r = Real(B(0x9c, 0x58, 0x0d, 0x00, 0x01, 0x50, 0x9d, 0xcd, 0x05));
+            return (r.Vec == 5, r.Seen);
+        }, "tf_after_int"),
+        new("tsc.tsd", "tsc", false, "CR4.TSD at CPL 3: RDTSC is #GP(0)", () =>
+        {
+            var r = Pm(Cat(B(0x0f, 0x31), B(0xbb), D(0x12345678)), c => { Gates(c); c.Cr4 |= 4; c.Cpl = 3; });
+            return (r.FirstExc == 13 && r.Exc[0].err == 0 && r.C.R[3] != 0x12345678, r.Seen);
+        }, "no_tsd"),
+        new("tsc.cpl0", "tsc", false, "CR4.TSD at CPL 0: RDTSC runs; two reads 3 instructions apart increase", () =>
+        {
+            var r = Pm(Cat(B(0x0f, 0x31), B(0x89, 0xc6), B(0x90), B(0x0f, 0x31), B(0x29, 0xf0)), c => { Gates(c); c.Cr4 |= 4; });
+            return (r.Exc.Count == 0 && (int)r.C.R[0] > 0, r.Seen + $", delta {(int)r.C.R[0]}");
+        }, "tsc_frozen"),
+        new("cpuid.p3", "cpuid", false, "the NT machine's CPUID: GenuineIntel, max leaf 2, family 6 model 8, EDX TSC + DE + CX8 + SEP + CMOV + FXSR + SSE", () =>
+        {
+            var r = Real(Cat(B(0x66, 0x31, 0xc0, 0x0f, 0xa2, 0x66, 0x89, 0xc6, 0x66, 0x89, 0xdf), B(0x66, 0xb8), D(1), B(0x0f, 0xa2)));
+            uint need = 0x4 | 0x10 | 0x100 | 0x800 | 0x8000 | 0x1000000 | 0x2000000;
+            return (r.C.R[6] == 2 && r.C.R[7] == 0x756e6547 && (r.C.R[0] & 0xff0) == 0x680 && (r.C.R[2] & need) == need, r.Seen + $", max {r.C.R[6]} sig {r.C.R[0]:x} edx {r.C.R[2]:x}");
+        }, "cpuid_p2"),
+    };
+
+    private static readonly Dictionary<string, string> OldMut = new()
+    {
+        ["dbg.tf"] = "no_tf", ["dbg.icebp"] = "no_icebp", ["dbg.exec"] = "no_execbp", ["dbg.data"] = "no_databp", ["dbg.dr6bits"] = "no_dr6bits",
+        ["dbg.dr4de"] = "no_dr4de", ["dbg.gd"] = "no_gd", ["dbg.cpl3"] = "no_drcpl", ["dbg.tss_t"] = "no_tbit", ["exc.df"] = "no_df",
+        ["exc.triple"] = "no_shutdown", ["exc.rm_idtlimit"] = "no_rm_idtlimit", ["task.ltr_busy"] = "no_ltrbusy", ["task.ltr_type"] = "no_ltrtype",
+        ["task.busy"] = "no_tsbusy", ["task.limit"] = "no_tslimit", ["cr.pg_nope"] = "no_pgpe", ["seg.accessed"] = "no_accessed",
     };
 
     public static int Run(string[] args)
     {
         string? json = null, only = null;
+        if (args.Contains("--nt")) Model = CpuModel.PentiumIIINt;
+        if (args.Contains("--mutants")) return RunMutants(args);
         for (int i = 1; i < args.Length - 1; i++) { if (args[i] == "--json") json = args[i + 1]; if (args[i] == "--only") only = args[i + 1]; }
         var pick = only?.Split(',').ToHashSet();
         var rows = new List<string>(); int pass = 0, total = 0, ctlFail = 0, ctl = 0;
@@ -355,5 +466,28 @@ public static class X86StrictCli
         Console.WriteLine($"x86strict: {pass} of {total} strict cells pass; controls {ctl - ctlFail} of {ctl}");
         if (json != null) File.WriteAllText(json, "{\"pass\": " + pass + ", \"total\": " + total + ", \"controls\": " + ctl + ", \"controlFails\": " + ctlFail + ", \"cells\": [\n" + string.Join(",\n", rows) + "\n]}\n");
         return ctlFail == 0 ? 0 : 1;
+    }
+
+    /// <summary>--nt --mutants: every strict cell that passes clean must FAIL with its own mutant (I386.StrictMutant). Exit 1 if a mutant survives.</summary>
+    private static int RunMutants(string[] args)
+    {
+        int killed = 0, total = 0, survived = 0;
+        foreach (var cell in Cells())
+        {
+            string? mut = cell.Mut ?? (OldMut.TryGetValue(cell.Id, out var m) ? m : null);
+            if (mut == null) continue;
+            Mutant = 0;
+            bool clean; try { clean = cell.Run().pass; } catch { clean = false; }
+            if (!clean) { Console.WriteLine($"SKIP {cell.Id,-16} fails clean (no mutant test)"); continue; }
+            Mutant = Array.IndexOf(I386.StrictMutants, mut);
+            bool ok; string seen;
+            try { (ok, seen) = cell.Run(); } catch (Exception e) { ok = false; seen = "threw " + e.GetType().Name; }
+            Mutant = 0;
+            total++;
+            if (!ok) killed++; else survived++;
+            Console.WriteLine($"{(ok ? "SURVIVED" : "KILLED  ")} {cell.Id,-16} mutant {mut,-16} ||  {seen}");
+        }
+        Console.WriteLine($"x86strict mutants: {killed} of {total} killed, {survived} survived");
+        return survived == 0 ? 0 : 1;
     }
 }

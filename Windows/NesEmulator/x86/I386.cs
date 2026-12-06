@@ -130,6 +130,7 @@ public sealed partial class I386
         Gen = gen;
         Model = model;
         _legacy = model.Legacy;
+        _strict = !model.Legacy && model.Strict;
         _hasFpu = !_legacy && model.Fpu; _has486 = !_legacy && model.Ops486; _hasCpuid = !_legacy && model.Cpuid;
         _has586 = !_legacy && model.Ops586; _hasMmx = !_legacy && model.Mmx; _has686 = !_legacy && model.Ops686; _hasSse = !_legacy && model.Sse;
         _repCost16 = RepCosts(model);
@@ -400,6 +401,7 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool TranslateLaddr(ref OptAddr res, int rwm, uint laddr, int size, int cpl)
     {
+        if (_dbData) DataBp(laddr, size, rwm);   // (strict mode with a data breakpoint armed only)
         if ((Cr0 & CR0_PG) != 0)
         {
             uint lpgno = laddr >> 12;
@@ -470,6 +472,7 @@ public sealed partial class I386
     private bool Translate8r(ref OptAddr res, int seg, uint addr)
     {
         uint laddr = SegBase[seg] + addr;
+        if (_dbData) DataBp(laddr, 1, 1);
         if (!SegCheck(seg)) return false;
         if (!LimitOk(seg, addr, 1)) return false;
         if ((Cr0 & CR0_PG) != 0)
@@ -857,6 +860,7 @@ public sealed partial class I386
             if ((seg == SEG_DS || seg == SEG_ES || seg == SEG_FS || seg == SEG_GS) && !s) return Throw(EX_GP, sel & ~3u);
             if (!p) return Throw(seg == SEG_SS ? EX_SS : EX_NP, sel & ~3u);
         }
+        if (_strict && s && (w2 & 0x100) == 0 && (sel & ~3u) != 0 && !Mut("no_accessed")) { if (!MarkAccessed(sel)) return false; w2 |= 0x100; }
         uint s0 = SegSel[seg], b0 = SegBase[seg], f0 = SegFlags[seg], l0 = SegLimit[seg];
         SegSel[seg] = sel;
         SegBase[seg] = (w1 >> 16) | ((w2 & 0xff) << 16) | (w2 & 0xff000000);
@@ -903,7 +907,7 @@ public sealed partial class I386
         Array.Clear(Dr);
         _ccMask = 0; SegGen++;
         TlbClear();
-        Excno = 0; Excerr = 0;
+        Excno = 0; Excerr = 0; InShutdown = false;
     }
 
     /// <summary>tiny386 cpui386_reset_pm: flat 32-bit protected mode at <paramref name="startAddr"/> (CS 0x08, SS/DS/ES 0x10).</summary>
@@ -954,6 +958,7 @@ public sealed partial class I386
     public long TicksExec1;
     public void Step(int stepcount)
     {
+        if (_strict) { StepStrict(stepcount); return; }
         if (Debug != null && Debug.Stop) return;
         if ((Flags & IF) != 0 && Intr)
         {

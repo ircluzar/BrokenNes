@@ -28,6 +28,9 @@ public sealed record CpuModel
     public bool Ops586 { get; init; }      // RDTSC, CMPXCHG8B, RDMSR / WRMSR, CR4
     public bool Mmx { get; init; }
     public bool Ops686 { get; init; }      // P6: CMOVcc, FCMOVcc, FCOMI / FUCOMI(P), RDPMC, SYSENTER / SYSEXIT, hint NOPs 0F 18-1F, MTRR / P6 MSRs, CR4.PCE
+    /// <summary>NT-class strictness (X86-STRICT W1): #DF / shutdown, task-switch faults, LTR checks, debug registers + #DB (TF, DR0-7, ICEBP),
+    /// MOV DR privilege. Off on every Windows 98 / DOS model, so their runs stay bit-exact (the strict code is never reached).</summary>
+    public bool Strict { get; init; }
     public bool Sse { get; init; }         // P3: SSE, the MMX extensions, FXSAVE / FXRSTOR, CR4.OSFXSR / OSXMMEXCPT, #XM
     public uint Signature { get; init; }   // CPUID 1 EAX: family << 8 | model << 4 | stepping
     public uint FeatureEdx { get; init; }  // CPUID 1 EDX
@@ -98,6 +101,9 @@ public sealed record CpuModel
         Signature = 0x0686, FeatureEdx = 0x1 | 0x4 | 0x10 | 0x20 | 0x80 | 0x100 | 0x800 | 0x1000 | 0x8000 | 0x800000 | 0x1000000 | 0x2000000, ClockHz = 866_000_000, Cpi = P2Cpi,
     }.EnvOverride();
 
+    /// <summary>The NT-class machine's CPU: the Pentium III 866 with <see cref="Strict"/> on (Windows 2000 / XP). Its own id, so states never cross.</summary>
+    public static CpuModel PentiumIIINt => PentiumIII with { Id = "P3NT", Name = "Intel Pentium III 866 MHz (NT strict)", Strict = true };
+
     /// <summary>Bisect switches (measurement only): X86_CPUID_SIG / X86_CPUID_EDX (hex) replace CPUID 1 EAX / EDX.</summary>
     private CpuModel EnvOverride()
     {
@@ -108,7 +114,7 @@ public sealed record CpuModel
         return m;
     }
 
-    public static readonly string[] Ids = { "LEGACY", "386DX", "386DX+387", "486DX", "486DX2", "486DX4", "P55C", "P2", "P3" };
+    public static readonly string[] Ids = { "LEGACY", "386DX", "386DX+387", "486DX", "486DX2", "486DX4", "P55C", "P2", "P3" };   // (P3NT is parsed but not listed: the per-model CPU suites stay as they were)
 
     /// <summary>"P55C", "P55C@200", "486DX2@50", "386DX@40"...: a preset, optionally at another clock (MHz). Null if unknown.</summary>
     public static CpuModel? Parse(string s)
@@ -121,7 +127,7 @@ public sealed record CpuModel
             "LEGACY" => LegacyModel(), "386DX" or "386" => I386DX, "386DX+387" => I386DXFpu, "486DX" or "486" => I486DX,
             "486DX2" => I486DX2, "486DX4" => I486DX4, "P55C" or "PMMX" or "P166MMX" or "PENTIUMMMX" => PentiumMmx,
             "P2" or "PII" or "P2-400" or "DESCHUTES" or "PENTIUMII" => PentiumII,
-            "P3" or "PIII" or "P3-866" or "COPPERMINE" or "PENTIUMIII" => PentiumIII, _ => null,
+            "P3" or "PIII" or "P3-866" or "COPPERMINE" or "PENTIUMIII" => PentiumIII, "P3NT" or "P3-866-NT" => PentiumIIINt, _ => null,
         };
         if (m == null) return null;
         if (mhz.Length > 0) { if (m.Legacy || !int.TryParse(mhz, out int f) || f < 1 || f > 2000) return null; m = m.WithClock(f); }
@@ -285,8 +291,8 @@ public sealed partial class I386
     private int Rdtsc()
     {
         if (_legacy) { R[0] = (uint)Cycle; R[2] = (uint)((ulong)Cycle >> 32); return OK; }
-        if ((Cr4 & CR4_TSD) != 0 && Cpl != 0) return K(Throw(EX_GP, 0));
-        ulong t = ReadTsc();
+        if ((Cr4 & CR4_TSD) != 0 && Cpl != 0 && !(_strict && Mut("no_tsd"))) return K(Throw(EX_GP, 0));
+        ulong t = _strict && Mut("tsc_frozen") ? 0 : ReadTsc();
         R[0] = (uint)t; R[2] = (uint)(t >> 32);
         return OK;
     }
@@ -421,6 +427,7 @@ public sealed partial class I386
                 R[3] = BitConverter.ToUInt32(v, 0); R[2] = BitConverter.ToUInt32(v, 4); R[1] = BitConverter.ToUInt32(v, 8);
                 break;
             }
+            case 1 when _strict && Mut("cpuid_p2"): R[0] = 0x0652; R[3] = 0; R[1] = 0; R[2] = Model.FeatureEdx & ~0x3000000u; break;
             case 1: R[0] = Model.Signature; R[3] = _hasSse ? 2u : 0u; R[1] = 0; R[2] = Model.FeatureEdx; break;   // EBX brand index 02h = Pentium III (Coppermine tells Celeron / P3 / Xeon apart by it; Win98 SE names the CPU from it)
             // leaf 2 (P6): cache / TLB descriptors of a Deschutes with 512 KB L2: 01 ITLB 4K, 02 ITLB 4M, 03 DTLB 4K, 43 L2 512 KB, 08 L1I 16 KB,
             // 04 DTLB 4M, 0C L1D 16 KB (AL = 1: one call)
