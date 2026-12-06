@@ -253,9 +253,6 @@ namespace NesEmulator
             }
         }
 
-        /// <summary>True when $5010 bit 0 (PCM read mode) is set: only then does a PRG read ($8000-$BFFF) change this chip (<see cref="ReadROMTrigger"/>).</summary>
-        public bool PcmReadMode => PCMRead;
-
         /// <summary>NES-LAZY t002 (MMC5DEBT): the same as <see cref="Step"/>(n), in lumps between frame-counter clocks (cycle for cycle identical
         /// state after it; the bus's shadow twin and --mmc5fuzz prove it). Within a lump the pulses' reload events are counted, not run.</summary>
         public void StepLump(int n)
