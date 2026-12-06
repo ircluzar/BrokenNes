@@ -10,7 +10,9 @@ namespace BrokenNes.Workshop.Gb;
 /// <summary>
 /// Headless Game Boy runs for the compatibility climb.
 ///   --gbrun --rom game.gb|game.zip [--model dmg|cgb] [--frames N] [--png-at f1,f2,...] [--out dir] [--tag name]
-///           [--input "f:Btn+Btn,f:,..."] [--wav out.wav] [--sav file] [--sav-out file] [--blank-sram 00] [--hash]
+///           [--input "f:Btn+Btn,f:,..."] [--wav out.wav] [--sav file] [--sav-out file] [--blank-sram 00] [--hash] [--sound-log file]
+/// --sound-log: every CPU write to the sound registers and wave RAM ($FF10-$FF3F) as "frame|$FFxx|$vv" (frame = frames completed
+/// before the write), the NES write log's shape, for a register-by-register comparison with Mesen (console templates, phase 3).
 /// Buttons: Right Left Up Down A B Select Start. "--input 120:Start,126:" holds Start on frames 120-125.
 /// </summary>
 internal static class GbRunCli
@@ -74,6 +76,13 @@ internal static class GbRunCli
                 lastRegion = r; lastPc = pc;
             };
         }
+        StreamWriter? soundLog = null;
+        if (Opt("sound-log", "") is { Length: > 0 } slPath)
+        {
+            soundLog = new StreamWriter(slPath) { NewLine = "\n" };
+            soundLog.WriteLine("# frame|addr|value  CPU writes to $FF10-$FF3F (Workshop --gbrun --sound-log)");
+            board.Cpu.DebugInterpose(new SoundLogBus(board.Cpu, (a, v) => soundLog.WriteLine($"{board.FrameCount}|${a:X4}|${v:X2}")));
+        }
         var samples = new List<short>();
         var buf = new short[16384];
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -88,6 +97,7 @@ internal static class GbRunCli
             if (shots.Contains(f + 1)) GbTestCli.SaveFrame(board, Path.Combine(outDir, $"{tag}_f{f + 1}.png"));
             if (board.Cpu.Locked) { Console.WriteLine($"CPU LOCKED at frame {f + 1}, PC=${board.Cpu.PC:X4}"); break; }
         }
+        soundLog?.Dispose();
         foreach (var t in trace) Console.WriteLine(t);
         if (wav != "") MixLabWav.Write(wav, samples.ToArray(), board.Apu.SampleRate);
         string savOut = Opt("sav-out", sav);
@@ -122,6 +132,19 @@ internal static class GbRunCli
         }
         return d;
     }
+}
+
+/// <summary>--sound-log: forwards every access to the CPU's real bus and reports the writes to $FF10-$FF3F.</summary>
+internal sealed class SoundLogBus(CPU_GB cpu, Action<ushort, byte> onWrite) : IGbCpuBus
+{
+    private IGbCpuBus Real => cpu.DebugRealBus;
+    public byte Read(ushort address) => Real.Read(address);
+    public void Write(ushort address, byte value) { if (address is >= 0xFF10 and <= 0xFF3F) onWrite(address, value); Real.Write(address, value); }
+    public void Idle() => Real.Idle();
+    public byte PendingInterrupts => Real.PendingInterrupts;
+    public void AcknowledgeInterrupt(int bit) => Real.AcknowledgeInterrupt(bit);
+    public bool Stop() => Real.Stop();
+    public void StopOpcode() => Real.StopOpcode();
 }
 
 internal static class MixLabWav
