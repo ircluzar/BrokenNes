@@ -22,7 +22,10 @@ param(
     [string]$Projects = 'C:\Users\philt\OneDrive\Documents\PROJECTS',
     [string]$FruityHost = '',
     [string]$Python = 'py -3.10',
-    [string]$Sf2 = $env:MNES_SF2
+    [string]$Sf2 = $env:MNES_SF2,
+    [string]$Sgdk = '',   # md: SGDK 2.11's folder, passed to the game's build-musictest.ps1 -Sgdk (empty: that script's own default)
+    [int]$MaxDriftMs = 0  # sf2it.py's tick-grid drift limit over the whole song (0: sf2it's own 20 ms); long songs with no grid that
+                          # close fail with 'no tick grid within 20 ms drift' and need a larger one (the fence's [tempo] line reports it)
 )
 $ErrorActionPreference = 'Stop'
 $flpDir = Split-Path -Parent $PSScriptRoot           # BrokenDev\tools\music\flp
@@ -59,6 +62,11 @@ if ($Flp) {
     $sfargs = @((Join-Path $snesTree 'tools\music\sf2it.py'), (Join-Path $w "$name.mid"), '-o', $it, '--report', (Join-Path $w 'fltest.rep.json'))
     $pre = Join-Path $w "$name.presets.json"
     if (Test-Path $pre) { $sfargs += @('--presets', $pre) }
+    if ($MaxDriftMs -gt 0) {
+        $cfg = Join-Path $w 'sf2it.config.json'
+        ('{"max_drift": ' + ($MaxDriftMs / 1000.0).ToString([Globalization.CultureInfo]::InvariantCulture) + '}') | Set-Content $cfg -Encoding ascii
+        $sfargs += @('--config', $cfg)
+    }
     Invoke-Py @sfargs | Out-Null
     $fargs = @((Join-Path $flpDir 'supervrun_fence.py'), (Join-Path $w "$name.fence.json"), $id, $it, (Join-Path $w 'fltest.rep.json'), '--snes', $snesTree, '--md', (Join-Path $Projects 'SuperVRUN_MD_dev'), '--dos', (Join-Path $Projects 'SuperVRUN_DOS_dev'))
     $report = Invoke-Py @fargs
@@ -92,6 +100,7 @@ switch ($Engine) {
         $ps = Join-Path $Projects 'SuperVRUN_MD_dev\musictest\build-musictest.ps1'
         $a = @('-NoProfile', '-File', $ps, '-Name', $label, '-Out', $build)
         if ($it) { $a += @('-Fl', $it) }
+        if ($Sgdk) { $a += @('-Sgdk', $Sgdk) }
         $log = Join-Path $w 'build.log'
         & pwsh @a *> $log
         if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 25 | ForEach-Object { Write-Host "   $_" }; Fail "MD build-musictest.ps1 (log $log)" }
