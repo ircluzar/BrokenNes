@@ -10,6 +10,7 @@
   4b. the x86 PC console ('pc' in -Consoles; Butchering mode and the fuzzer do not cover it): the CPU checks (--x86test), the device programs
       (--x86dev), the sound engines and cards with their save states (--x86engines, --x86cards), and a FreeDOS session on each x86 CPU core
       (I386, I386_D074: boot, menus, state round trip) when the toolkit's FreeDOS image is here,
+  4d. the console template songs (UAT/templates-stage.ps1; -Skip templates),
   5. writes <Out>\report.md (and report.json): each group's verdict, every failure, every fuzz finding with its one-line repro.
   Exit code 1 when anything failed. Long: run it in the background (Start-Process / a second terminal).
 
@@ -202,6 +203,16 @@ if ($runPc -and $Skip -notcontains 'x86') {
     }
     if (-not (Test-Path $fd)) { $det += "x86session: not run (no FreeDOS image at $fd)" }
     $groups['x86 PC console'] = [pscustomobject]@{ ok = (($det | Where-Object { $_ -notlike 'x86session: not run*' }).Count -eq 0); line = "$okN of $($runs.Count) runs pass"; details = $det }
+}
+
+# ---- 4d. console templates (SNES_Album_dev docs/console-templates-plan.md phase 6): template songs vs goldens.json, the deliberate bug, toolchain rows (SKIP with a reason when missing)
+if ($Skip -notcontains 'templates') {
+    Note "console templates" White
+    $td = Join-Path $Out 'templates'
+    $ErrorActionPreference = 'Continue'; $tl = & powershell -NoProfile -File (Join-Path $PSScriptRoot 'templates-stage.ps1') -Out $td 2>&1 | ForEach-Object { "$_" }; $ErrorActionPreference = 'Stop'
+    $sum = $tl | Where-Object { $_ -match '^templates: (\d+) pass, (\d+) fail, (\d+) skip' } | Select-Object -Last 1
+    $tf = if ($sum -match 'templates: \d+ pass, (\d+) fail') { [int]$Matches[1] } else { 1 }
+    $groups['Console templates'] = [pscustomobject]@{ ok = ($tf -eq 0 -and $sum); line = $(if ($sum) { $sum -replace '^templates: ', '' } else { 'no summary (see templates	emplates.txt)' }); details = @($tl | Where-Object { $_ -match '^(FAIL|SKIP)' }) }
 }
 
 # ---- 5. report

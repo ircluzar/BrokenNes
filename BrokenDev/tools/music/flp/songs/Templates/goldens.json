@@ -1,0 +1,434 @@
+{
+  "about": "Console templates (SNES_Album_dev docs/console-templates-plan.md phase 6): per <song>.<console> the sha256 of the back end's output (nes/gb/gbc/gg/sms: the music-test ROM; md/snes: the MNES MIDI; dos: the Vaults AdLib .opl) and the fence summary. Checked by FruityHost flp-test --only templates; rows under 'toolchain' are checked by UAT/templates-stage.ps1.",
+  "exports": {
+    "brk.nes": {
+      "sha256": "cbf82317088fca4540b57a3cd715082d1d1299120821bd26ae558cc1d76a2a5c",
+      "bytes": 524304,
+      "fence": "0 caveat(s)"
+    },
+    "brk.gb": {
+      "sha256": "3fb244b569455a55c3b2e0ba7087760f19f691db89cc9a48cb9677e36e32e29d",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 5 played differently, 10 inside"
+    },
+    "brk.gbc": {
+      "sha256": "3fb244b569455a55c3b2e0ba7087760f19f691db89cc9a48cb9677e36e32e29d",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 5 played differently, 10 inside"
+    },
+    "brk.gg": {
+      "sha256": "a675fdd27282f062f130ec0017a3041e27ab994b2d2fad45f253cf5c35856a0a",
+      "bytes": 1032192,
+      "fence": "1 over the limit, 8 played differently, 7 inside"
+    },
+    "brk.sms": {
+      "sha256": "4999cd7e043aa035d247934874afd7b111e0b09e6d6d65a73760c1645a07c348",
+      "bytes": 524288,
+      "fence": "1 over the limit, 3 played differently, 11 inside"
+    },
+    "brk.md": {
+      "sha256": "cbc2e2db4162f82a8e880cf6df7f59f6c16201b2dacda70ebfab9c493c90e41e",
+      "bytes": 8702,
+      "fence": "Super VRUN MD: 0 over the limit, 9 played differently, 5 inside"
+    },
+    "brk.dos": {
+      "sha256": "ebbf50c80f97cc3b5d8487011601549692cdd801d536b8158a2bfa2a4638df4e",
+      "bytes": 6749,
+      "fence": "Vaults DOS (AdLib, composed in FL): 0 over the limit, 5 played differently, 3 inside"
+    },
+    "drn.nes": {
+      "sha256": "fad56408d83e693baf1d2d3fc1d2fea41dc0e3450101f0e4895800c25196ce6a",
+      "bytes": 524304,
+      "fence": "0 caveat(s)"
+    },
+    "drn.gb": {
+      "sha256": "e0aabe7abed10b69466fc3d6fa78ebfa5ee702c46eda46780857afb725470266",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 4 played differently, 9 inside"
+    },
+    "drn.gbc": {
+      "sha256": "e0aabe7abed10b69466fc3d6fa78ebfa5ee702c46eda46780857afb725470266",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 4 played differently, 9 inside"
+    },
+    "drn.gg": {
+      "sha256": "54e5c0019da7167bdb0b08720cd2b7d7995abedcb42a0d3e4f921751a44e4c6e",
+      "bytes": 1032192,
+      "fence": "2 over the limit, 7 played differently, 6 inside"
+    },
+    "drn.sms": {
+      "sha256": "7d88a6186189d533325e793bc61ba909f1b3ecdc0270ea40dd1130eae9bfc499",
+      "bytes": 524288,
+      "fence": "2 over the limit, 3 played differently, 10 inside"
+    },
+    "drn.md": {
+      "sha256": "fa2547f2577ec25cc4285c38828aa6c34bc744ce7f4cfe5364a1599f0291a35a",
+      "bytes": 12422,
+      "fence": "Super VRUN MD: 0 over the limit, 10 played differently, 5 inside"
+    },
+    "drn.dos": {
+      "sha256": "7d5934cb6de96c9a38272e3c8ba9ce54478cc100026cc7a1acf11b0b2a67f32e",
+      "bytes": 9255,
+      "fence": "Vaults DOS (AdLib, composed in FL): 0 over the limit, 5 played differently, 3 inside"
+    },
+    "pt.nes": {
+      "sha256": "8e9c32f4729e03eb9a0b2b174d659acba21cd3ce96b2386e4c5dd951951677d6",
+      "bytes": 524304,
+      "fence": "1 caveat(s)"
+    },
+    "pt.gb": {
+      "sha256": "fab2f83ff15ed4dfffcb00ce47d54d564d58fcb7c718589a14b9cd28511aedc6",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 5 played differently, 10 inside"
+    },
+    "pt.gbc": {
+      "sha256": "fab2f83ff15ed4dfffcb00ce47d54d564d58fcb7c718589a14b9cd28511aedc6",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 5 played differently, 10 inside"
+    },
+    "pt.gg": {
+      "sha256": "2145c11444567ce726462867e8947bf2845e535df27b8f046b0a3cbcdb16d98d",
+      "bytes": 1032192,
+      "fence": "2 over the limit, 9 played differently, 7 inside"
+    },
+    "pt.sms": {
+      "sha256": "7cfaf65a99c4e9334cc278da95dd79160a7d12329046ea218f5ffe717847917b",
+      "bytes": 524288,
+      "fence": "2 over the limit, 5 played differently, 11 inside"
+    },
+    "pt.md": {
+      "sha256": "9b39f2bb8748f07f2fcafadb3e8d4d08446184238ae1ea9cd14041897780869c",
+      "bytes": 7558,
+      "fence": "Super VRUN MD: 0 over the limit, 12 played differently, 6 inside"
+    },
+    "pt.dos": {
+      "sha256": "08baaa37717ed3d8265302d81b1ef8cdd56ac30e191cf8c7a0884b7434e0db4b",
+      "bytes": 4173,
+      "fence": "Vaults DOS (AdLib, composed in FL): 1 over the limit, 5 played differently, 3 inside"
+    },
+    "sldng.nes": {
+      "sha256": "8acc44c1c8fa72cdfdc5a69cc354e459be0501749dd95bcbb6de894b638d6e0b",
+      "bytes": 524304,
+      "fence": "0 caveat(s)"
+    },
+    "sldng.gb": {
+      "sha256": "94d7782119c7c780ea0ebd7d99fa7c0913d36a45e604ddace1a2f29310d9cee1",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 5 played differently, 10 inside"
+    },
+    "sldng.gbc": {
+      "sha256": "94d7782119c7c780ea0ebd7d99fa7c0913d36a45e604ddace1a2f29310d9cee1",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 5 played differently, 10 inside"
+    },
+    "sldng.gg": {
+      "sha256": "2fd5b014a0048a1966747791affe57c609250c574c1478a4be2fa31b8efcc925",
+      "bytes": 1032192,
+      "fence": "1 over the limit, 8 played differently, 7 inside"
+    },
+    "sldng.sms": {
+      "sha256": "5bc73b0110f549b30d2aaeb3f8a58bf234b1e4fbddba85ca3e9dea97861d6e01",
+      "bytes": 524288,
+      "fence": "1 over the limit, 3 played differently, 11 inside"
+    },
+    "sldng.md": {
+      "sha256": "9e0a159efe022a8e58c4f49ea6fc4db2474156cca2bb0b89dc0a61e1744411de",
+      "bytes": 9527,
+      "fence": "Super VRUN MD: 0 over the limit, 9 played differently, 5 inside"
+    },
+    "sldng.dos": {
+      "sha256": "8a6241b174b2804fe94f74ed67bb6df02cad088b0c330bdc1f69e71d9d332bda",
+      "bytes": 7090,
+      "fence": "Vaults DOS (AdLib, composed in FL): 0 over the limit, 5 played differently, 3 inside"
+    },
+    "tnnr.nes": {
+      "sha256": "67cfca9c6addcebb55aeab3e1d204dca8fa31cbb25d1eb4de84275a601f2673c",
+      "bytes": 524304,
+      "fence": "0 caveat(s)"
+    },
+    "tnnr.gb": {
+      "sha256": "0c61699417745b47104eb7479e0e897ba19447560c43696a98175cc60aebb511",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 3 played differently, 10 inside"
+    },
+    "tnnr.gbc": {
+      "sha256": "0c61699417745b47104eb7479e0e897ba19447560c43696a98175cc60aebb511",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 3 played differently, 10 inside"
+    },
+    "tnnr.gg": {
+      "sha256": "238fdf5b07b89270d13c1b30f056e3e66b1733e2e30cbabdd6fb7137fcb985f9",
+      "bytes": 1032192,
+      "fence": "0 over the limit, 5 played differently, 9 inside"
+    },
+    "tnnr.sms": {
+      "sha256": "edd8246a1132532a59da83923650467204a97e56d0ef0f4b62f85aed01af26e3",
+      "bytes": 524288,
+      "fence": "0 over the limit, 2 played differently, 12 inside"
+    },
+    "tnnr.md": {
+      "sha256": "5d669d0651ebd08d8589926a5a4cd310b4f149d2aaecdf73640e09a0d0041f28",
+      "bytes": 11888,
+      "fence": "Super VRUN MD: 0 over the limit, 8 played differently, 5 inside"
+    },
+    "tnnr.dos": {
+      "sha256": "9e0e5b646d0188fd99ba8601e68c0181e36561b1b9f1b40b3536cb5c6d3317bc",
+      "bytes": 8712,
+      "fence": "Vaults DOS (AdLib, composed in FL): 0 over the limit, 4 played differently, 3 inside"
+    },
+    "vrun_baropen.nes": {
+      "sha256": "d3d82017ec9878f55df203fee4afbf7be57c0685c87e387ab4ce1166f57b74ef",
+      "bytes": 524304,
+      "fence": "1 caveat(s)"
+    },
+    "vrun_baropen.gb": {
+      "sha256": "d11d926d3691f17310b2b9da851b3657934dd582b437cf60642756446ebffabf",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 5 played differently, 11 inside"
+    },
+    "vrun_baropen.gbc": {
+      "sha256": "d11d926d3691f17310b2b9da851b3657934dd582b437cf60642756446ebffabf",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 5 played differently, 11 inside"
+    },
+    "vrun_baropen.gg": {
+      "sha256": "95e241559d40b7e650a857f67f5a11ed9d510d6ec58959aee0a43ff1ca63aa24",
+      "bytes": 1032192,
+      "fence": "1 over the limit, 8 played differently, 9 inside"
+    },
+    "vrun_baropen.sms": {
+      "sha256": "8e37902242f07b7bcb6efd45c40d6cc184e194abffaf0236a25026a2c970fc32",
+      "bytes": 524288,
+      "fence": "1 over the limit, 4 played differently, 13 inside"
+    },
+    "vrun_baropen.md": {
+      "sha256": "62045dc03f578c3cc04a887f0d583e82f75254d0af55b498c323f50275bde308",
+      "bytes": 6433,
+      "fence": "Super VRUN MD: 0 over the limit, 11 played differently, 6 inside"
+    },
+    "vrun_baropen.dos": {
+      "sha256": "2ff4e87711a3fb5b57978fd79469d96acb89f3cf9c2af93e15ec46fc6592b78c",
+      "bytes": 4024,
+      "fence": "Vaults DOS (AdLib, composed in FL): 1 over the limit, 5 played differently, 3 inside"
+    },
+    "vrun_baropen.snes": {
+      "sha256": "7b97db8229dd85816bcc51a1cb75c7073780fc9666598698b219ccb0a77cca7e",
+      "bytes": 6439,
+      "fence": "Super VRUN SNES: 0 over the limit, 7 played differently, 9 inside"
+    },
+    "vrun_boss.nes": {
+      "sha256": "dfe0349a0f4c1d04c035d34b5695215d7620767ff01f7930e5f7123396ce0a21",
+      "bytes": 524304,
+      "fence": "1 caveat(s)"
+    },
+    "vrun_boss.gb": {
+      "sha256": "f2b7b271b4c99973ce97f3d20ce9641b09f8ee8551e18d2ba4ec1155dc279e37",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 4 played differently, 9 inside"
+    },
+    "vrun_boss.gbc": {
+      "sha256": "f2b7b271b4c99973ce97f3d20ce9641b09f8ee8551e18d2ba4ec1155dc279e37",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 4 played differently, 9 inside"
+    },
+    "vrun_boss.gg": {
+      "sha256": "05374a0f94675fcf7d85c91e8822d8a63f1c6a1965b2c8969966000a9c62a18b",
+      "bytes": 1032192,
+      "fence": "2 over the limit, 5 played differently, 8 inside"
+    },
+    "vrun_boss.sms": {
+      "sha256": "78fc3d96c0be083b51618634eead907deb04ee0480e5032169c7459047824f1f",
+      "bytes": 524288,
+      "fence": "2 over the limit, 2 played differently, 12 inside"
+    },
+    "vrun_boss.md": {
+      "sha256": "b0ab8e448bc96d190982505a133707fce9cf5d13aff25f61f9bab5aa4cdf0d83",
+      "bytes": 5575,
+      "fence": "Super VRUN MD: 0 over the limit, 8 played differently, 5 inside"
+    },
+    "vrun_boss.dos": {
+      "sha256": "27affbebc15d4e83a39f1051952cb275f3dd5374e458b0721bcbf6d74cf4dd9f",
+      "bytes": 4197,
+      "fence": "Vaults DOS (AdLib, composed in FL): 0 over the limit, 4 played differently, 3 inside"
+    },
+    "vrun_boss.snes": {
+      "sha256": "ac4f83e490a880ea86caa77d5a1cd520718a48c811c8ef68efac7b0f6928f3d2",
+      "bytes": 5581,
+      "fence": "Super VRUN SNES: 0 over the limit, 5 played differently, 8 inside"
+    },
+    "vrun_fl_test.nes": {
+      "sha256": "9838645c9a5d4e0fde9ecbd5c09a6a04fb37aaba79b7d563c4f3f054da3a5379",
+      "bytes": 524304,
+      "fence": "0 caveat(s)"
+    },
+    "vrun_fl_test.gb": {
+      "sha256": "d62d94b693b267b22be1bf315289478a07a6368ab2421204d9f19a9edc291502",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 1 played differently, 10 inside"
+    },
+    "vrun_fl_test.gbc": {
+      "sha256": "d62d94b693b267b22be1bf315289478a07a6368ab2421204d9f19a9edc291502",
+      "bytes": 1048576,
+      "fence": "0 over the limit, 1 played differently, 10 inside"
+    },
+    "vrun_fl_test.gg": {
+      "sha256": "3b032ee86fc8e48ea7dd029b06301a7859b1fd17b81a7d921d9e84729b93d6b2",
+      "bytes": 1032192,
+      "fence": "1 over the limit, 2 played differently, 10 inside"
+    },
+    "vrun_fl_test.sms": {
+      "sha256": "60437b4b4a2825d8e01a51600adab4a1e6e8a079569c2f5398b8d49666ad4d7c",
+      "bytes": 524288,
+      "fence": "1 over the limit, 1 played differently, 15 inside"
+    },
+    "vrun_fl_test.md": {
+      "sha256": "1e2bc0f2eeeeb91288068101092517372046cbb29a1aa582fad1ed998b45d01d",
+      "bytes": 709,
+      "fence": "Super VRUN MD: 0 over the limit, 6 played differently, 6 inside"
+    },
+    "vrun_fl_test.dos": {
+      "sha256": "55c298c898f9d1548adf1f219520809ab434ee08f5aa551ebaadf81bc8876512",
+      "bytes": 104,
+      "fence": "Vaults DOS (AdLib, composed in FL): 1 over the limit, 2 played differently, 3 inside"
+    },
+    "vrun_fl_test.snes": {
+      "sha256": "21263efaa85b5f6fd49ddc01de2fbdc34ebd7e3f3c5bb0384fc6d14f8fcb070c",
+      "bytes": 715,
+      "fence": "Super VRUN SNES: 0 over the limit, 2 played differently, 9 inside"
+    },
+    "vrun_level2.nes": {
+      "sha256": "8535a5e6ee86dc6aad6cfaaf03b970c60e806de1cd0259bc55860d70d8c0a2a5",
+      "bytes": 524304,
+      "fence": "1 caveat(s)"
+    },
+    "vrun_level2.gb": {
+      "sha256": "e0bced79c46feef39664abe32bb7e7c48d892b4c347f7e89c85f0de93d7003b4",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 5 played differently, 9 inside"
+    },
+    "vrun_level2.gbc": {
+      "sha256": "e0bced79c46feef39664abe32bb7e7c48d892b4c347f7e89c85f0de93d7003b4",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 5 played differently, 9 inside"
+    },
+    "vrun_level2.gg": {
+      "sha256": "4017c73b01f824ca71d5b85f11e2341205d5b708df71f6102530c65c3f2efaa5",
+      "bytes": 1032192,
+      "fence": "2 over the limit, 8 played differently, 7 inside"
+    },
+    "vrun_level2.sms": {
+      "sha256": "361b2bfc6f0fff2bd50896c45191fa73c4b6482a4857874f5f1a5a71efc25559",
+      "bytes": 524288,
+      "fence": "2 over the limit, 4 played differently, 12 inside"
+    },
+    "vrun_level2.md": {
+      "sha256": "5cb3e6fa54dbcc89d6448b52eeb88b57e3be1ced9a120a3ceeb00096a10daadc",
+      "bytes": 10819,
+      "fence": "Super VRUN MD: 0 over the limit, 10 played differently, 6 inside"
+    },
+    "vrun_level2.dos": {
+      "sha256": "33840e6fe68d6b3a1a497545e2183ba858a98b4da6ecb6f281e907c55fa00f1a",
+      "bytes": 6272,
+      "fence": "Vaults DOS (AdLib, composed in FL): 1 over the limit, 4 played differently, 3 inside"
+    },
+    "vrun_level2.snes": {
+      "sha256": "c9b4ad8fbf9593c8e2900c09ad6c196330921453f871790d24d132fafa8d271f",
+      "bytes": 10825,
+      "fence": "Super VRUN SNES: 0 over the limit, 6 played differently, 9 inside"
+    },
+    "vrun_rosbif.nes": {
+      "sha256": "f54ffc8dc1f4f4874e384d5a07da9dd9cb2815612b610c85ab294b5b4b8ee37b",
+      "bytes": 524304,
+      "fence": "1 caveat(s)"
+    },
+    "vrun_rosbif.gb": {
+      "sha256": "e4784831faf732f528e8471007e16184412c3b7bf43bab26d430a6fd5fc03bbc",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 5 played differently, 9 inside"
+    },
+    "vrun_rosbif.gbc": {
+      "sha256": "e4784831faf732f528e8471007e16184412c3b7bf43bab26d430a6fd5fc03bbc",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 5 played differently, 9 inside"
+    },
+    "vrun_rosbif.gg": {
+      "sha256": "f4342d14f3967d6f582044b1da381eadbfc5c03c7a0ef5f239fb5600b25dd68f",
+      "bytes": 1032192,
+      "fence": "2 over the limit, 8 played differently, 7 inside"
+    },
+    "vrun_rosbif.sms": {
+      "sha256": "1b241d0424285c45b58adc442444ab70ac409386e10cab5a7bb843e259e64363",
+      "bytes": 524288,
+      "fence": "1 over the limit, 4 played differently, 13 inside"
+    },
+    "vrun_rosbif.md": {
+      "sha256": "ad62442c340c2483497a1e5c1a96979653bfe49471a8ecfe59e74f7ce7f40b3a",
+      "bytes": 6948,
+      "fence": "Super VRUN MD: 0 over the limit, 11 played differently, 6 inside"
+    },
+    "vrun_rosbif.dos": {
+      "sha256": "5210f78710375a87eb6c04a0c8d735e6376fe8360dc4399637ece903b0e81f95",
+      "bytes": 4174,
+      "fence": "Vaults DOS (AdLib, composed in FL): 1 over the limit, 5 played differently, 3 inside"
+    },
+    "vrun_rosbif.snes": {
+      "sha256": "76cbd73e5fbed06dcd381cff790cca2fe8f885d0560fb31db0f77e6d03ba1240",
+      "bytes": 6954,
+      "fence": "Super VRUN SNES: 0 over the limit, 7 played differently, 9 inside"
+    },
+    "vrun_think.nes": {
+      "sha256": "c994fb5ad969b56915ca85bec8feec6b166778868bb30bcc1ff5e530bfebb153",
+      "bytes": 524304,
+      "fence": "1 caveat(s)"
+    },
+    "vrun_think.gb": {
+      "sha256": "21949bf89371e1dade7449d6117ec33c916da0106c3d7284dc022e33a1329bef",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 3 played differently, 9 inside"
+    },
+    "vrun_think.gbc": {
+      "sha256": "21949bf89371e1dade7449d6117ec33c916da0106c3d7284dc022e33a1329bef",
+      "bytes": 1048576,
+      "fence": "1 over the limit, 3 played differently, 9 inside"
+    },
+    "vrun_think.gg": {
+      "sha256": "31569e97cda95f6952921dac991848f61a6c121a3980f27d543ca25f78843c00",
+      "bytes": 1032192,
+      "fence": "2 over the limit, 6 played differently, 7 inside"
+    },
+    "vrun_think.sms": {
+      "sha256": "fedf306b8f0575f4841aa775a9f121aecdf394ed7eb5075e5d84d0bf3640d38c",
+      "bytes": 524288,
+      "fence": "1 over the limit, 4 played differently, 13 inside"
+    },
+    "vrun_think.md": {
+      "sha256": "042739b107e110ce33669b6bc08c29a766971a41e6ec996e17303d322026c9e4",
+      "bytes": 5340,
+      "fence": "Super VRUN MD: 0 over the limit, 9 played differently, 6 inside"
+    },
+    "vrun_think.dos": {
+      "sha256": "62a4961f1603fdcd798d8c0ae95c265c39df38b1d607c0ca44c4721a9ece6142",
+      "bytes": 2110,
+      "fence": "Vaults DOS (AdLib, composed in FL): 1 over the limit, 3 played differently, 3 inside"
+    },
+    "vrun_think.snes": {
+      "sha256": "be860b4b0a31a8f6a1e13dd3b3caf0650261d86dc0708e31aaad19b79a8d053d",
+      "bytes": 5346,
+      "fence": "Super VRUN SNES: 0 over the limit, 5 played differently, 9 inside"
+    }
+  },
+  "toolchain": {
+    "md": {
+      "song": "vrun_fl_test",
+      "toolchain": "SGDK 2.11",
+      "build": "BrokenDev/tools/music/flp/musictest/build-supervrun-mt.ps1 -Engine md",
+      "sha256": "c3ef1db0acdefe29a4b725185b0ca3be61e05dd70ac1cf27d3c0254867a752d8"
+    },
+    "dos": {
+      "song": "vrun_fl_test",
+      "toolchain": "Open Watcom 2.0 (C:/BrokenNes-tools/dos/open-watcom)",
+      "build": "BrokenDev/tools/music/flp/build-vaults-adlib.ps1 -Engine dos",
+      "sha256": "0525cc7af0a9b5705447c92a92ee62759d82169a3dcad4e91282616bbd6b3cfe"
+    }
+  }
+}

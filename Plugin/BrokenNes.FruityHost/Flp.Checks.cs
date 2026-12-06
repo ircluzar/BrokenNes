@@ -50,6 +50,7 @@ internal static class FlpChecks
         new("album-notes", "the SNES album's 22 FL 10 sources and their BrokenNes2 projects: the notes, layers, tempo map, CC 7 and bends the album's own FL 10 path plays; the last channel's own plugin", FlpAlbumChecks.Notes),
         new("album-fl2026", "the user's FL 2026 save of drn: the FL 10 source's notes, the tempo map, the channel knobs as CC 7 / CC 10, a preset per part; the events not read listed", FlpAlbumChecks.Fl2026),
         new("reader-automation", "a project written here: tempo steps and a ramp, volume / pan / pitch clips, a layer, FL 10 playlists of 15 / 30 / 55 items, an Edison after the last channel; the JS twin alike", FlpAlbumChecks.Automation),
+        new("templates", "the console template songs (BrokenDev/tools/music/flp/songs/Templates): every <song>.<console>.flp through its console's back end twice (identical), sha256 + fence = goldens.json", FlpTemplateChecks.Run),
         new("sv-songs", "every song on every Super VRUN engine: MIDI notes = the model's sounding notes, fence printed (with --out: written)", SvChecks.Songs),
     ];
 
@@ -532,6 +533,7 @@ internal static class FlpChecks
         new(0, "the mixer slot read as the last channel's plugin (synthetic)", "reader-automation", ReaderBit: FlpReaderMutants.MixerSlotIsChannel),
         new(0, "tempo automation ignored (synthetic)", "reader-automation", ReaderBit: FlpReaderMutants.TempoAutomationIgnored),
         new(0, "a layer's notes stay on the layer (synthetic)", "reader-automation", ReaderBit: FlpReaderMutants.LayerNotesKept),
+        new(FlpMutants.ReaderDropsLastNote, "the C# reader drops each pattern's last note (console templates)", "templates"),
     ];
 
     public static int Main(string[] args)
@@ -543,6 +545,7 @@ internal static class FlpChecks
             else if (args[i] == "--songs") SongsDir = args[i + 1];
             else if (args[i] == "--out") OutDir = args[i + 1];
         }
+        FlpTemplateChecks.Bless = args.Contains("--bless");
         bool mutants = !args.Contains("--no-mutants");
         Console.WriteLine($"BrokenNes.FruityHost flp-test (the .flp music pipeline, phase 1: shared reader + VRUN NES back end). Songs: {SongsDir} ({Songs().Count} .flp)");
         var ids = only?.Split(',').ToHashSet();
