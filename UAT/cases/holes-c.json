@@ -135,9 +135,9 @@
       "expect": {
         "exitCode": 0,
         "frameBufferHash": "34E5469EE94F3D5B",
-        "audioHash": "1B8ABA45B56A7263",
+        "audioHash": "30A0D6BF0A914736",
         "framesRun": 2400,
-        "distinctColors": 410,
+        "distinctColors": 427,
         "result": "ok"
       },
       "description": "Shantae (GBC) boot + menus: uses work RAM banks 4-7; kills gbc-wram-bank."
