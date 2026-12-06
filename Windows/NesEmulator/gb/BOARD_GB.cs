@@ -130,7 +130,7 @@ public sealed class BOARD_GB : IGbCpuBus
         // $FF46 before any OAM DMA: $FF on a monochrome Game Boy, $00 on a Color (wilbertpol misc/boot_hwio-C).
         dmaRunning = false; dmaPos = DmaIdle; dmaStartPos = 0; dmaReg = Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF; dmaHeld = false; dmaHalted = 0; dmaAwake = 2;
         hdmaActive = false; hdmaRequest = false; hdmaDelay = 0; irqLateNow = 0; hdmaBlocks = 0; hdmaSrc = 0; hdmaDst = 0;
-        key1 = 0; DoubleSpeed = false; Ppu.DoubleSpeedClock = false;
+        key1 = 0; DoubleSpeed = false; Ppu.DoubleSpeedClock = false; preTicked = false;
         CycleCount = 0; clockAccumulator = 0;
         SerialOut.Clear();
         // Where the picture chip is at the hand-over. A monochrome Game Boy's boot ROM jumps to the cartridge 60 dots before
@@ -211,8 +211,10 @@ public sealed class BOARD_GB : IGbCpuBus
         TickSerial();
         TickOamDma();
         int hd = hdmaDelay;
-        Ppu.Tick(dots);
-        if (hd > 0 && hdmaDelay > 0) { hdmaDelay -= dots; if (hdmaDelay <= 0) { hdmaDelay = 0; if (hdmaActive) hdmaRequest = true; } }
+        int pdots = dots;
+        if (preTicked) { preTicked = false; pdots--; }   // t016: a mid-dot write already ran this dot
+        Ppu.Tick(pdots);
+        if (hd > 0 && hdmaDelay > 0) { hdmaDelay -= pdots; if (hdmaDelay <= 0) { hdmaDelay = 0; if (hdmaActive) hdmaRequest = true; } }
         Apu.Tick(dots);
     }
 
@@ -234,11 +236,13 @@ public sealed class BOARD_GB : IGbCpuBus
             // Round 2 integration: the peripherals still tick before the write (Cycle first, as for every other write); only the
             // block moves after it. Same full sweep as write-before-Cycle, without moving IF/TIMA/STAT/LCDC writes a cycle early.
             Cycle();
+            HalfDotWrite(address);
             WriteBus(address, value);
             RunHdmaBlock();
             return;
         }
         Cycle();
+        HalfDotWrite(address);
         WriteBus(address, value);
     }
 
@@ -259,12 +263,30 @@ public sealed class BOARD_GB : IGbCpuBus
     // speedchange_tima00_1a (TIMA counts 128 more = 32,768 / 256), the speedchange*_m3stat_scx* families, age spsw-*.
     // DIV is reset when the STOP opcode is fetched (one M-cycle before the operand) and then held for one M-cycle; a DIV that
     // starts counting one cycle earlier or later fails the speedchange*_div* and sound/ch2_late_div_write_nr52_ds ROMs.
-    // The picture/sound chips see SpeedSwitchDots extra dots at the moment of the switch. These are CALIBRATED, not derived:
-    // an odd count is what matters (it puts the double-speed CPU on the other half of the dot pair; 45 more gambatte *_ds ROMs
-    // pass with any odd value, none with an even one); 3 / 1 is the best of the 18 pairs tried on the speedchange, lcd_offset and
-    // _ds families. See C:/BrokenNes-work/cog/GB-TESTROMS/t013/RESULT.md.
+    // Half-dot phase (ticket t016, GB-TESTROMS round 3; replaces t013's calibrated whole-dot offsets 3 / 1).
+    // At double speed one CPU M-cycle is two dots, and the CPU clock can sit half a dot off the dot clock. The switch moves the
+    // picture/sound chips by half-dots: 7 (3.5 dots) into double speed, 3 (1.5 dots) back to single, so a round trip is 5 dots
+    // and leaves the CPU on the whole-dot grid again. While the CPU is half a dot off (halfPhase), a read sees the picture
+    // chip as of the dot already finished (floor) and a write to a picture register, VRAM, OAM or the Color palettes lands
+    // after the next dot edge (ceil): the chips tick one dot before the write and one dot less in the next M-cycle (preTicked).
+    // Proof (full sweep vs round 2, t016/full/f_7_3_127): +58 / -32 cases, all Color; e.g. gambatte speedchange{2..5}_*ly44_m3
+    // _m3stat_scx*_2, scx_during_m3_ds_2/6/7, scy_during_m3_ds_2/4, bgtilemap_spx0*_ds_*, m2enable late_enable*_ds_2,
+    // age stat-mode-sprites-ds. Writes split vs not split: +23 / -11 (f_7_3_0); 3 / 1 whole dots: control, 0 flips.
+    // Not modelled: the losses that still remain are mostly the stall end vs the timer / sound (tima0x 2a/2b, ch1 duty
+    // pos6->7, ch2_nr52) which no picture-chip phase reaches. See C:/BrokenNes-work/cog/GB-TESTROMS/t016/RESULT.md.
     private const int SpeedSwitchStall = 32768;
-    private const int SpeedSwitchDotsToDouble = 3, SpeedSwitchDotsToSingle = 1;
+    private const int HalfDotsToDouble = 7, HalfDotsToSingle = 3;
+    // Starting on the whole-dot grid, 7 half-dots in always leaves the CPU half a dot off and 3 more bring it back, so the
+    // half-dot phase is exactly DoubleSpeed (no separate state; old states in double speed get it right too).
+    private bool halfPhase => DoubleSpeed;
+    private bool preTicked;   // the chips already ran the first dot of the next M-cycle for a mid-dot write (state, version 10)
+    private void HalfDotWrite(ushort a)
+    {
+        if (!halfPhase) return;
+        if (!(a >= 0x8000 && a < 0xA000 || a >= 0xFE00 && a < 0xFEA0 || a >= 0xFF40 && a <= 0xFF4F || a >= 0xFF68 && a <= 0xFF6B)) return;
+        Ppu.Tick(1);   // the picture chip only: the sound unit keeps its own schedule
+        preTicked = true;
+    }
     private bool stopDivReset;   // only true between StopOpcode and Stop inside one STOP instruction: not state
     private int divHold;         // only non-zero inside Stop's stall loop: not state
 
@@ -281,8 +303,13 @@ public sealed class BOARD_GB : IGbCpuBus
         stopDivReset = false;
         if (sw)
         {
-            int x = DoubleSpeed ? SpeedSwitchDotsToSingle : SpeedSwitchDotsToDouble;
-            Ppu.Tick(x); Apu.Tick(x);
+            bool wasPre = preTicked;
+            int total = (halfPhase ? 1 : 0) + (DoubleSpeed ? HalfDotsToSingle : HalfDotsToDouble) - (preTicked ? 2 : 0);
+            preTicked = false;
+            int x = total >> 1;
+            if (x > 0) Ppu.Tick(x);
+            int ax = x + (wasPre ? 1 : 0);   // the sound unit was not pre-ticked
+            if (ax > 0) Apu.Tick(ax);
             DoubleSpeed = !DoubleSpeed; Ppu.DoubleSpeedClock = DoubleSpeed;
             key1 = 0;
             // An OAM DMA transfer stands still with the CPU, with the same lag as for HALT (gambatte
@@ -694,7 +721,8 @@ public sealed class BOARD_GB : IGbCpuBus
     // state; + OAM DMA held by HALT. Versions 4-7 existed only on the unmerged work branches (each with a different layout) and
     // are refused. Versions 1-3 load.
     // 9 (cog-gb-hdma, t014): + the HBlank DMA start delay (dots) and the Color's held-back late interrupts.
-    private const int StateVersion = 9;
+    // 10 (cog-gb-halfdot, t016): + preTicked (a mid-dot write at double speed already ran the next M-cycle's first dot).
+    private const int StateVersion = 10;
 
     public byte[] SaveState()
     {
@@ -715,7 +743,7 @@ public sealed class BOARD_GB : IGbCpuBus
             w.Write(Ppu.OamHigh);
             Ppu.SaveScanState(w);
             w.Write(dmaHeld); w.Write(dmaHalted); w.Write(dmaAwake);
-            w.Write(hdmaDelay); w.Write(irqLateNow);
+            w.Write(hdmaDelay); w.Write(irqLateNow); w.Write(preTicked);
         }
         return ms.ToArray();
     }
@@ -725,7 +753,7 @@ public sealed class BOARD_GB : IGbCpuBus
         using var r = new BinaryReader(new MemoryStream(state));
         if (r.ReadUInt32() != 0x54534247) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         int version = r.ReadInt32();
-        if (version is not (1 or 2 or 3 or 8 or StateVersion)) throw new InvalidDataException(version is >= 4 and <= 7 ? "A Game Boy state written by an unmerged work branch (version " + version + "): not supported." : "Not a BrokenNes Game Boy state.");
+        if (version is not (1 or 2 or 3 or 8 or 9 or StateVersion)) throw new InvalidDataException(version is >= 4 and <= 7 ? "A Game Boy state written by an unmerged work branch (version " + version + "): not supported." : "Not a BrokenNes Game Boy state.");
         Core.LoadState(r); Ppu.LoadState(r); Apu.LoadState(r); Cart.LoadState(r);
         r.ReadBytes(wram.Length).CopyTo(wram, 0); r.ReadBytes(hram.Length).CopyTo(hram, 0);
         ie = r.ReadByte(); iflag = r.ReadByte(); wramBank = r.ReadInt32(); joypSelect = r.ReadByte();
@@ -743,7 +771,7 @@ public sealed class BOARD_GB : IGbCpuBus
             }
         }
         key1 = r.ReadByte(); hdmaActive = r.ReadBoolean(); hdmaRequest = r.ReadBoolean(); hdmaBlocks = r.ReadInt32(); hdmaSrc = r.ReadUInt16(); hdmaDst = r.ReadUInt16();
-        DoubleSpeed = r.ReadBoolean(); Ppu.DoubleSpeedClock = DoubleSpeed; CycleCount = r.ReadInt64();
+        DoubleSpeed = r.ReadBoolean(); Ppu.DoubleSpeedClock = DoubleSpeed; preTicked = false; CycleCount = r.ReadInt64();
         if (version >= 2)
         {
             r.ReadBytes(Ppu.FrameBuffer.Length * 4).CopyTo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(Ppu.FrameBuffer.AsSpan()));
@@ -757,5 +785,6 @@ public sealed class BOARD_GB : IGbCpuBus
         if (version < 8) Apu.DivLevel((divCounter >> ApuBit & 1) != 0);   // older states: the sound unit never stored the DIV bit's level
         if (version >= 8) { dmaHeld = r.ReadBoolean(); dmaHalted = r.ReadInt32(); dmaAwake = r.ReadInt32(); } else { dmaHeld = false; dmaHalted = 0; dmaAwake = 2; }
         if (version >= 9) { hdmaDelay = r.ReadInt32(); irqLateNow = r.ReadByte(); } else { hdmaDelay = 0; irqLateNow = 0; }
+        if (version >= 10) preTicked = r.ReadBoolean();   // older states: saved between instructions with no mid-dot write pending
     }
 }
