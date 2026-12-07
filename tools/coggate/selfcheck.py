@@ -32,6 +32,7 @@ CHECKS = {
     'z80-zexdoc':   ['--z80test', '--zex', os.path.join(SETS, 'zexall', 'zexdoc.com'), '--timeout', '400'],
     'md-test':      ['--md-test'],
     'md-pic-test':  ['--md-pic-test'],
+    'gate-probes':  ['--gate-probes'],
     'gbtest':       ['--gbtest', '--roms', GBROMS, '--out', '{work}'],
 }
 LIMIT = {'z80-zexdoc': 500}

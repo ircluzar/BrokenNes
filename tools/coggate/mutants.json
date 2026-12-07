@@ -336,10 +336,13 @@
   {
    "id": "rev-nes-mmc3-e000-ack",
    "family": "nes",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "nesx",
-   "commit": "32bc1c0be",
-   "why": "MMC3 $E000 releases the latched IRQ (Rampart, R.B.I. 3)",
+   "file": "Windows/NesEmulator/ppus/PPU_FIX.cs",
+   "find": "if (bus.cpu is CPU_FIX { Mmc3IrqHeld: true } heldCpu && bus.cartridge.mapper is Mapper4 { IrqLine: false }) heldCpu.ReleaseMmc3Irq();",
+   "replace": "if (false && bus.cpu is CPU_FIX { Mmc3IrqHeld: true } heldCpu && bus.cartridge.mapper is Mapper4 { IrqLine: false }) heldCpu.ReleaseMmc3Irq();",
+   "nth": 0,
+   "why": "MMC3 $E000 releases the latched IRQ (Rampart, R.B.I. 3) (32bc1c0be re-expressed: the $E000 release of the latched IRQ is skipped)",
    "expect": "nesfix-deeprun-rampart/rbi3"
   },
   {
@@ -354,19 +357,25 @@
   {
    "id": "rev-nes-mmc3-sprite-fetch-clock",
    "family": "nes",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "nesx",
-   "commit": "7f5fe9c78",
-   "why": "MMC3 clocks on the first sprite fetch (Hunt for Red October)",
+   "file": "Windows/NesEmulator/ppus/PPU_FIX.cs",
+   "find": "scanlineCycle >= 261 && mmc3ClockedLine != scanline",
+   "replace": "scanlineCycle == 261 && mmc3ClockedLine != scanline",
+   "nth": 0,
+   "why": "MMC3 clocks on the first sprite fetch (Hunt for Red October) (7f5fe9c78 re-expressed: only dot 261 clocks)",
    "expect": "nesfix-r6-hro"
   },
   {
    "id": "rev-nes-2004-render-write",
    "family": "nes",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "nesx",
-   "commit": "388f70233",
-   "why": "$2004 writes while rendering, precise OAM DMA (Spot)",
+   "file": "Windows/NesEmulator/ppus/PPU_FIX.cs",
+   "find": "if ((scanline < 240 || scanline == 261) && (PPUMASK & 0x18) != 0)",
+   "replace": "if (false)",
+   "nth": 0,
+   "why": "$2004 writes while rendering, precise OAM DMA (Spot) (388f70233 re-expressed: $2004 writes while rendering reach OAM again)",
    "expect": "no Spot case: maybe hole"
   },
   {
@@ -426,10 +435,13 @@
   {
    "id": "rev-nes-2002-vbl-race",
    "family": "nes",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "nesx",
-   "commit": "9ee3e909e",
-   "why": "$2002 VBlank race",
+   "file": "Windows/NesEmulator/ppus/PPU_FIX.cs",
+   "find": "if (scanline == 241 && scanlineCycle == 1) suppressVblank = true;",
+   "replace": "if (scanline == 241 && scanlineCycle <= 3) { }",
+   "nth": 0,
+   "why": "$2002 VBlank race (9ee3e909e re-expressed: no suppression, no NMI cancel)",
    "expect": ""
   },
   {
@@ -471,10 +483,13 @@
   {
    "id": "rev-nes-2002-3dots",
    "family": "nes",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "nesx",
-   "commit": "a547661c5",
-   "why": "PPUSTATUS reads see the PPU 3 dots later",
+   "file": "Windows/NesEmulator/board/Bus.cs",
+   "find": "private const int StatusReadExtraDots = 3;",
+   "replace": "private const int StatusReadExtraDots = 0;",
+   "nth": 0,
+   "why": "PPUSTATUS reads see the PPU 3 dots later (a547661c5 re-expressed: extra dots 0)",
    "expect": ""
   },
   {
@@ -696,10 +711,13 @@
   {
    "id": "rev-snes-exhirom",
    "family": "snes",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "console",
-   "commit": "7f3e727f3",
-   "why": "ExHiROM cartridges",
+   "file": "Windows/NesEmulator/snes/SnesCartridge.cs",
+   "find": "if (rom.Length > 0x410000 &&",
+   "replace": "if (false && rom.Length > 0x410000 &&",
+   "nth": 0,
+   "why": "ExHiROM cartridges (7f3e727f3 re-expressed: ExHiROM never detected)",
    "expect": "hole: no ExHiROM case"
   },
   {
@@ -840,10 +858,13 @@
   {
    "id": "rev-gb-postboot-div",
    "family": "gb",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "console",
-   "commit": "c2074b106",
-   "why": "post-boot joypad select and DIV phase",
+   "file": "Windows/NesEmulator/gb/BOARD_GB.cs",
+   "find": "Model == GbModel.Dmg ? (ushort)0xABC8 :",
+   "replace": "Model == GbModel.Dmg ? (ushort)0xABCC :",
+   "nth": 0,
+   "why": "post-boot joypad select and DIV phase (c2074b106 re-expressed: the DMG DIV phase only)",
    "expect": ""
   },
   {
@@ -1022,11 +1043,11 @@
    "family": "md",
    "kind": "operator",
    "scope": "console",
-   "file": "Windows/NesEmulator/md/MdVdpRender.cs",
-   "find": "int sat = (Reg[5] & (H40 ? 0x7E : 0x7F)) << 9;",
-   "replace": "int sat = (Reg[5] & (H40 ? 0x7C : 0x7F)) << 9;",
-   "nth": 1,
-   "why": "sprite table base loses a bit in H40 (sprite line evaluation)",
+   "file": "Windows/NesEmulator/md/MdVdp.cs",
+   "find": "int rel = addr - ((Reg[5] & (H40 ? 0x7E : 0x7F)) << 9) & 0xFFFF;",
+   "replace": "int rel = addr - ((Reg[5] & (H40 ? 0x7C : 0x7F)) << 9) & 0xFFFF;",
+   "nth": 2,
+   "why": "sprite table base loses a bit in H40 (the sprite cache filled at write time, SatNote; t106 re-targeted from the line evaluation)",
    "expect": ""
   },
   {
