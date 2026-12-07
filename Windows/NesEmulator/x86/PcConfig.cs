@@ -58,7 +58,7 @@ public sealed record PcConfig
         "WIN98-P166-VOODOO-X2" or "WIN98-P2-VOODOO-X2" => Win98VoodooHd(2), "WIN98-P166-VOODOO-X3" or "WIN98-P2-VOODOO-X3" => Win98VoodooHd(3),
         "WIN98-P166-VOODOO-X4" or "WIN98-P2-VOODOO-X4" => Win98VoodooHd(4),
         // the Pentium III 866 machines: the same board again (a P166 / P2 disk boots on them)
-        "WIN98-P3-866" => Win98, "WIN98-P3-866-NANO" => Win98Nano, "WIN98-P3-866-NANO-256" => Win98Nano256, "WIN98-P3-866-FX5200" => Win98 with { MemoryMB = 256 },
+        "WIN98-P3-866" => Win98, "WIN98-P3-866-NANO" => Win98Nano, "WIN98-P3-866-NANO-256" => Win98Nano256, "WIN98-P3-866-FX5200" => Win98 with { MemoryMB = 256 }, "WIN2K-P3-866" => Win98 with { MemoryMB = 256 },
         "WIN98-P166-WIDE" => Win98 with { VramMB = 16 }, "WIN98-P166-WIDE-NANO" => Win98Nano with { VramMB = 16 },
         _ => throw new ArgumentException($"no x86 machine preset '{name}' (DEFAULT, DOS-386, DOS-486, WIN98-P166)"),
     };
@@ -136,6 +136,8 @@ public sealed record PcMachinePreset(string Key, string Label, PcConfig Config, 
         new("win98-p166-nano-256", "nano98 seat: Win98 Pentium MMX 166, 256 MB, S3 Trio64, PCI, no floppy", PcConfig.Win98Nano256, CpuModel.PentiumMmx, PcVideo.S3Trio64),
         new("win98-p2-nano-256", "nano98 seat: Win98 Pentium II 400, 256 MB, S3 Trio64, PCI, no floppy", PcConfig.Win98Nano256, CpuModel.PentiumII, PcVideo.S3Trio64),
         new("win98-p166-virge", "Win98 Pentium MMX 166, S3 ViRGE (3D), PCI", PcConfig.Win98, CpuModel.PentiumMmx, PcVideo.S3Virge),
+        // the NT-class machine (X86-STRICT W1 / W2, Windows 2000 with the non-ACPI HAL): the P3 866 with NT strictness on (CpuModel.PentiumIIINt)
+        new("win2k-p3-866", "Win2000 Pentium III 866 (SSE, NT strict), 256 MB, S3 Trio64, PCI", PcConfig.Win98 with { MemoryMB = 256 }, CpuModel.PentiumIIINt, PcVideo.S3Trio64),
     };
 
     /// <summary>The preset for a key (case-insensitive); an unknown or empty key is the classic machine.</summary>

@@ -483,6 +483,14 @@ public sealed partial class NvGeForce
             int bpp = t.Bpp != 0 ? t.Bpp : TexBpp(t.Fmt);
             int xa = Wrap(x0, lw, t.WrapS), xb = Wrap(x0 + 1, lw, t.WrapS), ya = Wrap(y0, lh, t.WrapT), yb = Wrap(y0 + 1, lh, t.WrapT);
             uint sxa = tx[xa], sxb = tx[xb], sya = ty[ya], syb = ty[yb], ub = (uint)bpp;
+            if (bpp == 4)
+            {   // (Q2-10 t002: TexRead's fast 4-byte read inline - the same addresses, bounds rule and conversions)
+                byte[] ram = _v.Ram; uint vm = VramMask; long vl = VramBytes - 4; uint ba = t.Addr + off;
+                uint a00 = (ba + (sxa | sya) * 4) & vm, a01 = (ba + (sxb | sya) * 4) & vm, a10 = (ba + (sxa | syb) * 4) & vm, a11 = (ba + (sxb | syb) * 4) & vm;
+                uint r00 = a00 <= vl ? BitConverter.ToUInt32(ram, (int)a00) : 0, r01 = a01 <= vl ? BitConverter.ToUInt32(ram, (int)a01) : 0;
+                uint r10 = a10 <= vl ? BitConverter.ToUInt32(ram, (int)a10) : 0, r11 = a11 <= vl ? BitConverter.ToUInt32(ram, (int)a11) : 0;
+                return Rgba.Bilinear(TexConv(t, r00), TexConv(t, r01), TexConv(t, r10), TexConv(t, r11), fx, fy).ToArgb();
+            }
             return Rgba.Bilinear(TexConv(t, TexRead(t, off + (sxa | sya) * ub, bpp)), TexConv(t, TexRead(t, off + (sxb | sya) * ub, bpp)),
                                  TexConv(t, TexRead(t, off + (sxa | syb) * ub, bpp)), TexConv(t, TexRead(t, off + (sxb | syb) * ub, bpp)), fx, fy).ToArgb();
         }

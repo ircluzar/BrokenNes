@@ -10,10 +10,11 @@ public sealed partial class I386
     private const int TS_JMP = 0, TS_CALL = 1, TS_IRET = 2;
 
     // tiny386 TRY1: a failure here aborts
-    private void Try1(bool ok, string where) { if (!ok) Abort(where); }
+    private void Try1(bool ok, string where) { if (!ok) { if (_strict) throw StrictFault.It; Abort(where); } }
 
     private bool TaskSwitch(uint tss, int swType)
     {
+        if (_strict && !TaskSwitchCheck(tss, swType)) return false;
         var m = new OptAddr();
         uint oldtss = SegSel[SEG_TR];
         uint trType = SegFlags[SEG_TR] & 0xf;
@@ -58,6 +59,7 @@ public sealed partial class I386
         }
         Try1(Translate(ref m, 1, SEG_TR, 0x1c, 4, 0), "ts"); Cr3 = Load32(ref m);
         TlbClear();
+        if (_strict) TaskSwitchDone();
         return true;
     }
 
@@ -113,6 +115,9 @@ public sealed partial class I386
             if (gt == 9) return TaskSwitch(sel, isjmp ? TS_JMP : TS_CALL);
             if (gt == 5) return TaskSwitch(newcs, isjmp ? TS_JMP : TS_CALL);
         }
+        if (_strict && (gt == 1 || gt == 3 || gt == 9 || gt == 11)) return TaskSwitch(sel, isjmp ? TS_JMP : TS_CALL);   // (busy / 16-bit: the checks fault)
+        if (_strict && gt == 5) return TaskSwitch(newcs, isjmp ? TS_JMP : TS_CALL);
+        if (_strict && gt != 4 && gt != 12) return Throw(EX_GP, sel & ~3u);
         if (gt != 4 && gt != 12) Abort($"pmcall: gate type {gt}");
 
         // call gate
@@ -224,8 +229,10 @@ public sealed partial class I386
 
     private bool CallIsr(int no, bool pusherr, int ext)
     {
+        _isrSeq++;
         if ((Cr0 & 1) == 0)
         {
+            if (_strict && (uint)no * 4 + 3 > IdtLimit && !Mut("no_rm_idtlimit")) return Throw(EX_GP, 0);   // the real-mode IVT limit (strict: #GP, then #DF)
             // real-address mode
             uint spMask = SsMask();
             var m = new OptAddr();
