@@ -102,6 +102,12 @@ public sealed class Kbc8042
     /// <summary>A key event from the host: its set-1 bytes (E0 prefix included), in order.</summary>
     public void KeyBytes(params byte[] codes) { if (Tap != null) foreach (var c in codes) Tap('B', c, 0, 0); foreach (var c in codes) _q.Enqueue(c); Pump(); }
 
+    /// <summary>NT strict machines: controller/keyboard replies reach the output buffer even while the keyboard interface is disabled (AD / command
+    /// byte bit 4), as on a real 8042: Windows 2000's i8042prt reads the command byte (20h) right after AD and waited forever with the old rule.
+    /// Off on the Win98/DOS machines (bit-exact).</summary>
+    public bool StrictReplies;
+    private int _replyFirst;
+
     public bool HasPendingKeys => _q.Count > 0 || _obf;
 
     private void Deliver(byte b, bool irq = true)
@@ -114,7 +120,7 @@ public sealed class Kbc8042
     public void Pump()
     {
         if (_obf) return;
-        if (_q.Count > 0 && !_kbdDisabled && (_cmdByte & 0x10) == 0) { Deliver(_q.Dequeue()); return; }
+        if (_q.Count > 0 && ((!_kbdDisabled && (_cmdByte & 0x10) == 0) || _replyFirst > 0)) { if (_replyFirst > 0) _replyFirst--; Deliver(_q.Dequeue()); return; }
         if (HasMouse && _aq.Count > 0 && (_cmdByte & 0x20) == 0)
         {
             _out = _aq.Dequeue(); _obf = true; _auxOut = true;
@@ -128,6 +134,7 @@ public sealed class Kbc8042
         var rest = _q.ToArray(); _q.Clear();
         foreach (var b in bs) _q.Enqueue(b);
         foreach (var b in rest) _q.Enqueue(b);
+        if (StrictReplies) _replyFirst += bs.Length;
         _obf = false; Pump();
     }
 
@@ -198,12 +205,14 @@ public sealed class Kbc8042
     {
         var q = _q.ToArray(); w.Write(q.Length); w.Write(q);
         w.Write(_out); w.Write(_obf); w.Write(_cmdByte); w.Write(_pendingCtrl); w.Write(_pendingKbd); w.Write(_kbdDisabled); w.Write(A20);
+        if (StrictReplies) w.Write(_replyFirst);
     }
     public void Load(BinaryReader r)
     {
         _q.Clear(); foreach (var b in r.ReadBytes(r.ReadInt32())) _q.Enqueue(b);
         _out = r.ReadByte(); _obf = r.ReadBoolean(); _cmdByte = r.ReadByte(); _pendingCtrl = r.ReadInt32(); _pendingKbd = r.ReadInt32();
         _kbdDisabled = r.ReadBoolean(); A20 = r.ReadBoolean(); ResetRequested = false;
+        if (StrictReplies) _replyFirst = r.ReadInt32();
     }
 
     /// <summary>The mouse's own block (the machine writes it last, tagged, so a state from before the mouse still loads: its mouse starts reset).</summary>
