@@ -950,7 +950,7 @@ public sealed partial class NvGeForce
         if (!t.Ok || (t.Sgn == 0 && t.Swz == 0) || _rcube[unit & 15])
         {
             uint c = RTex(inst, unit, u, v, r, bias);
-            o[0] = ((c >> 16) & 0xff) / 255f; o[1] = ((c >> 8) & 0xff) / 255f; o[2] = (c & 0xff) / 255f; o[3] = (c >> 24) / 255f;
+            float[] d = Div255; o[0] = d[(c >> 16) & 0xff]; o[1] = d[(c >> 8) & 0xff]; o[2] = d[c & 0xff]; o[3] = d[c >> 24];   // (= x / 255f, a table: t002)
         }
         else if (t.Sgn == 0 || !t.Lin)
         {
@@ -975,6 +975,10 @@ public sealed partial class NvGeForce
             }
         }
     }
+
+    /// <summary>Div255[i] = i / 255f exactly (the division done once; Q2-10 t002).</summary>
+    private static readonly float[] Div255 = MakeDiv255();
+    private static float[] MakeDiv255() { var d = new float[256]; for (int i = 0; i < 256; i++) d[i] = i / 255f; return d; }
 
     /// <summary>o += wgt x the ARGB texel as r, g, b, a floats, the channels in sgn (bit 0 A, 1 R, 2 G, 3 B) as signed bytes.</summary>
     private static void TexAcc(uint c, uint sgn, float wgt, float[] o)
