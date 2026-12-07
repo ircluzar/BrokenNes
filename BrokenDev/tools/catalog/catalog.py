@@ -50,8 +50,26 @@ AUTOTAS_KEYS = {"game_id": str, "version": int, "status": str, "chapters_done": 
                 "core_build": str, "state_format": str, "path": str, "verified_at": (str, type(None)), "quality_avg": (int, float, type(None))}
 
 
+# 2026-12-07: the T1 grade fields were copied ONCE from T: into SNAPSHOT (the user: "Yes, copy once"). While that file exists
+# the NAS catalog is not read or written again: a T: root (the old default, $BROKENNES_CATALOG or --root) is refused.
+# Point BROKENNES_CATALOG at a local folder (C:\BrokenNes-work\catalog_local).
+SNAPSHOT = os.environ.get("BROKENNES_CATALOG_SNAPSHOT", r"C:\BrokenNes-work\catalog_snapshot\grades.json")
+
+
+def on_nas(path: str) -> bool:
+    p = os.path.normpath(path or "").lower()
+    return p.startswith("t:") or p.startswith("\\storage\work")
+
+
+def guard_root(path: str) -> str:
+    if on_nas(path) and os.path.exists(SNAPSHOT):
+        raise SystemExit(f"catalog: refusing the NAS catalog {path!r}: a local grade snapshot exists ({SNAPSHOT}; see SOURCE.txt beside it). "
+                         "Set BROKENNES_CATALOG (or --root) to a local folder, e.g. C:\BrokenNes-work\catalog_local.")
+    return path
+
+
 def root() -> str:
-    return os.environ.get("BROKENNES_CATALOG", r"T:\BrokenDev\Catalog")
+    return guard_root(os.environ.get("BROKENNES_CATALOG", r"T:\BrokenDev\Catalog"))
 
 
 def worker_id() -> str:
@@ -64,7 +82,7 @@ def now() -> str:
 
 def record_path(console: str, sha1: str, base: str | None = None) -> str:
     sha1 = sha1.lower()
-    return os.path.join(base or root(), "records", console, sha1[:2], sha1 + ".json")
+    return os.path.join(guard_root(base) if base else root(), "records", console, sha1[:2], sha1 + ".json")
 
 
 def new_record(console: str, sha1: str, title: str, **kw) -> dict:
@@ -563,7 +581,7 @@ def main(argv=None):
     p = sp.add_parser("autotas-get"); rec_args(p)
     p = sp.add_parser("autotas-list"); p.add_argument("--console", choices=CONSOLES); p.add_argument("--available", action="store_true")
     a = ap.parse_args(argv)
-    base = a.root
+    base = guard_root(a.root) if a.root else a.root
 
     def changes_from(a, existing=None):
         ch = {}
