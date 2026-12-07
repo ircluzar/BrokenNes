@@ -61,6 +61,15 @@
    "sha": "6924fd178a4095f2d193455aedc8c896764e720ae58fc72a4ffd036bd025f9db",
    "ms": 576,
    "last": "== Genesis picture, session, saves and mappers self-test"
+  },
+  "gate-probes": {
+   "args": [
+    "--gate-probes"
+   ],
+   "rc": 0,
+   "sha": "3fbe2c136b23c6168c4a7af935d49763fac699f1a0f7382bc48c69a92d3b00ce",
+   "ms": 332,
+   "last": "verdict: PASS"
   }
  }
 }

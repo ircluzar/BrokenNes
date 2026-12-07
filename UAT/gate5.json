@@ -57,6 +57,7 @@
   "gbtest",
   "z80-inc",
   "spctest",
-  "m68k-mul"
+  "m68k-mul",
+  "gate-probes"
  ]
 }
