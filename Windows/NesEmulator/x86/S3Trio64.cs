@@ -500,6 +500,10 @@ public sealed class S3Trio64
         WritePix(x, y, Mix(mix, src, d) & PixMask);
     }
 
+    /// <summary>NT strict machines only (the Win98/DOS machines keep the old pattern fill, bit-exact): a pattern fill (command E0h/F0h) takes the 8x8
+    /// pattern at the current position rounded down to 8, picks its pixel by the DESTINATION's low 3 bits, and leaves the current position alone.
+    /// Windows 2000's S3 driver sets the pattern position once and fills many rectangles (balloon tips came out striped).</summary>
+    public bool NtPattern;
     private static readonly bool S3Log = Environment.GetEnvironmentVariable("X86_S3LOG") == "1";
     private int PixSel => (_pixCtl >> 6) & 3;   // 0: foreground mix only, 2: CPU data mono, 3: display memory mono
 
@@ -527,15 +531,16 @@ public sealed class S3Trio64
                         int x = _curX + i * dx, y = _curY + j * dy;
                         if (op == 7 || PixSel == 3)
                         {
-                            int sx = op == 7 ? _curX + (i & 7) : x, sy = op == 7 ? _curY + (j & 7) : y;
                             int tx = op == 7 ? _destX + i * dx : x, ty = op == 7 ? _destY + j * dy : y;
+                            int sx = op == 7 ? _curX + (i & 7) : x, sy = op == 7 ? _curY + (j & 7) : y;
+                            if (op == 7 && NtPattern) { sx = (_curX & ~7) + (tx & 7); sy = (_curY & ~7) + (ty & 7); }   // the pattern is anchored to the screen
                             uint s = ReadPix(sx, sy);
                             bool fg = PixSel != 3 || (s & _rdMask) != 0;
                             Plot(tx, ty, fg, 0, s);
                         }
                         else Plot(x, y, true, 0, 0);
                     }
-                _curY += _ph * dy;
+                if (!(op == 7 && NtPattern)) _curY += _ph * dy;
                 break;
             }
             case 6:                                       // BitBLT: source (cur) -> destination (dest)

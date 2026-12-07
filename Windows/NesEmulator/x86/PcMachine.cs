@@ -124,6 +124,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         if (Cpu.Strict) { Kbc.StrictReplies = true; Cmos.Interrupts = true; Cmos.SetIrq8 = l => Pic.SetIrq(8, l); }   // NT strict: RTC IRQ 8 (the Win98/DOS machines keep the interrupt-less clock)
         Vga = new Vga(() => PitNow, video == PcVideo.S3Trio64, video switch { PcVideo.GeForce256 => NvChip.NV10, PcVideo.GeForceFx5200 => NvChip.NV34, _ => null }, video == PcVideo.VBoxVga, config.VramMB * 1024 * 1024, video == PcVideo.S3Virge);
         S3 = Vga.S3;
+        if (Cpu.Strict && S3 != null) S3.NtPattern = true;   // NT strict: the S3 pattern fill as Windows 2000's driver uses it
         Nv = Vga.Nv;
         if (Nv != null)
         {
