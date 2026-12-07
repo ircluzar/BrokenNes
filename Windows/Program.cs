@@ -97,6 +97,9 @@ namespace BrokenNes.Windows
                 // `--n98pack`: open Tools & Activities > nano98 Packaging (dev) as soon as the window is up
                 if (args.Any(a => a.Equals("--n98pack", StringComparison.OrdinalIgnoreCase)))
                     mainForm.Shown += (_, _) => mainForm.OpenN98Packaging();
+                // `--pc-hdd IMAGE [--pc-machine KEY] [--pc-cd ISO] [--pc-loadstate STATE]`: open an x86 disk (and state) as soon as the window is up
+                if (args.Any(a => a.Equals("--pc-hdd", StringComparison.OrdinalIgnoreCase)))
+                    mainForm.Shown += (_, _) => mainForm.BeginInvoke(() => mainForm.OpenPcFromArgs(args));
                 Application.Run(mainForm);
                 BrokenNes.Windows.Diagnostics.ShutdownDiagnostics.Log("Application.Run returned - message loop ended, Main is about to exit normally.");
             }
