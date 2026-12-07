@@ -9,7 +9,7 @@ While a chunk runs on the PC the driver holds ONE SSH session open (a sleeping l
 file appears) and starts nothing else there: every SSH command is a new powershell.exe on the PC (the fleet's SSH
 shell), which the idle check would count as a foreign workload and as busy time in a 5 s load sample.
 """
-import hashlib, json, os, shutil, subprocess, sys, time
+import hashlib, json, os, shutil, subprocess, sys, tempfile, time
 import audit
 import estimator as E
 
@@ -242,6 +242,12 @@ def next_job_number(names):
     return top + 1, running
 
 
+def new_pull_tmp(sdir):
+    """A private folder for one pull. A shared '.pull_tmp' let a second drive of the same session (one that waits on
+    a still-running chunk) rmtree the folder while the first was copying out of it: FileNotFoundError in adopt_pull."""
+    return tempfile.mkdtemp(prefix=".pull_tmp_", dir=sdir)
+
+
 def adopt_pull(tmp, sdir, manifest):
     """Check a pulled copy of the PC's session folder against the PC's own manifest, then take it over.
     Raises audit.PullError / E.Refused: nothing is copied unless every file matches and no line is lost."""
@@ -362,21 +368,22 @@ def drive_pc(sdir, cells_dir, pc, token, log=print):
 
     def pull_back():
         man = json.loads(tool("pack --session \"%s\"" % rdir).strip().splitlines()[-1].split(" ", 1)[1])
-        tmp = os.path.join(sdir, ".pull_tmp")
-        shutil.rmtree(tmp, ignore_errors=True)
-        prc, msg = 1, ""
+        prc, msg, tmp = 1, "", None
         for k in range(4):                         # a failed transfer is repeated; a pulled copy that does not verify is not
-            shutil.rmtree(tmp, ignore_errors=True)
+            if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
+            tmp = new_pull_tmp(sdir)
             prc, msg = pull(box, rdir, tmp)
             if not prc:
                 break
             log("cogrig drive: pull from %s failed (rc %s: %s); try %d of 4" % (pc, prc, msg, k + 2))
             time.sleep(20 * (k + 1))
-        if prc:
-            raise audit.PullError("pull from %s failed (rc %s): %s" % (pc, prc, msg))
-        n = adopt_pull(tmp, sdir, man)
-        shutil.rmtree(tmp, ignore_errors=True)
-        return n
+        try:
+            if prc:
+                raise audit.PullError("pull from %s failed (rc %s): %s" % (pc, prc, msg))
+            return adopt_pull(tmp, sdir, man)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     while True:
         check_lease(pc, token)
