@@ -230,7 +230,9 @@ checks, and only a process that lasts through the retries ends the chunk with `f
 
 Canary reference: taken at the start of each chunk, and only after a load sample has passed (a reference taken on a
 busy PC would hide the load). It must be within 1.0% of the session's first reference (from the first chunk's log) and, on a
-certified cell, of the reference stored at certification (`canary_ref` in `session.json`). A chunk that
+certified cell, of the reference stored at certification (`canary_ref` in `session.json`). The stored reference is the
+median of every chunk reference of the 48-block A/A (not its first sample: a PC whose memory canary moved during the
+A/A is certified in that whole state). A chunk that
 cannot get such a reference ends as not idle; three in a row end the session as `rig_not_idle`.
 
 **Scope of the foreign CPU (hl3).** By default it is everything outside the leg's process tree over the whole leg

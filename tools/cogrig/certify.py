@@ -329,10 +329,18 @@ def main(a):
         cell["aa_attempts"] = cell.get("aa_attempts", 0) + 1      # a C1 that is repeated until it passes is visible
         for k in ("aa", "s", "s_sd", "r1", "sign_p"):
             cell[k] = st[k]
-        refs = [e for e in (drive.read_log(sdir) or []) if e.get("event") == "reference" and e.get("session_ref")]
+        refs = [e for e in (drive.read_log(sdir) or []) if e.get("event") in ("reference", "reference_check")
+                and e.get("canary_ms") and e.get("mem_canary_ms")]
         if refs:
-            # the certified canaries: every later session's reference must agree with them within canary_tol
-            cell["canary"] = {"canary_ms": refs[0]["canary_ms"], "mem_canary_ms": refs[0]["mem_canary_ms"], "session": sdir}
+            # the certified canaries: every later session's reference must agree with them within canary_tol /
+            # mem_canary_tol. They are the MEDIAN of every chunk reference of the 48-block A/A (one per chunk process),
+            # not the first one: the A/A's own spread is the state the cell was certified in. (nes-bench@ZIRCON
+            # 2026-12-07: the memory canary climbed 2.398 -> 2.46 ms in the first 3 h of the A/A and stayed there for
+            # 11 h; anchored on the first sample the certificate refused the very PC state it was measured in.)
+            cell["canary"] = {"canary_ms": E.median([e["canary_ms"] for e in refs]),
+                              "mem_canary_ms": E.median([e["mem_canary_ms"] for e in refs]),
+                              "n": len(refs), "first": {"canary_ms": refs[0]["canary_ms"], "mem_canary_ms": refs[0]["mem_canary_ms"]},
+                              "session": sdir}
         if st["cdc"] is not None:
             cell["cdc"] = st["cdc"]
             cell["target_missed"] = st["cdc"] > cell["target"]
