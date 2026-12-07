@@ -78,6 +78,11 @@ public sealed class Cmos
             case 0x32: return F(t.Year / 100);
             case 0x0a: return (byte)(Ram[0x0a] & 0x7f);   // update never in progress
             case 0x0c: { byte v = Ram[0x0c]; Ram[0x0c] = 0; if (Interrupts && (v & 0x80) != 0) SetIrq8?.Invoke(0); return v; }
+            // NT strict only: the AT BIOS checksum of 10h..2Dh (high byte first). Windows 2000's NTDETECT and Standard PC HAL take the century
+            // from 32h only when it is right; when it is wrong they read 37h (the PS/2 place), get 00, and the kernel boots with no date (1601):
+            // SAM then refuses to write ("The security subsystem could not be initialized" in GUI setup).
+            case 0x2e when Interrupts: return (byte)(Checksum() >> 8);
+            case 0x2f when Interrupts: return (byte)Checksum();
             default: return Ram[_index & 0x7f];
         }
     }
@@ -87,7 +92,30 @@ public sealed class Cmos
         if (port == 0x70) { _index = v & 0x7f; return; }
         if (_index is 0x0c or 0x0d) return;
         if (Interrupts && _index == 0x0a && ((v ^ Ram[0x0a]) & 15) != 0) _lastPf = _pitNow();   // a new rate starts its period now
+        if (Interrupts && _index is 0x00 or 0x02 or 0x04 or 0x07 or 0x08 or 0x09 or 0x32) { SetField(_index, v); return; }   // NT strict only: the clock can be set
         Ram[_index] = v;
+    }
+
+    private int Checksum() { int sum = 0; for (int i = 0x10; i <= 0x2d; i++) sum += Ram[i]; return sum & 0xffff; }
+
+    // A written date / time register (NT strict machines): the guest writes the fields one at a time, so a written value waits (not saved in a
+    // state: a set is a handful of port writes in one call) until all the fields together are a real date, then the clock runs from there.
+    private readonly int[] _set = { -1, -1, -1, -1, -1, -1, -1 };   // second, minute, hour, day, month, year in century, century
+
+    private void SetField(int index, byte v)
+    {
+        bool bin = (Ram[0x0b] & 4) != 0;
+        int D(int x) => bin ? x : (x >> 4) * 10 + (x & 15);
+        int val = D(v);
+        if (index == 0x04 && (Ram[0x0b] & 2) == 0) { int h = D(v & 0x7f) % 12; val = (v & 0x80) != 0 ? h + 12 : h; }   // 12-hour mode: bit 7 = PM
+        int slot = index switch { 0x00 => 0, 0x02 => 1, 0x04 => 2, 0x07 => 3, 0x08 => 4, 0x09 => 5, _ => 6 };
+        _set[slot] = val;
+        var t = Now;
+        int F(int i, int cur) => _set[i] >= 0 ? _set[i] : cur;
+        int year = F(6, t.Year / 100) * 100 + F(5, t.Year % 100), month = F(4, t.Month), day = F(3, t.Day), hour = F(2, t.Hour), minute = F(1, t.Minute), second = F(0, t.Second);
+        if (year < 1601 || year > 9998 || month < 1 || month > 12 || day < 1 || day > DateTime.DaysInMonth(year, month) || hour > 23 || minute > 59 || second > 59) return;
+        Start = new DateTime(year, month, day, hour, minute, second).AddTicks(-(_pitNow() * TimeSpan.TicksPerSecond / Pit8254.Freq));
+        Array.Fill(_set, -1);
     }
 
     public void Save(BinaryWriter w) { w.Write(Ram); w.Write(_index); w.Write(Start.Ticks); if (Interrupts) { w.Write(_lastPf); w.Write(_lastSec); } }

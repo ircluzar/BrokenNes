@@ -477,7 +477,12 @@ public sealed partial class PcMachine
         Array.Copy(sr, v.Sr, sr.Length); Array.Copy(gr, v.Gr, gr.Length); Array.Copy(cr, v.Cr, cr.Length); Array.Copy(ar, v.Ar, ar.Length); Array.Copy(pal, v.Palette, pal.Length);
         v.Msr = msr; v.SrIndex = sri; v.GrIndex = gri; v.CrIndex = cri; v.ArIndex = ari; v.ArFlipFlop = aff;
         if (ram != null) Array.Copy(ram, v.Ram, ram.Length);
+        int vbeNow = v.S3?.VbeMode ?? 0;
         if (s3State != null) using (var br = new System.IO.BinaryReader(new System.IO.MemoryStream(s3State))) v.S3!.Load(br);
+        // NT strict machines only: Windows 2000 has no VDD between a V86 INT 10h and the card (the replay reaches the card itself), so the BIOS's
+        // record of the VBE mode follows the mode set. Without it 4F06h (scan line length) failed right after 4F02h, the S3 miniport fell back to
+        // its table's 1024-byte stride for 640x480x256 and the display driver's direct drawing went to the wrong addresses (torn bitmaps).
+        if (Cpu.Strict && v.S3 != null) v.S3.VbeMode = vbeNow;
         // a text mode set clears the VM's own text buffer (its B8000, wherever the VDD maps it)
         if (fn == 0x00 && (mode & 0x80) == 0 && (mode & 0x7f) is <= 3 or 7)
             for (uint i = 0; i < 0x4000; i += 2) { LinW8(0xb8000 + i, 0x20); LinW8(0xb8001 + i, 0x07); }
