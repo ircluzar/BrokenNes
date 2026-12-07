@@ -102,6 +102,24 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
 
     public PcMachine(PcConfig config, CpuModel? cpu = null, PcVideo video = PcVideo.Vga) : this(config, config.MemoryMB * 1024 * 1024, cpu, video) { }
 
+    private static DateTime? _strictPowerOn;
+    /// <summary>The wall time an NT strict machine's clock starts from at a cold boot: the host's date and time, taken once per process (so two
+    /// machines of one run agree, as a JIT-parity pair must), or the fixed time in X86_RTC (ISO, e.g. 1994-06-01T12:00:00) for a replayable run.
+    /// Windows 2000 setup needs a present-day date. The Win98/DOS machines keep the fixed 1994-06-01 12:00 (bit-exact); a loaded state brings its own.</summary>
+    public static DateTime StrictPowerOnTime
+    {
+        get
+        {
+            if (_strictPowerOn is DateTime t) return t;
+            var n = DateTime.Now;
+            t = Environment.GetEnvironmentVariable("X86_RTC") is string e && e != "" && DateTime.TryParse(e, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var f)
+                ? f : new DateTime(n.Year, n.Month, n.Day, n.Hour, n.Minute, n.Second);
+            _strictPowerOn = t;
+            return t;
+        }
+        set => _strictPowerOn = value;
+    }
+
     private PcMachine(PcConfig config, int memBytes, CpuModel? cpu, PcVideo video)
     {
         Video = video;
@@ -121,7 +139,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Pit = new Pit8254(() => PitNow, () => Pic.Pulse(0));
         Kbc = new Kbc8042(Pic, config.Bus == PcBus.Pci430TX && Environment.GetEnvironmentVariable("X86_NOMOUSE") == null);   // (X86_NOMOUSE: a diagnostic)   // the Windows 98 board has the PS/2 mouse
         Cmos = new Cmos(() => PitNow, MemKb);
-        if (Cpu.Strict) { Kbc.StrictReplies = true; Cmos.Interrupts = true; Cmos.SetIrq8 = l => Pic.SetIrq(8, l); }   // NT strict: RTC IRQ 8 (the Win98/DOS machines keep the interrupt-less clock)
+        if (Cpu.Strict) { Kbc.StrictReplies = true; Cmos.Interrupts = true; Cmos.SetIrq8 = l => Pic.SetIrq(8, l); Cmos.Start = StrictPowerOnTime; }   // NT strict: RTC IRQ 8 (the Win98/DOS machines keep the interrupt-less clock)
         Vga = new Vga(() => PitNow, video == PcVideo.S3Trio64, video switch { PcVideo.GeForce256 => NvChip.NV10, PcVideo.GeForceFx5200 => NvChip.NV34, _ => null }, video == PcVideo.VBoxVga, config.VramMB * 1024 * 1024, video == PcVideo.S3Virge);
         S3 = Vga.S3;
         if (Cpu.Strict && S3 != null) S3.NtPattern = true;   // NT strict: the S3 pattern fill as Windows 2000's driver uses it

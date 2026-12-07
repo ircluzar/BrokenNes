@@ -11,7 +11,7 @@ public sealed class Cmos
     public readonly byte[] Ram = new byte[128];
     private int _index;
     private readonly Func<long> _pitNow;
-    /// <summary>The wall time at power-on (default 1994-06-01 12:00:00); the clock runs from there in machine time.</summary>
+    /// <summary>The wall time at power-on (1994-06-01 12:00:00; an NT strict machine starts from the host's date, PcMachine.StrictPowerOnTime); the clock runs from there in machine time.</summary>
     public DateTime Start = new(1994, 6, 1, 12, 0, 0);
 
     public Cmos(Func<long> pitNow, int memKb)

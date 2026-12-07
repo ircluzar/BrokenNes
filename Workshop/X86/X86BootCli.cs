@@ -81,6 +81,8 @@ internal static class X86BootCli
         var preset = Arg(args, "--machine") is string mk && PcMachinePreset.Known(mk) ? PcMachinePreset.Find(mk) : null;
         var model = Arg(args, "--cpu") is string cs ? CpuModel.Parse(cs) ?? throw new ArgumentException($"no CPU model {cs}") : preset?.Cpu;
         var video = Arg(args, "--video") is string vs ? (vs.ToLowerInvariant() switch { "s3" or "s3trio64" => PcVideo.S3Trio64, "virge" or "s3virge" => PcVideo.S3Virge, "geforce" or "nv10" => PcVideo.GeForce256, "gf4mx" or "nv17" => throw new ArgumentException("--video gf4mx: the GeForce4 MX card was retired (2026-11-28); use fx5200 or geforce"), "fx5200" or "nv34" => PcVideo.GeForceFx5200, _ => PcVideo.Vga }) : preset?.Video ?? PcVideo.Vga;
+        // --rtc ISO-TIME: the power-on wall time of an NT strict machine (default: the host's date and time; the Win98/DOS machines stay at 1994-06-01)
+        if (Arg(args, "--rtc") is string rtc) PcMachine.StrictPowerOnTime = DateTime.Parse(rtc, System.Globalization.CultureInfo.InvariantCulture);
         var m = cfg == PcConfig.Default ? new PcMachine(PcMachine.DefaultMemory, model, video) : new PcMachine(cfg, model, video);
         if (Arg(args, "--ips") is string ips) m.InstructionsPerSecond = long.Parse(ips);
         // GPU timing (GeForce cards, NvGeForce.Timing.cs): on for a new machine unless X86_NVTIMING=0 / --gputiming off; a loaded state sets it
