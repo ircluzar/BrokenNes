@@ -933,11 +933,14 @@
   {
    "id": "rev-gg-shining-force-boot",
    "family": "gg",
-   "kind": "revert",
+   "kind": "operator",
    "scope": "console",
-   "commit": "89ab48575",
-   "why": "Shining Force II (GG) save and boot interrupt",
-   "expect": "sega-save-gg-shining-force-2"
+   "file": "Windows/NesEmulator/sms/SmsVdp.cs",
+   "find": "lineCounter = OracleLineCounterAtPowerOn != 0 ? 0 : 0xFF;",
+   "replace": "lineCounter = 0;",
+   "nth": 0,
+   "why": "Shining Force II (GG) boot interrupt: line counter powers up at 0 (89ab48575 re-expressed)",
+   "expect": "sega-gg-shining-force-2"
   },
   {
    "id": "rev-sms-postbios-shadow",

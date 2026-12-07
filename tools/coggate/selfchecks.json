@@ -52,6 +52,15 @@
    "sha": "f753877ef6cee19fa8078252d2c7b63d6f058923d9d5fb1afc1e065483bbf39f",
    "ms": 26243,
    "last": "mooneye-timer       12/13  (#t)"
+  },
+  "md-pic-test": {
+   "args": [
+    "--md-pic-test"
+   ],
+   "rc": 0,
+   "sha": "6924fd178a4095f2d193455aedc8c896764e720ae58fc72a4ffd036bd025f9db",
+   "ms": 576,
+   "last": "== Genesis picture, session, saves and mappers self-test"
   }
  }
 }

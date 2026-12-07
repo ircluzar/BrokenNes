@@ -110,7 +110,10 @@ op('sms-vdp-line-reload', 'sms', 'console', 'sms/SmsVdp.cs', 'if (lineCounter ==
 op('sms-vdp-sat-base', 'sms', 'console', 'sms/SmsVdp.Render.cs', 'int satBase = (Regs[5] & 0x7E) << 7;', 'int satBase = (Regs[5] & 0x7C) << 7;', 'sprite table base loses a bit')
 op('sms-vdp-sprite-limit', 'sms', 'console', 'sms/SmsVdp.Render.cs', 'if (found == 8)', 'if (found == 9)', 'nine sprites per line', nth=1, expect='maybe hole')
 op('sms-psg-noise-tap', 'sms', 'console', 'sega/Sn76489.cs', 'int feedback = white ? ((shift ^ (shift >> 3)) & 1) : (shift & 1);', 'int feedback = white ? ((shift ^ (shift >> 2)) & 1) : (shift & 1);', 'white noise tap (sound only)')
-rev('rev-gg-shining-force-boot', 'gg', 'console', '89ab48575', 'Shining Force II (GG) save and boot interrupt', 'sega-save-gg-shining-force-2')
+# t105: the revert of 89ab48575 only removed a tool setting that is never on in the app (an equivalent mutant: 0 kills in t101-t104);
+# re-expressed as the behaviour that setting stands for: the line counter powers up at 0 (the oracle's way), so a game that enables the line
+# interrupt before its first status read takes one extra interrupt at its first EI (Shining Force II on the Game Gear)
+op('rev-gg-shining-force-boot', 'gg', 'console', 'sms/SmsVdp.cs', 'lineCounter = OracleLineCounterAtPowerOn != 0 ? 0 : 0xFF;', 'lineCounter = 0;', 'Shining Force II (GG) boot interrupt: line counter powers up at 0 (89ab48575 re-expressed)', expect='sega-gg-shining-force-2')
 rev('rev-sms-postbios-shadow', 'sms', 'console', 'c6ab26932', 'post-BIOS shadow registers', '')
 rev('rev-sms-fm-hotswap-crash', 'sms', 'console', '7cd7e7a88', 'NES-FM:FIX crash after a hot swap', 'sega-sms-sonic-fm-on-nes / hot-swaps')
 rev('rev-sms-fm-state', 'sms', 'console', '1912d8dfd', 'Japanese FM keeps instruments across a state load or core swap', '')
