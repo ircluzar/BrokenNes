@@ -25,7 +25,11 @@ namespace BrokenNes.Windows
                 if (session is not NesEmulator.X86.PcSession pc) { Console.WriteLine("[pc-args] no x86 session to load the state into"); return false; }
                 byte[] bytes = File.ReadAllBytes(st);
                 StopEmulation();
-                lock (emulationLock) pc.LoadState(bytes);
+                lock (emulationLock)
+                {
+                    try { pc.LoadState(bytes); }                                     // a desktop state file
+                    catch (InvalidDataException) { pc.LoadMachineState(bytes); }     // a bare x86boot --savestate
+                }
                 StartEmulation();
                 Console.WriteLine($"[pc-args] loaded {st} on {config.PcMachine}");
             }

@@ -696,6 +696,14 @@ public sealed class PcSession : IConsoleSession
         catch (Exception e) when (e is not InvalidDataException) { _m.LoadState(before); throw new InvalidDataException("the x86 state is damaged: " + e.Message); }
     }
 
+    /// <summary>Load a bare machine state (Workshop --x86boot --savestate: no console-state wrapper, no sound output part) of this same machine.</summary>
+    public void LoadMachineState(byte[] machine)
+    {
+        var before = _m.SaveState();
+        try { _m.LoadState(machine); _m.SetIps(_model?.Ips ?? IpsOf(_cpuId)); _powered = true; _exported = null; _pad = PadButtons.None; }
+        catch (Exception e) { _m.LoadState(before); throw new InvalidDataException("the x86 machine state does not load: " + e.Message); }
+    }
+
     private PcNat? _nat;
     private PcLanUdp? _lan;
     public void Dispose() { _nat?.Dispose(); _lan?.Dispose(); }
