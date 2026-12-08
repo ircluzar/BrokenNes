@@ -30,6 +30,10 @@ namespace BrokenNes.Windows
                     try { pc.LoadState(bytes); }                                     // a desktop state file
                     catch (InvalidDataException) { pc.LoadMachineState(bytes); }     // a bare x86boot --savestate
                 }
+                // the state file, the machine's undo copy and the load's own arrays (2-3 GB for a 600 MB state) go now, the large-object heap packed once
+                bytes = null!;
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect();
                 StartEmulation();
                 Console.WriteLine($"[pc-args] loaded {st} on {config.PcMachine}");
             }

@@ -136,12 +136,15 @@ internal static class BugRingMemCli
         return fails == 0 ? 0 : 1;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void LoadStateFile(PcSession s, string path) { var b = File.ReadAllBytes(path); try { s.LoadState(b); } catch (InvalidDataException) { s.LoadMachineState(b); } }
+
     private static int Pc(string hdd, Func<string, string?> opt)
     {
         int frames = int.Parse(opt("--frames") ?? "6000"); long cap = long.Parse(opt("--cap-mb") ?? "8000");
         if (opt("--cd") is string cd) Environment.SetEnvironmentVariable("BROKENNES_X86_CD", Path.GetFullPath(cd));
         var s = new PcSession(File.ReadAllBytes(hdd), Path.GetFileName(hdd), machine: opt("--machine") ?? PcMachinePreset.ClassicKey);
-        if (opt("--loadstate") is string st) { var b = File.ReadAllBytes(st); try { s.LoadState(b); } catch (InvalidDataException) { s.LoadMachineState(b); } }
+        if (opt("--loadstate") is string st) LoadStateFile(s, st);   // (in its own method: the file's bytes are not kept alive by this one's frame)
         var ring = new BugCaptureRing();
         if (opt("--budget-mb") is string bm) ring.StateBudgetBytes = bm == "none" ? long.MaxValue : long.Parse(bm) << 20;
         if (opt("--no-ring") == null && Array.IndexOf(Environment.GetCommandLineArgs(), "--no-ring") < 0) ring.Attach(BugCaptureSource.For(s), 44100, s.FramesPerSecond, false);

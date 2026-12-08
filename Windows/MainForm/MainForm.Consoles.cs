@@ -866,6 +866,10 @@ namespace BrokenNes.Windows
             }
             sessionFrames++;
             if (sessionFrames % 600 == 0) using (PerformanceProfiler.Time("Session.Battery")) SaveSessionBattery(force: false);
+            // an x86 PC runs with SustainedLowLatency (PcSession: no blocking full collections), under which large-object garbage (state
+            // buffers let go, a loaded state's arrays) waited for a full collection that the runtime had no reason to start: GBs of working
+            // set that were nobody's. A background (non-blocking) one a minute gives them back.
+            if (sessionFrames % 3600 == 0 && session is NesEmulator.X86.PcSession) GC.Collect(2, GCCollectionMode.Forced, blocking: false);
 
             fpsFrameCount++; Interlocked.Increment(ref framesEmulated);
             if (fpsStopwatch != null && fpsStopwatch.Elapsed.TotalSeconds >= 0.5)
