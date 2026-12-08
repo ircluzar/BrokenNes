@@ -89,7 +89,7 @@ public sealed class ConsoleFarm
 
     public GameRef Game()
     {
-        if (romSha1.Length == 0) romSha1 = AnchorStart.Sha1Hex(Rom);
+        if (romSha1.Length == 0) romSha1 = NesEmulator.X86.DiskRef.BaseOf(Rom) is { } diskFile ? diskFile.Sha1 : AnchorStart.Sha1Hex(Rom);   // (a big x86 disk by name: its file's hash)
         return new GameRef { Console = Consoles.Key(Session?.Console ?? ConsoleKind.Nes), Sha1 = romSha1, Title = Session?.Title ?? "", File = FileName };
     }
 

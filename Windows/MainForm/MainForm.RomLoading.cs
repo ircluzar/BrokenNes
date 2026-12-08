@@ -124,7 +124,9 @@ namespace BrokenNes.Windows
                 }
                 
                 if (NesEmulator.X86.N98Seat.IsPackage(path)) { LoadN98File(path); return; }   // (read off the UI thread, loading screen: MainForm.N98Loading.cs)
-                byte[] romData = NesEmulator.X86.DiskImage.ReadImageFile(path);   // (= File.ReadAllBytes; an x86 disk image also gets its cached base hash, IMAGE.p256)
+                // (= File.ReadAllBytes; an x86 disk image also gets its cached base hash, IMAGE.p256; a raw x86 hard disk over 64 MB is not read:
+                // its stand-in (DiskRef) names the file and the PC reads it on demand)
+                byte[] romData = NesEmulator.Systems.Consoles.IsAvailable(NesEmulator.Systems.ConsoleKind.Pc) ? NesEmulator.X86.DiskRef.ReadOrRef(path) : NesEmulator.X86.DiskImage.ReadImageFile(path);
 
                 LoadRomBytes(Path.GetFileName(path), romData, path, addToRecentRoms: true);
             }

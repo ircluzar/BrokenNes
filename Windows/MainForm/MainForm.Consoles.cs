@@ -702,7 +702,8 @@ namespace BrokenNes.Windows
                     string legacy = Path.Combine(SaveRoot, "BatterySaves", s.GameId + ".srm");
                     if (File.Exists(legacy)) from = legacy;
                 }
-                if (from != null) { var saved = File.ReadAllBytes(from); s.ImportSave(saved); if (s is not NesEmulator.X86.PcSession { BigDiskSave: true }) farm.SetInitialBattery(s.ExportSave()); }   // (a replay from power-on has to start with the same save RAM)
+                if (from != null && s is NesEmulator.X86.PcSession { BigDiskSave: true } bigPc) bigPc.ImportSaveFile(from);   // (a big disk's save: compared with the image 1 MB at a time)
+                else if (from != null) { var saved = File.ReadAllBytes(from); s.ImportSave(saved); farm.SetInitialBattery(s.ExportSave()); }   // (a replay from power-on has to start with the same save RAM)
             }
             catch (Exception ex) { Console.WriteLine($"[Console] save load failed: {ex.Message}"); }
             // (a big x86 disk is never held as a whole array: a 2 GB Windows 2000 disk was 2 GB here, and as much again at every periodic save)

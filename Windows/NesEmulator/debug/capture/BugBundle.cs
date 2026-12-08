@@ -101,7 +101,10 @@ public static class BugBundle
         var tsw = System.Diagnostics.Stopwatch.StartNew(); var tlog = new StringBuilder();
         void T(string what) { tlog.AppendLine($"{what} {tsw.Elapsed.TotalMilliseconds:F0} ms"); tsw.Restart(); }
         bool byRef = meta.DiskRefs.Count > 0;
-        string romSha = byRef ? Fingerprint(meta.Rom) : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(meta.Rom)).ToLowerInvariant();
+        // (a big x86 disk is held by name, DiskRef: its identity and size are the file's, as when the image itself was held)
+        bool named = NesEmulator.X86.DiskRef.TryParse(meta.Rom, out string namedPath, out long namedLength, out _);
+        long romBytes = named ? namedLength : meta.Rom.Length;
+        string romSha = byRef && named ? (File.Exists(namedPath) ? FingerprintFile(namedPath) : "") : byRef ? Fingerprint(meta.Rom) : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(meta.Rom)).ToLowerInvariant();
         string romFile = "rom/" + SafeName(meta.RomName.Length > 0 ? meta.RomName : "game.bin");
         if (meta.Rom.Length > 0 && !byRef) files[romFile] = meta.Rom;
 
@@ -110,7 +113,7 @@ public static class BugBundle
         {
             mv = new Movie
             {
-                Console = d.ConsoleKey, RomName = meta.RomName, RomSha256 = romSha, RomBytes = meta.Rom.Length, Build = meta.Build, Emulator = meta.App,
+                Console = d.ConsoleKey, RomName = meta.RomName, RomSha256 = romSha, RomBytes = romBytes, Build = meta.Build, Emulator = meta.App,
                 Cores = meta.Cores, NtscTiming = meta.NtscTiming, PowerOn = meta.PowerOn, Start = d.Start, StartState = d.StartState, Frames = d.Frames, KeyEvery = 60,
             };
             mv.Comments.Add($"bug capture {meta.CapturedLocal.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}{(meta.Note.Length > 0 ? ": " + meta.Note : "")}");
@@ -154,7 +157,7 @@ public static class BugBundle
             j.WriteString("app", meta.App);
             j.WriteString("console", d.ConsoleKey);
             j.WriteStartObject("rom");
-            j.WriteString("name", meta.RomName); j.WriteString("sha256", romSha); j.WriteNumber("bytes", meta.Rom.Length);
+            j.WriteString("name", meta.RomName); j.WriteString("sha256", romSha); j.WriteNumber("bytes", romBytes);
             j.WriteString("file", meta.Rom.Length > 0 && !byRef ? romFile : ""); j.WriteString("loadedFrom", meta.RomPath);
             j.WriteEndObject();
             if (byRef)

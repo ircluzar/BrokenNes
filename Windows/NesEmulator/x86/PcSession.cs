@@ -22,7 +22,10 @@ public sealed class PcSession : IConsoleSession
 
     private readonly PcMachine _m;
     private readonly CpuModel? _model;   // a CPU model (I386.Model.cs); null = the original console's CPU and its IPS menu
-    private readonly byte[] _original;
+    private readonly byte[] _original;        // the opened image (empty when the disk stays in its file)
+    private readonly DiskBigBase? _fileBase;  // a big hard disk image, read from its file on demand (DiskRef)
+    private readonly long _baseLength;
+    private readonly List<DiskBigBase> _files = new();   // the image files this session holds open
     private readonly bool _floppy;
     private bool _powered;
     private uint[] _frame = new uint[720 * 480];
@@ -67,16 +70,23 @@ public sealed class PcSession : IConsoleSession
             GameId = "exe" + ConsoleSessions.Sha1(image);   // the program's id: the disk made for it (and its save) is the same every time
             image = PcDisks.ForProgram(File.ReadAllBytes(fd), image, fileName, PcSound.DosEnv(apu));   // the card's SET BLASTER / ULTRASND, fixed at creation (a live swap does not rewrite it)
         }
+        else if (DiskRef.Is(image))
+        {   // a big hard disk image by name (DiskRef): the file is read on demand, never whole into memory; the same id as its bytes gave
+            _fileBase = DiskRef.Open(image); _files.Add(_fileBase);
+            GameId = _fileBase.Sha1;
+            image = Array.Empty<byte>();
+        }
         else GameId = ConsoleSessions.Sha1(image);
-        if (image.Length < 512 || image.Length % 512 != 0) throw new InvalidDataException("an x86 disk image is a whole number of 512-byte sectors");
-        _original = image;
-        _floppy = image.Length <= 2949120 && !(image[510] == 0x55 && image[511] == 0xaa && image[0x1c2] != 0);   // a floppy-sized image without a partition table
+        if (_fileBase == null && (image.Length < 512 || image.Length % 512 != 0)) throw new InvalidDataException("an x86 disk image is a whole number of 512-byte sectors");
+        _original = image; _baseLength = _fileBase?.Length ?? image.LongLength;
+        _floppy = _fileBase == null && image.Length <= 2949120 && !(image[510] == 0x55 && image[511] == 0xaa && image[0x1c2] != 0);   // a floppy-sized image without a partition table
         _m.InstructionsPerSecond = _model?.Ips ?? IpsOf(cpu); _cpuId = cpu;
         _m.Speaker.Enabled = true;
         _m.Opl.Enabled = true;
-        InsertDisk(image);   // the base: never written (DiskImage is copy-on-write), so no copy
+        if (_fileBase != null) { _m.Hdd[0] = new DiskImage(_fileBase); _exported = null; _diskSaved = false; }
+        else InsertDisk(image);   // the base: never written (DiskImage is copy-on-write), so no copy
         // a second hard disk (X86-02: StarCraft's 1.2 GB install does not fit next to Win98 on a 1 GB C:): BROKENNES_X86_HDD2 = an image (primary slave)
-        if (!_floppy && Environment.GetEnvironmentVariable("BROKENNES_X86_HDD2") is { Length: > 0 } hdd2r && LibPath(hdd2r) is string hdd2 && File.Exists(hdd2) && _m.Ata != null) _m.Hdd[1] = new DiskImage(DiskImage.ReadImageFile(hdd2), false);
+        if (!_floppy && Environment.GetEnvironmentVariable("BROKENNES_X86_HDD2") is { Length: > 0 } hdd2r && LibPath(hdd2r) is string hdd2 && File.Exists(hdd2) && _m.Ata != null) { _m.Hdd[1] = DiskImage.OpenHdd(hdd2); if (_m.Hdd[1]!.Big is { FileBacked: true } b2) _files.Add(b2); }
         // the CD drive's disc (X86-02): BROKENNES_X86_CD = an .iso, .cue or .bin (IDE machines; read from the file, never written)
         if (Environment.GetEnvironmentVariable("BROKENNES_X86_CD") is { Length: > 0 } cdPathR && LibPath(cdPathR) is string cdPath && File.Exists(cdPath)) InsertCd(CdImage.Open(cdPath));
         if (seat != null)
@@ -107,7 +117,9 @@ public sealed class PcSession : IConsoleSession
     /// <summary>Puts the disk in the drive: always on the opened image as its read-only base (a savestate carries only the diff from it), reading as <paramref name="data"/>.</summary>
     private void InsertDisk(byte[] data)
     {
-        var d = DiskImage.FromFull(_original, data, _floppy);
+        DiskImage d;
+        if (_fileBase != null) { d = new DiskImage(_fileBase); d.SetContent(data); d.Dirty = false; }
+        else d = DiskImage.FromFull(_original, data, _floppy);
         if (_floppy) _m.Floppy[0] = d; else _m.Hdd[0] = d;
         _exported = null; _diskSaved = false;
     }
@@ -121,7 +133,7 @@ public sealed class PcSession : IConsoleSession
     public string? Program { get; }
     public ConsoleKind Console => ConsoleKind.Pc;
     public string Title { get; }
-    public string Description => $"x86 PC{(MachineKey != PcMachinePreset.ClassicKey ? $" ({PcMachinePreset.Find(MachineKey).Label})" : "")} | CPU {(_model != null ? $"{_model.Name}" : "I386 (486-class")}{(_model != null ? $" ({_m.InstructionsPerSecond / 1_000_000} M instr/s)" : $", {_m.InstructionsPerSecond / 1_000_000} M instr/s)")} | PPU {PpuId} ({VgaPictures.Describe(PpuId)}) | APU {ApuId} ({PcSound.Describe(ApuId)}) | {(Program != null ? $"{Program} on a FreeDOS 1.4 disk" : _floppy ? "floppy A:" : "hard disk C:")} {_original.Length / 1024:N0} KB{(_m.Stopped != null ? " | STOPPED: " + _m.Stopped : "")}";
+    public string Description => $"x86 PC{(MachineKey != PcMachinePreset.ClassicKey ? $" ({PcMachinePreset.Find(MachineKey).Label})" : "")} | CPU {(_model != null ? $"{_model.Name}" : "I386 (486-class")}{(_model != null ? $" ({_m.InstructionsPerSecond / 1_000_000} M instr/s)" : $", {_m.InstructionsPerSecond / 1_000_000} M instr/s)")} | PPU {PpuId} ({VgaPictures.Describe(PpuId)}) | APU {ApuId} ({PcSound.Describe(ApuId)}) | {(Program != null ? $"{Program} on a FreeDOS 1.4 disk" : _floppy ? "floppy A:" : "hard disk C:")} {_baseLength / 1024:N0} KB{(_m.Stopped != null ? " | STOPPED: " + _m.Stopped : "")}";
     public double FramesPerSecond => Pit8254.Freq / Vga.FrameTicks;
     public string GameId { get; }
 
@@ -542,7 +554,7 @@ public sealed class PcSession : IConsoleSession
     }
 
     /// <summary>True for a hard disk too big to save through whole-disk arrays (over 64 MB, not a nano98 seat): the desktop saves it with <see cref="BeginDiskSave"/>.</summary>
-    public bool BigDiskSave => Seat == null && !_floppy && Disk.Big == null && Disk.Length > 64 << 20;
+    public bool BigDiskSave => Seat == null && !_floppy && (Disk.Big == null || Disk.Big.FileBacked) && Disk.Length > 64 << 20;
     private bool _diskSaved;
     /// <summary>The disk as it is now matches its save file (or there is none and nothing was written): nothing to save until the machine writes.</summary>
     public void MarkDiskSaved() { Disk.Dirty = false; _diskSaved = true; }
@@ -560,8 +572,20 @@ public sealed class PcSession : IConsoleSession
     public void ImportSave(byte[] data)
     {
         if (Seat != null) { SeatLoadSaves(data); return; }
-        if (data.Length != _original.Length) return;
+        if (data.LongLength != _baseLength) return;
         InsertDisk(data);
+        if (_powered) { _m.PowerOn(); _m.Speaker.Restart(); _m.Opl.Restart(); _m.Card?.Restart(); }
+    }
+
+    /// <summary><see cref="ImportSave"/> from the save file itself: a disk that stays in its file is compared with it 1 MB at a time (a 2 GB save
+    /// read whole was 2 GB twice at every start); any other disk reads the file as before. Another size is refused, the disk stays as it was.</summary>
+    public void ImportSaveFile(string path)
+    {
+        if (Seat != null || _fileBase == null) { ImportSave(File.ReadAllBytes(path)); return; }
+        var d = new DiskImage(_fileBase);
+        if (!d.SetContentFromFile(path)) return;
+        d.Dirty = false;
+        _m.Hdd[0] = d; _exported = null; _diskSaved = false;
         if (_powered) { _m.PowerOn(); _m.Speaker.Restart(); _m.Opl.Restart(); _m.Card?.Restart(); }
     }
 
@@ -758,5 +782,5 @@ public sealed class PcSession : IConsoleSession
 
     private PcNat? _nat;
     private PcLanUdp? _lan;
-    public void Dispose() { _nat?.Dispose(); _lan?.Dispose(); }
+    public void Dispose() { _nat?.Dispose(); _lan?.Dispose(); foreach (var f in _files) f.Dispose(); }
 }

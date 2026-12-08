@@ -224,7 +224,10 @@ public sealed class BugCaptureRing
     /// mid-setup packs to 600 MB and more, and 32 of those were 20-30 GB of the desktop app) is taken less often (<see cref="Stride"/>
     /// seconds apart, so the 30 s are still covered and the packing costs no more than before) and fewer are kept; one is always kept.
     /// </summary>
-    public long StateBudgetBytes { get; set; } = 1L << 30;
+    public long StateBudgetBytes { get; set; } = DefaultStateBudget;
+    /// <summary>The budget a new ring starts with: 1 GB, or BROKENNES_BUGRING_MB (16..16384) when it is set (shown by /api/bugs/status as stateBudgetFrom).</summary>
+    public static long DefaultStateBudget => BudgetFromEnv ?? 1L << 30;
+    public static long? BudgetFromEnv => long.TryParse(Environment.GetEnvironmentVariable("BROKENNES_BUGRING_MB"), out long mb) && mb is >= 16 and <= 16384 ? mb << 20 : null;
     /// <summary>States are taken every <see cref="Every"/> x this many frames now (1 unless the states are big for the budget).</summary>
     public int Stride { get; private set; } = 1;
     /// <summary>The states kept now, and the bytes their buffers hold.</summary>

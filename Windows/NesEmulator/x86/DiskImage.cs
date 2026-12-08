@@ -30,6 +30,26 @@ public sealed class DiskImage
     public long Length => Big?.Length ?? Base.LongLength;
     public long TotalSectors => Length / SectorSize;
     private ReadOnlySpan<byte> BaseSector(long s) => Big != null ? Big.Sector(s) : Base.AsSpan((int)(s * SectorSize), SectorSize);
+    /// <summary>Bytes of the base (emulation thread: a file-backed base through its block cache).</summary>
+    private void BaseRead(long offset, Span<byte> dst) { if (Big != null) Big.Read(offset, dst); else Base.AsSpan((int)offset, dst.Length).CopyTo(dst); }
+    /// <summary>Bytes of the base for a whole-disk pass (any thread; a file-backed base straight from its file).</summary>
+    private void BaseReadDirect(long offset, Span<byte> dst) { if (Big != null) Big.ReadDirect(offset, dst); else Base.AsSpan((int)offset, dst.Length).CopyTo(dst); }
+
+    /// <summary>A raw hard disk image file larger than this is not read into memory: its base stays in the file (<see cref="DiskBigBase.OpenFile"/>).
+    /// Floppies, FreeDOS disks, nano98 seats and packages and N98D containers are below it or not raw files: unchanged.</summary>
+    public const long FileBackedOver = 64L << 20;
+    /// <summary>X86_DISKRAM=1: every disk image whole in memory, as before 2026-12-07 (A/B tests).</summary>
+    public static bool FileBackedOff => Environment.GetEnvironmentVariable("X86_DISKRAM") == "1";
+    /// <summary>True when <paramref name="path"/> is a raw image that <see cref="OpenHdd"/> keeps in its file.</summary>
+    public static bool WantsFile(string path)
+    {
+        if (FileBackedOff) return false;
+        try { var fi = new FileInfo(path); return fi.Exists && fi.Length > FileBackedOver && fi.Length % SectorSize == 0 && !IsSparse(path); }
+        catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
+    }
+    /// <summary>A hard disk from an image file: in memory as before when it is small or an N98D container, else on its file (read on demand,
+    /// the file open and shared for reading until <see cref="DiskBigBase.Dispose"/> or the base is collected).</summary>
+    public static DiskImage OpenHdd(string path) => WantsFile(path) ? new DiskImage(DiskBigBase.OpenFile(path)) : new DiskImage(ReadImageFile(path), false);
     /// <summary>The number of sectors that differ from the base.</summary>
     public int OverlaySectors => _overlay.Count;
 
@@ -90,13 +110,14 @@ public sealed class DiskImage
     {
         if (lba < 0 || count < 0 || lba + count > TotalSectors) return false;
         ReadHook?.Invoke(lba, count);
-        if (_overlay.Count == 0 && Big == null) { Base.AsSpan(checked((int)(lba * SectorSize)), count * SectorSize).CopyTo(dst); return true; }
-        for (int i = 0; i < count; i++)
+        if (_overlay.Count == 0) { BaseRead(lba * SectorSize, dst[..(count * SectorSize)]); return true; }
+        for (int i = 0; i < count;)
         {
-            long s = lba + i;
-            var to = dst.Slice(i * SectorSize, SectorSize);
-            if (_overlay.TryGetValue(s, out var sec)) sec.CopyTo(to);
-            else BaseSector(s).CopyTo(to);
+            if (_overlay.TryGetValue(lba + i, out var sec)) { sec.CopyTo(dst.Slice(i * SectorSize, SectorSize)); i++; continue; }
+            int j = i + 1;   // a run of sectors the machine never changed: one read of the base
+            while (j < count && !_overlay.ContainsKey(lba + j)) j++;
+            BaseRead((lba + i) * SectorSize, dst.Slice(i * SectorSize, (j - i) * SectorSize));
+            i = j;
         }
         return true;
     }
@@ -106,7 +127,12 @@ public sealed class DiskImage
     {
         using var f = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
         f.SetLength(Length);
-        if (Big != null)
+        if (Big is { FileBacked: true })
+        {
+            var buf = new byte[1 << 20];
+            for (long off = 0; off < Length; off += buf.Length) { int n = (int)Math.Min(buf.Length, Length - off); Big.ReadDirect(off, buf.AsSpan(0, n)); f.Write(buf, 0, n); }
+        }
+        else if (Big != null)
             for (int i = 0; i < Big.ChunkCount; i++) { if (Big.ChunkAt(i) is { } c) { f.Position = (long)i * DiskBigBase.ChunkBytes; f.Write(c); } }
         else f.Write(Base);
         foreach (var (s, sec) in _overlay.OrderBy(k => k.Key)) { f.Position = s * SectorSize; f.Write(sec); }
@@ -230,8 +256,7 @@ public sealed class DiskImage
                 for (long off = 0; off < total; off += buf.Length)
                 {
                     int len = (int)Math.Min(buf.Length, total - off);
-                    if (Big != null) for (int i = 0; i < len; i += SectorSize) Big.Sector((off + i) / SectorSize).CopyTo(buf.AsSpan(i));
-                    else Base.AsSpan((int)off, len).CopyTo(buf);
+                    BaseReadDirect(off, buf.AsSpan(0, len));
                     long end = (off + len) / SectorSize;
                     for (; k < secs.Length && secs[k].s < end; k++) secs[k].d.CopyTo(buf, (int)(secs[k].s * SectorSize - off));
                     f.Write(buf, 0, len);
@@ -267,8 +292,7 @@ public sealed class DiskImage
 
     public byte[] ToArray()
     {
-        if (Big != null) throw new NotSupportedException("a disk larger than 2 GB has no single-array form: read it by sectors");
-        var a = (byte[])Base.Clone();
+        var a = Big != null ? Big.ToArray() : (byte[])Base.Clone();
         foreach (var (s, sec) in _overlay) sec.CopyTo(a, s * SectorSize);
         return a;
     }
@@ -276,25 +300,70 @@ public sealed class DiskImage
     /// <summary>The disk as it is now, built later (on another thread): only the written sectors are copied here (cheap), the whole image is built when the function runs.</summary>
     public Func<byte[]> Snapshot()
     {
-        if (Big != null) throw new NotSupportedException("a disk larger than 2 GB has no single-array form: read it by sectors");
+        if (Length > Array.MaxLength) throw new NotSupportedException("a disk larger than 2 GB has no single-array form: read it by sectors");
         var secs = new List<(long s, byte[] d)>(_overlay.Count);
         foreach (var (s, sec) in _overlay) secs.Add((s, (byte[])sec.Clone()));
-        var b = Base;
-        return () => { var a = (byte[])b.Clone(); foreach (var (s, sec) in secs) sec.CopyTo(a, s * SectorSize); return a; };
+        var b = Base; var big = Big;
+        return () => { var a = big != null ? big.ToArray() : (byte[])b.Clone(); foreach (var (s, sec) in secs) sec.CopyTo(a, s * SectorSize); return a; };
     }
 
     /// <summary>Makes the disk read as <paramref name="full"/> (same length as the base): the overlay becomes their difference.</summary>
     public void SetContent(byte[] full)
     {
-        if (Big != null) throw new NotSupportedException("a disk larger than 2 GB cannot be set from one array");
-        if (full.Length != Base.Length) throw new ArgumentException($"a disk content of {full.Length} bytes on a {Base.Length}-byte base");
+        if (full.LongLength != Length) throw new ArgumentException($"a disk content of {full.Length} bytes on a {Length}-byte base");
         _overlay.Clear(); KeepEpochs(0);
-        for (long s = 0; s < TotalSectors; s++)
+        var buf = new byte[1 << 20];
+        for (long off = 0; off < Length; off += buf.Length)
         {
-            var f = full.AsSpan((int)(s * SectorSize), SectorSize);
-            if (!f.SequenceEqual(Base.AsSpan((int)(s * SectorSize), SectorSize))) _overlay[s] = f.ToArray();
+            int n = (int)Math.Min(buf.Length, Length - off);
+            BaseReadDirect(off, buf.AsSpan(0, n));
+            SetBlock(off, buf.AsSpan(0, n), full.AsSpan((int)off, n));
         }
         Dirty = true;
+    }
+
+    // the sectors of one block that differ from the base go to the overlay
+    private void SetBlock(long off, ReadOnlySpan<byte> bas, ReadOnlySpan<byte> full)
+    {
+        if (bas.SequenceEqual(full)) return;
+        for (int i = 0; i < full.Length; i += SectorSize)
+        {
+            var f = full.Slice(i, SectorSize);
+            if (!f.SequenceEqual(bas.Slice(i, SectorSize))) _overlay[(off + i) / SectorSize] = f.ToArray();
+        }
+    }
+
+    /// <summary><see cref="SetContent"/> from a raw image file of the base's length, 1 MB at a time (a big disk's save file: never a whole-disk
+    /// array). False, the disk unchanged, when the file is another length.</summary>
+    public bool SetContentFromFile(string path)
+    {
+        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+        if (f.Length != Length) return false;
+        var next = new Dictionary<long, byte[]>();
+        var keep = _overlay.ToArray();
+        _overlay.Clear();
+        try
+        {
+            var buf = new byte[1 << 20]; var fb = new byte[1 << 20];
+            for (long off = 0; off < Length; off += buf.Length)
+            {
+                int n = (int)Math.Min(buf.Length, Length - off);
+                BaseReadDirect(off, buf.AsSpan(0, n));
+                f.ReadExactly(fb, 0, n);
+                SetBlock(off, buf.AsSpan(0, n), fb.AsSpan(0, n));
+            }
+        }
+        catch { _overlay.Clear(); foreach (var (k, v) in keep) _overlay[k] = v; throw; }
+        KeepEpochs(0);
+        Dirty = true;
+        return true;
+    }
+
+    /// <summary><see cref="FromFull(byte[], byte[], bool)"/> on the base of the disk now in the drive, whatever its kind (an array, chunks, a file).</summary>
+    public static DiskImage FromFull(DiskImage? old, byte[] full, bool floppy)
+    {
+        if (old?.Big != null && old.Length == full.LongLength) { var d = new DiskImage(old.Big); d.SetContent(full); d.Dirty = false; return d; }
+        return FromFull(old?.Base, full, floppy);
     }
 
     // ================= base identity =================
@@ -542,9 +611,11 @@ public sealed class DiskImage
         DiskImage d;
         if (len > Array.MaxLength || (!floppy && bigCandidates != null && bigCandidates.Any(c => c != null && c.Length == len)))
         {
-            var bb = DiskBigBase.Find(hash, len, bigCandidates ?? Array.Empty<DiskBigBase?>())
-                ?? throw new InvalidDataException($"this x86 state needs the hard disk image it was saved on ({len:N0} bytes, {hash}); open the machine with that image first");
-            d = new DiskImage(bb);
+            // (a chunked or file-backed base of this length is in the machine; an "obj:" name is this process's array, looked up below)
+            var bb = hash.StartsWith("obj:", StringComparison.Ordinal) ? null : DiskBigBase.Find(hash, len, bigCandidates ?? Array.Empty<DiskBigBase?>());
+            var ab = bb == null && len <= Array.MaxLength ? FindBase(hash, len, candidates) : null;
+            if (bb == null && ab == null) throw new InvalidDataException($"this x86 state needs the hard disk image it was saved on ({len:N0} bytes, {hash}); open the machine with that image first");
+            d = bb != null ? new DiskImage(bb) : new DiskImage(ab!, floppy);
         }
         else
         {

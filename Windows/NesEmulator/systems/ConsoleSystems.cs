@@ -215,6 +215,14 @@ public static class RomDetect
     /// <summary>The console this ROM is for, or null when it looks like none of them.</summary>
     public static ConsoleKind? Detect(byte[] rom, string fileName)
     {
+        if (DetectContent(rom, fileName) is { } byContent) return byContent;
+        return DetectByName(rom, fileName);
+    }
+
+    /// <summary>The console a ROM's own content names (a header, a logo), or null: the first part of <see cref="Detect"/>. The first MB of a
+    /// file is enough for it (the x86 console's big disk images are told from other consoles' ROMs without being read whole).</summary>
+    public static ConsoleKind? DetectContent(byte[] rom, string fileName)
+    {
         // a WideMess game file (its own header, docs/projects/widemess-spec.md 5), only where the console is offered
         if (NesEmulator.Snes.WmsFile.HasMagic(rom) && Consoles.IsAvailable(ConsoleKind.WideMess)) return ConsoleKind.WideMess;
         if (rom.Length >= 16 && rom[0] == 'N' && rom[1] == 'E' && rom[2] == 'S' && rom[3] == 0x1A) return ConsoleKind.Nes;
@@ -224,6 +232,11 @@ public static class RomDetect
         if (NesEmulator.Sega.SegaRomFormat.Detect(rom, fileName) is { } sega && Consoles.IsAvailable(sega)) return sega;
         // an N64 cartridge: the header's first word in any of the three byte orders (z64 80 37 12 40, v64 37 80 40 12, n64 40 12 37 80), only where the console is offered
         if (rom.Length >= 0x1000 && Consoles.IsAvailable(ConsoleKind.N64) && IsN64Header(rom)) return ConsoleKind.N64;
+        return null;
+    }
+
+    private static ConsoleKind? DetectByName(byte[] rom, string fileName)
+    {
         string ext = Path.GetExtension(fileName).ToLowerInvariant();
         // an x86 console disk image (a raw floppy or hard disk), by its extension, only where the console is offered
         if (ext is ".img" or ".ima" && Consoles.IsAvailable(ConsoleKind.Pc) && rom.Length >= 512 && rom.Length % 512 == 0) return ConsoleKind.Pc;

@@ -836,7 +836,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
             if (!r.ReadBoolean()) continue;
             var data = r.ReadBytes(r.ReadInt32());
             // an old full-disk state: on the base already in that drive (when the size fits) it becomes base + diff, so the next save is lean
-            disks[i] = DiskImage.FromFull(old[i]?.Base, data, i < 2);
+            disks[i] = DiskImage.FromFull(old[i], data, i < 2);
         }
         Floppy[0] = disks[0]; Floppy[1] = disks[1]; Hdd[0] = disks[2]; Hdd[1] = disks[3];
         // the picture chip saved is restored when the same chip draws now; another one (or a state without one) starts it cold: a clean re-key, never a guess

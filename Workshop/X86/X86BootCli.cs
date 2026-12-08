@@ -65,6 +65,17 @@ internal static class X86BootCli
     private static AllocListener? _allocs;
     private static readonly int SampleFrom = int.TryParse(Environment.GetEnvironmentVariable("X86_SAMPLEFROM"), out int sf) ? sf : 0, SampleSlice = int.TryParse(Environment.GetEnvironmentVariable("X86_SAMPLESLICE"), out int ss) ? ss : 997;
 
+    /// <summary>--save: the disk as the machine left it into a raw image file. A disk read from its file is written 1 MB at a time beside the
+    /// target and moved over it; when the target is the very image the disk is open on, the disk's file is closed first (the run is over).</summary>
+    private static void SaveDisk(DiskImage d, string path)
+    {
+        if (d.Big is not { FileBacked: true } big) { File.WriteAllBytes(path, d.ToArray()); return; }
+        string full = Path.GetFullPath(path), tmp = full + ".tmp" + Environment.ProcessId;
+        d.WriteFile(tmp);
+        if (string.Equals(full, big.FilePath, StringComparison.OrdinalIgnoreCase)) big.Dispose();
+        File.Move(tmp, full, true);
+    }
+
     public static int Boot(string[] args)
     {
         try { args = LibraryArgs(args); }
@@ -96,8 +107,8 @@ internal static class X86BootCli
         if (Arg(args, "--mp4") is string mp4p) { var sz = (Arg(args, "--mp4size") ?? "640x480").Split('x'); _mp4 = new BrokenNes.Workshop.Movies.Mp4Writer(mp4p, int.Parse(sz[0]), int.Parse(sz[1]), 25175000, 449 * 800, audioRate: _mp4Rate = int.Parse(Arg(args, "--mp4rate") ?? "44100"), videoKbps: int.Parse(Arg(args, "--mp4kbps") ?? "4000")); }   // --mp4rate 48000: the 44.1 kHz card sound resampled (linear) for the AAC track
         if (Arg(args, "--cdwav") != null) _cdWav = new System.IO.MemoryStream();
         if (Arg(args, "--apu") is string apu && !PcSound.Apply(m, apu)) { Console.WriteLine($"x86boot: no sound card {apu}"); return 1; }
-        if (Arg(args, "--hdd") is string h) m.Hdd[0] = new DiskImage(DiskImage.ReadImageFile(h), false);
-        if (Arg(args, "--hdd2") is string h2) m.Hdd[1] = new DiskImage(h2.Equals("blank", StringComparison.OrdinalIgnoreCase) ? N98Seat.MakeBlankDrive(N98Seat.StandardDriveMb) : DiskImage.ReadImageFile(h2), false);   // blank = the nano98 seat's empty FAT D:
+        if (Arg(args, "--hdd") is string h) m.Hdd[0] = DiskImage.OpenHdd(h);   // (a raw image over 64 MB stays in its file: read on demand)
+        if (Arg(args, "--hdd2") is string h2) m.Hdd[1] = h2.Equals("blank", StringComparison.OrdinalIgnoreCase) ? new DiskImage(N98Seat.MakeBlankDrive(N98Seat.StandardDriveMb), false) : DiskImage.OpenHdd(h2);   // blank = the nano98 seat's empty FAT D:
         if (Arg(args, "--cd") is string cdp) { m.Cd = CdImage.Open(cdp); Console.WriteLine(m.Cd); }
         if (Arg(args, "--floppy") is string f) m.Floppy[0] = new DiskImage(File.ReadAllBytes(f), true);
         int frames = int.Parse(Arg(args, "--frames") ?? "3000");
@@ -612,8 +623,8 @@ internal static class X86BootCli
             Console.WriteLine("exceptions: " + string.Join(" ", Enumerable.Range(0, 32).Where(i => excCount[i] > 0).Select(i => $"#{i}={excCount[i]}")));
             foreach (var l in excRing) Console.WriteLine("  " + l);
         }
-        if (Arg(args, "--save") is string save && m.Hdd[0] != null) File.WriteAllBytes(save, m.Hdd[0]!.ToArray());
-        if (Arg(args, "--save2") is string save2 && m.Hdd[1] != null) File.WriteAllBytes(save2, m.Hdd[1]!.ToArray());   // the second disk (primary slave)
+        if (Arg(args, "--save") is string save && m.Hdd[0] != null) SaveDisk(m.Hdd[0]!, save);
+        if (Arg(args, "--save2") is string save2 && m.Hdd[1] != null) SaveDisk(m.Hdd[1]!, save2);   // the second disk (primary slave)
         foreach (var g in Args(args, "--get"))
         {
             int i = g.IndexOf('=');

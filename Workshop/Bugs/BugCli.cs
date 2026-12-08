@@ -204,7 +204,7 @@ internal static class BugCli
         string machine = b.S("settings", "machine") is { Length: > 0 } mk ? mk : "WIN98-P166";
         var cores = (mv.Cores ?? "").Split('/');
         string apu = cores.Length == 3 ? cores[2] : "SB16_D072";
-        using var s = new NesEmulator.X86.PcSession(File.ReadAllBytes(c), System.IO.Path.GetFileName(c), apu, cores.Length == 3 ? cores[0] : "I386", cores.Length == 3 ? cores[1] : "VGA", machine: machine);
+        using var s = new NesEmulator.X86.PcSession(NesEmulator.X86.DiskRef.ReadOrRef(c), System.IO.Path.GetFileName(c), apu, cores.Length == 3 ? cores[0] : "I386", cores.Length == 3 ? cores[1] : "VGA", machine: machine);
         if (mv.Start == MovieStart.State) s.LoadState(mv.StartState!);
         int xi = 0, ki = 0; long firstOff = -1; int keysOk = 0;
         var sw = System.Diagnostics.Stopwatch.StartNew();

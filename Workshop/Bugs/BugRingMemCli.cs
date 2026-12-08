@@ -132,6 +132,112 @@ internal static class BugRingMemCli
             int pending = pc2.Machine.Speaker.Pending;
             Check("bare state load: the speaker draws one frame of sound after it, not the state's whole past", pending <= 44100 / 5, $"{pending} samples waiting after one frame (over 2 s of guest time in the state)");
         }
+        // a big hard disk image stays in its file (round 2: the 2 GB Windows 2000 image was a 2 GB array for as long as the machine ran):
+        // the same disk, byte for byte, as the image read whole; its memory is the block cache; its file cannot be replaced while open
+        {
+            string dir = Path.Combine(Path.GetTempPath(), $"bugringmem_{Environment.ProcessId}_d"); Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "big.img"), save = Path.Combine(dir, "save.img");
+            try
+            {
+                var rnd = new Random(21); var bytes = new byte[96 << 20];
+                rnd.NextBytes(bytes.AsSpan(0, 6 << 20)); rnd.NextBytes(bytes.AsSpan(70 << 20, 3 << 20)); rnd.NextBytes(bytes.AsSpan(bytes.Length - 4096, 4096));
+                bytes[510] = 0x55; bytes[511] = 0xaa; bytes[0x1c2] = 6; bytes[0x1c3] = 15; bytes[0x1c4] = 63;
+                File.WriteAllBytes(path, bytes);
+                long m0 = GC.GetTotalMemory(true);
+                var onFile = DiskImage.OpenHdd(path);
+                var big = onFile.Big;
+                var buf = new byte[512 * 128]; var buf2 = new byte[512 * 128];
+                for (long lba = 0; lba + 128 <= onFile.TotalSectors; lba += 128) onFile.Read(lba, 128, buf);   // the whole disk read once
+                long held = GC.GetTotalMemory(true) - m0;
+                Check("disk on its file: an image over 64 MB is not read into memory", big is { FileBacked: true } && held < 24 << 20 && big.CacheBytes <= 16 << 20,
+                    $"{bytes.Length >> 20} MB image read end to end: {held >> 20} MB held ({(big?.CacheBytes ?? 0) >> 20} MB block cache, {big?.FileReads} blocks read)");
+                Environment.SetEnvironmentVariable("X86_DISKRAM", "1");
+                long m1 = GC.GetTotalMemory(true);
+                var inRam = DiskImage.OpenHdd(path);
+                long heldRam = GC.GetTotalMemory(true) - m1;
+                Environment.SetEnvironmentVariable("X86_DISKRAM", null);
+                Check("NEGATIVE: read whole (X86_DISKRAM=1) the same image is held in memory (the bound can fail)", inRam.Big == null && heldRam > 90 << 20, $"{heldRam >> 20} MB held");
+
+                // the same writes on both: every read, the diff a state carries and the disk as a whole are the same bytes
+                bool sameReads = true; var one = new byte[512];
+                for (int i = 0; i < 3000; i++)
+                {
+                    long lba = rnd.Next(0, 3) == 0 ? rnd.Next(0, 4096) : rnd.NextInt64(0, onFile.TotalSectors - 128); int n = rnd.Next(1, 129);
+                    if (i % 7 == 0) { inRam.ReadBase(lba, one); onFile.Write(lba, 1, one); inRam.Write(lba, 1, one); }   // back to the base: leaves the diff
+                    else if (i % 3 == 0) { onFile.Read(lba, n, buf); inRam.Read(lba, n, buf2); sameReads &= buf.AsSpan(0, n * 512).SequenceEqual(buf2.AsSpan(0, n * 512)); }
+                    else { rnd.NextBytes(buf.AsSpan(0, n * 512)); onFile.Write(lba, n, buf.AsSpan(0, n * 512)); inRam.Write(lba, n, buf.AsSpan(0, n * 512)); }
+                }
+                byte[] Diff(DiskImage d) { var ms = new MemoryStream(); using (var w = new BinaryWriter(ms)) d.SaveDiff(w); return ms.ToArray(); }
+                byte[] diffFile = Diff(onFile), diffRam = Diff(inRam);
+                Check("disk on its file: reads, the state's disk diff (base hash and sectors) and the whole disk equal the in-memory disk's",
+                    sameReads && diffFile.AsSpan().SequenceEqual(diffRam) && onFile.OverlaySectors == inRam.OverlaySectors && onFile.ToArray().AsSpan().SequenceEqual(inRam.ToArray()),
+                    $"{onFile.OverlaySectors} sectors written, diff {diffFile.Length >> 10} KB, base {onFile.BaseHash[..18]}...");
+                rnd.NextBytes(one); inRam.Write(77, 1, one);
+                Check("NEGATIVE: one more sector written on one of them and the diffs differ (the comparison can fail)", !Diff(inRam).AsSpan().SequenceEqual(diffFile), "differ");
+                onFile.Write(77, 1, one);
+
+                // states cross over: a diff saved on the file disk loads on the array base, and the other way round onto the file base (old states too: sha256 names)
+                var onArray = DiskImage.LoadDiff(new BinaryReader(new MemoryStream(Diff(onFile))), new byte[]?[] { inRam.Base });
+                var backOnFile = DiskImage.LoadDiff(new BinaryReader(new MemoryStream(Diff(inRam))), new byte[]?[] { null }, new[] { big });
+                var legacy = new MemoryStream();
+                using (var w = new BinaryWriter(legacy, System.Text.Encoding.UTF8, true))
+                {   // a state from before p256: the disk named by the sha256 of the whole image
+                    w.Write(false); w.Write((long)bytes.Length); w.Write("sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+                    w.Write(1); w.Write(9L); w.Write(1); w.Write(one);
+                }
+                legacy.Position = 0;
+                var old = DiskImage.LoadDiff(new BinaryReader(legacy), new byte[]?[] { null }, new[] { big });
+                old.Read(9, 1, buf);
+                Check("disk on its file: disk diffs load across (file to array, array to file, an old sha256-named one)",
+                    onArray.Big == null && onArray.ToArray().AsSpan().SequenceEqual(onFile.ToArray()) && ReferenceEquals(backOnFile.Big, big) && Diff(backOnFile).AsSpan().SequenceEqual(Diff(onFile))
+                    && ReferenceEquals(old.Big, big) && buf.AsSpan(0, 512).SequenceEqual(one) && old.OverlaySectors == 1, "same disks");
+                bool refused = false;
+                try
+                {   // (named by a hash no image here has)
+                    var ms = new MemoryStream(); using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, true)) { w.Write(false); w.Write((long)bytes.Length); w.Write("p256:" + new string('0', 64)); w.Write(0); }
+                    ms.Position = 0; DiskImage.LoadDiff(new BinaryReader(ms), new byte[]?[] { null }, new[] { big });
+                }
+                catch (InvalidDataException) { refused = true; }
+                Check("disk on its file: a diff made on another image of the same size is refused", refused, "InvalidDataException naming the image");
+
+                // the save file of a big disk: read back 1 MB at a time onto the file base
+                inRam.WriteFile(save);
+                long a0 = GC.GetAllocatedBytesForCurrentThread();
+                var loaded = new DiskImage(big!); bool took = loaded.SetContentFromFile(save);
+                long alloc = GC.GetAllocatedBytesForCurrentThread() - a0 - (long)loaded.OverlaySectors * 600;
+                Check("disk on its file: its save file comes back without a whole-disk array, the same disk", took && Diff(loaded).AsSpan().SequenceEqual(Diff(inRam)) && alloc < 8 << 20, $"{loaded.OverlaySectors} sectors, {alloc >> 10} KB allocated besides them");
+                onFile.WriteFile(save);
+                bool wholeSame = File.ReadAllBytes(save).AsSpan().SequenceEqual(inRam.ToArray());
+                var snap = onFile.SnapshotToFile(); long a1 = GC.GetAllocatedBytesForCurrentThread(); snap(save); long snapAlloc = GC.GetAllocatedBytesForCurrentThread() - a1;
+                Check("disk on its file: written out whole and by the periodic save, it is the in-memory disk's bytes", wholeSame && File.ReadAllBytes(save).AsSpan().SequenceEqual(inRam.ToArray()) && snapAlloc < 8 << 20, $"{new FileInfo(save).Length >> 20} MB, the periodic save allocated {snapAlloc >> 10} KB");
+
+                // the session: the stand-in (DiskRef) gives the same game id and the same states as the image's bytes
+                byte[] stub = DiskRef.ReadOrRef(path);
+                var pcFile = new PcSession(stub, "big.img"); var pcRam = new PcSession(bytes, "big.img");
+                var r1 = new Random(3); var r2 = new Random(3); var sec = new byte[512 * 16];
+                void Run(PcSession pc, Random r, int frames) { for (int f = 0; f < frames; f++) { r.NextBytes(sec); pc.Machine.Hdd[0]!.Write(r.Next(0, 150000), 16, sec); pc.RunFrame(); } }
+                Run(pcFile, r1, 40); Run(pcRam, r2, 40);
+                byte[] stFile = pcFile.BeginSaveState(null)().ToArray(), stRam = pcRam.BeginSaveState(null)().ToArray();
+                bool cross = true;
+                try { pcRam.LoadState(stFile); pcFile.LoadState(stRam); } catch (Exception e) { cross = false; Console.WriteLine("  " + e.Message); }
+                Check("disk on its file: the session by name (1 KB stand-in) has the game id and the states of the session on the image's bytes",
+                    DiskRef.Is(stub) && stub.Length == 1024 && pcFile.GameId == pcRam.GameId && pcFile.BigDiskSave && stFile.AsSpan().SequenceEqual(stRam) && cross
+                    && pcFile.BeginSaveState(null)().ToArray().AsSpan().SequenceEqual(pcRam.BeginSaveState(null)().ToArray()), $"id {pcFile.GameId[..12]}..., state {stFile.Length >> 10} KB");
+
+                // the file while open: it cannot be written or replaced (the other program gets the error); closed, it can; a stale stand-in is refused
+                bool locked = false, freed = false, closedSays = false, stale = false;
+                try { using var wf = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite); } catch (IOException) { locked = true; }
+                try { File.Move(save, path, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { locked &= true; }
+                locked &= File.Exists(save);
+                pcFile.Dispose(); big!.Dispose();
+                try { onFile.Read(5000, 1, buf); loaded.Read(100000, 8, buf); } catch (IOException e) { closedSays = e.Message.Contains(path); }
+                try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1)); freed = true; } catch (IOException) { }
+                try { new PcSession(stub, "big.img"); } catch (InvalidDataException e) { stale = e.Message.Contains("changed since"); }
+                Check("disk on its file: open, the image cannot be written or replaced; closed, it can, a read says the file was closed, and a stand-in for the changed file is refused",
+                    locked && freed && closedSays && stale, $"locked {locked}, freed {freed}, closed read says so {closedSays}, stale stand-in refused {stale}");
+            }
+            finally { GC.Collect(); GC.WaitForPendingFinalizers(); try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        }
         Console.WriteLine(fails == 0 ? "bugringmem: OK" : $"bugringmem: {fails} FAILED");
         return fails == 0 ? 0 : 1;
     }
@@ -143,7 +249,7 @@ internal static class BugRingMemCli
     {
         int frames = int.Parse(opt("--frames") ?? "6000"); long cap = long.Parse(opt("--cap-mb") ?? "8000");
         if (opt("--cd") is string cd) Environment.SetEnvironmentVariable("BROKENNES_X86_CD", Path.GetFullPath(cd));
-        var s = new PcSession(File.ReadAllBytes(hdd), Path.GetFileName(hdd), machine: opt("--machine") ?? PcMachinePreset.ClassicKey);
+        var s = new PcSession(DiskRef.ReadOrRef(hdd), Path.GetFileName(hdd), machine: opt("--machine") ?? PcMachinePreset.ClassicKey);
         if (opt("--loadstate") is string st) LoadStateFile(s, st);   // (in its own method: the file's bytes are not kept alive by this one's frame)
         var ring = new BugCaptureRing();
         if (opt("--budget-mb") is string bm) ring.StateBudgetBytes = bm == "none" ? long.MaxValue : long.Parse(bm) << 20;

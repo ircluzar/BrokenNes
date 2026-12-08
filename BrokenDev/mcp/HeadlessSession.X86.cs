@@ -76,8 +76,8 @@ internal sealed class X86HeadlessSession : Session
         }
         catch (Exception e) when (e is FileNotFoundException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { throw new ToolError(e.Message); }
         if (!File.Exists(file)) throw new ToolError($"no disk / package at '{file}'");
-        byte[] img = file.EndsWith(".n98", StringComparison.OrdinalIgnoreCase) ? File.ReadAllBytes(file) : DiskImage.ReadImageFile(file);
-        string mk = string.IsNullOrWhiteSpace(machine) ? (img.Length > 2949120 ? "WIN98-P166" : PcMachinePreset.ClassicKey) : machine!.Trim();
+        byte[] img = file.EndsWith(".n98", StringComparison.OrdinalIgnoreCase) ? File.ReadAllBytes(file) : DiskRef.ReadOrRef(file);   // (a raw hard disk over 64 MB: by name, read on demand)
+        string mk = string.IsNullOrWhiteSpace(machine) ? (DiskRef.LengthOf(img) > 2949120 ? "WIN98-P166" : PcMachinePreset.ClassicKey) : machine!.Trim();
         if (mk.Equals("classic", StringComparison.OrdinalIgnoreCase)) mk = PcMachinePreset.ClassicKey;
         if (!PcMachinePreset.Known(mk)) throw new ToolError($"no x86 machine preset '{mk}' (e.g. WIN98-P166, WIN98-P166-NANO, WIN98-P2, DOS-486, classic)");
         Consoles.X86Enabled = true;
@@ -91,7 +91,7 @@ internal sealed class X86HeadlessSession : Session
         {
             if (!File.Exists(hdd2)) throw new ToolError($"no second disk at '{hdd2}'");
             if (s.Machine.Ata == null) throw new ToolError($"machine {mk} has no IDE: no second hard disk");
-            s.Machine.Hdd[1] = new DiskImage(DiskImage.ReadImageFile(hdd2!), false);
+            s.Machine.Hdd[1] = DiskImage.OpenHdd(hdd2!);
         }
         if (!string.IsNullOrWhiteSpace(cd))
         {
