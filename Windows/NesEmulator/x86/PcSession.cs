@@ -109,7 +109,7 @@ public sealed class PcSession : IConsoleSession
     {
         var d = DiskImage.FromFull(_original, data, _floppy);
         if (_floppy) _m.Floppy[0] = d; else _m.Hdd[0] = d;
-        _exported = null;
+        _exported = null; _diskSaved = false;
     }
 
     private DiskImage Disk => (_floppy ? _m.Floppy[0] : _m.Hdd[0])!;
@@ -471,7 +471,7 @@ public sealed class PcSession : IConsoleSession
                 if (d == null || d.BaseHash != hash) { System.Console.WriteLine("[nano98] saves layer made on another drive composition: not applied (kept on disk)"); SavesMismatch = true; return; }
                 d.ReadOverlay(r);
             }
-            _exported = null;
+            _exported = null; _diskSaved = false;
             if (_powered) { _m.PowerOn(); _m.Speaker.Restart(); _m.Opl.Restart(); _m.Card?.Restart(); }
         }
         catch (Exception e) when (e is IOException or EndOfStreamException) { System.Console.WriteLine($"[nano98] saves layer damaged: {e.Message}"); SavesMismatch = true; }
@@ -541,6 +541,21 @@ public sealed class PcSession : IConsoleSession
         return () => { var a = build(); _exported = a; return a; };
     }
 
+    /// <summary>True for a hard disk too big to save through whole-disk arrays (over 64 MB, not a nano98 seat): the desktop saves it with <see cref="BeginDiskSave"/>.</summary>
+    public bool BigDiskSave => Seat == null && !_floppy && Disk.Big == null && Disk.Length > 64 << 20;
+    private bool _diskSaved;
+    /// <summary>The disk as it is now matches its save file (or there is none and nothing was written): nothing to save until the machine writes.</summary>
+    public void MarkDiskSaved() { Disk.Dirty = false; _diskSaved = true; }
+    /// <summary>The save of a big disk without a whole-disk array (<see cref="DiskImage.SnapshotToFile"/>): null when the disk is unchanged since the
+    /// last save (unless <paramref name="force"/>), else a function that writes the disk as it is now to a file (run it once, on any thread).</summary>
+    public Action<string>? BeginDiskSave(bool force)
+    {
+        var d = Disk;
+        if (!force && _diskSaved && !d.Dirty) return null;
+        var write = d.SnapshotToFile(); d.Dirty = false; _diskSaved = true;
+        return write;
+    }
+
     /// <summary>A disk saved earlier from this same image: it replaces the disk (before the machine starts, or with a cold boot). Another size is refused, the disk stays as it was.</summary>
     public void ImportSave(byte[] data)
     {
@@ -557,7 +572,7 @@ public sealed class PcSession : IConsoleSession
         var full = Disk.ToArray();
         new FatImage(full).WriteFile(dosPath, data);
         Disk.SetContent(full);
-        _exported = null;
+        _exported = null; _diskSaved = false;
     }
 
     /// <summary>A file on the disk as it is now (what the program wrote: a save, a status file), or null when there is none.</summary>
@@ -595,10 +610,11 @@ public sealed class PcSession : IConsoleSession
         if (!_powered) { FirstPowerOn(); _m.Speaker.Restart(); _m.Opl.Restart(); _m.Card?.Restart(); }
         // one buffer for the payload, reused (the bug capture takes a state a second: ~110 MB of Win98 RAM, video memory and disk diff; four
         // growing copies of it a second were GBs of large-object garbage, a 20 GB window), packed in parallel pieces by Wrap (~1 s -> ~0.1 s)
-        var ms = _stateBuf ??= new MemoryStream();
+        var ms = _stateBuf ??= new MemoryStream(_deferLast + _deferLast / 16);   // (at the last state's size: no growing by doubling)
         ms.SetLength(0);
         _m.SaveState(ms);
         WriteSoundOutput(ms);
+        _deferLast = (int)ms.Length;
         var file = ConsoleStateFile.Wrap(Console, _stateId ?? GameId, _stateId != null ? "nano98 warm boot" : Title, StateUnits(), new ArraySegment<byte>(ms.GetBuffer(), 0, (int)ms.Length));
         if (ms.Capacity > 512 << 20) _stateBuf = null;   // (never keep a freak-sized buffer)
         return file;
@@ -610,26 +626,55 @@ public sealed class PcSession : IConsoleSession
     /// video memory and disk diff), the packing (CRC + deflate, ~115 ms) is returned to run on any thread. Two payload buffers alternate, so
     /// the caller must finish one pack before it begins the next-but-one (the ring waits on the previous pack before it takes a slot).
     /// </summary>
-    public Func<ArraySegment<byte>> BeginSaveState(byte[]? reuse = null)
+    public Func<ArraySegment<byte>> BeginSaveState(byte[]? reuse = null) => BeginSaveState(reuse, false);
+
+    /// <summary><see cref="BeginSaveState(byte[])"/> without the disks (PcMachine.SaveStateLean): the bug capture's state a second, a fraction of
+    /// the size on a machine with a big disk diff. <see cref="CompleteState"/> makes the full state of it when one is needed.</summary>
+    public Func<ArraySegment<byte>> BeginLeanState(byte[]? reuse) => BeginSaveState(reuse, true);
+
+    /// <summary>The full state file a lean one stands for (the bytes <see cref="BeginSaveState(byte[])"/> would have packed at that moment), or null
+    /// when the disks' journals no longer reach that moment (<see cref="DiskImage.SaveDiffAt"/>). Between frames, on the emulation thread.</summary>
+    public byte[]? CompleteState(byte[] lean)
+    {
+        byte[] p = ConsoleStateFile.Unwrap(lean, Console, GameId, Title, StateUnits());
+        int tail = p.Length >= 8 && BitConverter.ToInt32(p, p.Length - 4) == SoundMagic ? BitConverter.ToInt32(p, p.Length - 8) + 8 : 0;
+        int at = p.Length - tail - PcMachine.LeanDiskBlock;
+        if (tail < 0 || at < 0 || BitConverter.ToInt32(p, at) != PcMachine.LeanDiskTag) throw new InvalidDataException("not a lean x86 state");
+        using var ms = new MemoryStream(p.Length + (1 << 16));
+        ms.Write(p, 0, at);
+        using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, true)) { if (!_m.WriteDisksAt(w, p.AsSpan(at, PcMachine.LeanDiskBlock))) return null; }
+        ms.Write(p, at + PcMachine.LeanDiskBlock, tail);
+        return ConsoleStateFile.Wrap(Console, GameId, Title, StateUnits(), new ArraySegment<byte>(ms.GetBuffer(), 0, (int)ms.Length));
+    }
+
+    private Func<ArraySegment<byte>> BeginSaveState(byte[]? reuse, bool lean)
     {
         if (!_powered) { FirstPowerOn(); _m.Speaker.Restart(); _m.Opl.Restart(); _m.Card?.Restart(); }
-        _deferFlip ^= 1;
-        var ms = _deferBuf[_deferFlip] ??= new MemoryStream();
+        // the first buffer whenever its pack is done (the ring always waits for the last pack: then one buffer serves, and the second,
+        // as big again, is never made), made at once at the size the last state had (a stream growing by doubling to a Windows 2000
+        // state's 600 MB left as much again of large-object garbage, and held 1 GB)
+        int flip = System.Threading.Volatile.Read(ref _deferBusy[0]) == 0 ? 0 : 1;
+        System.Threading.Volatile.Write(ref _deferBusy[flip], 1);
+        var ms = _deferBuf[flip] ??= new MemoryStream(_deferLast + _deferLast / 16);
         ms.SetLength(0);
-        _m.SaveState(ms);
-        WriteSoundOutput(ms);
+        if (ms.Capacity < _deferLast) ms.Capacity = _deferLast + _deferLast / 16;
+        try { if (lean) _m.SaveStateLean(ms); else _m.SaveState(ms); WriteSoundOutput(ms); }
+        catch { System.Threading.Volatile.Write(ref _deferBusy[flip], 0); throw; }
+        _deferLast = (int)ms.Length;
         var units = StateUnits(); string game = GameId, title = Title;
         var seg = new ArraySegment<byte>(ms.GetBuffer(), 0, (int)ms.Length);
-        int flip = _deferFlip;
         return () =>
         {
             var file = ConsoleStateFile.WrapInto(Console, game, title, units, seg, reuse);
-            if (ms.Capacity > 1 << 30) _deferBuf[flip] = null;
+            // (never keep a freak-sized buffer, nor one much bigger than the state: the next is made at the state's size)
+            if (ms.Capacity > 1 << 30 || ms.Capacity > seg.Count + seg.Count / 4) _deferBuf[flip] = null;
+            System.Threading.Volatile.Write(ref _deferBusy[flip], 0);
             return file;
         };
     }
     private readonly MemoryStream?[] _deferBuf = new MemoryStream?[2];
-    private int _deferFlip;
+    private readonly int[] _deferBusy = new int[2];
+    private int _deferLast;
 
     // FA-ST-3: the sound already drawn but not yet read (the speaker, the AdLib, the card) follows the machine as a trailer: [machine][PCAU section][its length][PCAU].
     // The machine state is unchanged; a state without the trailer (older) loads as before: the drawn samples are dropped and the sound carries on from the present.
@@ -692,7 +737,7 @@ public sealed class PcSession : IConsoleSession
         byte[] payload = ConsoleStateFile.Unwrap(state, Console, _stateId ?? GameId, Title, StateUnits());
         var before = _m.SaveState();
         var (machine, sound) = SplitSoundOutput(payload);
-        try { _m.LoadState(machine); RestoreSoundOutput(sound); _m.SetIps(_model?.Ips ?? IpsOf(_cpuId)); _powered = true; _exported = null; _pad = PadButtons.None; }
+        try { _m.LoadState(machine); RestoreSoundOutput(sound); _m.SetIps(_model?.Ips ?? IpsOf(_cpuId)); _powered = true; _exported = null; _diskSaved = false; _pad = PadButtons.None; }
         catch (Exception e) when (e is not InvalidDataException) { _m.LoadState(before); throw new InvalidDataException("the x86 state is damaged: " + e.Message); }
     }
 
@@ -700,7 +745,14 @@ public sealed class PcSession : IConsoleSession
     public void LoadMachineState(byte[] machine)
     {
         var before = _m.SaveState();
-        try { _m.LoadState(machine); _m.SetIps(_model?.Ips ?? IpsOf(_cpuId)); _powered = true; _exported = null; _pad = PadButtons.None; }
+        try
+        {
+            _m.LoadState(machine); _m.SetIps(_model?.Ips ?? IpsOf(_cpuId)); _powered = true; _exported = null; _diskSaved = false; _pad = PadButtons.None;
+            // a bare machine state has no sound trailer: the sound carries on from the machine's present, as a desktop state without one
+            // does (left at the fresh machine's time 0, the speaker and the AdLib drew every sample of the state's hours of guest time at
+            // the next frame: a list grown to 1 GB that never shrank)
+            _m.Speaker.Restart(); _m.Opl.Restart(); _m.Card?.Restart();
+        }
         catch (Exception e) { _m.LoadState(before); throw new InvalidDataException("the x86 machine state does not load: " + e.Message); }
     }
 

@@ -699,8 +699,38 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
 
     public void SaveState(Stream stream) => SaveState(stream, false);
 
+    /// <summary>
+    /// A state without the disks (the bug capture's, one a second): where <see cref="SaveState(Stream)"/> ends with the "DSKD" block (every
+    /// drive's whole diff: up to the disk's size), this one ends with <see cref="LeanDiskBlock"/> bytes naming this moment of each drive's
+    /// journal (<see cref="DiskImage.BeginEpoch"/>). <see cref="WriteDisksAt"/> writes the "DSKD" block of that moment later; a lean state
+    /// with it in place of its last block is byte for byte the state SaveState would have written. Never loaded as it is.
+    /// </summary>
+    public void SaveStateLean(Stream stream) => SaveState(stream, false, true);
+    public const int LeanDiskTag = 0x454b5344;   // "DSKE"
+    public const int LeanDiskBlock = 4 + 4 * 9;
+
+    /// <summary>The "DSKD" block as it was when the lean state ending with <paramref name="lean"/> was taken. False (and <paramref name="w"/> left
+    /// with a partial block) when a drive's journal no longer reaches that moment, or another disk is in a drive.</summary>
+    public bool WriteDisksAt(BinaryWriter w, ReadOnlySpan<byte> lean)
+    {
+        if (lean.Length != LeanDiskBlock || BitConverter.ToInt32(lean) != LeanDiskTag) return false;
+        w.Write(0x444b5344);
+        var disks = new[] { Floppy[0], Floppy[1], Hdd[0], Hdd[1] };
+        for (int i = 0; i < 4; i++)
+        {
+            bool had = lean[4 + i * 9] != 0; long epoch = BitConverter.ToInt64(lean.Slice(5 + i * 9, 8));
+            if (had != (disks[i] != null)) return false;
+            w.Write(had);
+            if (had && !disks[i]!.SaveDiffAt(w, epoch)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Every drive's journal keeps its newest <paramref name="n"/> moments (the lean states still held; 0: the journals stop).</summary>
+    public void KeepDiskEpochs(int n) { foreach (var d in new[] { Floppy[0], Floppy[1], Hdd[0], Hdd[1] }) d?.KeepEpochs(n); }
+
     /// <summary><paramref name="undo"/>: a copy only this process loads back (LoadState's undo): the disks named by object, not by hash (no wait for a hash).</summary>
-    private void SaveState(Stream stream, bool undo)
+    private void SaveState(Stream stream, bool undo, bool lean = false)
     {
         Nv?.RasterJoin("state");
         using (var w = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
@@ -740,6 +770,12 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
             if (_clkEpoch != 0 || _pitEpoch != 0) { w.Write(0x45535049); w.Write(_clkEpoch); w.Write(_pitEpoch); }   // "IPSE": the instruction rate changed under the running machine (SetIps)
             if (Ata != null && (Ata.Primary.AnyMediaChanged || Ata.Secondary.AnyMediaChanged)) { w.Write(0x434d4443); Ata.Primary.SaveMediaChanged(w); Ata.Secondary.SaveMediaChanged(w); }   // "CDMC": a disc change not yet reported (UNIT ATTENTION)
             // "DSKD": the four drives (A:, B:, C:, D:) as base hash + overlay of changed sectors (DiskImage.SaveDiff)
+            if (lean)
+            {   // "DSKE": no diffs, this moment of each drive's journal (SaveStateLean)
+                w.Write(LeanDiskTag);
+                foreach (var d in new[] { Floppy[0], Floppy[1], Hdd[0], Hdd[1] }) { w.Write(d != null); w.Write(d?.BeginEpoch() ?? 0L); }
+                return;
+            }
             w.Write(0x444b5344);
             foreach (var d in new[] { Floppy[0], Floppy[1], Hdd[0], Hdd[1] })
             {

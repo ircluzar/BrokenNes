@@ -182,6 +182,14 @@ namespace BrokenNes.Windows
                 lastStateMs = Math.Round(bugRing.LastStateMs, 3),
                 maxStateMs = Math.Round(bugRing.MaxStateMs, 3),
                 lastStateBytes = bugRing.LastStateBytes,
+                // the memory limit on the kept states, and what it does now: states taken every stateEverySeconds instead of every second
+                // when they are big for the budget (an x86 PC with a big disk diff), and fewer kept
+                stateBudgetBytes = bugRing.StateBudgetBytes,
+                statesKept = bugRing.StatesKept,
+                stateBytesKept = bugRing.StateBytesKept,
+                stateEverySeconds = bugRing.Stride,
+                statesLost = bugRing.StatesLost,
+                stateLimit = bugRing.Stride > 1 ? $"states of {bugRing.LastStateBytes >> 20} MB: one every {bugRing.Stride} s and at most {Math.Max(1, bugRing.StateBudgetBytes / Math.Max(1, bugRing.LastStateBytes))} kept, to stay inside {bugRing.StateBudgetBytes >> 20} MB" : null,
                 folder = dir, folderWhy = why, project = project?.Id,
                 lastSaved = bugLastSaved.Length > 0 ? bugLastSaved : null,
             };

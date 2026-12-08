@@ -642,6 +642,7 @@ public sealed partial class Opl2
             _outIndex++;
         }
         if (_out.Count > Rate * 4) _out.RemoveRange(0, _out.Count - Rate * 2);
+        if (_out.Capacity > Rate * 32) _out.Capacity = Math.Max(_out.Count, Rate * 4);   // (a catch-up after a state load grew it: not kept)
     }
 
     /// <summary>Adds up to <paramref name="count"/> shorts (stereo interleaved) of the sound drawn so far onto <paramref name="buffer"/> (saturating); returns how many were added.</summary>

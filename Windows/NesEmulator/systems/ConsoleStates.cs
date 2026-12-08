@@ -72,48 +72,58 @@ public static class ConsoleStateFile
     /// new array; else that buffer when the file fits, or a new one with room to spare.</summary>
     private static ArraySegment<byte> PackBig(MemoryStream ms, ArraySegment<byte> payload, byte[]? reuse)
     {
-        // a big state (the x86 PC: ~110 MB, the bug capture takes one a second): the CRC and the compression in parallel pieces into pooled
-        // buffers, then the file in ONE array of its exact size (the same format and payload; no growing copies: they were GBs of garbage)
+        // a big state (the x86 PC: 110 MB on Windows 98, 600 MB to 1.9 GB on Windows 2000 with its disk diff; the bug capture takes them):
+        // the CRC and the compression in parallel, the file in one array. The packed stream is one raw deflate stream made of independently
+        // compressed 1 MB pieces: every piece but the last ends with a sync flush (byte-aligned, not final), the last one with the final
+        // block, so the pieces simply follow each other and any inflater reads them as one stream.
+        // The pieces are packed a window at a time into the same few scratch buffers and appended to the file as they come (all of them at
+        // once, each in its own pooled buffer until the end, was more than the payload again: ~2 GB of pooled arrays for a 1.9 GB state,
+        // which the pool then kept). The bytes are the same.
         var crc = System.Threading.Tasks.Task.Run(() => Crc32(payload.AsSpan()));
-        var (parts, lens) = DeflateParallel(payload);
+        int head = (int)ms.Length, at = head + 8;
+        int n = (payload.Count + ParallelChunk - 1) / ParallelChunk;
+        byte[] file = reuse != null && reuse.Length > at ? reuse : new byte[Math.Max(at + payload.Count / 3, 1 << 16)];
+        var bufs = new byte[Math.Min(ParallelWindow, n)][]; var lens = new int[bufs.Length];
+        for (int j = 0; j < bufs.Length; j++) bufs[j] = System.Buffers.ArrayPool<byte>.Shared.Rent(ParallelChunk + ParallelChunk / 8 + 4096);   // (deflate never grows data by more than ~0.1 %)
         try
         {
-            long packed = 0; foreach (int l in lens) packed += l;
-            int head = (int)ms.Length, total = checked(head + 8 + (int)packed);
-            var file = reuse == null ? new byte[total] : reuse.Length >= total ? reuse : new byte[total + total / 8];
-            ms.GetBuffer().AsSpan(0, head).CopyTo(file);
-            BitConverter.TryWriteBytes(file.AsSpan(head, 4), crc.Result);
-            BitConverter.TryWriteBytes(file.AsSpan(head + 4, 4), (int)packed);
-            int at = head + 8;
-            for (int i = 0; i < parts.Length; i++) { parts[i].AsSpan(0, lens[i]).CopyTo(file.AsSpan(at)); at += lens[i]; }
-            return new ArraySegment<byte>(file, 0, total);
+            for (int w0 = 0; w0 < n; w0 += bufs.Length)
+            {
+                int first = w0, cnt = Math.Min(bufs.Length, n - w0);
+                System.Threading.Tasks.Parallel.For(0, cnt, j =>
+                {
+                    int i = first + j, off = i * ParallelChunk, len = Math.Min(ParallelChunk, payload.Count - off);
+                    var z = new MemoryStream(bufs[j], 0, bufs[j].Length, writable: true, publiclyVisible: true);
+                    var d = new DeflateStream(z, CompressionLevel.Fastest, leaveOpen: true);
+                    d.Write(payload.Array!, payload.Offset + off, len);
+                    if (i < n - 1) { d.Flush(); lens[j] = (int)z.Position; }   // sync flush: everything so far, no final block (what disposing adds after it is ignored)
+                    d.Dispose();
+                    if (i == n - 1) lens[j] = (int)z.Position;
+                });
+                long add = 0; for (int j = 0; j < cnt; j++) add += lens[j];
+                if (at + add > file.Length)
+                {   // the file's size is known only at the end: grown to what the pieces so far say the whole will be, with 1/8 to spare
+                    long proj = (at + add) * n / (w0 + cnt);
+                    var bigger = new byte[checked((int)Math.Min(Array.MaxLength, Math.Max(at + add, proj + proj / 8)))];
+                    file.AsSpan(0, at).CopyTo(bigger); file = bigger;
+                }
+                for (int j = 0; j < cnt; j++) { bufs[j].AsSpan(0, lens[j]).CopyTo(file.AsSpan(at)); at += lens[j]; }
+            }
         }
-        finally { foreach (var p in parts) System.Buffers.ArrayPool<byte>.Shared.Return(p); }
+        finally { foreach (var b in bufs) System.Buffers.ArrayPool<byte>.Shared.Return(b); }
+        int total = at;
+        ms.GetBuffer().AsSpan(0, head).CopyTo(file);
+        BitConverter.TryWriteBytes(file.AsSpan(head, 4), crc.Result);
+        BitConverter.TryWriteBytes(file.AsSpan(head + 4, 4), total - head - 8);
+        if (reuse == null) { if (file.Length != total) file = file.AsSpan(0, total).ToArray(); }
+        else if (!ReferenceEquals(file, reuse) && file.Length > total + total / 4)
+        {   // (made here from a guess that was far too big: the caller keeps this buffer, so it gets one of the size with 1/8 to spare)
+            var fit = new byte[total + total / 8]; file.AsSpan(0, total).CopyTo(fit); file = fit;
+        }
+        return new ArraySegment<byte>(file, 0, total);
     }
 
-    private const int ParallelMin = 16 << 20, ParallelChunk = 1 << 20;
-
-    /// <summary>One raw deflate stream made of independently compressed 1 MB pieces: every piece but the last ends with a sync flush (byte-aligned,
-    /// not final), the last one with the final block, so the pieces simply follow each other and any inflater reads them as one stream.
-    /// The pieces are pooled buffers (the caller returns them) of their packed lengths.</summary>
-    internal static (byte[][] parts, int[] lens) DeflateParallel(ArraySegment<byte> payload)
-    {
-        int n = (payload.Count + ParallelChunk - 1) / ParallelChunk;
-        var parts = new byte[n][]; var lens = new int[n];
-        System.Threading.Tasks.Parallel.For(0, n, i =>
-        {
-            int off = i * ParallelChunk, len = Math.Min(ParallelChunk, payload.Count - off);
-            var buf = System.Buffers.ArrayPool<byte>.Shared.Rent(len + len / 8 + 4096);   // (deflate never grows data by more than ~0.1 %)
-            var z = new MemoryStream(buf, 0, buf.Length, writable: true, publiclyVisible: true);
-            var d = new DeflateStream(z, CompressionLevel.Fastest, leaveOpen: true);
-            d.Write(payload.Array!, payload.Offset + off, len);
-            if (i < n - 1) { d.Flush(); lens[i] = (int)z.Position; }   // sync flush: everything so far, no final block (what disposing adds after it is ignored)
-            d.Dispose();
-            if (i == n - 1) lens[i] = (int)z.Position;
-            parts[i] = buf;
-        });
-        return (parts, lens);
-    }
+    private const int ParallelMin = 16 << 20, ParallelChunk = 1 << 20, ParallelWindow = 32;
 
     /// <summary>Reads the header only. Throws <see cref="InvalidDataException"/> (with the reason, for the user) when this is not a console state at all.</summary>
     public static ConsoleStateInfo Peek(byte[] file)

@@ -36,6 +36,14 @@ public sealed class BugCaptureSource
     /// The argument is a buffer the ring no longer needs (the evicted slot's state), for the pack to reuse when it is big enough (or null):
     /// a new ~45-70 MB array a second was large-object garbage that grew the app to 12-18 GB.
     public Func<byte[]?, Func<ArraySegment<byte>>>? BeginSaveState { get; init; }
+    /// <summary>
+    /// Optional, with <see cref="BeginSaveState"/>: its states are lean (the x86 PC's leave the disks out: the machine journals them), and
+    /// this makes the real state of one when a capture starts from it (between frames, on the emulation thread). Null back: the machine
+    /// can no longer make it (its journal dropped that moment); the capture starts from a newer state and says so.
+    /// </summary>
+    public Func<byte[], byte[]?>? CompleteState { get; init; }
+    /// <summary>With <see cref="CompleteState"/>: the ring now holds this many states (the machine's journal keeps as many moments, no more).</summary>
+    public Action<int>? KeepStates { get; init; }
 
     public BugCaptureSource(string consoleKey, Func<byte[]>? saveState, string noStateWhy, Func<ulong> pictureHash, Func<ulong> ramHash, Action<BugPicture> copyPicture, Func<string>? machine = null)
     {
@@ -92,7 +100,9 @@ public sealed class BugCaptureSource
             s is NesEmulator.X86.PcSession pcRam ? () => PcRamHash(pcRam.Machine.Cpu.Mem) : () => MovieHash.Ram(domains),
             p => p.FromArgb(s.Frame, s.FrameWidth, s.FrameHeight), machine)
         {
-            BeginSaveState = states && s is NesEmulator.X86.PcSession pc ? pc.BeginSaveState : null,
+            BeginSaveState = states && s is NesEmulator.X86.PcSession pc ? pc.BeginLeanState : null,
+            CompleteState = states && s is NesEmulator.X86.PcSession pc2 ? pc2.CompleteState : null,
+            KeepStates = states && s is NesEmulator.X86.PcSession pc3 ? pc3.Machine.KeepDiskEpochs : null,
         };
     }
 }
@@ -171,6 +181,8 @@ public sealed class BugCaptureRing
         }
         /// <summary>The slot's buffer for the next pack to reuse (the slot is being overwritten); the slot holds nothing after.</summary>
         public byte[]? TakeBuffer() { Settle(); var b = seg.Array; seg = default; state = null; return b; }
+        /// <summary>The bytes this slot's state keeps alive (its whole buffer; 0 while it is still being packed).</summary>
+        public long HeldBytes { get { var t = Packing; if (t != null) return t.IsCompletedSuccessfully ? t.Result.Array?.LongLength ?? 0 : 0; return state?.LongLength ?? seg.Array?.LongLength ?? 0; } }   // (any thread: changes nothing)
         public ulong Picture, Ram;       // keyframe hashes after Frame frames
         public long AudioPos;            // sound samples queued before it
         public readonly BugPicture Shot = new();
@@ -206,6 +218,30 @@ public sealed class BugCaptureRing
     public double MaxStateMs { get; private set; }
     public int LastStateBytes { get; private set; }
 
+    /// <summary>
+    /// The memory the kept states may take (packed bytes, default 1 GB). A machine whose state is small keeps one a second for 30 s as
+    /// before (every console; an x86 PC up to 32 MB packed). A big state (a PC state carries its whole disk diff: Windows 2000
+    /// mid-setup packs to 600 MB and more, and 32 of those were 20-30 GB of the desktop app) is taken less often (<see cref="Stride"/>
+    /// seconds apart, so the 30 s are still covered and the packing costs no more than before) and fewer are kept; one is always kept.
+    /// </summary>
+    public long StateBudgetBytes { get; set; } = 1L << 30;
+    /// <summary>States are taken every <see cref="Every"/> x this many frames now (1 unless the states are big for the budget).</summary>
+    public int Stride { get; private set; } = 1;
+    /// <summary>The states kept now, and the bytes their buffers hold.</summary>
+    public int StatesKept { get { int n = 0; for (int k = 0; k < slotCount; k++) if (slots[(slotHead + k) % slots.Length].HeldBytes > 0) n++; return n; } }
+    public long StateBytesKept { get { long n = 0; for (int k = 0; k < slotCount; k++) n += slots[(slotHead + k) % slots.Length].HeldBytes; return n; } }
+    private int MaxStride => slots.Length / 2;
+
+    /// <summary>The stride and the number of states the budget allows, from the size of the last state packed.</summary>
+    private int Budgeted()
+    {
+        long size = Math.Max(1, LastStateBytes), budget = Math.Max(1, StateBudgetBytes);
+        int keep = (int)Math.Clamp(budget / size, 1, slots.Length);
+        // fewer states, further apart: (keep - 1) strides still reach back the 30 s (down to two states 16 s apart, then one)
+        Stride = keep >= slots.Length ? 1 : keep == 1 ? MaxStride : Math.Min(MaxStride, (slots.Length - 2 + keep - 1) / (keep - 1));
+        return keep;
+    }
+
     public BugCaptureRing(int every = 60)
     {
         Every = Math.Max(1, every);
@@ -219,26 +255,32 @@ public sealed class BugCaptureRing
     /// </summary>
     public void Attach(BugCaptureSource source, int sampleRate, double framesPerSecond, bool powerOn)
     {
+        src?.KeepStates?.Invoke(0);
         src = source;
         SampleRate = Math.Max(1, sampleRate);
         FramesPerSecond = framesPerSecond is > 20 and < 200 ? framesPerSecond : 60;
-        int need = Every * (slots.Length + 1);
+        int need = Every * (slots.Length + 1 + MaxStride);   // (a big state's stride lets the oldest state be that much older)
         if (pads.Length < need * 2) pads = new ushort[need * 2];
         padFrames = need;
         int samples = (int)(SampleRate * (Seconds + 4.0) * Math.Max(1.0, 60.0 / Every));
         if (audio.Length < samples) audio = new float[samples];
-        frame = 0; audioPos = 0; inputCount = 0; StateError = ""; MaxStateMs = 0; LastStateMs = 0; machineNow = null;
+        frame = 0; audioPos = 0; inputCount = 0; StateError = ""; StatesLost = 0; MaxStateMs = 0; LastStateMs = 0; machineNow = null;
         BreakReason = ""; BreakFrame = -1;
         Clear(0);
         powerOnStart = powerOn;
     }
 
-    public void Detach() { src = null; slotCount = 0; }
+    public void Detach() { src?.KeepStates?.Invoke(0); src = null; slotCount = 0; }
+
+    /// <summary>States a capture could not start from because the machine could no longer make them (an x86 PC that rewrote more of its
+    /// disk than its journal keeps), since the game was attached.</summary>
+    public int StatesLost { get; private set; }
 
     private void Clear(long from)
     {
         for (int i = 0; i < slots.Length; i++) { slots[i].Frame = -1; slots[i].State = null; }
         slotCount = 0; slotHead = 0;
+        src?.KeepStates?.Invoke(0);
         historyStart = from;
         powerOnStart = false;
     }
@@ -259,7 +301,7 @@ public sealed class BugCaptureRing
     {
         var s = src;
         if (s == null) return;
-        if (slotCount == 0 || frame - Newest.Frame >= Every)
+        if (slotCount == 0 || frame - Newest.Frame >= (long)Every * Stride)
         {
             if (s.Machine != null)
             {
@@ -335,10 +377,24 @@ public sealed class BugCaptureRing
 
     private void TakeSlot(BugCaptureSource s)
     {
-        Slot slot;
-        if (slotCount < slots.Length) { slot = slots[(slotHead + slotCount) % slots.Length]; slotCount++; }
-        else { slot = slots[slotHead]; slotHead = (slotHead + 1) % slots.Length; }
-        byte[]? reuse = slot.TakeBuffer();   // (the evicted state's buffer: the new pack writes into it when it fits)
+        // the previous pack must be finished before the one after this reuses its payload buffer (it takes ~0.1 s of the 1 s between);
+        // its size sets how many states the budget allows
+        if (lastPack != null) { try { LastStateBytes = lastPack.Result.Count; } catch (Exception e) { if (StateError.Length == 0) StateError = $"no states after frame {frame}: {e.Message}"; } lastPack = null; }
+        int keep = Budgeted();
+        // the oldest states go: the ring is full, or the budget is, or the next one already reaches back the 30 s (a stride > 1 keeps fewer).
+        // The last evicted state's buffer is the one the new pack writes into when it fits; the others are let go.
+        byte[]? reuse = null;
+        long reach = (long)Every * (slots.Length - 1);
+        while (slotCount > 0 && (slotCount >= slots.Length || slotCount >= keep || (slotCount > 1 && slots[(slotHead + 1) % slots.Length].Frame <= frame - reach)))
+        {
+            reuse = slots[slotHead].TakeBuffer() ?? reuse;
+            slots[slotHead].Frame = -1;
+            slotHead = (slotHead + 1) % slots.Length; slotCount--;
+        }
+        s.KeepStates?.Invoke(slotCount);
+        Slot slot = slots[(slotHead + slotCount) % slots.Length]; slotCount++;
+        reuse = slot.TakeBuffer() ?? reuse;
+        if (reuse != null && LastStateBytes > 0 && reuse.Length > 2L * LastStateBytes + (1 << 20)) reuse = null;   // (a buffer from when the states were much bigger is let go)
         slot.Frame = frame;
         slot.AudioPos = audioPos;
         slot.State = null;
@@ -349,14 +405,12 @@ public sealed class BugCaptureRing
             {
                 if (s.BeginSaveState != null)
                 {
-                    // the previous pack's buffer is reused by the one after this: it must be finished first (it takes ~0.1 s of the 1 s between)
-                    if (lastPack != null) { try { LastStateBytes = lastPack.Result.Count; } catch (Exception e) { StateError = $"no states after frame {frame}: {e.Message}"; } }
                     var pack = s.BeginSaveState(reuse);
                     slot.Packing = lastPack = System.Threading.Tasks.Task.Run(pack);
                 }
                 else { slot.State = s.SaveState(); LastStateBytes = slot.State?.Length ?? 0; }
             }
-            catch (Exception e) when (e is NotSupportedException or InvalidOperationException or InvalidDataException) { StateError = $"no states after frame {frame}: {e.Message}"; }
+            catch (Exception e) when (e is NotSupportedException or InvalidOperationException or InvalidDataException or IOException or OutOfMemoryException or OverflowException) { StateError = $"no states after frame {frame}: {e.Message}"; }
             LastStateMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             if (LastStateMs > MaxStateMs) MaxStateMs = LastStateMs;
         }
@@ -393,10 +447,27 @@ public sealed class BugCaptureRing
         }
         var d = new BugCaptureData { ConsoleKey = s.ConsoleKey, SampleRate = SampleRate, FramesPerSecond = FramesPerSecond, BreakReason = BreakReason, StateError = StateError };
         long start;
+        // a lean state (the x86 PC's) is made whole here; one the machine can no longer make is passed over for the next newer one
+        byte[]? startState = null; int lost = 0;
+        for (; startIdx >= 0 && startIdx < slotCount; startIdx++)
+        {
+            var sl = slots[(slotHead + startIdx) % slots.Length];
+            if (!sl.HasState) continue;
+            startState = sl.State;
+            if (s.CompleteState != null && startState != null)
+            {
+                try { startState = s.CompleteState(startState); }
+                catch (Exception e) when (e is InvalidDataException or IOException or OutOfMemoryException or OverflowException) { startState = null; }
+            }
+            if (startState != null) break;
+            lost++;
+        }
+        StatesLost += lost;
+        if (startState == null) startIdx = -1;
         if (startIdx >= 0)
         {
             var sl = slots[(slotHead + startIdx) % slots.Length];
-            start = sl.Frame; d.Start = MovieStart.State; d.StartState = sl.State;
+            start = sl.Frame; d.Start = MovieStart.State; d.StartState = startState;
         }
         else if (powerOnStart && historyStart == 0)
         {
@@ -407,7 +478,8 @@ public sealed class BugCaptureRing
         {
             // no state to start from: the pictures and the sound are kept, the movie cannot be
             start = slotCount > 0 ? slots[slotHead].Frame : historyStart;
-            d.NoMovieWhy = s.SaveState == null ? $"the movie needs a save state to start from, and {Lower(s.NoStateWhy)}"
+            d.NoMovieWhy = lost > 0 ? $"the machine could no longer make any of the {lost} states kept (it rewrote more of its disk than its journal keeps)"
+                         : s.SaveState == null ? $"the movie needs a save state to start from, and {Lower(s.NoStateWhy)}"
                          : StateError.Length > 0 ? $"the machine refused a save state ({StateError})" : "no save state was taken yet";
         }
         d.HistoryStartFrame = start;

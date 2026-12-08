@@ -427,12 +427,21 @@ public sealed class AtaChannel
         if ((_bmCmd & 1) != 0) RunDma();
     }
 
+    private byte[] _dmaBuf = Array.Empty<byte>();
     private void RunDma()
     {
         _dmaPending = false;
         byte[] data; int total;
         if (_dmaAtapi) { data = _atapiData; total = _atapiLen; }
-        else { total = _left * 512; data = new byte[total]; if (!_dmaToDisk) Disk[Dev]!.Read(_lba, _left, data); }
+        else
+        {
+            // one buffer for every transfer (a new one each time was large-object garbage at the disk's own rate: a guest writing its
+            // disk at 20 MB/s left 20 MB/s of it, GBs between two full collections); zeroed wherever the disk does not fill it, as a new one was
+            total = _left * 512;
+            if (_dmaBuf.Length < total) _dmaBuf = new byte[total];
+            data = _dmaBuf;
+            if (_dmaToDisk || !Disk[Dev]!.Read(_lba, _left, data.AsSpan(0, total))) Array.Clear(data, 0, total);
+        }
         int done = 0; uint prd = _bmPrd; var e = new byte[8]; bool err = false;
         for (int guard = 0; guard < 8192 && done < total; guard++)
         {

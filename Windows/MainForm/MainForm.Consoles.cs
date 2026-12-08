@@ -702,10 +702,12 @@ namespace BrokenNes.Windows
                     string legacy = Path.Combine(SaveRoot, "BatterySaves", s.GameId + ".srm");
                     if (File.Exists(legacy)) from = legacy;
                 }
-                if (from != null) { var saved = File.ReadAllBytes(from); s.ImportSave(saved); farm.SetInitialBattery(s.ExportSave()); }   // (a replay from power-on has to start with the same save RAM)
+                if (from != null) { var saved = File.ReadAllBytes(from); s.ImportSave(saved); if (s is not NesEmulator.X86.PcSession { BigDiskSave: true }) farm.SetInitialBattery(s.ExportSave()); }   // (a replay from power-on has to start with the same save RAM)
             }
             catch (Exception ex) { Console.WriteLine($"[Console] save load failed: {ex.Message}"); }
-            sessionLastSave = s.ExportSave();
+            // (a big x86 disk is never held as a whole array: a 2 GB Windows 2000 disk was 2 GB here, and as much again at every periodic save)
+            if (s is NesEmulator.X86.PcSession { BigDiskSave: true } big) { big.MarkDiskSaved(); sessionLastSave = null; }
+            else sessionLastSave = s.ExportSave();
         }
 
         private Task? sessionSaveTask;
@@ -730,6 +732,21 @@ namespace BrokenNes.Windows
             {   // the x86 disk (1 GB for Win98): the periodic save is built, compared and written on a worker, the shutdown save waits for it
                 var pending = sessionSaveTask;
                 if (pending != null && !pending.IsCompleted) { if (!force) return; pending.Wait(); }
+                if (pc.BigDiskSave)
+                {   // a big disk goes to its file 1 MB at a time (no whole-disk array: PcSession.BeginDiskSave)
+                    string? bp = SessionSavePath(s);
+                    if (bp == null) return;
+                    Action<string>? write;
+                    lock (emulationLock) write = pc.BeginDiskSave(force);
+                    if (write == null) return;
+                    void Run()
+                    {
+                        try { Directory.CreateDirectory(Path.GetDirectoryName(bp)!); string tmp = bp + ".tmp"; write(tmp); File.Move(tmp, bp, overwrite: true); }
+                        catch (Exception ex) { Console.WriteLine($"[Console] save write failed: {ex.Message}"); }
+                    }
+                    if (force) Run(); else sessionSaveTask = Task.Run(Run);
+                    return;
+                }
                 if (!force)
                 {
                     Func<byte[]>? build;

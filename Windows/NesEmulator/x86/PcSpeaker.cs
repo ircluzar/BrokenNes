@@ -34,6 +34,8 @@ public sealed class PcSpeaker : IPcSoundOutput
         if (_pos == 0 && end > Rate) _pos = end;   // switched on mid-run: start at the present
         int p61 = _m.Port61;
         bool on = (p61 & 2) != 0, gated = (p61 & 1) != 0;
+        // far behind (a state loaded under it): only the last second is kept below, so only that second is drawn (the same samples)
+        if (end - _pos > Rate * 2L) { _out.Clear(); _pos = end - Rate; }
         for (; _pos < end; _pos++)
         {
             int level;
@@ -49,6 +51,7 @@ public sealed class PcSpeaker : IPcSoundOutput
             _out.Add(v); _out.Add(v);
         }
         if (_out.Count > Rate * 4) _out.RemoveRange(0, _out.Count - Rate * 2);   // nobody reading: keep the last half second
+        if (_out.Capacity > Rate * 32) _out.Capacity = Math.Max(_out.Count, Rate * 4);
     }
 
     /// <summary>Hands over the samples drawn so far (stereo interleaved); returns how many shorts.</summary>

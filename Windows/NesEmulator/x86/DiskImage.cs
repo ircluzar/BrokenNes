@@ -125,9 +125,120 @@ public sealed class DiskImage
 
     private void PutSector(long s, ReadOnlySpan<byte> data)
     {
+        bool has = _overlay.TryGetValue(s, out var sec);
+        if (_epochs.Count > 0)
+        {   // journaled: the sector as it was goes to the journal, and its array is never changed in place
+            if (has ? data.SequenceEqual(sec) : data.SequenceEqual(BaseSector(s))) return;
+            Journal(s, sec); has = false;
+        }
         if (data.SequenceEqual(BaseSector(s))) { _overlay.Remove(s); return; }
-        if (!_overlay.TryGetValue(s, out var sec)) _overlay[s] = sec = new byte[SectorSize];
+        // (while a file snapshot is being written, a sector's array is replaced, never changed: the snapshot holds the old one)
+        if (!has || System.Threading.Volatile.Read(ref _snapshots) > 0) _overlay[s] = sec = new byte[SectorSize];
         data.CopyTo(sec);
+    }
+
+    // ================= the journal: the disk as it was at an earlier moment =================
+    // The bug capture keeps a state a second for 30 s. A state with the whole disk diff in it (600 MB to 1.9 GB on a Windows 2000 disk) made
+    // 32 of them 20-30 GB; its states now leave the disks out (PcMachine.SaveStateLean) and name a moment of this journal instead: from
+    // BeginEpoch on, the first change of a sector keeps what it held (its array, or that it was the base's), so the diff as it was at
+    // that moment can be written later (SaveDiffAt: the same bytes SaveDiff wrote then). It costs the sectors REwritten since the oldest
+    // moment kept (new sectors cost a table entry), with a cap: past JournalCap the oldest moments are dropped (SaveDiffAt says so).
+
+    private static long _epochSeq;
+    private readonly List<(long id, Dictionary<long, byte[]?> prev)> _epochs = new();
+    private long _journalBytes;
+    /// <summary>The most the journal keeps of rewritten sectors (bytes); past it the oldest moments go.</summary>
+    public static long JournalCap = 256L << 20;
+    public long JournalBytes => _journalBytes;
+    public int Epochs => _epochs.Count;
+
+    /// <summary>Names this moment (an id unique in the process): <see cref="SaveDiffAt"/> can write the disk's diff as it is now, until the moment is dropped.</summary>
+    public long BeginEpoch()
+    {
+        long id = System.Threading.Interlocked.Increment(ref _epochSeq);
+        _epochs.Add((id, new Dictionary<long, byte[]?>()));
+        return id;
+    }
+
+    /// <summary>Keeps the newest <paramref name="n"/> moments (0: the journal stops).</summary>
+    public void KeepEpochs(int n) { while (_epochs.Count > Math.Max(0, n)) DropOldestEpoch(); }
+
+    private void DropOldestEpoch()
+    {
+        foreach (var v in _epochs[0].prev.Values) if (v != null) _journalBytes -= SectorSize;
+        _epochs.RemoveAt(0);
+    }
+
+    private void Journal(long s, byte[]? old)
+    {
+        var cur = _epochs[^1].prev;
+        if (!cur.TryAdd(s, old)) return;
+        if (old != null) _journalBytes += SectorSize;
+        while (_journalBytes > JournalCap && _epochs.Count > 0) DropOldestEpoch();
+    }
+
+    /// <summary><see cref="SaveDiff"/> as it would have written at <see cref="BeginEpoch"/>'s moment <paramref name="epoch"/> (the same bytes).
+    /// False, nothing written, when that moment is no longer kept (dropped, past the cap, or the disk's content was replaced since).</summary>
+    public bool SaveDiffAt(BinaryWriter w, long epoch)
+    {
+        int at = _epochs.FindIndex(e => e.id == epoch);
+        if (at < 0) return false;
+        // what every sector changed since then held at that moment: its oldest journal entry from that moment on
+        var then = new Dictionary<long, byte[]?>();
+        for (int i = at; i < _epochs.Count; i++) foreach (var (s, old) in _epochs[i].prev) then.TryAdd(s, old);
+        var keys = new List<long>(_overlay.Count + then.Count);
+        foreach (long s in _overlay.Keys) if (!then.ContainsKey(s)) keys.Add(s);
+        foreach (var (s, old) in then) if (old != null) keys.Add(s);
+        keys.Sort();
+        int count = keys.Count;
+        w.Write(IsFloppy); w.Write(Length); w.Write(Big != null ? Big.Hash : BaseHash);
+        int runs = 0;
+        for (int i = 0; i < count; i++) if (i == 0 || keys[i] != keys[i - 1] + 1) runs++;
+        w.Write(runs);
+        for (int i = 0; i < count;)
+        {
+            int j = i + 1;
+            while (j < count && keys[j] == keys[j - 1] + 1) j++;
+            w.Write(keys[i]); w.Write(j - i);
+            for (int k = i; k < j; k++) w.Write(then.TryGetValue(keys[k], out var o) ? o! : _overlay[keys[k]]);
+            i = j;
+        }
+        return true;
+    }
+
+    private int _snapshots;   // file snapshots not yet written
+
+    /// <summary>
+    /// The disk as it is now into a raw image file, written later (on another thread) without any whole-disk array: only the list of the
+    /// written sectors is taken here (16 bytes a sector; their arrays are shared, and writes that come while the file is being written
+    /// replace them instead of changing them), the file is the base and those sectors, 1 MB at a time. The desktop's periodic save of a
+    /// 2 GB Windows disk was three whole-disk arrays (the last save, the new one, the copies of the written sectors): 4-6 GB.
+    /// The returned function must be run once.
+    /// </summary>
+    public Action<string> SnapshotToFile()
+    {
+        var secs = new (long s, byte[] d)[_overlay.Count]; int n = 0;
+        foreach (var (s, sec) in _overlay) secs[n++] = (s, sec);
+        System.Threading.Interlocked.Increment(ref _snapshots);
+        return path =>
+        {
+            try
+            {
+                Array.Sort(secs, (a, b) => a.s.CompareTo(b.s));
+                using var f = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+                var buf = new byte[1 << 20]; int k = 0; long total = Length;
+                for (long off = 0; off < total; off += buf.Length)
+                {
+                    int len = (int)Math.Min(buf.Length, total - off);
+                    if (Big != null) for (int i = 0; i < len; i += SectorSize) Big.Sector((off + i) / SectorSize).CopyTo(buf.AsSpan(i));
+                    else Base.AsSpan((int)off, len).CopyTo(buf);
+                    long end = (off + len) / SectorSize;
+                    for (; k < secs.Length && secs[k].s < end; k++) secs[k].d.CopyTo(buf, (int)(secs[k].s * SectorSize - off));
+                    f.Write(buf, 0, len);
+                }
+            }
+            finally { System.Threading.Interlocked.Decrement(ref _snapshots); }
+        };
     }
 
     /// <summary>The whole disk as the machine sees it (a new array).</summary>
@@ -149,7 +260,7 @@ public sealed class DiskImage
     /// <summary>Replaces the changed sectors with the ones <see cref="WriteOverlay"/> wrote.</summary>
     public void ReadOverlay(BinaryReader r)
     {
-        _overlay.Clear();
+        _overlay.Clear(); KeepEpochs(0);
         for (int n = r.ReadInt32(); n > 0; n--) { long s = r.ReadInt64(); var d = r.ReadBytes(SectorSize); if (s >= 0 && s < TotalSectors) _overlay[s] = d; }
         Dirty = false;
     }
@@ -177,7 +288,7 @@ public sealed class DiskImage
     {
         if (Big != null) throw new NotSupportedException("a disk larger than 2 GB cannot be set from one array");
         if (full.Length != Base.Length) throw new ArgumentException($"a disk content of {full.Length} bytes on a {Base.Length}-byte base");
-        _overlay.Clear();
+        _overlay.Clear(); KeepEpochs(0);
         for (long s = 0; s < TotalSectors; s++)
         {
             var f = full.AsSpan((int)(s * SectorSize), SectorSize);
