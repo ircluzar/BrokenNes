@@ -26,15 +26,15 @@ internal static class BugRingMemCli
         void Check(string what, bool ok, string detail) { Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {what}: {detail}"); if (!ok) fails++; }
 
         const int StateBytes = 8 << 20; const long Budget = 64L << 20; const int Frames = 6000;
-        (long peak, int stride, int kept, BugCaptureData d) Soak(long budget)
+        (long peak, int stride, int kept, BugCaptureData d) Soak(long budget, int size = StateBytes, BugCaptureRing? given = null)
         {
             int taken = 0;
-            var src = new BugCaptureSource("pc", () => new byte[StateBytes], "", () => 1, () => 2, p => p.FromArgb(new uint[4], 2, 2))
+            var src = new BugCaptureSource("pc", () => new byte[size], "", () => 1, () => 2, p => p.FromArgb(new uint[4], 2, 2))
             {
                 // a state of StateBytes, packed on a worker into the buffer the ring hands back when it fits (as the x86 PC does)
-                BeginSaveState = reuse => { int n = ++taken; return () => { var b = reuse != null && reuse.Length >= StateBytes ? reuse : new byte[StateBytes]; b[0] = (byte)n; return new ArraySegment<byte>(b, 0, StateBytes); }; },
+                BeginSaveState = reuse => { int n = ++taken; return () => { var b = reuse != null && reuse.Length >= size ? reuse : new byte[size]; b[0] = (byte)n; return new ArraySegment<byte>(b, 0, size); }; },
             };
-            var ring = new BugCaptureRing { StateBudgetBytes = budget };
+            var ring = given ?? new BugCaptureRing { StateBudgetBytes = budget };
             ring.Attach(src, 44100, 60, true);
             long peak = 0;
             for (int f = 0; f < Frames; f++) { ring.Frame(PadButtons.None, PadButtons.None); if (f % 60 == 59) peak = Math.Max(peak, ring.StateBytesKept); }
@@ -48,6 +48,17 @@ internal static class BugRingMemCli
         var (peak0, stride0, kept0, d0) = Soak(long.MaxValue);
         Check("NEGATIVE: without a budget the same run keeps every state (the bound can fail)", peak0 > Budget && kept0 >= 32, $"peak {peak0 >> 20} MB, {kept0} kept");
         Check("small states: one a second and 32 kept, as before", stride0 == 1 && d0.Frames >= 30 * 60 && d0.Frames <= 32 * 60, $"stride {stride0}, {d0.Frames} frames");
+
+        // the default budget (2026-12-10): 1 GB for states up to 32 MB (every console as before), 384 MB for bigger ones (a PC with a big disk diff)
+        if (Environment.GetEnvironmentVariable("BROKENNES_BUGRING_MB") is { Length: > 0 }) Console.WriteLine("SKIP  default budget checks: BROKENNES_BUGRING_MB is set");
+        else
+        {
+            var rs = new BugCaptureRing(); var (ps, ss, ks, _) = Soak(0, 8 << 20, rs);
+            Check("default, small states (8 MB): 1 GB budget, one a second, 32 kept", rs.StateBudgetBytes == BugCaptureRing.SmallStateBudget && ss == 1 && ks >= 31 && rs.StateBudgetFrom.StartsWith("default for states up to"), $"budget {rs.StateBudgetBytes >> 20} MB, stride {ss}, {ks} kept, peak {ps >> 20} MB; from: {rs.StateBudgetFrom}");
+            var rb = new BugCaptureRing(); var (pb, sb, kb, db) = Soak(0, 40 << 20, rb);
+            Check("default, big states (40 MB): 384 MB budget, kept states inside it, still 30 s back", rb.StateBudgetBytes == BugCaptureRing.BigStateBudget && pb <= BugCaptureRing.BigStateBudget && sb > 1 && db.Frames >= 30 * 60 && rb.StateBudgetFrom.StartsWith("default for states over"), $"budget {rb.StateBudgetBytes >> 20} MB, peak {pb >> 20} MB, {kb} kept, one every {sb} s, {db.Frames} frames; from: {rb.StateBudgetFrom}");
+            Check("NEGATIVE: the old 1 GB default would have kept more than 384 MB of those states (the check can fail)", Soak(1L << 30, 40 << 20).peak > BugCaptureRing.BigStateBudget, "1 GB budget keeps more");
+        }
 
         // the big disk's save: the file is the disk as it was when the snapshot was taken (writes made while it is written do not reach it),
         // and writing it allocates no whole-disk array

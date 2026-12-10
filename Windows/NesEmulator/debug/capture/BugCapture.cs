@@ -224,10 +224,21 @@ public sealed class BugCaptureRing
     /// mid-setup packs to 600 MB and more, and 32 of those were 20-30 GB of the desktop app) is taken less often (<see cref="Stride"/>
     /// seconds apart, so the 30 s are still covered and the packing costs no more than before) and fewer are kept; one is always kept.
     /// </summary>
-    public long StateBudgetBytes { get; set; } = DefaultStateBudget;
-    /// <summary>The budget a new ring starts with: 1 GB, or BROKENNES_BUGRING_MB (16..16384) when it is set (shown by /api/bugs/status as stateBudgetFrom).</summary>
-    public static long DefaultStateBudget => BudgetFromEnv ?? 1L << 30;
+    public long StateBudgetBytes { get => budgetSet ?? BudgetFromEnv ?? (LastStateBytes > BigStateBytes ? BigStateBudget : SmallStateBudget); set => budgetSet = value; }
+    private long? budgetSet;
+    /// <summary>
+    /// The default budget (decided 2026-12-10): 1 GB while the states are small (every console; 32 states of up to 32 MB), 384 MB once they
+    /// are bigger than 32 MB (an x86 PC carrying a big disk diff); BROKENNES_BUGRING_MB (16..16384) sets one budget for all.
+    /// </summary>
+    public const long SmallStateBudget = 1L << 30, BigStateBudget = 384L << 20, BigStateBytes = 32L << 20;
+    /// <summary>The budget a new ring starts with (states not yet known: the small-state one), or BROKENNES_BUGRING_MB when it is set.</summary>
+    public static long DefaultStateBudget => BudgetFromEnv ?? SmallStateBudget;
     public static long? BudgetFromEnv => long.TryParse(Environment.GetEnvironmentVariable("BROKENNES_BUGRING_MB"), out long mb) && mb is >= 16 and <= 16384 ? mb << 20 : null;
+    /// <summary>Why the budget is what it is (shown by /api/bugs/status as stateBudgetFrom).</summary>
+    public string StateBudgetFrom => budgetSet != null ? "set by the caller"
+        : BudgetFromEnv != null ? "BROKENNES_BUGRING_MB"
+        : LastStateBytes > BigStateBytes ? $"default for states over 32 MB (384 MB; last state {LastStateBytes >> 20} MB; BROKENNES_BUGRING_MB=N sets another)"
+        : "default for states up to 32 MB (1024 MB; states over 32 MB get 384 MB; BROKENNES_BUGRING_MB=N sets another)";
     /// <summary>States are taken every <see cref="Every"/> x this many frames now (1 unless the states are big for the budget).</summary>
     public int Stride { get; private set; } = 1;
     /// <summary>The states kept now, and the bytes their buffers hold.</summary>
