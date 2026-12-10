@@ -120,7 +120,7 @@ public sealed class AtaChannel
             case 6: _drvHead = b; if (!IsCd(Dev) && (_status & BSY) == 0) _status = Present(Dev) ? (byte)(_status | DRDY | DSC) : (byte)0; break;
             case 7: if (Present(Dev)) Command(b); break;
             case 8:
-                if ((b & 4) != 0 && (_devCtl & 4) == 0) { _next = Next.None; _pos = _len = 0; _status = BSY; }
+                if ((b & 4) != 0 && (_devCtl & 4) == 0) { _next = Next.None; _pos = _len = 0; _status = BSY; ClearLatency(); }
                 else if ((b & 4) == 0 && (_devCtl & 4) != 0) { _error = 1; _drvHead = 0xa0; Signature(); }   // soft reset done: device 0 selected, signatures in place
                 _devCtl = b;
                 if ((b & 2) != 0) SetIrq(false);
@@ -458,18 +458,59 @@ public sealed class AtaChannel
         if (_dmaAtapi) { _atapiPos = _atapiLen; AtapiComplete(); }
         else
         {
-            if (_dmaToDisk && !Disk[Dev]!.Write(_lba, _left, data)) { Abort(0x10); }
+            bool fail = _dmaToDisk && !Disk[Dev]!.Write(_lba, _left, data);
+            if (DiskLatency && Clock != null)
+            {   // (the data has moved; the drive stays busy and the interrupt comes when a real drive would be done: PollLatency)
+                _latFail = fail; _latErr = err; _status = BSY | DRDY | DSC;
+                _latDue = Clock() + LatencyTicks(total);
+                return;
+            }
+            if (fail) { Abort(0x10); }
             else { _lba += _left; _left = 0; StoreLba(_lba - 1); _count = 0; _status = DRDY | DSC; }
             Interrupt();
         }
         _bmStatus = (byte)((_bmStatus & ~1) | 4 | (err ? 2 : 0));
     }
 
+    // ================= disk DMA completion latency (NT strict machines only) =================
+    // A real drive takes time for a READ / WRITE DMA: the command overhead, then the transfer at the interface rate. Our drive used to
+    // finish inside the OUT that started it, so the guest's thread never blocked on a disk write. Windows 2000's ESENT (the Security
+    // Configuration Engine's database during setup) relies on that block: its log appender (fill to the end of the log file, wake the
+    // log writer, retake the log lock, append) expects the writer to be stuck in its disk write while the appender retakes the lock. With
+    // instant writes the writer had already switched to the next generation, the appender saw no pending file end and forced yet another
+    // one: a new 1 MB edbNNNNN.log for every log sector, 1,574 of them in 30 guest seconds, until C: was full (scesetup.log Error 1208).
+    // On: Ata DMA completions are due DmaCommandUs + bytes at DmaBytesPerSecond later (UDMA mode 2 interface, 33.3 MB/s). Off (Windows 98 /
+    // DOS machines): exactly the old instant completion.
+
+    /// <summary>NT strict machines: disk DMA commands complete after a modelled drive latency (<see cref="PollLatency"/>).</summary>
+    public bool DiskLatency;
+    public const int DmaCommandUs = 100;
+    public const long DmaBytesPerSecond = 33_333_333;
+    private long LatencyTicks(int bytes) => ((long)DmaCommandUs * DmaBytesPerSecond + (long)bytes * 1_000_000) * Pit8254.Freq / (1_000_000L * DmaBytesPerSecond);
+    private long _latDue = long.MaxValue; private bool _latFail, _latErr;
+    /// <summary>A DMA completion is waiting for its time (saved in the "IDLT" block).</summary>
+    public bool LatencyPending => _latDue != long.MaxValue;
+    /// <summary>When the pending DMA completion is due (PIT ticks), long.MaxValue when none.</summary>
+    public long LatencyDue => _latDue;
+    /// <summary>Called between CPU batches: finishes a DMA command whose drive time has passed (status, LBA, IRQ, bus-master status).</summary>
+    public void PollLatency()
+    {
+        if (_latDue == long.MaxValue || Clock!() < _latDue) return;
+        _latDue = long.MaxValue;
+        if (_latFail) { Abort(0x10); }
+        else { _lba += _left; _left = 0; StoreLba(_lba - 1); _count = 0; _status = DRDY | DSC; }
+        Interrupt();
+        _bmStatus = (byte)((_bmStatus & ~1) | 4 | (_latErr ? 2 : 0));
+    }
+    public void SaveLatency(BinaryWriter w) { w.Write(_latDue); w.Write(_latFail); w.Write(_latErr); }
+    public void LoadLatency(BinaryReader r) { _latDue = r.ReadInt64(); _latFail = r.ReadBoolean(); _latErr = r.ReadBoolean(); }
+    public void ClearLatency() { _latDue = long.MaxValue; _latFail = _latErr = false; }
+
     /// <summary>The bus-master block (the board saves it only once a driver has touched the engine, so older states stay byte for byte).</summary>
     public bool BmActive => _bmCmd != 0 || _bmStatus != 0 || _bmPrd != 0 || _dmaPending;
     public void SaveBm(BinaryWriter w) { w.Write(_bmCmd); w.Write(_bmStatus); w.Write(_bmPrd); w.Write(_dmaPending); w.Write(_dmaToDisk); w.Write(_dmaAtapi); }
     public void LoadBm(BinaryReader r) { _bmCmd = r.ReadByte(); _bmStatus = r.ReadByte(); _bmPrd = r.ReadUInt32(); _dmaPending = r.ReadBoolean(); _dmaToDisk = r.ReadBoolean(); _dmaAtapi = r.ReadBoolean(); }
-    public void ClearBm() { _bmCmd = _bmStatus = 0; _bmPrd = 0; _dmaPending = false; }
+    public void ClearBm() { _bmCmd = _bmStatus = 0; _bmPrd = 0; _dmaPending = false; ClearLatency(); }
 
     // ================= CD audio (PLAY AUDIO): the play position follows the machine clock, 588 stereo samples per sector =================
 

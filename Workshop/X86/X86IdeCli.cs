@@ -24,6 +24,7 @@ internal static class X86IdeCli
         Atapi();
         BinCue();
         BusMaster();
+        NtDiskLatency();
         CdBootNoEmulation();
         CdBootFloppyEmulation();
         StateBlock();
@@ -325,6 +326,33 @@ internal static class X86IdeCli
         Check(ok && (m.In8(bm + 10) & 4) != 0 && (m.In8(S + 7) & 0x89) == 0, "ATAPI READ(10) by DMA");
         var st = m.SaveState(); var n = new PcMachine(PcConfig.Win98 with { MemoryMB = 16 }); n.Hdd[0] = m.Hdd[0]; n.Cd = m.Cd; n.LoadState(st);
         Check(n.In8(bm + 10) == m.In8(bm + 10) && n.In32(bm + 12) == 0x10200, "bus-master registers survive a state");
+    }
+
+    // w2k-sce: on an NT strict machine a disk DMA command takes a drive's time (busy, no IRQ, bus-master still active) and completes later;
+    // Windows 2000's ESENT log writer relies on it (instant writes made setup write a new 1 MB edb*.log per log sector until C: was full).
+    // The Win98 machine keeps the instant completion (checked by BusMaster above).
+    private static void NtDiskLatency()
+    {
+        var m = new PcMachine(PcConfig.Win98 with { MemoryMB = 16 }, CpuModel.PentiumIIINt, PcVideo.S3Trio64);
+        m.Hdd[0] = new DiskImage(Pattern(16 * 63 * 4), false);
+        m.PowerOn();
+        int bm = (int)(m.Pci!.ConfigRead(0, PciBus.IdeDevFn, 0x20) & 0xfffc);
+        const int B = 0x1f0;
+        for (int i = 0; i < 4096; i++) m.PhysW8(0x400000 + (uint)i, (byte)(i * 3));
+        m.PhysW32(0x10000, 0x400000); m.PhysW32(0x10004, 4096 | 0x80000000u);
+        m.Out32(bm + 4, 0x10000); m.Out8(bm + 2, 0x06);
+        m.Out8(B + 6, 0xe0); m.Out8(B + 2, 8); m.Out8(B + 3, 60); m.Out8(B + 4, 0); m.Out8(B + 5, 0); m.Out8(B + 7, 0xca);
+        m.Out8(bm, 0x01);
+        Check((m.In8(B + 7) & 0x80) != 0 && (m.In8(bm + 2) & 5) == 1, $"NT strict WRITE DMA: drive busy, bus master active right after the start (status {m.In8(B + 7):X2} / {m.In8(bm + 2):X2})");
+        var st = m.SaveState(); var n = new PcMachine(PcConfig.Win98 with { MemoryMB = 16 }, CpuModel.PentiumIIINt, PcVideo.S3Trio64); n.Hdd[0] = m.Hdd[0]; n.LoadState(st);
+        Check((n.In8(B + 7) & 0x80) != 0, "a pending disk completion survives a state");
+        foreach (var x in new[] { m, n })
+        {
+            x.IdleFor(x.InstructionsPerSecond / 1000);   // 1 ms: 100 us command + 4 KB at 33 MB/s is ~223 us
+            Check((x.In8(B + 7) & 0x89) == 0 && (x.In8(bm + 2) & 7) == 4, $"NT strict WRITE DMA done after the drive time (status {x.In8(B + 7):X2} / {x.In8(bm + 2):X2})");
+        }
+        var wb = new byte[4096]; m.Hdd[0]!.Read(60, 8, wb);
+        Check(wb.Select((v, i) => v == (byte)(i * 3)).All(x => x), "NT strict WRITE DMA data on the disk");
     }
 
     private static void CdBootNoEmulation()

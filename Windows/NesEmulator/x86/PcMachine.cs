@@ -158,6 +158,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Opl = new Opl2(() => PitNow);
         Dma = new Dma8237(this);
         if (config.Storage == PcStorage.Ide) Ata = new AtaController(Pic);
+        _ataLatency = Ata != null && Cpu.Strict;
         if (config.Bus != PcBus.Isa)
         {
             if (!config.NoNic) Nic = new Rtl8029();
@@ -519,6 +520,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         if (Nv is { GpuTiming: true } nv) nv.GpuAdvance(NanosNow);
         Nic?.Poll();
         Fdc?.Poll();
+        if (_ataLatency) PollAta();
         Pit.UpdateIrq();
         if (Cmos.Interrupts) Cmos.Poll();
         Kbc.Pump();
@@ -536,6 +538,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         if (Nv is { GpuTiming: true } nv) nv.GpuAdvance(NanosNow);
         Nic?.Poll();
         Fdc?.Poll();
+        if (_ataLatency) PollAta();
         Pit.UpdateIrq();
         if (Cmos.Interrupts) Cmos.Poll();
         Kbc.Pump();
@@ -556,6 +559,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
                 long nextPit = Pit.NextIrq0();
                 long nowPit = PitNow;
                 long sleepPit = nextPit == long.MaxValue ? 1000 : Math.Max(1, nextPit - nowPit);
+                if (_ataLatency && AtaDue != long.MaxValue) sleepPit = Math.Min(sleepPit, Math.Max(1, AtaDue - nowPit));   // (NT strict: wake when the disk is done)
                 long sleepInstr = Math.Max(1, (long)((Int128)sleepPit * InstructionsPerSecond / Pit8254.Freq));
                 if (Nv is { GpuWaiting: true } gw)   // (H6: wake at the boundary where the GPU is done, so an ISR waiting on it is on time)
                     sleepInstr = Math.Min(sleepInstr, Math.Max(1, (long)((Int128)Math.Max(1, gw.GpuFreeNs - NanosNow) * InstructionsPerSecond / 1_000_000_000)));
@@ -577,7 +581,12 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     private void AdlibWait() => _idle += Math.Max(1, InstructionsPerSecond * 11 / 20_000_000);
 
     /// <summary>Headless tests: lets <paramref name="instr"/> instructions of machine time pass without running the CPU (as a halted CPU sleeps), the sound card caught up.</summary>
-    public void IdleFor(long instr) { _idle += instr; Card?.Advance(); if (Nv is { GpuTiming: true } nv) nv.GpuAdvance(NanosNow); Fdc?.Poll(); }
+    public void IdleFor(long instr) { _idle += instr; Card?.Advance(); if (Nv is { GpuTiming: true } nv) nv.GpuAdvance(NanosNow); Fdc?.Poll(); if (_ataLatency) PollAta(); }
+
+    /// <summary>NT strict machines: IDE disk DMA completes after a drive's time (AtaChannel.DiskLatency); the Windows 98 / DOS machines never call this.</summary>
+    private readonly bool _ataLatency;
+    private void PollAta() { Ata!.Primary.PollLatency(); Ata.Secondary.PollLatency(); }
+    private long AtaDue => Math.Min(Ata!.Primary.LatencyDue, Ata.Secondary.LatencyDue);
 
     // ================= power =================
 
@@ -612,7 +621,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Ata.Primary.Disk[0] = Hdd[0]; Ata.Primary.Disk[1] = Hdd[1];
         Ata.Secondary.CdPresent[0] = true; Ata.Secondary.Cd[0] = Cd;
         Ata.Primary.Clock = Ata.Secondary.Clock = () => PitNow;
-        foreach (var ch in new[] { Ata.Primary, Ata.Secondary }) { ch.DmaToMem = DmaToMem; ch.DmaFromMem = DmaFromMem; }
+        foreach (var ch in new[] { Ata.Primary, Ata.Secondary }) { ch.DmaToMem = DmaToMem; ch.DmaFromMem = DmaFromMem; ch.DiskLatency = _ataLatency; }
     }
 
     /// <summary>A save state carries the config block when the machine is not the classic one (memory is already in the CPU's state).</summary>
@@ -767,6 +776,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
             if (Command != null) { w.Write(0x4338394e); w.Write(Command.Length); w.Write(Command); w.Write(_cmdPos); }   // "N98C": the nano98 command + read position
             if (Ata != null && (Ata.Primary.BmActive || Ata.Secondary.BmActive)) { w.Write(0x4d424449); Ata.Primary.SaveBm(w); Ata.Secondary.SaveBm(w); }   // "IDBM": bus-master DMA
             if (Ata != null && Ata.Secondary.AudioActive) { w.Write(0x41444443); Ata.Secondary.SaveAudio(w); }   // "CDDA": CD audio playing or paused
+            if (Ata != null && (Ata.Primary.LatencyPending || Ata.Secondary.LatencyPending)) { w.Write(0x544c4449); Ata.Primary.SaveLatency(w); Ata.Secondary.SaveLatency(w); }   // "IDLT": an NT strict disk DMA completion not yet due
             if (_clkEpoch != 0 || _pitEpoch != 0) { w.Write(0x45535049); w.Write(_clkEpoch); w.Write(_pitEpoch); }   // "IPSE": the instruction rate changed under the running machine (SetIps)
             if (Ata != null && (Ata.Primary.AnyMediaChanged || Ata.Secondary.AnyMediaChanged)) { w.Write(0x434d4443); Ata.Primary.SaveMediaChanged(w); Ata.Secondary.SaveMediaChanged(w); }   // "CDMC": a disc change not yet reported (UNIT ATTENTION)
             // "DSKD": the four drives (A:, B:, C:, D:) as base hash + overlay of changed sectors (DiskImage.SaveDiff)
@@ -843,7 +853,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         string? picId = null; byte[]? picBlob = null;
         string? svgaId = null; byte[]? svgaBlob = null;
         PcConfig? saved = null; bool mouse = false;
-        bool nicLoaded = false, fdcLoaded = false, vdoLoaded = false, cdda = false, idbm = false, cdmc = false, cmdLoaded = false, ipse = false;
+        bool nicLoaded = false, fdcLoaded = false, vdoLoaded = false, cdda = false, idbm = false, cdmc = false, cmdLoaded = false, ipse = false, idlt = false;
         while (r.BaseStream.Position + 4 <= r.BaseStream.Length)
         {
             int magic = r.ReadInt32();
@@ -869,6 +879,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
             else if (magic == 0x4338394e) { Command = r.ReadBytes(r.ReadInt32()); _cmdPos = r.ReadInt32(); cmdLoaded = true; }
             else if (magic == 0x4d424449 && Ata != null) { Ata.Primary.LoadBm(r); Ata.Secondary.LoadBm(r); idbm = true; }
             else if (magic == 0x41444443 && Ata != null) { Ata.Secondary.LoadAudio(r); cdda = true; }
+            else if (magic == 0x544c4449 && Ata != null) { Ata.Primary.LoadLatency(r); Ata.Secondary.LoadLatency(r); idlt = true; }
             else if (magic == 0x45535049) { _clkEpoch = r.ReadInt64(); _pitEpoch = r.ReadInt64(); ipse = true; }
             else if (magic == 0x434d4443 && Ata != null) { Ata.Primary.LoadMediaChanged(r); Ata.Secondary.LoadMediaChanged(r); cdmc = true; }
             else if (magic == 0x444b5344)
@@ -887,6 +898,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         if (!cdda) Ata?.Secondary.ClearAudio();
         if (!cdmc) { Ata?.Primary.ClearAllMediaChanged(); Ata?.Secondary.ClearAllMediaChanged(); }   // no "CDMC" (and every older state): the disc in the drive is the one the guest already knows
         if (!idbm) { Ata?.Primary.ClearBm(); Ata?.Secondary.ClearBm(); }
+        if (!idlt) { Ata?.Primary.ClearLatency(); Ata?.Secondary.ClearLatency(); }   // (ClearBm clears it too; an "IDBM" block alone must not keep an old one)
         if (Nic != null && !nicLoaded) Nic.Reset();   // a state from before the card: it sits there as after a cold boot, unconfigured
         if (!mouse) Kbc.ResetMouse();
         if (Fdc != null && !fdcLoaded) Fdc.PowerOn();
