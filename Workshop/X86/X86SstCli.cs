@@ -11,7 +11,7 @@ using NesEmulator.X86;
 namespace BrokenNes.Workshop.X86;
 
 /// <summary>
-/// <c>--x86sst DIR [--cpu 386|8088] [--only 00,0FA3,...] [--max N] [--show N] [--gen 3|4] [--out report.txt]</c>: runs the SingleStepTests
+/// <c>--x86sst DIR [--cpu 386|8088] [--model 8088] [--only 00,0FA3,...] [--max N] [--show N] [--gen 3|4] [--out report.txt]</c>: runs the SingleStepTests
 /// per-opcode suites (MOO files, github.com/SingleStepTests/80386 v1_ex_real_mode and /8088 v2_binary; downloaded to
 /// C:\BrokenNes-tools\x86\tests, see SOURCES.md there) on the i386 core and compares the final registers and RAM with the hardware's.
 /// <list type="bullet">
@@ -68,7 +68,8 @@ internal static class X86SstCli
         if (only != null) files = files.Where(f => only.Contains(Path.GetFileName(f)[..^7].ToUpperInvariant())).ToList();
 
         var bus = new X86TestCli.TestBus();
-        var cpu = new I386(gen, 16 * 1024 * 1024, bus);
+        // --model 8088 / 8086 / 286: a CPU model (x86old lane) instead of the legacy core of --gen
+        var cpu = Arg(args, "--model") is string mid ? new I386(CpuModel.Parse(mid) ?? throw new ArgumentException("--model " + mid), 16 * 1024 * 1024, bus) : new I386(gen, 16 * 1024 * 1024, bus);
         var report = new StringBuilder();
         long total = 0, pass = 0, skipped = 0;
         int filesFail = 0;
@@ -172,7 +173,7 @@ internal static class X86SstCli
                     m = (byte)((a == t.ExcpFlagAddr ? fm : fm >> 8) & 0xff);
                 if ((ours & m) != (v & m)) { why = $"mem [{a:X}] {ours:X2} expected {v:X2}" + (t.Excp >= 0 && (a == t.ExcpFlagAddr || a == t.ExcpFlagAddr + 1) ? " (pushed flags)" : ""); break; }
             }
-        if (why == null && cpu.Cycle - c0 != (cpu.Halt ? 2 : 1)) why = $"steps ran {cpu.Cycle - c0} instructions";
+        if (why == null && cpu.Model.Legacy && cpu.Cycle - c0 != (cpu.Halt ? 2 : 1))   // (a CPU model's Cycle counts its timing units: no one-step check) why = $"steps ran {cpu.Cycle - c0} instructions";
 
         // clear what the test touched (the next test writes its own bytes; RAM is otherwise left as is to stay fast)
         foreach (var (a, _) in t.Init.Ram) cpu.Mem[a] = 0;

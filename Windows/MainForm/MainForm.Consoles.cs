@@ -429,6 +429,12 @@ namespace BrokenNes.Windows
                 pcMachineMenu.DropDownItems.Add(new ToolStripMenuItem(p.Label, null, (s, e) => SetPcMachine(k)) { Tag = k });
             }
             pcMachineMenu.DropDownItems.Add(new ToolStripSeparator());
+            // x86old lane: the MHz picker and the turbo button of the 8088 / 8086 / 286 machines (filled when the menu opens)
+            var clockMenu = new ToolStripMenuItem("CPU clock") { ToolTipText = "The CPU's clock on the 8088 / 8086 / 286 machines: changes the running PC at once (no restart); saved states keep it" };
+            var turboItem = new ToolStripMenuItem("Turbo", null, (s, e) => SetPcTurbo()) { ToolTipText = "The turbo button: the board's fast clock (XT 8 MHz, AT 12 MHz) or its slow one (XT 4.77, AT 8)" };
+            pcMachineMenu.DropDownItems.Add(clockMenu);
+            pcMachineMenu.DropDownItems.Add(turboItem);
+            pcMachineMenu.DropDownItems.Add(new ToolStripSeparator());
             pcMachineMenu.DropDownItems.Add(new ToolStripMenuItem("Open the ready-made Win98 desktop on the FX 5200 (NVIDIA 45.23 driver installed)...", null, (s, e) => OpenFx5200Desktop())
             {
                 ToolTipText = "Picks the GeForce FX 5200 machine and boots a Windows 98 disk that already has the NVIDIA 45.23 driver (your own Win98 copy: put Win98_FX5200.img in " + Fx5200DesktopFolder + ")"
@@ -437,6 +443,18 @@ namespace BrokenNes.Windows
             {
                 string cur = NesEmulator.X86.PcMachinePreset.Find(config.PcMachine).Key;
                 foreach (var it in pcMachineMenu.DropDownItems.OfType<ToolStripMenuItem>()) it.Checked = (string?)it.Tag == cur;
+                var cpu = PcCpuNow();
+                clockMenu.DropDownItems.Clear();
+                clockMenu.Enabled = cpu?.ClockSteps != null;
+                turboItem.Enabled = cpu is { TurboFastHz: > 0 };
+                turboItem.Text = cpu is { TurboFastHz: > 0 } ? $"Turbo ({NesEmulator.X86.CpuModel.MhzText(cpu.TurboSlowHz)} / {NesEmulator.X86.CpuModel.MhzText(cpu.TurboFastHz)} MHz)" : "Turbo";
+                turboItem.Checked = cpu != null && cpu.TurboFastHz > 0 && cpu.ClockHz == cpu.TurboFastHz;
+                if (cpu?.ClockSteps != null)
+                    foreach (long hz in cpu.ClockSteps)
+                    {
+                        long h = hz;
+                        clockMenu.DropDownItems.Add(new ToolStripMenuItem($"{NesEmulator.X86.CpuModel.MhzText(hz)} MHz", null, (s2, e2) => SetPcCpuClock(h)) { Checked = cpu.ClockHz == hz });
+                    }
             };
             return pcMachineMenu;
         }
@@ -465,7 +483,7 @@ namespace BrokenNes.Windows
         {
             if (!NesEmulator.X86.PcMachinePreset.Known(key)) return false;
             string before = NesEmulator.X86.PcMachinePreset.Find(config.PcMachine).Key, after = NesEmulator.X86.PcMachinePreset.Find(key).Key;
-            Helpers.ConfigHelper.Update(config, c => c.PcMachine = after);
+            Helpers.ConfigHelper.Update(config, c => { if (c.PcMachine != after) c.PcCpuClockHz = 0; c.PcMachine = after; });
             if (before != after && session != null && sessionRom != null && session.Console == ConsoleKind.Pc)
             {
                 StartSession(session.Console, sessionRom, sessionRomName, currentRomPath);
@@ -473,6 +491,32 @@ namespace BrokenNes.Windows
                 UpdateConsoleTitle();
             }
             return true;
+        }
+
+        /// <summary>The CPU model of the x86 machine: the running PC's (its clock as it runs), else the selected preset's at the picked clock.</summary>
+        private NesEmulator.X86.CpuModel? PcCpuNow()
+        {
+            if (session is NesEmulator.X86.PcSession pc) return pc.CpuModelNow;
+            var m = NesEmulator.X86.PcMachinePreset.Find(config.PcMachine).Cpu;
+            return m != null && m.ClockSteps != null && config.PcCpuClockHz > 0 ? m.WithClockHz(config.PcCpuClockHz) : m;
+        }
+
+        /// <summary>Console > x86 machine > CPU clock: the running PC changes clock at once (guest time continuous); the choice is kept for the next start.</summary>
+        private bool SetPcCpuClock(long hz)
+        {
+            var m = NesEmulator.X86.PcMachinePreset.Find(config.PcMachine).Cpu;
+            if (m?.ClockSteps == null) return false;
+            Helpers.ConfigHelper.Update(config, c => c.PcCpuClockHz = hz);
+            if (session is NesEmulator.X86.PcSession pc) { pc.SetCpuClock(hz); consoleNote = $"CPU clock {NesEmulator.X86.CpuModel.MhzText(hz)} MHz"; UpdateConsoleTitle(); }
+            return true;
+        }
+
+        /// <summary>Console > x86 machine > Turbo: the turbo button (slow clock <-> fast clock).</summary>
+        private void SetPcTurbo()
+        {
+            var cpu = PcCpuNow();
+            if (cpu is not { TurboFastHz: > 0 }) return;
+            SetPcCpuClock(cpu.ClockHz == cpu.TurboFastHz ? cpu.TurboSlowHz : cpu.TurboFastHz);
         }
 
         /// <summary>The machine a Sega session runs as (region, board), read from the board itself, for the status line and the HTTP API; null for any other session.</summary>
@@ -586,6 +630,7 @@ namespace BrokenNes.Windows
             currentRomPath = romPath ?? romName;
             Helpers.ConfigHelper.Update(config, c => c.SelectedConsole = Consoles.Key(console));
             FarmAttach(s, rom, romName);        // record the game from its power-on (before the save RAM is loaded, so the farm can note it)
+            if (s is NesEmulator.X86.PcSession pcClk && config.PcCpuClockHz > 0) pcClk.SetCpuClock(config.PcCpuClockHz);   // the clock picked in CPU clock (8088 / 286 machines)
             LoadSessionSave();
             if (s is NesEmulator.X86.PcSession { Seat: not null, SavesMismatch: true } && SessionSavePath(s) is string sp && File.Exists(sp))
             {

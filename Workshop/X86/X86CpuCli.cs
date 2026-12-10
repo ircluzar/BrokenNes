@@ -72,6 +72,72 @@ internal static class X86CpuCli
         if (!ok) { _fails++; Console.WriteLine("  FAIL " + what); }
     }
 
+    /// <summary>The 8086 / 8088 / 286 (x86old lane): what CPU-detection code tests (FLAGS bits 12-15 through PUSHF, the unmasked shift count, SGDT's
+    /// top byte, SMSW), the 186 / 286 / 386 opcodes each one has or aliases, and the clock step on a running machine (time continuous, state round trip).</summary>
+    private static void OldChecks()
+    {
+        Console.WriteLine("pre-386 models (8088 / 8086 / 286):");
+        // returns AX after running code (then HLT), and the last vector (6 = #UD)
+        (uint ax, int vec, I386 cpu) R(CpuModel m, params byte[] code)
+        {
+            var (cpu, bus) = Make(m);
+            Array.Copy(code, 0, cpu.Mem, 0x10000, code.Length);
+            cpu.Mem[0x10000 + code.Length] = 0xf4;
+            Run(cpu, 40);
+            return (cpu.R[0] & 0xffff, bus.LastVec, cpu);
+        }
+        CpuModel x = CpuModel.I8088, d = CpuModel.I8086, a = CpuModel.I80286, t = CpuModel.I386DX;
+        // PUSHF; POP AX: bits 12-15
+        byte[] pf = { 0x9c, 0x58 };
+        foreach (var (m, want) in new[] { (x, 0xf000u), (d, 0xf000u), (a, 0u), (t, 0u) }) Check((R(m, pf).ax & 0xf000) == want, $"PUSHF bits 12-15 on {m.Id}: {R(m, pf).ax:X4}");
+        // MOV AX, F000; PUSH AX; POPF; PUSHF; POP AX: the 286 keeps them 0 in real mode, the 386 keeps what was written (IOPL, NT)
+        byte[] pf2 = { 0xb8, 0x00, 0xf0, 0x50, 0x9d, 0x9c, 0x58 };
+        Check((R(a, pf2).ax & 0xf000) == 0, $"286 real mode: POPF cannot set bits 12-15 ({R(a, pf2).ax:X4})");
+        Check((R(t, pf2).ax & 0x7000) == 0x7000, $"386: POPF sets IOPL / NT ({R(t, pf2).ax:X4})");
+        // MOV AX, 1; MOV CL, 33; SHL AX, CL: 8086 = 0 (count not masked), 186+ = 2
+        byte[] sh = { 0xb8, 0x01, 0x00, 0xb1, 0x21, 0xd3, 0xe0 };
+        Check(R(x, sh).ax == 0, $"8088 SHL AX, 33 = 0 ({R(x, sh).ax:X})"); Check(R(a, sh).ax == 2, $"286 SHL AX, 33 = 2 ({R(a, sh).ax:X})");
+        // SGDT [0x100]; MOV AX, [0x104]: the 286 stores FFh in the top byte
+        byte[] sg = { 0x0f, 0x01, 0x06, 0x00, 0x01, 0xa1, 0x04, 0x01 };
+        Check((R(a, sg).ax >> 8) == 0xff, $"286 SGDT top byte FF ({R(a, sg).ax:X4})"); Check((R(t, sg).ax >> 8) == 0, $"386 SGDT top byte 0 ({R(t, sg).ax:X4})");
+        // SMSW AX: 286 FFF0 | MSW
+        Check(R(a, 0x0f, 0x01, 0xe0).ax == 0xfff0, $"286 SMSW = FFF0 ({R(a, 0x0f, 0x01, 0xe0).ax:X4})");
+        // PUSH SP; POP AX: 8086 pushes the new SP
+        Check(R(x, 0x54, 0x58).ax == 0xffee, $"8088 PUSH SP pushes SP-2 ({R(x, 0x54, 0x58).ax:X4})"); Check(R(a, 0x54, 0x58).ax == 0xfff0, $"286 PUSH SP pushes SP ({R(a, 0x54, 0x58).ax:X4})");
+        // opcodes: 186 / 286 / 386 forms
+        var ops = new (string name, byte[] code, bool on8088, bool on286)[]
+        {
+            ("PUSHA", new byte[] { 0x60 }, false, true), ("PUSH imm8", new byte[] { 0x6a, 0x01 }, false, true), ("SHL imm", new byte[] { 0xc1, 0xe0, 0x02 }, false, true),
+            ("ENTER", new byte[] { 0xc8, 0, 0, 0 }, false, true), ("SMSW", new byte[] { 0x0f, 0x01, 0xe0 }, false, true),
+            ("66 prefix", new byte[] { 0x66, 0x40 }, false, false), ("FS:", new byte[] { 0x64, 0x90 }, false, false), ("MOVZX", new byte[] { 0x0f, 0xb6, 0xc0 }, false, false),
+            ("JNZ near", new byte[] { 0x0f, 0x85, 0, 0 }, false, false), ("MOV EAX,CR0", new byte[] { 0x0f, 0x20, 0xc0 }, false, false), ("MOV AX,FS", new byte[] { 0x8c, 0xe0 }, true, false),
+        };
+        foreach (var (name, code, o88, o286) in ops)
+        {
+            var r88 = R(x, code); var r286 = R(a, code);
+            Check(r88.vec != 6, $"{name} on 8088: no #UD on an 8086 (vector {r88.vec})");
+            Check((r286.vec == 6) == !o286, $"{name} on 286: {(r286.vec == 6 ? "#UD" : "ran")}");
+            Console.WriteLine($"  {name,-12} 8088 {(r88.vec == 6 ? "#UD" : "no #UD")}, 286 {(r286.vec == 6 ? "#UD" : "ok")}");
+        }
+        // 8088 aliases: 0x6A 0x01 is JPE/JPO-class (0x7A) on an 8086: PUSH imm8 must not push
+        Check(R(x, 0x6a, 0x01).cpu.R[4] == 0xfff0, "8088: 6A is a Jcc alias, not PUSH imm8");
+        // the clock step on a running machine: the PIT carries on without a jump, the instruction rate follows, a state keeps the clock
+        var pm = new PcMachine(PcConfig.DosOld, CpuModel.I80286, PcVideo.Vga);
+        for (int i = 0; i < 3; i++) pm.RunFrame();
+        long pit0 = pm.PitNow, ips0 = pm.InstructionsPerSecond;
+        Check(pm.SetCpuClock(8_000_000), "286: clock to 8 MHz");
+        Check(pm.PitNow == pit0, $"clock step: PIT time continuous ({pit0} -> {pm.PitNow})");
+        Check(pm.InstructionsPerSecond == CpuModel.I80286.WithClockHz(8_000_000).Ips && pm.InstructionsPerSecond < ips0, $"clock step: IPS {ips0} -> {pm.InstructionsPerSecond}");
+        pm.RunFrame();
+        var st = pm.SaveState();
+        var pm2 = new PcMachine(PcConfig.DosOld, CpuModel.I80286, PcVideo.Vga);
+        pm2.LoadState(st);
+        Check(pm2.Cpu.Model.ClockHz == 8_000_000 && pm2.InstructionsPerSecond == pm.InstructionsPerSecond, $"state keeps the 286's clock ({pm2.Cpu.Model.ClockHz})");
+        Check(pm2.PitNow == pm.PitNow, $"state keeps guest time ({pm.PitNow} / {pm2.PitNow})");   // (byte identity of a reloaded PC state is not checked: a plain dos-386 machine differs too, at the same offset)
+        Check(!new PcMachine(PcConfig.Dos386, CpuModel.I386DX, PcVideo.Vga).SetCpuClock(40_000_000), "386DX: no clock steps (fixed clock)");
+        Console.WriteLine($"  clock step 12 -> 8 MHz: PIT {pit0} -> {pm.PitNow}, IPS {ips0} -> {pm.InstructionsPerSecond}; state at {pm2.Cpu.Model.Name}");
+    }
+
     public static int Run(string[] args)
     {
         string? vec = Arg(args, "--vec");
@@ -245,6 +311,8 @@ internal static class X86CpuCli
             Check(refused, "a P55C state must not load into a 486DX2");
             Console.WriteLine($"save state: P55C round trip {(a.AsSpan().SequenceEqual(b) ? "identical" : "DIFFERENT")}, into a 486DX2 {(refused ? "refused" : "ACCEPTED")}");
         }
+
+        if (only == null) OldChecks();
 
         Console.WriteLine(_fails == 0 ? "x86cpu: all passed" : $"x86cpu: {_fails} FAILED");
         return _fails == 0 ? 0 : 1;
