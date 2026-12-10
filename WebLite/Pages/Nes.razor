@@ -273,166 +273,10 @@
                 }
                 else if (emu!.UI.MobileFullscreenView == "rtc" && emu!.RtcUnlocked && !HideRtcGhImagine)
                 {
-                    <div class="mobile-view rtc-view small">
-                        <div class="d-flex align-items-center justify-content-between mb-2">
-                            <strong class="small mb-0">Real-Time Corruptor</strong>
-                            <span class="text-muted small">@emu!.Corruptor.LastBlastInfo</span>
-                        </div>
-                        <div class="row g-3 flex-wrap">
-                            <div class="col-12">
-                                <label class="form-label small mb-1">Memory Domains</label>
-                                <select multiple size="5" class="form-select form-select-sm">
-                                    @foreach (var d in emu!.Corruptor.MemoryDomains)
-                                    {
-                                        <option value="@d.Key" selected="@d.Selected">@d.Label (@d.Size)</option>
-                                    }
-                                </select>
-                            </div>
-                            <div class="col-12">
-                                <label class="form-label mb-1 small">Intensity (@emu!.Corruptor.CorruptIntensity)</label>
-                                <input type="range" min="1" max="4096" step="1" class="form-range" value="@emu!.Corruptor.CorruptIntensity" @oninput="(e)=>{if(int.TryParse(e.Value?.ToString(),out var v)) emu!.Corruptor.CorruptIntensity = Math.Clamp(v,1,65535);}" />
-                                <div class="d-flex gap-2 align-items-center mb-2 flex-wrap">
-                                    <input type="number" min="1" max="4096" class="form-control form-control-sm intensity-box" value="@emu!.Corruptor.CorruptIntensity" @onchange="(e)=>{if(int.TryParse(e.Value?.ToString(),out var v)) emu!.Corruptor.CorruptIntensity = Math.Clamp(v,1,65535);}" />
-                                    <button class="btn btn-sm btn-outline-danger" @onclick="(()=>emu!.BlastAsync())" disabled="@(emu!.Controller.nes==null || emu!.AutoCorrupt)" title="Apply one-time corruption now">Blast</button>
-                                    <button class="btn btn-sm @(emu!.AutoCorrupt ? "btn-success" : "btn-outline-success")" @onclick="(()=>emu!.ToggleAutoCorrupt())" title="Toggle auto-corruption each frame">Auto: @(emu!.AutoCorrupt ? "ON" : "OFF")</button>
-                                    @if (!emu!.Corruptor.LetItRipUsed)
-                                    {
-                                        <button class="btn btn-sm" style="background-color:#6f42c1;color:#fff;border-color:#6f42c1" @onclick="(()=>emu!.LetItRipPublic())" title="Intensity=1; select PRG ROM + System RAM; enable auto-corrupt; then hide button">Let it rip</button>
-                                    }
-                                </div>
-                                <div class="row g-2 small">
-                                    <div class="col-6">
-                                        <label class="form-label mb-1 small">Blast Type</label>
-                                        <select class="form-select form-select-sm" value="@emu!.BlastType" @onchange="(e)=>emu!.SetBlastTypePublic(e.Value?.ToString()??string.Empty)">
-                                            <option value="RANDOM">RANDOM</option>
-                                            <option value="TILT">TILT</option>
-                                            <option value="RANDOMTILT">RANDOMTILT</option>
-                                            <option value="NOP">NOP</option>
-                                            <option value="BITFLIP">BITFLIP</option>
-                                            @if (emu!.ImagineUnlocked)
-                                            {
-                                                <option value="IMAGINENEXT">IMAGINE_NEXT</option>
-                                                <option value="IMAGINERANDOM">IMAGINE_RANDOM</option>
-                                            }
-                                        </select>
-                                    </div>
-                                    <div class="col-6 small text-muted d-flex align-items-end">Random writes across selected domains.</div>
-                                </div>
-                                <div class="mt-2 small text-muted fst-italic">Last: @emu!.Corruptor.LastBlastInfo</div>
-                                <hr class="my-2" />
-                                <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <label class="form-label mb-0 small">Slop Intensity</label>
-                                    <code class="small">@GetSlopTemperatureLabel(_slopKnobPercent)</code>
-                                </div>
-                                <input type="range" min="0" max="100" step="1" class="form-range" value="@_slopKnobPercent" @oninput="(e)=>{if(int.TryParse(e.Value?.ToString(),out var v)) _slopKnobPercent = Math.Clamp(v,0,100);}" />
-                                <button class="btn btn-sm @(_slopRunning ? "btn-danger" : "btn-outline-warning")" @onclick="ToggleSlop" disabled="@(emu!.Controller.nes==null)" title="Hands-off: repeatedly reload a base state and BITFLIP-blast every domain">@(_slopRunning ? "Stop Slop" : "Corruption Slop")</button>
-                            </div>
-                        </div>
-                    </div>
-                }
-                else if (emu!.UI.MobileFullscreenView == "gh" && emu!.GhUnlocked && !HideRtcGhImagine)
-                {
-                    <div class="mobile-view gh-view small">
-                        <div class="gh-section mb-3">
-                            <div class="d-flex flex-wrap gap-2 align-items-end">
-                                <div class="flex-grow-1" style="min-width:140px;">
-                                    <label class="form-label mb-1 small">New Base Name</label>
-                                    <input class="form-control form-control-sm" placeholder="e.g. TitleScreen" @bind="emu!.Corruptor.GhNewBaseName" />
-                                </div>
-                                <button class="btn btn-sm btn-primary mt-3" @onclick="(()=>emu!.GhAddBase())" disabled="@(emu!.Controller.nes==null)">Add Base</button>
-                            </div>
-                            <div class="mt-2">
-                                <label class="form-label mb-1 small">Base States</label>
-                                <select class="form-select form-select-sm" size="4" @onchange="(e)=>emu!.GhOnBaseChangedPublic(e)" value="@emu!.Corruptor.GhSelectedBaseId">
-                                    @foreach (var b in emu!.Corruptor.GhBaseStates)
-                                    {
-                                        <option value="@b.Id">@b.Name</option>
-                                    }
-                                </select>
-                                <div class="d-flex gap-1 mt-2 flex-wrap">
-                                    <button class="btn btn-sm btn-outline-secondary" @onclick="(()=>emu!.GhLoadSelected())" disabled="@(!emu!.GhHasSelectedBase)">Load</button>
-                                    <button class="btn btn-sm btn-outline-danger" @onclick="(()=>emu!.GhDeleteSelected())" disabled="@(!emu!.GhHasSelectedBase)">Delete</button>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="gh-section mb-3">
-                            <label class="form-label mb-1 small">Actions (uses RTC settings)</label>
-                            <div class="d-flex gap-2 flex-wrap">
-                                <button class="btn btn-sm btn-warning" @onclick="(()=>emu!.GhCorruptAndStashAsync())" disabled="@(!emu!.GhHasSelectedBase || emu!.Controller.nes==null)">Corrupt &amp; Stash</button>
-                                <button class="btn btn-sm btn-outline-secondary" @onclick="(()=>emu!.GhClearStashPublic())" disabled="@(emu!.Corruptor.GhStash.Count==0)">Clear Stash</button>
-                            </div>
-                        </div>
-                        <div class="gh-section mb-3">
-                            <div class="d-flex justify-content-between align-items-center mb-1">
-                                <strong class="small mb-0">Stash (@emu!.Corruptor.GhStash.Count)</strong>
-                            </div>
-                            @if (emu!.Corruptor.GhStash.Count==0)
-                            {
-                                <div class="text-muted small fst-italic">(empty)</div>
-                            }
-                            else
-                            {
-                                <div class="gh-list">
-                                    @foreach (var e in emu!.Corruptor.GhStash.OrderByDescending(e=>e.Created).Take(20))
-                                    {
-                                        <div class="gh-item">
-                                            <div class="gh-item-main">
-                                                <span class="gh-name" title="@e.Name">@e.Name</span>
-                                                <span class="gh-meta">@e.Writes.Count w @e.Created.ToLocalTime().ToString("HH:mm:ss")</span>
-                                            </div>
-                                            <div class="gh-actions btn-group btn-group-sm">
-                                                <button class="btn btn-outline-light" title="Replay" @onclick="(()=>emu!.GhReplayEntryAsync(e, false))">▶</button>
-                                                <button class="btn btn-outline-success" title="Keep" @onclick="(()=>emu!.GhPromote(e))">Keep</button>
-                                                <button class="btn btn-outline-danger" title="Discard" @onclick="(()=>emu!.GhDeleteStash(e.Id))">✕</button>
-                                            </div>
-                                        </div>
-                                    }
-                                </div>
-                            }
-                        </div>
-                        <div class="gh-section">
-                            <div class="d-flex justify-content-between align-items-center mb-1">
-                                <strong class="small mb-0">Stockpile (@emu!.Corruptor.GhStockpile.Count)</strong>
-                            </div>
-                            @if (emu!.Corruptor.GhStockpile.Count==0)
-                            {
-                                <div class="text-muted small fst-italic">(empty)</div>
-                            }
-                            else
-                            {
-                                <div class="gh-list">
-                                    @foreach (var e in emu!.Corruptor.GhStockpile.OrderByDescending(e=>e.Created).Take(20))
-                                    {
-                                        <div class="gh-item">
-                                            <div class="gh-item-main">
-                                                @if (emu!.GhIsRenaming(e.Id))
-                                                {
-                                                    <input class="form-control form-control-sm" style="min-width:120px" value="@emu!.Corruptor.GhRenameText" @onchange="emu!.GhRenameChange" />
-                                                }
-                                                else
-                                                {
-                                                    <span class="gh-name" title="@e.Name">@e.Name</span>
-                                                }
-                                                <span class="gh-meta">@e.Writes.Count w • @emu!.GhFindBaseName(e.BaseStateId)</span>
-                                            </div>
-                                            <div class="gh-actions btn-group btn-group-sm">
-                                                <button class="btn btn-outline-light" title="Replay" @onclick="(()=>emu!.GhReplayEntryAsync(e, true))">▶</button>
-                                                @if (emu!.GhIsRenaming(e.Id))
-                                                {
-                                                    <button class="btn btn-outline-success" title="Save" @onclick="(()=>emu!.GhCommitRename(e.Id))">✔</button>
-                                                    <button class="btn btn-outline-warning" title="Cancel" @onclick="emu!.GhCancelRename">↺</button>
-                                                }
-                                                else
-                                                {
-                                                    <button class="btn btn-outline-info" title="Rename" @onclick="(()=>emu!.GhBeginRename(e))">✎</button>
-                                                }
-                                                <button class="btn btn-outline-danger" title="Delete" @onclick="(()=>emu!.GhDeleteStock(e.Id))">✕</button>
-                                            </div>
-                                        </div>
-                                    }
-                                </div>
-                            }
-                        </div>
+                    <div class="mobile-view rtc-view small tools-panel-buttons">
+                        <button type="button" class="btn btn-sm btn-outline-warning" @onclick='(()=>OpenToolModule("GlitchHarvester"))'>Glitch Harvester / RTC</button>
+                        <button type="button" class="btn btn-sm btn-outline-warning" @onclick='(()=>OpenToolModule("CorruptionSlop"))' disabled="@(emu!.Controller.nes==null)">Corruption Slop</button>
+                        <button type="button" class="btn btn-sm btn-outline-warning" @onclick='(()=>OpenToolModule("ButcheringMode"))'>Butchering Mode</button>
                     </div>
                 }
             </div>
@@ -520,197 +364,14 @@
 
     @if (emu!.RtcUnlocked && !HideRtcGhImagine)
     {
-    <details id="corruptor-panel" class="panel-block corruptor-panel">
-        <summary>Real-Time Corruptor</summary>
-        <div class="panel-content corruptor-content">
-            <div class="row g-3 flex-wrap">
-                <div class="col-12 col-sm-5">
-                    <label class="form-label small mb-1">Memory Domains</label>
-                    <select multiple size="5" class="form-select form-select-sm">
-                        @foreach (var d in emu!.Corruptor.MemoryDomains)
-                        {
-                            <option value="@d.Key" selected="@d.Selected">@d.Label (@d.Size)</option>
-                        }
-                    </select>
-                    <div class="mt-2 small text-secondary">
-                        Crash Mode:
-                        <select class="form-select form-select-sm mt-1" @onchange="(e)=>emu!.SetCrashBehavior(e.Value?.ToString()??string.Empty)" value="@emu!.Corruptor.CrashBehavior">
-                            <option value="RedScreen">Red Screen</option>
-                            <option value="IgnoreErrors">Ignore Errors</option>
-                            @if (emu!.ImagineUnlocked)
-                            {
-                                <option value="ImagineFix">Imagine Fix</option>
-                            }
-                        </select>
-                        @if (emu!.ImagineUnlocked)
-                        {
-                            <div class="form-check form-switch mt-2">
-                                <input class="form-check-input" type="checkbox" id="stubbornToggle" @onchange="(e)=>{ var val = (e.Value is bool b && b) || (e.Value is string sv && bool.TryParse(sv, out var p) && p); if (emu!.Corruptor.StubbornMode != val) emu!.SetStubbornMode(val); }" checked="@emu!.Corruptor.StubbornMode" />
-                                <label class="form-check-label" for="stubbornToggle" title="When Imagine Fix is selected, keep retrying predictions periodically during freezes">Stubborn mode</label>
-                            </div>
-                        }
-                    </div>
-                </div>
-                <div class="col-12 col-sm-7">
-                    <div class="d-flex align-items-center justify-content-between mb-1">
-                        <label class="form-label mb-0 small">Intensity</label>
-                        <code class="small">@emu!.Corruptor.CorruptIntensity</code>
-                    </div>
-                    <input type="range" min="1" max="4096" step="1" class="form-range" value="@emu!.Corruptor.CorruptIntensity" @oninput="(e)=>{if(int.TryParse(e.Value?.ToString(),out var v)) emu!.Corruptor.CorruptIntensity = Math.Clamp(v,1,65535);}" />
-                    <div class="d-flex gap-2 align-items-center mb-2 flex-wrap">
-                        <input type="number" min="1" max="4096" class="form-control form-control-sm intensity-box" value="@emu!.Corruptor.CorruptIntensity" @onchange="(e)=>{if(int.TryParse(e.Value?.ToString(),out var v)) emu!.Corruptor.CorruptIntensity = Math.Clamp(v,1,65535);}" />
-                        <button class="btn btn-sm btn-outline-danger" @onclick="(()=>emu!.BlastAsync())" disabled="@(emu!.Controller.nes==null || emu!.AutoCorrupt)" title="Apply one-time corruption now">Blast</button>
-                        <button class="btn btn-sm @(emu!.AutoCorrupt ? "btn-success" : "btn-outline-success")" @onclick="(()=>emu!.ToggleAutoCorrupt())" title="Toggle auto-corruption each frame">Auto: @(emu!.AutoCorrupt ? "ON" : "OFF")</button>
-                        @if (!emu!.Corruptor.LetItRipUsed)
-                        {
-                            <button class="btn btn-sm" style="background-color:#6f42c1;color:#fff;border-color:#6f42c1" @onclick="(()=>emu!.LetItRipPublic())" title="Intensity=1; select PRG ROM + System RAM; enable auto-corrupt; then hide button">Let it rip</button>
-                        }
-                    </div>
-                    <div class="row g-2 small">
-                        <div class="col-6">
-                            <label class="form-label mb-1 small">Blast Type</label>
-                            <select class="form-select form-select-sm" value="@emu!.BlastType" @onchange="(e)=>emu!.SetBlastTypePublic(e.Value?.ToString()??string.Empty)">
-                                <option value="RANDOM">RANDOM</option>
-                                <option value="TILT">TILT</option>
-                                <option value="RANDOMTILT">RANDOMTILT</option>
-                                <option value="NOP">NOP</option>
-                                <option value="BITFLIP">BITFLIP</option>
-                                @if (emu!.ImagineUnlocked)
-                                {
-                                    <option value="IMAGINENEXT">IMAGINE_NEXT</option>
-                                    <option value="IMAGINERANDOM">IMAGINE_RANDOM</option>
-                                }
-                            </select>
-                        </div>
-                        <div class="col-6 small text-muted d-flex align-items-end">Random writes across selected domains.</div>
-                    </div>
-                    <div class="mt-2 small text-muted fst-italic">Last: @emu!.Corruptor.LastBlastInfo</div>
-                    <hr class="my-2" />
-                    <div class="d-flex justify-content-between align-items-center mb-1">
-                        <label class="form-label mb-0 small">Slop Intensity</label>
-                        <code class="small">@GetSlopTemperatureLabel(_slopKnobPercent)</code>
-                    </div>
-                    <input type="range" min="0" max="100" step="1" class="form-range" value="@_slopKnobPercent" @oninput="(e)=>{if(int.TryParse(e.Value?.ToString(),out var v)) _slopKnobPercent = Math.Clamp(v,0,100);}" />
-                    <button class="btn btn-sm @(_slopRunning ? "btn-danger" : "btn-outline-warning")" @onclick="ToggleSlop" disabled="@(emu!.Controller.nes==null)" title="Hands-off: repeatedly reload a base state and BITFLIP-blast every domain">@(_slopRunning ? "Stop Slop" : "Corruption Slop")</button>
-                </div>
-            </div>
+    <div id="tools-panel" class="panel-block tools-panel">
+        <div class="tools-panel-title">Tools</div>
+        <div class="tools-panel-buttons">
+            <button type="button" class="btn btn-sm btn-outline-warning" @onclick='(()=>OpenToolModule("GlitchHarvester"))'>Glitch Harvester / RTC</button>
+            <button type="button" class="btn btn-sm btn-outline-warning" @onclick='(()=>OpenToolModule("CorruptionSlop"))' disabled="@(emu!.Controller.nes==null)">Corruption Slop</button>
+            <button type="button" class="btn btn-sm btn-outline-warning" @onclick='(()=>OpenToolModule("ButcheringMode"))'>Butchering Mode</button>
         </div>
-    </details>
-    }
-
-    @if (emu!.GhUnlocked && !HideRtcGhImagine)
-    {
-    <details class="panel-block glitch-harvester-panel">
-        <summary>Glitch Harvester</summary>
-        <div class="panel-content glitch-harvester-content small">
-            <div class="gh-section mb-3">
-                <div class="d-flex flex-wrap gap-2 align-items-end">
-                    <div class="flex-grow-1" style="min-width:140px;">
-                        <label class="form-label mb-1 small">New Base Name</label>
-                        <input class="form-control form-control-sm" placeholder="e.g. TitleScreen" @bind="emu!.Corruptor.GhNewBaseName" />
-                    </div>
-                    <button class="btn btn-sm btn-primary mt-3" @onclick="(()=>emu!.GhAddBase())" disabled="@(emu!.Controller.nes==null)">Add Base</button>
-                </div>
-                <div class="mt-2">
-                    <label class="form-label mb-1 small">Base States</label>
-                    <select class="form-select form-select-sm" size="4" @onchange="(e)=>emu!.GhOnBaseChangedPublic(e)" value="@emu!.Corruptor.GhSelectedBaseId">
-                        @foreach (var b in emu!.Corruptor.GhBaseStates)
-                        {
-                            <option value="@b.Id">@b.Name</option>
-                        }
-                    </select>
-                    <div class="d-flex gap-1 mt-2 flex-wrap">
-                        <button class="btn btn-sm btn-outline-secondary" @onclick="(()=>emu!.GhLoadSelected())" disabled="@(!emu!.GhHasSelectedBase)">Load</button>
-                        <button class="btn btn-sm btn-outline-danger" @onclick="(()=>emu!.GhDeleteSelected())" disabled="@(!emu!.GhHasSelectedBase)">Delete</button>
-                    </div>
-                </div>
-            </div>
-            <div class="gh-section mb-3">
-                <label class="form-label mb-1 small">Actions (uses Real-Time Corruptor settings)</label>
-                <div class="d-flex gap-2 flex-wrap">
-                    <button class="btn btn-sm btn-warning" @onclick="(()=>emu!.GhCorruptAndStashAsync())" disabled="@(!emu!.GhHasSelectedBase || emu!.Controller.nes==null)">Corrupt &amp; Stash</button>
-                    <button class="btn btn-sm btn-outline-secondary" @onclick="(()=>emu!.GhClearStashPublic())" disabled="@(emu!.Corruptor.GhStash.Count==0)">Clear Stash</button>
-                </div>
-            </div>
-            <div class="gh-section mb-3">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <strong class="small mb-0">Stash History (@emu!.Corruptor.GhStash.Count)</strong>
-                </div>
-                @if (emu!.Corruptor.GhStash.Count==0)
-                {
-                    <div class="text-muted small fst-italic">(empty)</div>
-                }
-                else
-                {
-                    <div class="gh-list">
-                        @foreach (var e in emu!.Corruptor.GhStash.OrderByDescending(e=>e.Created).Take(25))
-                        {
-                            <div class="gh-item">
-                                <div class="gh-item-main">
-                                    <span class="gh-name" title="@e.Name">@e.Name</span>
-                                    <span class="gh-meta">@e.Writes.Count w @e.Created.ToLocalTime().ToString("HH:mm:ss")</span>
-                                </div>
-                                <div class="gh-actions btn-group btn-group-sm">
-                                    <button class="btn btn-outline-light" title="Replay" @onclick="(()=>emu!.GhReplayEntryAsync(e, false))">▶</button>
-                                    <button class="btn btn-outline-success" title="Keep (move to stockpile)" @onclick="(()=>emu!.GhPromote(e))">Keep</button>
-                                    <button class="btn btn-outline-danger" title="Discard" @onclick="(()=>emu!.GhDeleteStash(e.Id))">✕</button>
-                                </div>
-                            </div>
-                        }
-                    </div>
-                }
-            </div>
-            <div class="gh-section">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <strong class="small mb-0">Stockpile (@emu!.Corruptor.GhStockpile.Count)</strong>
-                    <div class="d-flex gap-1">
-                        <button class="btn btn-sm btn-outline-secondary" @onclick="(()=>emu!.GhExportStockpileAsync())" disabled="@(emu!.Corruptor.GhStockpile.Count==0)">Export</button>
-                        <label class="btn btn-sm btn-outline-secondary mb-0">
-                            Import<input type="file" class="d-none" accept="application/json" @onchange="emu!.GhImportStockpile" />
-                        </label>
-                    </div>
-                </div>
-                @if (emu!.Corruptor.GhStockpile.Count==0)
-                {
-                    <div class="text-muted small fst-italic">(empty)</div>
-                }
-                else
-                {
-                    <div class="gh-list">
-                        @foreach (var e in emu!.Corruptor.GhStockpile.OrderByDescending(e=>e.Created))
-                        {
-                            <div class="gh-item">
-                                <div class="gh-item-main">
-                                    @if (emu!.GhIsRenaming(e.Id))
-                                    {
-                                        <input class="form-control form-control-sm" style="min-width:120px" value="@emu!.Corruptor.GhRenameText" @onchange="emu!.GhRenameChange" />
-                                    }
-                                    else
-                                    {
-                                        <span class="gh-name" title="@e.Name">@e.Name</span>
-                                    }
-                                    <span class="gh-meta">@e.Writes.Count w • @emu!.GhFindBaseName(e.BaseStateId)</span>
-                                </div>
-                                <div class="gh-actions btn-group btn-group-sm">
-                                    <button class="btn btn-outline-light" title="Replay" @onclick="(()=>emu!.GhReplayEntryAsync(e, true))">▶</button>
-                                    @if (emu!.GhIsRenaming(e.Id))
-                                    {
-                                        <button class="btn btn-outline-success" title="Save name" @onclick="(()=>emu!.GhCommitRename(e.Id))">✔</button>
-                                        <button class="btn btn-outline-warning" title="Cancel" @onclick="emu!.GhCancelRename">↺</button>
-                                    }
-                                    else
-                                    {
-                                        <button class="btn btn-outline-info" title="Rename" @onclick="(()=>emu!.GhBeginRename(e))">✎</button>
-                                    }
-                                    <button class="btn btn-outline-danger" title="Delete" @onclick="(()=>emu!.GhDeleteStock(e.Id))">✕</button>
-                                </div>
-                            </div>
-                        }
-                    </div>
-                }
-            </div>
-        </div>
-    </details>
+    </div>
     }
 
     @if (emu!.ImagineUnlocked && !HideRtcGhImagine)
@@ -1999,23 +1660,33 @@
         try { return getter(); } catch { return null; }
     }
 
-    // ===== Corruption Slop: hands-off "load base, blast, repeat" loop (simplified port of the
-    // Windows CorruptionSlop webmodule - no intermission easter-egg, but otherwise matches the
-    // desktop version's own settings rather than reusing the RTC panel's current state: forces
-    // BITFLIP + all memory domains selected, and drives intensity from its own knob-equivalent
-    // slider using the exact same base-420 scaling formula as corruption-slop.js).
-    private bool _slopRunning = false;
-    private int _slopToken = 0;
-    private int _slopKnobPercent = 50;
+    // ===== The corruption tools: the desktop webmodules (Windows/Webmodules, linked into wwwroot/Webmodules) in the tool overlay,
+    // reaching the emulator through the shared endpoint handlers (Services/ToolApiHost.cs). Replaces the old Razor RTC / Glitch
+    // Harvester / Slop panels (deleted when replaced, docs/projects/lite-align-plan.md L4-L6).
+    private BrokenNes.Services.ToolApiHost? toolHost;
+    private DotNetObjectReference<BrokenNes.Services.ToolApiHost>? toolHostRef;
 
-    private const int SlopBaseIntensity = 420;
-
-    private static int GetSlopScaledIntensity(int percent)
+    /// <summary>Opens a tool page (GlitchHarvester, CorruptionSlop, ButcheringMode) in the overlay; the Tools menu calls this.</summary>
+    public async Task OpenToolModule(string name)
     {
-        var p = Math.Clamp(percent, 0, 100);
-        double multiplier = p <= 50 ? 0.05 + (p / 50.0) * 0.95 : 1 + ((p - 50) / 50.0) * 2;
-        return Math.Max(1, (int)Math.Round(SlopBaseIntensity * multiplier));
+        if (emu == null) return;
+        await EnsureToolHostAsync();
+        await JS.InvokeVoidAsync("brokenNesLiteTools.open", name);
     }
+
+    private async Task EnsureToolHostAsync()
+    {
+        if (toolHost != null || emu == null) return;
+        toolHost = new BrokenNes.Services.ToolApiHost(emu)
+        {
+            CloseOverlay = async () => await JS.InvokeVoidAsync("brokenNesLiteTools.close"),
+            Changed = () => InvokeAsync(StateHasChanged),
+        };
+        await BrokenNes.Services.ToolApiHost.LoadButcherDataAsync(JS, Http);
+        toolHostRef = DotNetObjectReference.Create(toolHost);
+        await JS.InvokeVoidAsync("brokenNesLiteTools.register", toolHostRef);
+    }
+
 
     // Runs 3 emulated NES frames per real tick instead of 1 (NesController.FastForward, read by
     // RunFrameAndBuildPayload) - a dormant field that already existed in the shared engine but had
@@ -2027,85 +1698,6 @@
         if (emu == null) return;
         emu.Controller.FastForward = !emu.Controller.FastForward;
         StateHasChanged();
-    }
-
-    private static string GetSlopTemperatureLabel(int percent)
-    {
-        var p = Math.Clamp(percent, 0, 100);
-        if (p >= 40 && p <= 60) return "Mild";
-        if (p < 40) return $"{Math.Round((40 - p) / 40.0 * 100)}% Cold";
-        return $"{Math.Round((p - 60) / 40.0 * 100)}% Hot";
-    }
-
-    private async Task ToggleSlop()
-    {
-        if (_slopRunning) { await StopSlop(); return; }
-        if (emu == null || emu.Controller.nes == null) return;
-        try
-        {
-            // Auto-corrupt and Slop both drive Blast on a timer; running both together just fights
-            // over the same corruption, so turn Auto off when Slop takes over.
-            if (emu.AutoCorrupt) emu.ToggleAutoCorrupt();
-            // Match the desktop version's own configureRtc(): force BITFLIP and select every
-            // memory domain, rather than depending on whatever the RTC panel currently has set.
-            emu.SetBlastTypePublic("BITFLIP");
-            emu.Corruptor.DomainsChanged(emu.Corruptor.MemoryDomains.Select(d => d.Key));
-            emu.Corruptor.CorruptIntensity = GetSlopScaledIntensity(_slopKnobPercent);
-            // Always capture a fresh base from the CURRENT live state, never reuse an old one by
-            // name - reusing meant that starting Slop again after a Reset (or after loading a
-            // different point in the game) silently jumped back to whatever the game looked like
-            // the very first time Slop was ever started that session, instead of the state the
-            // user is actually looking at now. Delete any stale "Slop Base" first so they don't
-            // pile up in the Glitch Harvester base list.
-            var existing = emu.Corruptor.GhBaseStates.FirstOrDefault(b => b.Name == "Slop Base");
-            if (existing != null)
-            {
-                emu.Corruptor.GhSelectedBaseId = existing.Id;
-                emu.GhDeleteSelected();
-            }
-            emu.Corruptor.GhNewBaseName = "Slop Base";
-            await emu.GhAddBase();
-        }
-        catch { return; }
-        _slopRunning = true;
-        _slopToken++;
-        Status.Set("Corruption Slop started");
-        StateHasChanged();
-        _ = SlopLoopAsync(_slopToken);
-    }
-
-    private async Task StopSlop()
-    {
-        _slopRunning = false;
-        _slopToken++;
-        // Restore the game to how it was before Slop started, matching the desktop version's
-        // stopAndExit() (which reloads the base state on the way out) - otherwise disabling Slop
-        // just leaves whatever the last blast produced instead of a clean stop.
-        try { if (emu?.GhHasSelectedBase == true) emu.GhLoadSelected(); } catch { }
-        Status.Set("Corruption Slop stopped");
-        StateHasChanged();
-    }
-
-    private async Task SlopLoopAsync(int token)
-    {
-        var rng = new Random();
-        while (_slopRunning && token == _slopToken)
-        {
-            try
-            {
-                if (emu?.GhHasSelectedBase == true)
-                {
-                    emu.Corruptor.CorruptIntensity = GetSlopScaledIntensity(_slopKnobPercent);
-                    emu.GhLoadSelected();
-                    await emu.BlastAsync();
-                }
-            }
-            catch { }
-            // Plain await Task.Delay, never Task.Run - see the Clock picker lesson: on
-            // single-threaded WASM, Task.Run has no real background thread to run on and can
-            // starve the browser; a direct await yields back to it correctly.
-            try { await Task.Delay(rng.Next(420, 4200)); } catch { }
-        }
     }
 
     private sealed class PickerItem

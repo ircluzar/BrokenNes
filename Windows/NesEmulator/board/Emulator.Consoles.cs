@@ -32,6 +32,8 @@ namespace BrokenNes
         /// <summary>The console actually running: a session's console, or the NES.</summary>
         public ConsoleKind ActiveConsole => session?.Console ?? SelectedConsole;
         public bool SessionActive => session != null;
+        /// <summary>The running console session (null on the NES): the shared tool endpoints reach Butchering / GH hosts through it.</summary>
+        public IConsoleSession? ActiveSession => session;
         public string? SessionTitle => session?.Title;
         public string? SessionDescription => session?.Description;
         public string ActiveConsoleName => Consoles.DisplayName(ActiveConsole);
