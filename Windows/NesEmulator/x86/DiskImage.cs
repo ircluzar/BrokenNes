@@ -257,8 +257,8 @@ public sealed class DiskImage
         }
         if (data.SequenceEqual(BaseSector(s))) { _overlay.Remove(s); if (spilled) { _spilled.Remove(s); FreeSlot(slot); } return; }
         if (spilled)
-        {   // a sector in the spill file: rewritten in its slot, unless a file snapshot is reading that slot (then it comes back to memory)
-            if (System.Threading.Volatile.Read(ref _snapshots) == 0) { RandomAccess.Write(_spill!, data[..SectorSize], slot * SectorSize); return; }
+        {   // a sector in the spill file comes back to memory when rewritten (its slot is freed): the sectors Windows keeps rewriting (the
+            // pagefile, the registry) stay in memory, and the file holds the ones written once (a slot rewritten in place cost a syscall a write)
             PutArray(s, data[..SectorSize].ToArray()); return;
         }
         // (while a file snapshot is being written, a sector's array is replaced, never changed: the snapshot holds the old one)
