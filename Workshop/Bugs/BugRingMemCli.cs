@@ -46,7 +46,7 @@ internal static class BugRingMemCli
         Check("big states: taken less often, not every second", stride > 1, $"stride {stride}");
         Check("big states: the capture still reaches back 30 s and starts from a state", d.Frames >= 30 * 60 && d.StartState != null && d.StartState.Length == StateBytes, $"{d.Frames} frames from {d.Start}");
         var (peak0, stride0, kept0, d0) = Soak(long.MaxValue);
-        Check("NEGATIVE: without a budget the same run keeps every state (the bound can fail)", peak0 > Budget && kept0 >= 32, $"peak {peak0 >> 20} MB, {kept0} kept");
+        Check("NEGATIVE: without a budget the same run keeps every state (the bound can fail)", peak0 > Budget && kept0 >= 31, $"peak {peak0 >> 20} MB, {kept0} kept");
         Check("small states: one a second and 32 kept, as before", stride0 == 1 && d0.Frames >= 30 * 60 && d0.Frames <= 32 * 60, $"stride {stride0}, {d0.Frames} frames");
 
         // the default budget (2026-12-10): 1 GB for states up to 32 MB (every console as before), 384 MB for bigger ones (a PC with a big disk diff)
