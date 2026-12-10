@@ -211,7 +211,7 @@
     <BrokenNesModelsDir Condition="'$(BrokenNesModelsDir)' == ''">C:\BrokenNes-work\shared\models</BrokenNesModelsDir>
   </PropertyGroup>
   <!-- Shared ONNX model for sparse agent worktrees (tools/wt-new.sh); a full checkout uses its own wwwroot\models. -->
-  <ItemGroup Condition="!Exists('wwwroot\modelsƨ2_span_predictor_epoch30.onnx') And Exists('$(BrokenNesModelsDir)\WebLite\models')">
+  <ItemGroup Condition="!Exists('wwwroot\models\6502_span_predictor_epoch30.onnx') And Exists('$(BrokenNesModelsDir)\WebLite\models')">
     <Content Include="$(BrokenNesModelsDir)\WebLite\models\*.onnx" Link="wwwroot\models\%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
