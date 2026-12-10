@@ -39,6 +39,14 @@
 
 
 
+@if (!DisplayOnlyMode && !StageMode)
+{
+    <AppMenu @ref="appMenu" Emu="emu!" ShowSavestates="ShowSavestates" ShowCpu="ShowCpuPicker" ShowPpu="ShowPpuPicker" ShowApu="ShowApuPicker"
+             ShowShader="ShowShaderPicker" ShowClock="ShowClockPicker" ToolsAllowed="!HideRtcGhImagine" ShaderLabel="@GetCurrentShaderLabel()"
+             @bind-ShowBadges="showBadges" StartAt="@QMenu"
+             OnCoreMenu="(slot => { coreMenuSlot = slot; StateHasChanged(); })" OnShaderPicker="OpenShaderPicker" OnClockPicker="OpenClockPicker"
+             OnTool="OpenToolModule" OnRomManager="OpenRomManager" />
+}
 <div class="nes-grid @(DisplayOnlyMode ? "display-only" : (StageMode ? "stage-mode" : string.Empty))">
     <section class="play-area">
         @* Bundled-demo call to action. Sits above the toolbar so it escapes the toolbar's <=420px
@@ -72,117 +80,14 @@
                     <svg viewBox="0 0 100 100" class="ctrl-ico ff" role="img" focusable="false"><polygon points="8,18 46,50 8,82" /><polygon points="46,18 84,50 46,82" /></svg>
                 </button>
             </div>
-            @if (!HideCoreSelectors)
-            {
-                <div class="btn-group picker-group">
-                    <div class="qc-select-stack">
-                        <label for="consoleSelect" class="mini-label" title="The console the emulator runs">Console</label>
-                        <select id="consoleSelect" class="btn btn-rf btn-select console-select" aria-label="Console"
-                                value="@Consoles.Key(emu!.ActiveConsole)" @onchange="OnConsoleChanged">
-                            @foreach (var k in Consoles.All)
-                            {
-                                <option value="@Consoles.Key(k)">@Consoles.DisplayName(k)</option>
-                            }
-                        </select>
-                    </div>
-                    @if (ShowShaderPicker)
-                    {
-                        <div class="qc-select-stack">
-                            <label for="shaderSelect" class="mini-label" title="Select video shader pass">Shader</label>
-                            <button id="shaderSelect" type="button" class="btn btn-rf btn-select" title="Video shader" aria-label="Video Shader" @onclick="OpenShaderPicker">
-                                @GetCurrentShaderLabel()
-                            </button>
-                        </div>
-                    }
-                    @if (emu!.ShowsGameBoyPicture)
-                    {
-                        @* The Game Boy look: screen colours, and light/dark inversion for cross-console pictures. *@
-                        <div class="qc-select-stack">
-                            <label for="gbLookSelect" class="mini-label" title="Game Boy screen colours (Game Boy Color runs Game Boy pictures as a GBC - a running game restarts)">GB look</label>
-                            <select id="gbLookSelect" class="btn btn-rf btn-select console-core-select" aria-label="Game Boy look"
-                                    value="@GbLook.Key(emu!.GbLookChoice)" @onchange="(e => emu!.SetGbLookAsync(GbLook.FromKey(e.Value?.ToString()), null, null))">
-                                <option value="green">Original green</option>
-                                <option value="grey">Greyscale</option>
-                                <option value="pocket">Game Boy Pocket</option>
-                                <option value="color">Game Boy Color</option>
-                            </select>
-                            <span class="mini-label gb-invert" title="Cross-console pictures: swap light and dark">
-                                <label><input type="checkbox" checked="@emu!.GbInvertBackground" @onchange="(e => emu!.SetGbLookAsync(null, e.Value is true, null))" /> inv. BG</label>
-                                <label><input type="checkbox" checked="@emu!.GbInvertSprites" @onchange="(e => emu!.SetGbLookAsync(null, null, e.Value is true))" /> inv. sprites</label>
-                            </span>
-                            <label class="mini-label gb-dualdmg" title="Carts made for both (header $80) boot in colour; tick to boot them as a plain Game Boy (a running game restarts)">
-                                <input type="checkbox" id="gbDualDmg" checked="@emu!.GbDualModeAsDmg" @onchange="(e => emu!.SetGbDualModeAsDmgAsync(e.Value is true))" /> dual carts as GB
-                            </label>
-                        </div>
-                    }
-                    @if (emu!.ActiveConsole != ConsoleKind.Nes)
-                    {
-                        @* SNES / Game Boy / ...: the core menus (layout D, CoreMenuSheet); a pick swaps in while the game runs. *@
-                        @foreach (var slot in new[] { CoreSlot.Cpu, CoreSlot.Ppu, CoreSlot.Apu })
-                        {
-                            @CoreMenuButton(slot)
-                        }
-                    }
-                    @if (ShowApuPicker && emu!.ActiveConsole == ConsoleKind.Nes)
-                    {
-                        @CoreMenuButton(CoreSlot.Apu)
-                    }
-                    @if (emu!.ActiveConsole == ConsoleKind.Nes && string.Equals(emu!.Controller.ApuCoreSel, "MD", StringComparison.OrdinalIgnoreCase))
-                    {
-                        @* The audio core is the Genesis sound chips (YM2612 FM + PSG): the FM patch the NES pulses are played with. Not saved: a reload starts on the first patch again. *@
-                        <div class="qc-select-stack">
-                            <label for="mdPatchSelect" class="mini-label" title="The FM patch of the Genesis sound chips: the timbre the NES pulses get (the triangle is always a sine, the noise the PSG's)">FM patch</label>
-                            <select id="mdPatchSelect" class="btn btn-rf btn-select console-core-select" aria-label="Genesis FM patch"
-                                    @onchange="(e => NesEmulator.APU_MD.SetPatchEverywhere(int.TryParse(e.Value?.ToString(), out var picked) ? picked : 0))">
-                                @for (int pi = 0; pi < FmPatchBank.Count; pi++)
-                                {
-                                    <option value="@pi" selected="@(pi == NesEmulator.APU_MD.DefaultPatch)">@FmPatchBank.Patches[pi].Name</option>
-                                }
-                            </select>
-                        </div>
-                    }
-                    @if (ShowCpuPicker && emu!.ActiveConsole == ConsoleKind.Nes)
-                    {
-                        @CoreMenuButton(CoreSlot.Cpu)
-                    }
-                    @if (ShowPpuPicker && emu!.ActiveConsole == ConsoleKind.Nes)
-                    {
-                        @CoreMenuButton(CoreSlot.Ppu)
-                    }
-                    @if (ShowClockPicker)
-                    {
-                        <div class="qc-select-stack">
-                            <label for="clockCoreSelect" class="mini-label" title="Select frame loop owner">Clock</label>
-                            <button id="clockCoreSelect" type="button" class="btn btn-rf btn-select" title="Clock core (loop owner)" aria-label="Clock Core" @onclick="OpenClockPicker">
-                                @emu!.Controller.ClockCoreSel
-                            </button>
-                        </div>
-                    }
-                </div>
-            }
-            @if (ShowSavestates && !StageMode)
-            {
-                <div class="btn-group">
-                    <button class="btn btn-load-state" @onclick="(()=>emu!.LoadStateAsyncPublic())" disabled="@(emu!.Controller.nes==null)" title="Load state">Load</button>
-                    <button class="btn btn-save-state" @onclick="(()=>emu!.SaveStateAsyncPublic())" disabled="@(emu!.Controller.nes==null)" title="Save state">Save</button>
-                </div>
-            }
-            @if (!StageMode)
-            {
-                <div class="btn-group">
-                    @* BrokenDev D6: the last 30 s as a zip download (the movie, the ROM, the sound, a picture a second) for brokendev.ps1 bug *@
-                    <button class="btn btn-bug-capture" id="bugCaptureBtn" @onclick="(()=>emu!.CaptureBugDownloadAsync())" title="Capture a bug: download the last 30 seconds (replays exactly in BrokenDev)">Bug</button>
-                    @* BrokenDev D8: the read-only debug pages, in a new tab, reading this page through window.brokenNesDebug *@
-                    <button class="btn btn-bug-capture" id="debugPagesBtn" onclick="window.open('debug/viewers.html?lite=1', '_blank')" title="Open the BrokenDev debug pages (read only): memory, palettes, tiles, map, sprites, sound">Debug</button>
-                </div>
-            }
+            @* Console, the core / shader pickers, Load/Save, Bug and Debug moved into the app menu (AppMenu, lite-align L1/L2). *@
         </div>
         }
     <div class="screen-shell @(emu!.Controller.EmuScale == 0.5 ? "scale-50" : "scale-100")" id="screen-shell">
             @if (!DisplayOnlyMode)
             {
             <div class="overlay-status small">
-                <div class="badges d-flex flex-wrap">
+                <div class="badges d-flex flex-wrap @(showBadges ? "" : "d-none")">
                     <span class="badge bg-dark-subtle text-dark me-1">FPS: @emu!.Controller.Fps.ToString("F1")</span>
                     @if (!string.IsNullOrEmpty(emu!.SessionSpeedNote))
                     {
@@ -438,30 +343,7 @@
             </div>
             }
         </div>
-        @* The WideMess panel sits under the picture: it arrives once the session has started, and above the picture it pushed the screen (and its fullscreen button) down after the first paint. *@
-        @if (!DisplayOnlyMode && !HideCoreSelectors && emu!.ShowsWideMessEnhancements)
-        {
-        <div class="quick-controls wms-enhance-row btn-toolbar justify-content-center mt-2"><div class="btn-group picker-group">
-                        @* WideMess milestone 6 in Lite (7a): a SNES game on the WideMess console, enhanced by its profile; the same choices as the desktop's Console > WideMess enhancements, kept per game. *@
-                        <div class="qc-select-stack wms-enhance" id="wms-enhance">
-                            <label class="mini-label" title="@(string.IsNullOrEmpty(emu!.WideMessEnhanceIssues) ? "A SNES game on the WideMess console: widescreen, no sprite flicker, better sound, fast CPU (the console's, never the game's)" : "Known issues:\n" + emu!.WideMessEnhanceIssues)">WideMess</label>
-                            <div class="wms-enh-box">
-                                <span class="wms-enh-status" id="wms-enh-status">@emu!.WideMessEnhanceStatus</span>
-                                <button type="button" class="btn btn-rf btn-sm" id="wms-testcart" title="The WideMess conformance cartridge: every feature tested from inside, a results table, run-all" @onclick="(() => emu!.StartWideMessTestCartAsync())">Test cartridge</button>
-                                <button type="button" class="btn btn-rf btn-sm" id="wms-use-profile" @onclick="(() => emu!.ToggleWideMessProfileAsync())">@(emu!.WideMessProfileOn ? "Profile on" : "Use the profile")</button>
-                                @for (int i = 0; i < 4; i++)
-                                {
-                                    var which = i;
-                                    var why = emu!.WideMessEnhanceWhyNot(which);
-                                    bool on = emu!.WideMessEnhanceOn(which);
-                                    <label class="wms-enh-item" title="@(why ?? $"profile: {emu!.WideMessEnhanceVerdict(which)}{(which == 3 ? " (changes the game's timing; never kept)" : "")}")">
-                                        <input type="checkbox" id="@($"wms-enh-{which}")" checked="@on" disabled="@(why != null && !on)" @onchange="(e => emu!.SetWideMessEnhancementAsync(which, e.Value is true))" /> @Emulator.WideMessEnhanceLabels[which]
-                                    </label>
-                                }
-                            </div>
-                        </div>
-        </div></div>
-        }
+        @* The WideMess enhancements are Console > WideMess enhancements in the app menu. *@
     </section>
     @if (!DisplayOnlyMode)
     {
@@ -600,7 +482,7 @@
 
     @if (emu!.GhUnlocked && !HideRtcGhImagine)
     {
-    <details class="panel-block glitch-harvester-panel">
+    <details class="panel-block glitch-harvester-panel" id="gh-panel">
         <summary>Glitch Harvester</summary>
         <div class="panel-content glitch-harvester-content small">
             <div class="gh-section mb-3">
@@ -715,7 +597,7 @@
 
     @if (emu!.ImagineUnlocked && !HideRtcGhImagine)
     {
-    <details class="panel-block imagine-panel">
+    <details class="panel-block imagine-panel" id="imagine-panel">
         <summary>Imagine</summary>
         <div class="panel-content small">
             <div class="d-flex align-items-end gap-2 flex-wrap mb-2">
@@ -848,145 +730,10 @@
     </details>
     }
 
-    <details class="panel-block">
-        <summary>Controls</summary>
-        <div class="panel-content small">
-            @if (emu!.InputSettingsPublic == null)
-            {
-                <div class="text-muted">Loading input settings…</div>
-            }
-            else
-            {
-                var s = emu!.InputSettingsPublic;
-                <div class="mb-1"><strong>Player 1</strong> (@s!.Player1.Device)</div>
-                @if (s!.Player1.Device == InputDeviceType.Keyboard)
-                {
-                    <div class="key-grid">
-                        <div>@s.Player1.Keyboard.Up: Up</div>
-                        <div>@s.Player1.Keyboard.Down: Down</div>
-                        <div>@s.Player1.Keyboard.Left: Left</div>
-                        <div>@s.Player1.Keyboard.Right: Right</div>
-                        <div>@s.Player1.Keyboard.B: B</div>
-                        <div>@s.Player1.Keyboard.A: A</div>
-                        <div>@s.Player1.Keyboard.Select: Select</div>
-                        <div>@s.Player1.Keyboard.Start: Start</div>
-                        @if (emu!.ActiveConsole is ConsoleKind.Snes or ConsoleKind.WideMess)
-                        {
-                            <div>@s.Player1.Keyboard.Y: Y</div>
-                            <div>@s.Player1.Keyboard.X: X</div>
-                            <div>@s.Player1.Keyboard.L: L</div>
-                            <div>@s.Player1.Keyboard.R: R</div>
-                        }
-                    </div>
-                    @* The Sega pads have their own button names; the keys are the same ones as above. *@
-                    @if (emu!.ActiveConsole == ConsoleKind.MasterSystem)
-                    {
-                        <div class="mt-1 text-muted" id="sega-pad-hint">Master System pad: @s.Player1.Keyboard.A = button 1, @s.Player1.Keyboard.B = button 2, @s.Player1.Keyboard.Select = Pause.</div>
-                    }
-                    else if (emu!.ActiveConsole == ConsoleKind.GameGear)
-                    {
-                        <div class="mt-1 text-muted" id="sega-pad-hint">Game Gear pad: @s.Player1.Keyboard.A = button 1, @s.Player1.Keyboard.B = button 2, @s.Player1.Keyboard.Start = Start.</div>
-                    }
-                    else if (emu!.ActiveConsole == ConsoleKind.Genesis)
-                    {
-                        <div class="mt-1 text-muted" id="sega-pad-hint">Genesis pad: @s.Player1.Keyboard.A = A, @s.Player1.Keyboard.B = B, @s.Player1.Keyboard.R = C, @s.Player1.Keyboard.X = X, @s.Player1.Keyboard.Y = Y, @s.Player1.Keyboard.L = Z, @s.Player1.Keyboard.Select = Mode, @s.Player1.Keyboard.Start = Start (player 1 has the six-button pad, player 2 three buttons).</div>
-                    }
-                }
-                else if (s.Player1.Device == InputDeviceType.Gamepad)
-                {
-                    <div>Gamepad [@s.Player1.GamepadIndex]: A=@s.Player1.Gamepad.A, B=@s.Player1.Gamepad.B, Select=@s.Player1.Gamepad.Select, Start=@s.Player1.Gamepad.Start@(emu!.ActiveConsole is ConsoleKind.Snes or ConsoleKind.WideMess ? $", X={s.Player1.Gamepad.X}, Y={s.Player1.Gamepad.Y}, L={s.Player1.Gamepad.L}, R={s.Player1.Gamepad.R}" : "")</div>
-                }
-                else
-                {
-                    <div>Touch controller (mobile fullscreen)</div>
-                }
-                <hr />
-                <div class="mb-1"><strong>Player 2</strong> (@s.Player2.Device)</div>
-                @if (s.Player2.Device == InputDeviceType.Keyboard)
-                {
-                    <div class="key-grid">
-                        <div>@s.Player2.Keyboard.Up: Up</div>
-                        <div>@s.Player2.Keyboard.Down: Down</div>
-                        <div>@s.Player2.Keyboard.Left: Left</div>
-                        <div>@s.Player2.Keyboard.Right: Right</div>
-                        <div>@s.Player2.Keyboard.B: B</div>
-                        <div>@s.Player2.Keyboard.A: A</div>
-                        <div>@s.Player2.Keyboard.Select: Select</div>
-                        <div>@s.Player2.Keyboard.Start: Start</div>
-                    </div>
-                }
-                else if (s.Player2.Device == InputDeviceType.Gamepad)
-                {
-                    <div>Gamepad [@s.Player2.GamepadIndex]: A=@s.Player2.Gamepad.A, B=@s.Player2.Gamepad.B, Select=@s.Player2.Gamepad.Select, Start=@s.Player2.Gamepad.Start</div>
-                }
-                else
-                {
-                    <div>Touch controller (mobile fullscreen)</div>
-                }
-            }
-            <div class="mt-2"><a class="opt-link" href="./input">Configure Input…</a></div>
-        </div>
-    </details>
-
-    @* ---------------------------------------------------------------------------------------
-       Performance panel. Deliberately NOT inside the DebugUnlocked block below.
-
-       NtscAccurateFrameRateOn defaults to TRUE in Lite (see Emulator.PublicApi.cs) and it is not
-       free: NES.RunFrame drops its PPU/APU catch-up batch threshold from ConfigBatchCycleThreshold
-       to 1 under it, so both chips get advanced after every single CPU instruction instead of once
-       per batch. Its only home used to be the Debug panel, which renders when emu.DebugUnlocked is
-       true - and that is false in a fresh save (GameSaveService.CreateDefaultSave) with NO caller
-       anywhere in Lite for GameSaveService.UnlockDebugAsync(). So on exactly the low-end phones
-       this build exists for, the one control that buys the frame time back was unreachable, and
-       permanently so, not just until some unlock. It lives here now; the Debug panel below no
-       longer carries a copy (two would also collide on the ntscAccToggle element id).
-
-       Kept in the side panel rather than the .quick-controls toolbar on purpose - that toolbar's
-       <=420px rules (font-size:.55rem, transparent background, min-width:40px) crush anything
-       wordier than an icon, and this control needs its explanation visible on a phone because a
-       title= tooltip never appears on touch.
-       --------------------------------------------------------------------------------------- *@
-    <details id="performance-panel" class="panel-block">
-        <summary>Performance</summary>
-        <div class="panel-content">
-            <div class="perf-row">
-                @* No disabled= guard on purpose. The setter is safe with no cartridge loaded (it
-                   persists pref_ntscAccurate and no-ops on the SpeedConfig), and Emulator reapplies
-                   the stored value to every fresh NES on load - so leaving it live means a player
-                   whose ROM failed to load can still fix their setting before retrying. *@
-                <div class="form-check form-switch mb-0">
-                    <input class="form-check-input" type="checkbox" id="ntscAccToggle" @bind="emu!.NtscAccurateFrameRateOn" />
-                    <label class="form-check-label" for="ntscAccToggle">NTSC-accurate timing</label>
-                </div>
-                <span class="perf-state @(emu!.NtscAccurateNeedsRestart ? "pending" : (emu!.NtscAccurateFrameRateOn ? "on" : "off"))">@(emu!.NtscAccurateNeedsRestart ? "PENDING" : (emu!.NtscAccurateFrameRateOn ? "ON" : "OFF"))</span>
-            </div>
-            <p class="perf-note">
-                Runs the real NTSC frame (60.0988 fps) instead of a round 60.000. Leave it on for the
-                most faithful picture and speed. <strong>Turn it off if the game runs slowly</strong>
-                &mdash; accurate timing costs about @NtscAccurateCostPercentText more work per frame,
-                which is the difference between choppy and smooth on a slower phone.
-            </p>
-            @* Turning the correction back on cannot be done to a machine that has already run
-               without it - Emulator.PublicApi's _ntscTaintedMachine explains the cycle-budget
-               reason, and the visible symptom is a frozen picture for as long as it ran without it.
-               So the preference is stored, the hardware is left alone, and the player gets an
-               explicit way to make it real. *@
-            @if (emu!.NtscAccurateNeedsRestart)
-            {
-                <div class="perf-pending" role="status">
-                    <div>Saved &mdash; but the running game keeps its current timing. Restart the
-                    cartridge to switch it over.</div>
-                    <button type="button" class="perf-restart-btn" @onclick="(()=>emu!.RestartForTimingAsync())">Restart game</button>
-                    <div class="perf-pending-note">Your in-game save is kept; anything since your
-                    last save is not.</div>
-                </div>
-            }
-        </div>
-    </details>
-
+    @* Controls (and the old Input page) are Config > Controllers; NTSC-accurate timing is Config > Emulation Speed (AppMenu). *@
     @if (emu!.DebugUnlocked)
     {
-        <details class="panel-block">
+        <details class="panel-block" id="debug-panel">
         <summary>Debug</summary>
         <div class="panel-content debug-mini">
             <div>Frames: @emu!.Controller.FrameCount</div>
@@ -1391,6 +1138,36 @@
     private bool HideRtcGhImagine => StageMode || DisplayOnlyMode;
     // the core menus (layout D, 2026-11-01 on the desktop): one button per slot shows the current core's short label and opens CoreMenuSheet
     private CoreSlot? coreMenuSlot;
+    private AppMenu? appMenu;
+    private bool showBadges = true;
+    private string? QMenu;   // ?menu=controllers opens Config > Controllers (the old /input page redirects there)
+
+    /// <summary>Tools &amp; Activities hook (lite-align): the one entry point the menu calls with a webmodule name
+    /// (ButcheringMode, CorruptionSlop, ImagineBug, GlitchHarvester, RomManager). The shared-webmodule track fills it in;
+    /// until then it opens the panel Lite already has for that tool.</summary>
+    public async Task OpenToolModule(string name)
+    {
+        if (emu == null) return;
+        switch (name)
+        {
+            case "RomManager": await OpenRomManager(); return;
+            case "GlitchHarvester":
+                emu.UI.ViewGh();
+                await OpenPanel("gh-panel"); return;
+            case "CorruptionSlop":
+                emu.UI.ViewRtc();
+                await OpenPanel("corruptor-panel"); return;
+            case "ImagineBug":
+                await OpenPanel("imagine-panel"); return;
+            default:
+                emu.SetStatus($"{name}: coming to Lite (the shared webmodule)"); return;
+        }
+    }
+    private Task OpenRomManager() => OpenPanel("rom-manager-panel");
+    private async Task OpenPanel(string id)
+    {
+        try { await JS.InvokeVoidAsync("eval", $"(function(){{var d=document.getElementById('{id}');if(d){{d.open=true;d.scrollIntoView({{behavior:'smooth',block:'start'}});}}}})()"); } catch { }
+    }
     private string CoreMenuCurrent(CoreSlot slot) => emu!.ActiveConsole == ConsoleKind.Nes
         ? (slot switch { CoreSlot.Cpu => emu!.Controller.EffectiveCpuCoreSel + (string.IsNullOrEmpty(emu!.Controller.RuntimeCpuCoreOverride) ? "" : "*"), CoreSlot.Ppu => emu!.Controller.PpuCoreSel, _ => emu!.Controller.ApuCoreSel }) ?? ""
         : emu!.ConsoleCore(emu!.ActiveConsole, slot);
@@ -1528,6 +1305,7 @@
             QScriptFile = GetStr("scriptFile");
             QScriptUrl = GetStr("scriptUrl");
             QAutoloadState = GetBool("autoloadState");
+            QMenu = GetStr("menu");
             // If cores=* provided, apply to all 3 unless specific overrides also provided
             if (!string.IsNullOrWhiteSpace(QCoresAll))
             {

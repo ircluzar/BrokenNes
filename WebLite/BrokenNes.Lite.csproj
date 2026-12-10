@@ -220,6 +220,9 @@
     <!-- BrokenDev D8: the read-only debug pages, opened from the Debug button with ?lite=1 (they read window.opener.brokenNesDebug) -->
     <Content Include="..\BrokenDev\web\debugger.html" Link="wwwroot\debug\debugger.html" />
     <Content Include="..\BrokenDev\web\viewers.html" Link="wwwroot\debug\viewers.html" />
+    <!-- lite-align L3: the controller standard (knobs, sliders, displays) is the desktop one copy, linked, never copied. -->
+    <Content Include="..\Windows\Webmodules\shared\controls\controls.js" Link="wwwroot\controls\controls.js" />
+    <Content Include="..\Windows\Webmodules\shared\controls\controls.css" Link="wwwroot\controls\controls.css" />
     <Content Include="..\Windows\NesEmulator\gb\THIRD_PARTY_NOTICES.md" Link="wwwroot\THIRD_PARTY_NOTICES-gb.md" />
     <Content Include="..\Windows\NesEmulator\snes\THIRD_PARTY_NOTICES.md" Link="wwwroot\THIRD_PARTY_NOTICES-snes.md" />
     <Content Include="..\Windows\NesEmulator\sega\THIRD_PARTY_NOTICES.md" Link="wwwroot\THIRD_PARTY_NOTICES-sega.md" />
