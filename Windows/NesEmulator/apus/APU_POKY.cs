@@ -28,7 +28,7 @@ namespace NesEmulator
         private const long NesClock = 1789773;
         private AtariPokeySnd? engine;   // lazy: the base constructor may call Reset before this class's fields exist
         private int mask = 0x1F;
-        private readonly float[] drain = new float[2048];
+        [System.NonSerialized] private readonly float[] drain = new float[2048];
         private readonly float[] ring = new float[16384];
         private int rHead, rCount;
         private long sampAcc;

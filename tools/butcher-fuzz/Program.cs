@@ -1,4 +1,5 @@
 // Butchering-mode stress fuzzer. Usage: bfuzz <console> <seconds> <outdir> [startSeed]
+// IDEM=1 bfuzz <console> <seconds> <outdir>: the save/load idempotency sweep (every core of every slot, no butchering): save->load->save and load->replay must be byte-identical. IDEM_ROMS=n, IDEM_ONLY=apu=SPD2,..., IDEM_DUMP=1.
 // One process per console (process isolation catches static-state leaks between consoles too).
 using System.Diagnostics;
 using System.Reflection;
@@ -185,11 +186,79 @@ if (Environment.GetEnvironmentVariable("REPRO") is string rs)
     Console.WriteLine("needed: " + string.Join(", ", paths.Where(x => !Zeroed.Contains(x))));
     Environment.Exit(0);
 }
+// ---------- idempotency sweep: IDEM=1 (bfuzz <console> <seconds> <outdir>) ----------
+// Every core of every slot (the other two slots on their defaults) on IDEM_ROMS ROMs (default 4): run 150 frames with pads, then
+//   save A -> load A -> save B : B must equal A byte for byte (load-save idempotent)
+//   from A run 20 frames -> save C ; load A, run the same 20 frames -> save D : D must equal C (a load replays exactly)
+// No butchering: this checks the cores' own save/load. One line per failure: "IDEM <kind> <console> <rom> <slot>=<core> byte <n>".
+if (Environment.GetEnvironmentVariable("IDEM") == "1")
+{
+    int nRoms = int.TryParse(Environment.GetEnvironmentVariable("IDEM_ROMS"), out var nr) ? nr : 4;
+    var pick = roms.OrderBy(x => Path.GetFileName(x)).Where((x, i) => i % Math.Max(1, roms.Length / nRoms) == 0).Take(nRoms).ToArray();
+    int checks = 0, fails = 0, skipped = 0;
+    var slots = new[] { "cpu", "ppu", "apu" };
+    IMachine MakeWith(byte[] raw, string rom, string slot, string id)
+    {
+        if (kind == ConsoleKind.Nes)
+        {
+            var n = new NES(); n.LoadROM(raw);
+            n.SetCpuCore(slot == "cpu" ? id : "FIX"); n.SetPpuCore(slot == "ppu" ? id : "FIX"); n.SetApuCore(slot == "apu" ? id : "FIX");
+            return new NesM(n);
+        }
+        byte[] data = RomDetect.Unwrap(raw, rom, out string inner);
+        string D(CoreSlot sl) => CoreCatalog.Default(kind, sl);
+        return new SesM(ConsoleSessions.Create(kind, data, slot == "cpu" ? id : D(CoreSlot.Cpu), slot == "ppu" ? id : D(CoreSlot.Ppu), slot == "apu" ? id : D(CoreSlot.Apu), null, inner));
+    }
+    IReadOnlyList<string> Ids(string slot, byte[] raw)
+    {
+        if (kind == ConsoleKind.Nes) { var n = new NES(); n.LoadROM(raw); return slot == "cpu" ? n.GetCpuCoreIds() : slot == "ppu" ? n.GetPpuCoreIds() : n.GetApuCoreIds(); }
+        var sl = slot == "cpu" ? CoreSlot.Cpu : slot == "ppu" ? CoreSlot.Ppu : CoreSlot.Apu;
+        return CoreCatalog.Options(kind, sl).Where(x => !x.Wall).Select(x => x.Id).ToList();
+    }
+    int FirstDiff(byte[] a, byte[] b) { int i = 0; while (i < Math.Min(a.Length, b.Length) && a[i] == b[i]) i++; return i; }
+    string Near(byte[] a, int i) { var t = System.Text.Encoding.UTF8.GetString(a, Math.Max(0, i - 40), Math.Min(60, a.Length - Math.Max(0, i - 40))); return t.All(ch => ch >= 32 && ch < 127) ? " near " + t.Replace("\\", "") : ""; }
+    var swI = Stopwatch.StartNew();
+    foreach (var rom in pick)
+    {
+        byte[] raw = File.ReadAllBytes(rom);
+        foreach (var slot in slots)
+            foreach (var id in Ids(slot, raw))
+            {
+                if (swI.Elapsed.TotalSeconds > budget) break;
+                string tag = $"{console} {Path.GetFileName(rom)} {slot}={id}";
+                if (Environment.GetEnvironmentVariable("IDEM_ONLY") is { Length: > 0 } io && !io.Split(',').Contains($"{slot}={id}")) continue;
+                var task = Task.Run(() =>
+                {
+                    IMachine m;
+                    try { m = MakeWith(raw, rom, slot, id); } catch (Exception e) { return "skip " + e.GetType().Name + ": " + e.Message.Split((char)10)[0]; }
+                    if (!m.CanState) return "skip no savestates";
+                    var pr = new Random(7);
+                    for (int f = 0; f < 150; f++) { m.Pad(Pad(pr, f)); m.Run(); m.Audio(); }
+                    var A = m.Save(); m.Load(A); var B = m.Save();
+                    string res = "";
+                    if (!A.AsSpan().SequenceEqual(B)) { int i = FirstDiff(A, B); if (Environment.GetEnvironmentVariable("IDEM_DUMP") == "1") { var fn = string.Concat(tag.Split(Path.GetInvalidFileNameChars())).Replace(" ", "_"); File.WriteAllBytes(fn + ".A.st", A); File.WriteAllBytes(fn + ".B.st", B); } res += $"IDEM load-save {tag} byte {i}/{A.Length}{Near(A, i)}\n"; }
+                    var pads = Enumerable.Range(0, 20).Select(i => Pad(new Random(100 + i), 300 + i)).ToArray();
+                    m.Load(A); foreach (var pd in pads) { m.Pad(pd); m.Run(); m.Audio(); } var C = m.Save();
+                    m.Load(A); foreach (var pd in pads) { m.Pad(pd); m.Run(); m.Audio(); } var D = m.Save();
+                    if (!C.AsSpan().SequenceEqual(D)) { int i = FirstDiff(C, D); if (Environment.GetEnvironmentVariable("IDEM_DUMP") == "1") { var fn = string.Concat(tag.Split(Path.GetInvalidFileNameChars())).Replace(" ", "_"); File.WriteAllBytes(fn + ".C.st", kind == ConsoleKind.Nes ? C : ConsoleStateFile.PayloadOf(C)); File.WriteAllBytes(fn + ".D.st", kind == ConsoleKind.Nes ? D : ConsoleStateFile.PayloadOf(D)); } res += $"IDEM replay {tag} byte {i}/{C.Length}{Near(C, i)}\n"; }
+                    return res;
+                });
+                string r0;
+                try { r0 = task.Wait(TimeSpan.FromSeconds(90)) ? task.Result : $"IDEM hang {tag}\n"; } catch (Exception e) { r0 = $"IDEM crash {tag} {Sig(e.InnerException ?? e)}\n"; }
+                if (r0.StartsWith("skip")) { skipped++; log.WriteLine($"IDEM {r0} {tag}"); continue; }
+                checks++; if (r0.Length > 0) { fails++; log.Write(r0); Console.Write(r0); }
+            }
+    }
+    log.WriteLine($"IDEM DONE {console}: {checks} core/ROM checks, {fails} failing, {skipped} skipped, {swI.Elapsed.TotalSeconds:F0}s");
+    Console.WriteLine($"IDEM DONE {console}: {checks} core/ROM checks, {fails} failing, {skipped} skipped");
+    log.Flush(); Environment.Exit(fails == 0 ? 0 : 1);
+}
 // ---------- pinned regression seeds: findings that were fixed, run first on every campaign (the seed picks the ROM from the same corpus) ----------
 // (console, seed, what it found). Add a fixed finding here; a pinned seed that finds anything again is reported like any other finding.
 var pinned = new (string Console, int Seed, string Why)[]
 {
     ("nes", 316254, "undo-mismatch picture-only: PPU_FIX kept a pattern-swap band's override across a state load (WWF Wrestlemania Challenge, FIX/FIX/FIX)"),
+    ("nes", 965044, "undo-mismatch STATE: Off released the old timeline's stuck-IRQ hold into the loaded CPU (Burai Fighter, cpu=SM83)"),
     ("sms", 316345, "crash in Ym2413.CommitSlotUpdate: an APU swap to SMS-FM half-loaded a NES-bridge unit's state (The Jungle Book, apu NES:QLQ2)"),
 };
 int pinnedRun = 0;

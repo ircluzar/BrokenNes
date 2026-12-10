@@ -39,7 +39,7 @@ public class SmsFmSound : ISmsSound, IVoiceStems
     private long psgRead, psgWrite;
     private readonly short[] fmQ = new short[QueueMask + 1];
     private long fmRead, fmWrite;
-    private readonly short[] drain = new short[1024];   // 512 stereo frames: the largest the PSG reads without allocating
+    [System.NonSerialized] private readonly short[] drain = new short[1024];   // 512 stereo frames: the largest the PSG reads without allocating
 
     // the voices on their own (the plugin's stems): the PSG's four from the chip, the YM2413's fourteen from a converter each, queued by the same frame numbers as the mix so that they pair up exactly as it does
     private long stemMask;

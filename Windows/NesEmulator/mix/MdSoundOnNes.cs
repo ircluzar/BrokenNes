@@ -39,7 +39,7 @@ namespace NesEmulator.Sega
         private readonly NesVoiceWriter writer;
         private readonly double nesPerMaster;
         private readonly HubVoice[] voices = new HubVoice[MdSoundUnit.VoiceCount];
-        private readonly short[] drain = new short[4096];
+        [System.NonSerialized] private readonly short[] drain = new short[4096];
         private readonly NesChipOutput output;
         private double nesAcc;
         private long lastMaster;

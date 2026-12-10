@@ -32,7 +32,7 @@ namespace NesEmulator
     {
         private Resid016? engine;
         private int mask = 0x1F;
-        private readonly float[] drain = new float[2048];
+        [System.NonSerialized] private readonly float[] drain = new float[2048];
         private readonly int[] shadow = new int[0x19];
         private readonly int[] sustain = new int[3];
         private readonly bool[] gated = new bool[3];

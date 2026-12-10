@@ -162,6 +162,7 @@ namespace NesEmulator
             public int dmc_shiftReg, dmc_bitsRemaining, dmc_deltaCounter, dmc_sampleBuffer;
             public bool dmc_sampleBufferFilled, dmc_silence;
             public int dmc_output;
+            public int abs_frameStep, abs_frameCycle, abs_nextEventCycle = 7457;   // the absolute frame-sequencer path (fuzz IDEM replay: envelope clocked at another cycle after a load)
         }
         public object GetState() => new ApuState
         {
@@ -190,7 +191,8 @@ namespace NesEmulator
             dmc_enabled = dmc_enabled, dmc_loop = dmc_loop, dmc_irqEnable = dmc_irqEnable, dmc_irqFlag = dmc_irqFlag,
             dmc_timer = dmc_timer, dmc_timerPeriod = dmc_timerPeriod, dmc_sampleAddress = dmc_sampleAddress, dmc_sampleLengthRemaining = dmc_sampleLengthRemaining,
             dmc_shiftReg = dmc_shiftReg, dmc_bitsRemaining = dmc_bitsRemaining, dmc_deltaCounter = dmc_deltaCounter, dmc_sampleBuffer = dmc_sampleBuffer,
-            dmc_sampleBufferFilled = dmc_sampleBufferFilled, dmc_silence = dmc_silence, dmc_output = dmc_output
+            dmc_sampleBufferFilled = dmc_sampleBufferFilled, dmc_silence = dmc_silence, dmc_output = dmc_output,
+            abs_frameStep = abs_frameStep, abs_frameCycle = abs_frameCycle, abs_nextEventCycle = abs_nextEventCycle
         };
         public void SetState(object st)
         {
@@ -270,6 +272,7 @@ namespace NesEmulator
             dmc_timer = s.dmc_timer; dmc_timerPeriod = s.dmc_timerPeriod; dmc_sampleAddress = s.dmc_sampleAddress; dmc_sampleLengthRemaining = s.dmc_sampleLengthRemaining;
             dmc_shiftReg = s.dmc_shiftReg; dmc_bitsRemaining = s.dmc_bitsRemaining; dmc_deltaCounter = s.dmc_deltaCounter; dmc_sampleBuffer = s.dmc_sampleBuffer;
             dmc_sampleBufferFilled = s.dmc_sampleBufferFilled; dmc_silence = s.dmc_silence; dmc_output = s.dmc_output;
+            abs_frameStep = s.abs_frameStep; abs_frameCycle = s.abs_frameCycle; abs_nextEventCycle = s.abs_nextEventCycle;
         }
         private void PostRestore()
         {

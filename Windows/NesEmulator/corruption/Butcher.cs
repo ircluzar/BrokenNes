@@ -536,6 +536,8 @@ public sealed class Butcher
 	public Action<bool, bool>? Z80Lines;
 	private int busHoldLeft, resetHoldLeft;
 	private int ghostLeft, dropLeft2, irqLeft;
+	/// <summary>Set by hosts whose <see cref="HoldIrqLine"/> drives a line kept in their savestate (NES CPU cores): a load forgets the hold instead of releasing it later.</summary>
+	public bool IrqLineInState;   // a public field: Reset copies only private fields, so it survives a blast
 	private int cicCount, looseLeft; private bool resetPending, sagPending; private PinFaults? cpuPinsBase;
 	private long heatFrames; private int fmUnplugLeft; private bool linkPending; private byte linkByte;
 	private PinFaults? padThFaults; private bool padThLast = true;
@@ -687,7 +689,7 @@ public sealed class Butcher
 	/// </summary>
 	public void Reset(long seed)
 	{
-		if (irqLeft > 0) HoldIrqLine?.Invoke(false);   // let go of a held IRQ line: the board keeps its own copy, outside the savestate
+		if (irqLeft > 0 && !IrqLineInState) HoldIrqLine?.Invoke(false);   // let go of a held IRQ line: the board keeps its own copy, outside the savestate (NES: the line is the CPU's, in the state - Reset runs after a load)
 		var fresh = new Butcher { Profile = Profile };
 		int chr = lastChrChipSize;
 		const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
@@ -1282,6 +1284,9 @@ public sealed class Butcher
 		// when the hold ran out) wrote the old timeline's release into the loaded machine (fuzz md 311174). The interrupt holds stay: their lines are
 		// the host's on some boards (SNES), and those still need their release.
 		busHoldLeft = resetHoldLeft = 0;
+		// a host whose held IRQ line is the CPU's own (in the savestate: NES) - releasing the old timeline's hold at Off cleared the loaded
+		// machine's pending IRQ (fuzz nes 965044, SM83 on Burai Fighter: pendingLines 2 -> 0 = undo-mismatch STATE).
+		if (IrqLineInState) irqLeft = 0;
 		// a NES frozen core's band overlay (NesCoreLine) of the old timeline: undoing it at the next line wrote the old timeline's PPUCTRL/PPUMASK into the
 		// loaded machine's registers (fuzz undo-mismatch, bands.patternSwap / spriteHeight on BFR, EXE, EIL...)
 		nesOverlayOn = false;

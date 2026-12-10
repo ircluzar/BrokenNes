@@ -84,7 +84,7 @@ namespace NesEmulator
             return n;
         }
 
-        private float[] baseScratch = Array.Empty<float>();
+        [NonSerialized] private float[] baseScratch = Array.Empty<float>();   // scratch, not state
         private void DrainBase()
         {
             int q = base.GetQueuedSampleCount();

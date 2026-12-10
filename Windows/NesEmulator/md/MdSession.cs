@@ -75,7 +75,7 @@ public sealed class MdSession : IConsoleSession, IButcherHost
 
     private void ApplyCpuCharacter() => Board.Cpu.MusashiBusyWait = IsMusashi(cpuId);
     private string ppuId, apuId;
-    private readonly short[] scratch = new short[0];
+    [System.NonSerialized] private readonly short[] scratch = new short[0];
     private readonly string title;
     private readonly string gameId;
     private readonly int sampleRate;

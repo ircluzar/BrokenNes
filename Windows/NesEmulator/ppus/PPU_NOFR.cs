@@ -392,7 +392,7 @@ public class PPU_NOFR : IPPU, IPpuFrameClock
         void I(int v) { BitConverter.TryWriteBytes(p.AsSpan(k, 4), v); k += 4; }
         I(vaddr); I(vaddrLatch); I(dot);
         p[k++] = (byte)((strikeflag ? 1 : 0) | (vramAccessible ? 2 : 0));
-        long rel = strikeDot == long.MaxValue ? -1 : strikeDot - dotCounter;
+        long rel = strikeDot == long.MaxValue ? long.MinValue : strikeDot - dotCounter;   // a strike already passed is negative (it used to read back as none: fuzz IDEM load-save)
         BitConverter.TryWriteBytes(p.AsSpan(k, 8), rel); k += 8;
         return new PpuSharedState
         {
@@ -418,7 +418,7 @@ public class PPU_NOFR : IPPU, IPpuFrameClock
             vaddr = BitConverter.ToInt32(p, k); k += 4; vaddrLatch = BitConverter.ToInt32(p, k); k += 4; dot = BitConverter.ToInt32(p, k); k += 4;
             strikeflag = (p[k] & 1) != 0; vramAccessible = (p[k] & 2) != 0; k++;
             long rel = BitConverter.ToInt64(p, k);
-            strikeDot = rel < 0 ? long.MaxValue : dotCounter + rel;
+            strikeDot = rel == long.MinValue ? long.MaxValue : dotCounter + rel;   // old states wrote -1 for none: harmless (strikeflag is off then)
         }
         else
         {

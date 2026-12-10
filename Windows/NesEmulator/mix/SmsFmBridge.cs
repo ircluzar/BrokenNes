@@ -87,7 +87,7 @@ namespace NesEmulator
         private long psgRead, psgWrite, fmRead, fmWrite;
         private readonly float[] ring = new float[1 << 16];
         private int ringHead, ringCount;
-        private readonly float[] drainScratch = new float[2048];
+        [System.NonSerialized] private readonly float[] drainScratch = new float[2048];
 
         // ---- what the bridge could not carry over (counted, never silent) ----
         public long Syncs { get; private set; }

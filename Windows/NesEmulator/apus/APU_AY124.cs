@@ -30,7 +30,7 @@ namespace NesEmulator
     {
         private Mame0124Ay8910? engine;
         private int mask = 0x1F;
-        private readonly float[] drain = new float[2048];
+        [System.NonSerialized] private readonly float[] drain = new float[2048];
         private readonly int[] shadow = new int[14];
         private long cycle, last4011 = long.MinValue / 2;
 
