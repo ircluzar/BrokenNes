@@ -640,10 +640,16 @@ public sealed class PcSession : IConsoleSession
         WriteSoundOutput(ms);
         _deferLast = (int)ms.Length;
         var file = ConsoleStateFile.Wrap(Console, _stateId ?? GameId, _stateId != null ? "nano98 warm boot" : Title, StateUnits(), new ArraySegment<byte>(ms.GetBuffer(), 0, (int)ms.Length));
-        if (ms.Capacity > 512 << 20) _stateBuf = null;   // (never keep a freak-sized buffer)
+        if (ms.Capacity > KeepStateBuf) _stateBuf = null;   // (a big state's buffer is not kept between saves: RAM round 3)
         return file;
     }
     private MemoryStream? _stateBuf;
+    /// <summary>The largest payload buffer kept for the next save (bytes; X86_STATEBUF_KEEP_MB overrides). The bug ring's lean states (a few
+    /// MB to a few tens) keep theirs, as before; a full Windows 2000 state (~290 MB with its disk diff) was kept after every save and the
+    /// desktop held it for good: now it goes with the save (the next big save makes one at the size the last had, in one piece).</summary>
+    public static int KeepStateBuf = Environment.GetEnvironmentVariable("X86_STATEBUF_KEEP_MB") is { Length: > 0 } kb && int.TryParse(kb, out int k) ? k << 20 : 96 << 20;
+    /// <summary>Bytes of payload buffers held between saves.</summary>
+    public long StateBufBytes => (_stateBuf?.Capacity ?? 0L) + (_deferBuf[0]?.Capacity ?? 0L) + (_deferBuf[1]?.Capacity ?? 0L);
 
     /// <summary>
     /// The bug capture's state, split: the machine's payload is copied now (between frames, under the emulation lock: ~70 ms of Win98 RAM,
@@ -679,26 +685,28 @@ public sealed class PcSession : IConsoleSession
         // state's 600 MB left as much again of large-object garbage, and held 1 GB)
         int flip = System.Threading.Volatile.Read(ref _deferBusy[0]) == 0 ? 0 : 1;
         System.Threading.Volatile.Write(ref _deferBusy[flip], 1);
-        var ms = _deferBuf[flip] ??= new MemoryStream(_deferLast + _deferLast / 16);
+        // (lean and full states keep their own last size: a full one's 290 MB is not made again for the next lean one)
+        int last = lean ? _leanLast : _deferLast;
+        var ms = _deferBuf[flip] ??= new MemoryStream(last + last / 16);
         ms.SetLength(0);
-        if (ms.Capacity < _deferLast) ms.Capacity = _deferLast + _deferLast / 16;
+        if (ms.Capacity < last) ms.Capacity = last + last / 16;
         try { if (lean) _m.SaveStateLean(ms); else _m.SaveState(ms); WriteSoundOutput(ms); }
         catch { System.Threading.Volatile.Write(ref _deferBusy[flip], 0); throw; }
-        _deferLast = (int)ms.Length;
+        if (lean) _leanLast = (int)ms.Length; else _deferLast = (int)ms.Length;
         var units = StateUnits(); string game = GameId, title = Title;
         var seg = new ArraySegment<byte>(ms.GetBuffer(), 0, (int)ms.Length);
         return () =>
         {
             var file = ConsoleStateFile.WrapInto(Console, game, title, units, seg, reuse);
             // (never keep a freak-sized buffer, nor one much bigger than the state: the next is made at the state's size)
-            if (ms.Capacity > 1 << 30 || ms.Capacity > seg.Count + seg.Count / 4) _deferBuf[flip] = null;
+            if (ms.Capacity > KeepStateBuf || ms.Capacity > seg.Count + seg.Count / 4) _deferBuf[flip] = null;
             System.Threading.Volatile.Write(ref _deferBusy[flip], 0);
             return file;
         };
     }
     private readonly MemoryStream?[] _deferBuf = new MemoryStream?[2];
     private readonly int[] _deferBusy = new int[2];
-    private int _deferLast;
+    private int _deferLast, _leanLast;
 
     // FA-ST-3: the sound already drawn but not yet read (the speaker, the AdLib, the card) follows the machine as a trailer: [machine][PCAU section][its length][PCAU].
     // The machine state is unchanged; a state without the trailer (older) loads as before: the drawn samples are dropped and the sound carries on from the present.

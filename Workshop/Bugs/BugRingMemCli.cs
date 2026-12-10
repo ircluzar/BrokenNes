@@ -115,6 +115,56 @@ internal static class BugRingMemCli
             Check("disk journal: stopped, it holds nothing", disk.JournalBytes == 0 && disk.Epochs == 0, "0 bytes");
         }
 
+        // the overlay's spill file (round 3): past its cap the written sectors live in a temporary file; the same writes on a twin that
+        // never spills give the same reads, diffs (now and at journal moments), keys, whole disk, file snapshot (written while the disk
+        // goes on changing) and loaded diff, byte for byte, and the memory held for sectors stays near the cap
+        {
+            long keepCap = DiskImage.SpillOverBytes;
+            var rnd = new Random(23); var bas = new byte[48 << 20]; rnd.NextBytes(bas.AsSpan(0, 2 << 20));
+            DiskImage.SpillOverBytes = 1 << 20; var sp = new DiskImage(bas, false);
+            DiskImage.SpillOverBytes = 0; var ram = new DiskImage(bas, false);
+            DiskImage.SpillOverBytes = 1 << 20;
+            var sec = new byte[512 * 32]; var one = new byte[512]; long peakRam = 0;
+            void Both(int n, int area)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    int lba = rnd.Next(0, area);
+                    if (i % 7 == 0) { sp.ReadBase(lba, one); sp.Write(lba, 1, one); ram.Write(lba, 1, one); }   // back to the base
+                    else { int c = rnd.Next(1, 33); rnd.NextBytes(sec.AsSpan(0, c * 512)); sp.Write(lba, c, sec.AsSpan(0, c * 512)); ram.Write(lba, c, sec.AsSpan(0, c * 512)); }
+                    peakRam = Math.Max(peakRam, sp.OverlayRamBytes);
+                }
+            }
+            byte[] D(DiskImage d) { var ms = new MemoryStream(); using (var w = new BinaryWriter(ms)) d.SaveDiff(w); return ms.ToArray(); }
+            byte[]? DA(DiskImage d, long e) { var ms = new MemoryStream(); using var w = new BinaryWriter(ms); return d.SaveDiffAt(w, e) ? ms.ToArray() : null; }
+            Both(3000, 90000);
+            long es = sp.BeginEpoch(); ram.BeginEpoch(); byte[] dThen = D(ram);
+            Both(2000, 90000);   // rewrites of spilled sectors while journaled
+            bool readsSame = true; var a = new byte[512 * 64]; var b = new byte[512 * 64];
+            for (int i = 0; i < 400 && readsSame; i++) { int lba = rnd.Next(0, 90000); sp.Read(lba, 64, a); ram.Read(lba, 64, b); readsSame = a.AsSpan().SequenceEqual(b); }
+            byte[] dsp = D(sp), dram = D(ram); byte[]? atSp = DA(sp, es);
+            Check("overlay spill: reads, diff, diff at a journal moment, key and whole disk equal the never-spilling twin's",
+                readsSame && dsp.AsSpan().SequenceEqual(dram) && atSp != null && atSp.AsSpan().SequenceEqual(dThen) && sp.ContentKey() == ram.ContentKey() && sp.ToArray().AsSpan().SequenceEqual(ram.ToArray()),
+                $"{sp.OverlaySectors} sectors written, {sp.SpilledSectors} in the file ({sp.SpillFileBytes >> 10} KB), {sp.OverlayRamBytes >> 10} KB in memory; twin {ram.OverlayRamBytes >> 10} KB");
+            Check("overlay spill: the memory held for written sectors stays at its cap", peakRam <= DiskImage.SpillOverBytes && sp.SpilledSectors > 0, $"peak {peakRam >> 10} KB of a {DiskImage.SpillOverBytes >> 10} KB cap");
+            Check("NEGATIVE: the twin holds them all in memory (the bound can fail)", ram.OverlayRamBytes > 4L * DiskImage.SpillOverBytes, $"{ram.OverlayRamBytes >> 10} KB");
+            sp.KeepEpochs(0); ram.KeepEpochs(0);
+            byte[] want = ram.ToArray();
+            var wSp = sp.SnapshotToFile();
+            Both(1500, 90000);   // slots must not be rewritten or reused under the pending snapshot
+            string tmp = Path.Combine(Path.GetTempPath(), $"bugringmem_{Environment.ProcessId}_sp.img");
+            wSp(tmp); byte[] got = File.ReadAllBytes(tmp); File.Delete(tmp);
+            Check("overlay spill: a file snapshot is the disk at its moment while spilled sectors are rewritten", got.AsSpan().SequenceEqual(want), $"{got.Length >> 20} MB");
+            Both(800, 90000);   // (writes after the snapshot reuse its waiting slots)
+            var back = DiskImage.LoadDiff(new BinaryReader(new MemoryStream(D(sp))), new[] { bas });
+            Check("overlay spill: its diff loads (spilling as it loads) to the same disk", back.ToArray().AsSpan().SequenceEqual(ram.ToArray()) && D(back).AsSpan().SequenceEqual(D(ram)) && back.SpilledSectors > 0,
+                $"{back.OverlaySectors} sectors, {back.SpilledSectors} in its file");
+            var ow = new MemoryStream(); using (var w = new BinaryWriter(ow, System.Text.Encoding.UTF8, true)) sp.WriteOverlay(w);
+            var orr = new MemoryStream(); using (var w = new BinaryWriter(orr, System.Text.Encoding.UTF8, true)) ram.WriteOverlay(w);
+            Check("overlay spill: the nano98 sector layer is the same bytes", ow.ToArray().AsSpan().SequenceEqual(orr.ToArray()), $"{ow.Length >> 10} KB");
+            DiskImage.SpillOverBytes = keepCap;
+        }
+
         // the lean state (no disks) made whole later is the full state of its moment, byte for byte: a PC on a blank disk (no game data),
         // its disk written from outside between frames
         {
@@ -131,6 +181,14 @@ internal static class BugRingMemCli
             Check("NEGATIVE: the full state now is another (the comparison can fail)", !pc.BeginSaveState(null)().ToArray().AsSpan().SequenceEqual(full), "the machine and its disk moved on");
             pc.Machine.KeepDiskEpochs(0);
             Check("lean state: refused once its moment is dropped", pc.CompleteState(lean) == null, "null");
+
+            // round 3: a state's payload buffer bigger than KeepStateBuf goes with the save (a Windows 2000 state's ~290 MB was held for good)
+            int keepBuf = PcSession.KeepStateBuf;
+            PcSession.KeepStateBuf = int.MaxValue; pc.SaveState(); pc.BeginSaveState(null)(); long held = pc.StateBufBytes;
+            PcSession.KeepStateBuf = 1 << 20; byte[] s1 = pc.SaveState(); var s2 = pc.BeginSaveState(null)(); long after = pc.StateBufBytes;
+            PcSession.KeepStateBuf = keepBuf;
+            Check("state buffer: a payload past the keep size is not held after the save", after == 0 && s1.Length > 0 && s2.Count > 0, $"{after >> 10} KB held (keep size 1 MB, states {s2.Count >> 10} KB)");
+            Check("NEGATIVE: with a big keep size the same saves hold their buffers (the check can fail)", held > 1 << 20, $"{held >> 10} KB held");
 
             // a bare machine state loaded into a fresh session (the desktop's --pc-loadstate): the sound carries on from the state's
             // present; drawn from the fresh machine's time 0 it was every sample of the state's guest time at once (1 GB for a few hours)

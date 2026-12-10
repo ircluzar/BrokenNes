@@ -51,7 +51,102 @@ public sealed class DiskImage
     /// the file open and shared for reading until <see cref="DiskBigBase.Dispose"/> or the base is collected).</summary>
     public static DiskImage OpenHdd(string path) => WantsFile(path) ? new DiskImage(DiskBigBase.OpenFile(path)) : new DiskImage(ReadImageFile(path), false);
     /// <summary>The number of sectors that differ from the base.</summary>
-    public int OverlaySectors => _overlay.Count;
+    public int OverlaySectors => _overlay.Count + _spilled.Count;
+
+    // ================= the overlay's spill file (2026-12-10, RAM round 3) =================
+    // A Windows 2000 install writes 600 MB to 1.9 GB of sectors: all of them were 512-byte arrays in memory. Past SpillOverBytes of written
+    // sectors in memory, the oldest-written half moves to a temporary file (deleted when the disk is collected or the process ends) and is
+    // read from there; the disk's content, its diff, its states and its hashes are byte-for-byte what they were (only where the bytes live changes).
+    // A slot of the file is rewritten in place when no file snapshot is being written; while one is, freed slots wait (the snapshot reads them).
+    /// <summary>Written sectors kept in memory before the overlay spills to its file (bytes; X86_OVERLAY_RAM_MB overrides, 0 = never spill).</summary>
+    public static long SpillOverBytes = Environment.GetEnvironmentVariable("X86_OVERLAY_RAM_MB") is { Length: > 0 } mb && long.TryParse(mb, out long m) ? m << 20 : 256L << 20;
+    private readonly long _spillCap = SpillOverBytes;           // (taken when the disk is made)
+    private readonly Dictionary<long, long> _spilled = new();   // sector -> slot of the spill file
+    private Microsoft.Win32.SafeHandles.SafeFileHandle? _spill;
+    private string? _spillPath;
+    private long _spillSlots;                                   // slots the file has
+    private readonly Stack<long> _freeSlots = new();
+    private readonly List<long> _waitSlots = new();             // freed while a snapshot was being written
+    /// <summary>Sectors now in the spill file.</summary>
+    public int SpilledSectors => _spilled.Count;
+    /// <summary>Bytes of the spill file (its slots, used or free).</summary>
+    public long SpillFileBytes => _spillSlots * SectorSize;
+    /// <summary>Bytes of written sectors held in memory.</summary>
+    public long OverlayRamBytes => (long)_overlay.Count * SectorSize;
+
+    private void ReadSlot(long slot, Span<byte> dst) => RandomAccess.Read(_spill!, dst[..SectorSize], slot * SectorSize);
+    private byte[] SlotArray(long slot) { var a = new byte[SectorSize]; ReadSlot(slot, a); return a; }
+    private void FreeSlot(long slot) { if (System.Threading.Volatile.Read(ref _snapshots) > 0) _waitSlots.Add(slot); else _freeSlots.Push(slot); }
+
+    /// <summary>The written sector's bytes (in memory or in the spill file); false when the sector is the base's.</summary>
+    private bool TryCopySector(long s, Span<byte> dst)
+    {
+        if (_overlay.TryGetValue(s, out var a)) { a.CopyTo(dst); return true; }
+        if (_spilled.TryGetValue(s, out long slot)) { ReadSlot(slot, dst); return true; }
+        return false;
+    }
+    /// <summary>The written sector as an array (an in-memory one is the overlay's own: do not change it).</summary>
+    private byte[] SectorArray(long s) => _overlay.TryGetValue(s, out var a) ? a : SlotArray(_spilled[s]);
+    private bool HasSector(long s) => _overlay.ContainsKey(s) || _spilled.ContainsKey(s);
+    /// <summary>Every written sector, sorted.</summary>
+    private long[] SortedKeys()
+    {
+        var k = new long[_overlay.Count + _spilled.Count];
+        _overlay.Keys.CopyTo(k, 0); _spilled.Keys.CopyTo(k, _overlay.Count);
+        Array.Sort(k); return k;
+    }
+
+    /// <summary>Sets a written sector to this array (taken by reference), then spills when memory holds too many.</summary>
+    private void PutArray(long s, byte[] d)
+    {
+        if (_spilled.Remove(s, out long slot)) FreeSlot(slot);
+        _overlay[s] = d;
+        MaybeSpill();
+    }
+
+    /// <summary>Forgets every written sector (the file's slots become free).</summary>
+    private void ClearOverlay()
+    {
+        _overlay.Clear();
+        foreach (long slot in _spilled.Values) FreeSlot(slot);
+        _spilled.Clear();
+    }
+
+    private void MaybeSpill()
+    {
+        long cap = _spillCap;
+        if (cap <= 0 || (long)_overlay.Count * SectorSize <= cap) return;
+        if (_spill == null)
+        {
+            string dir = Environment.GetEnvironmentVariable("X86_OVERLAY_DIR") is { Length: > 0 } od ? od : Path.Combine(Path.GetTempPath(), "brokennes-overlay");
+            Directory.CreateDirectory(dir);
+            _spillPath = Path.Combine(dir, $"ov_{Environment.ProcessId}_{Guid.NewGuid():N}.bin");
+            _spill = File.OpenHandle(_spillPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, FileOptions.DeleteOnClose | FileOptions.RandomAccess);
+        }
+        if (System.Threading.Volatile.Read(ref _snapshots) == 0 && _waitSlots.Count > 0) { foreach (long w in _waitSlots) _freeSlots.Push(w); _waitSlots.Clear(); }
+        // the oldest-written half (a Dictionary that only grows enumerates in insertion order; after removals, near enough), written in runs
+        int move = _overlay.Count - (int)(cap / SectorSize / 2);
+        var go = new List<long>(move);
+        foreach (long s in _overlay.Keys) { if (go.Count == move) break; go.Add(s); }
+        var buf = new byte[256 * SectorSize]; int n = 0; long runStart = -1;
+        void Flush() { if (n > 0) RandomAccess.Write(_spill!, buf.AsSpan(0, n * SectorSize), runStart * SectorSize); n = 0; }
+        foreach (long s in go)
+        {
+            long slot;
+            if (_freeSlots.Count > 0) { Flush(); slot = _freeSlots.Pop(); RandomAccess.Write(_spill!, _overlay[s], slot * SectorSize); }
+            else
+            {
+                slot = _spillSlots++;
+                if (n == buf.Length / SectorSize) Flush();
+                if (n == 0) runStart = slot;
+                _overlay[s].CopyTo(buf, n * SectorSize); n++;
+            }
+            _spilled[s] = slot;
+            _overlay.Remove(s);
+        }
+        Flush();
+        _overlay.TrimExcess();
+    }
 
     /// <param name="data">The base image: kept by reference and never written (callers that change their array afterwards must pass a copy).</param>
     public DiskImage(byte[] data, bool floppy)
@@ -110,12 +205,12 @@ public sealed class DiskImage
     {
         if (lba < 0 || count < 0 || lba + count > TotalSectors) return false;
         ReadHook?.Invoke(lba, count);
-        if (_overlay.Count == 0) { BaseRead(lba * SectorSize, dst[..(count * SectorSize)]); return true; }
+        if (_overlay.Count == 0 && _spilled.Count == 0) { BaseRead(lba * SectorSize, dst[..(count * SectorSize)]); return true; }
         for (int i = 0; i < count;)
         {
-            if (_overlay.TryGetValue(lba + i, out var sec)) { sec.CopyTo(dst.Slice(i * SectorSize, SectorSize)); i++; continue; }
+            if (TryCopySector(lba + i, dst.Slice(i * SectorSize, SectorSize))) { i++; continue; }
             int j = i + 1;   // a run of sectors the machine never changed: one read of the base
-            while (j < count && !_overlay.ContainsKey(lba + j)) j++;
+            while (j < count && !HasSector(lba + j)) j++;
             BaseRead((lba + i) * SectorSize, dst.Slice(i * SectorSize, (j - i) * SectorSize));
             i = j;
         }
@@ -135,7 +230,8 @@ public sealed class DiskImage
         else if (Big != null)
             for (int i = 0; i < Big.ChunkCount; i++) { if (Big.ChunkAt(i) is { } c) { f.Position = (long)i * DiskBigBase.ChunkBytes; f.Write(c); } }
         else f.Write(Base);
-        foreach (var (s, sec) in _overlay.OrderBy(k => k.Key)) { f.Position = s * SectorSize; f.Write(sec); }
+        var one = new byte[SectorSize];
+        foreach (long s in SortedKeys()) { TryCopySector(s, one); f.Position = s * SectorSize; f.Write(one); }
     }
 
     /// <summary>One sector of the base (what the disk held before any write).</summary>
@@ -152,14 +248,21 @@ public sealed class DiskImage
     private void PutSector(long s, ReadOnlySpan<byte> data)
     {
         bool has = _overlay.TryGetValue(s, out var sec);
+        long slot = -1; bool spilled = !has && _spilled.TryGetValue(s, out slot);
         if (_epochs.Count > 0)
         {   // journaled: the sector as it was goes to the journal, and its array is never changed in place
-            if (has ? data.SequenceEqual(sec) : data.SequenceEqual(BaseSector(s))) return;
+            if (spilled) { sec = SlotArray(slot); if (data.SequenceEqual(sec)) return; }
+            else if (has ? data.SequenceEqual(sec) : data.SequenceEqual(BaseSector(s))) return;
             Journal(s, sec); has = false;
         }
-        if (data.SequenceEqual(BaseSector(s))) { _overlay.Remove(s); return; }
+        if (data.SequenceEqual(BaseSector(s))) { _overlay.Remove(s); if (spilled) { _spilled.Remove(s); FreeSlot(slot); } return; }
+        if (spilled)
+        {   // a sector in the spill file: rewritten in its slot, unless a file snapshot is reading that slot (then it comes back to memory)
+            if (System.Threading.Volatile.Read(ref _snapshots) == 0) { RandomAccess.Write(_spill!, data[..SectorSize], slot * SectorSize); return; }
+            PutArray(s, data[..SectorSize].ToArray()); return;
+        }
         // (while a file snapshot is being written, a sector's array is replaced, never changed: the snapshot holds the old one)
-        if (!has || System.Threading.Volatile.Read(ref _snapshots) > 0) _overlay[s] = sec = new byte[SectorSize];
+        if (!has || System.Threading.Volatile.Read(ref _snapshots) > 0) { sec = new byte[SectorSize]; data.CopyTo(sec); PutArray(s, sec); return; }
         data.CopyTo(sec);
     }
 
@@ -212,8 +315,9 @@ public sealed class DiskImage
         // what every sector changed since then held at that moment: its oldest journal entry from that moment on
         var then = new Dictionary<long, byte[]?>();
         for (int i = at; i < _epochs.Count; i++) foreach (var (s, old) in _epochs[i].prev) then.TryAdd(s, old);
-        var keys = new List<long>(_overlay.Count + then.Count);
+        var keys = new List<long>(_overlay.Count + _spilled.Count + then.Count);
         foreach (long s in _overlay.Keys) if (!then.ContainsKey(s)) keys.Add(s);
+        foreach (long s in _spilled.Keys) if (!then.ContainsKey(s)) keys.Add(s);
         foreach (var (s, old) in then) if (old != null) keys.Add(s);
         keys.Sort();
         int count = keys.Count;
@@ -226,7 +330,7 @@ public sealed class DiskImage
             int j = i + 1;
             while (j < count && keys[j] == keys[j - 1] + 1) j++;
             w.Write(keys[i]); w.Write(j - i);
-            for (int k = i; k < j; k++) w.Write(then.TryGetValue(keys[k], out var o) ? o! : _overlay[keys[k]]);
+            for (int k = i; k < j; k++) w.Write(then.TryGetValue(keys[k], out var o) ? o! : SectorArray(keys[k]));
             i = j;
         }
         return true;
@@ -243,8 +347,11 @@ public sealed class DiskImage
     /// </summary>
     public Action<string> SnapshotToFile()
     {
-        var secs = new (long s, byte[] d)[_overlay.Count]; int n = 0;
-        foreach (var (s, sec) in _overlay) secs[n++] = (s, sec);
+        // (a spilled sector is taken as its slot: while the snapshot is pending, slots are neither rewritten nor reused)
+        var secs = new (long s, byte[]? d, long slot)[_overlay.Count + _spilled.Count]; int n = 0;
+        foreach (var (s, sec) in _overlay) secs[n++] = (s, sec, -1);
+        foreach (var (s, slot) in _spilled) secs[n++] = (s, null, slot);
+        var spill = _spill;
         System.Threading.Interlocked.Increment(ref _snapshots);
         return path =>
         {
@@ -258,7 +365,11 @@ public sealed class DiskImage
                     int len = (int)Math.Min(buf.Length, total - off);
                     BaseReadDirect(off, buf.AsSpan(0, len));
                     long end = (off + len) / SectorSize;
-                    for (; k < secs.Length && secs[k].s < end; k++) secs[k].d.CopyTo(buf, (int)(secs[k].s * SectorSize - off));
+                    for (; k < secs.Length && secs[k].s < end; k++)
+                    {
+                        var at = buf.AsSpan((int)(secs[k].s * SectorSize - off), SectorSize);
+                        if (secs[k].d is { } d) d.CopyTo(at); else RandomAccess.Read(spill!, at, secs[k].slot * SectorSize);
+                    }
                     f.Write(buf, 0, len);
                 }
             }
@@ -272,21 +383,21 @@ public sealed class DiskImage
     {
         using var h = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         h.AppendData(BitConverter.GetBytes(Length));
-        foreach (var s in _overlay.Keys.OrderBy(k => k)) { h.AppendData(BitConverter.GetBytes(s)); h.AppendData(_overlay[s]); }
+        foreach (var s in SortedKeys()) { h.AppendData(BitConverter.GetBytes(s)); h.AppendData(SectorArray(s)); }
         return Convert.ToHexString(h.GetHashAndReset());
     }
 
     /// <summary>The changed sectors as (sector, 512 bytes) records, sorted (nano98's saves layer).</summary>
     public void WriteOverlay(BinaryWriter w)
     {
-        w.Write(_overlay.Count);
-        foreach (var s in _overlay.Keys.OrderBy(k => k)) { w.Write(s); w.Write(_overlay[s]); }
+        w.Write(OverlaySectors);
+        foreach (var s in SortedKeys()) { w.Write(s); w.Write(SectorArray(s)); }
     }
     /// <summary>Replaces the changed sectors with the ones <see cref="WriteOverlay"/> wrote.</summary>
     public void ReadOverlay(BinaryReader r)
     {
-        _overlay.Clear(); KeepEpochs(0);
-        for (int n = r.ReadInt32(); n > 0; n--) { long s = r.ReadInt64(); var d = r.ReadBytes(SectorSize); if (s >= 0 && s < TotalSectors) _overlay[s] = d; }
+        ClearOverlay(); KeepEpochs(0);
+        for (int n = r.ReadInt32(); n > 0; n--) { long s = r.ReadInt64(); var d = r.ReadBytes(SectorSize); if (s >= 0 && s < TotalSectors) PutArray(s, d); }
         Dirty = false;
     }
 
@@ -294,6 +405,7 @@ public sealed class DiskImage
     {
         var a = Big != null ? Big.ToArray() : (byte[])Base.Clone();
         foreach (var (s, sec) in _overlay) sec.CopyTo(a, s * SectorSize);
+        foreach (var (s, slot) in _spilled) ReadSlot(slot, a.AsSpan((int)(s * SectorSize), SectorSize));
         return a;
     }
 
@@ -303,6 +415,7 @@ public sealed class DiskImage
         if (Length > Array.MaxLength) throw new NotSupportedException("a disk larger than 2 GB has no single-array form: read it by sectors");
         var secs = new List<(long s, byte[] d)>(_overlay.Count);
         foreach (var (s, sec) in _overlay) secs.Add((s, (byte[])sec.Clone()));
+        foreach (var (s, slot) in _spilled) secs.Add((s, SlotArray(slot)));
         var b = Base; var big = Big;
         return () => { var a = big != null ? big.ToArray() : (byte[])b.Clone(); foreach (var (s, sec) in secs) sec.CopyTo(a, s * SectorSize); return a; };
     }
@@ -311,7 +424,7 @@ public sealed class DiskImage
     public void SetContent(byte[] full)
     {
         if (full.LongLength != Length) throw new ArgumentException($"a disk content of {full.Length} bytes on a {Length}-byte base");
-        _overlay.Clear(); KeepEpochs(0);
+        ClearOverlay(); KeepEpochs(0);
         var buf = new byte[1 << 20];
         for (long off = 0; off < Length; off += buf.Length)
         {
@@ -329,7 +442,7 @@ public sealed class DiskImage
         for (int i = 0; i < full.Length; i += SectorSize)
         {
             var f = full.Slice(i, SectorSize);
-            if (!f.SequenceEqual(bas.Slice(i, SectorSize))) _overlay[(off + i) / SectorSize] = f.ToArray();
+            if (!f.SequenceEqual(bas.Slice(i, SectorSize))) PutArray((off + i) / SectorSize, f.ToArray());
         }
     }
 
@@ -339,9 +452,9 @@ public sealed class DiskImage
     {
         using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
         if (f.Length != Length) return false;
-        var next = new Dictionary<long, byte[]>();
-        var keep = _overlay.ToArray();
-        _overlay.Clear();
+        // (the old sectors are set aside, their slots kept, until the new content is in: a failed read puts them back)
+        var keep = _overlay.ToArray(); var keepSpilled = _spilled.ToArray();
+        _overlay.Clear(); _spilled.Clear();
         try
         {
             var buf = new byte[1 << 20]; var fb = new byte[1 << 20];
@@ -353,7 +466,8 @@ public sealed class DiskImage
                 SetBlock(off, buf.AsSpan(0, n), fb.AsSpan(0, n));
             }
         }
-        catch { _overlay.Clear(); foreach (var (k, v) in keep) _overlay[k] = v; throw; }
+        catch { ClearOverlay(); foreach (var (k, v) in keep) _overlay[k] = v; foreach (var (k, v) in keepSpilled) _spilled[k] = v; throw; }
+        foreach (var (_, slot) in keepSpilled) FreeSlot(slot);
         KeepEpochs(0);
         Dirty = true;
         return true;
@@ -586,12 +700,12 @@ public sealed class DiskImage
         w.Write(IsFloppy); w.Write(Length); w.Write(Big != null ? Big.Hash : byObject ? ObjectKey(Base) : BaseHash);
         // the sorted sector list in a buffer kept with the disk (a Win98 disk has ~80k changed sectors: a new 640 KB list per state was
         // large-object garbage a second under the bug capture, never collected between rare gen-2 GCs: the soak's creep)
-        int count = _overlay.Count;
+        int count = _overlay.Count + _spilled.Count;
         if (_keys.Length < count) _keys = new long[count + count / 4 + 1024];
-        _overlay.Keys.CopyTo(_keys, 0);
+        _overlay.Keys.CopyTo(_keys, 0); _spilled.Keys.CopyTo(_keys, _overlay.Count);
         var keys = _keys.AsSpan(0, count);
         keys.Sort();
-        int runs = 0;
+        int runs = 0; byte[]? one = null;
         for (int i = 0; i < count; i++) if (i == 0 || keys[i] != keys[i - 1] + 1) runs++;
         w.Write(runs);
         for (int i = 0; i < count;)
@@ -599,7 +713,11 @@ public sealed class DiskImage
             int j = i + 1;
             while (j < count && keys[j] == keys[j - 1] + 1) j++;
             w.Write(keys[i]); w.Write(j - i);
-            for (int k = i; k < j; k++) w.Write(_overlay[keys[k]]);
+            for (int k = i; k < j; k++)
+            {
+                if (_overlay.TryGetValue(keys[k], out var a)) w.Write(a);
+                else { one ??= new byte[SectorSize]; ReadSlot(_spilled[keys[k]], one); w.Write(one); }
+            }
             i = j;
         }
     }
@@ -628,7 +746,7 @@ public sealed class DiskImage
         {
             long start = r.ReadInt64(); int n = r.ReadInt32();
             if (start < 0 || n < 0 || start + n > d.TotalSectors) throw new InvalidDataException("a disk diff run outside its disk");
-            for (int k = 0; k < n; k++) d._overlay[start + k] = r.ReadBytes(SectorSize);
+            for (int k = 0; k < n; k++) d.PutArray(start + k, r.ReadBytes(SectorSize));
         }
         return d;
     }
