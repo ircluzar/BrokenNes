@@ -185,7 +185,7 @@ namespace BrokenNes.Windows
                 // the memory limit on the kept states, and what it does now: states taken every stateEverySeconds instead of every second
                 // when they are big for the budget (an x86 PC with a big disk diff), and fewer kept
                 stateBudgetBytes = bugRing.StateBudgetBytes,
-                stateBudgetFrom = NesEmulator.Debugging.Capture.BugCaptureRing.BudgetFromEnv != null ? "BROKENNES_BUGRING_MB" : "default (1024 MB; BROKENNES_BUGRING_MB=N sets another)",
+                stateBudgetFrom = bugRing.StateBudgetFrom,
                 statesKept = bugRing.StatesKept,
                 stateBytesKept = bugRing.StateBytesKept,
                 stateEverySeconds = bugRing.Stride,

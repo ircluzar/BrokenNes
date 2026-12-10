@@ -61,6 +61,11 @@ public static class Consoles
     /// NesEmulator.N64.N64Host.Register); Lite and the FL plugin leave it off. It is ISOLATED like the x86 PC: its CPU, RDP picture and AI sound are its own.
     /// </summary>
     public static bool N64Enabled { get; set; }
+    /// <summary>Why a host that has the N64 cannot run it here (decided 2026-12-10: x64 PCs only, "N64 needs an x64 PC"), or null. An N64 ROM is
+    /// still recognised, and opening it says this instead of being taken for another console.</summary>
+    public static string? N64UnavailableWhy { get; set; }
+    /// <summary>The N64 CPU engine the host runs ("x64 emitter", or the IL reference engine under the developer switch COR64_X64=0).</summary>
+    public static string? N64Engine { get; set; }
 
     public static bool IsAvailable(ConsoleKind k) => k switch
     {
@@ -69,7 +74,7 @@ public static class Consoles
         ConsoleKind.Genesis => GenesisReady || SegaPreview,
         ConsoleKind.WideMess => WideMessEnabled,
         ConsoleKind.Pc => X86Enabled,
-        ConsoleKind.N64 => N64Enabled && ConsoleSessions.N64Factory != null,
+        ConsoleKind.N64 => N64Enabled && ConsoleSessions.N64Factory != null && N64UnavailableWhy == null,
         _ => true,
     };
 
@@ -231,7 +236,7 @@ public static class RomDetect
         // Sega: only while the console is available (a hidden console must not capture ROMs the other paths would have handled)
         if (NesEmulator.Sega.SegaRomFormat.Detect(rom, fileName) is { } sega && Consoles.IsAvailable(sega)) return sega;
         // an N64 cartridge: the header's first word in any of the three byte orders (z64 80 37 12 40, v64 37 80 40 12, n64 40 12 37 80), only where the console is offered
-        if (rom.Length >= 0x1000 && Consoles.IsAvailable(ConsoleKind.N64) && IsN64Header(rom)) return ConsoleKind.N64;
+        if (rom.Length >= 0x1000 && (Consoles.IsAvailable(ConsoleKind.N64) || Consoles.N64UnavailableWhy != null) && IsN64Header(rom)) return ConsoleKind.N64;
         return null;
     }
 

@@ -6,6 +6,15 @@ This is the handoff from the cer64 climb to the N64 workline inside BrokenNes. I
 - Gates: `UAT/n64/` (staged as `integration/brokennes/uat_n64`). Fleet job specs: `fleet_jobs.json` / `FLEET_JOBS.md`, one entry per task below.
  Each task below stands alone and can run as one fleet job. Its pass check is the gates.
 
+## Decision 2026-12-10: N64 on x64 PCs only
+
+- The user decided ("Decide now: x64 only"): the N64 runs on cor64's **x64 emitter** and is offered only on x64 Windows PCs (`ExecMem.Supported`).
+- On any other host (ARM64 Windows, Lite/WASM, which never had cor64) the console is not offered; an N64 ROM is still recognised and opening it
+  says "N64 needs an x64 PC". There is no silent fallback to the portable IL engine (`Consoles.N64UnavailableWhy`, set by `N64Host.Register`).
+- The **IL engine is parked**: kept as the exact reference, reachable only by the developer switch `COR64_X64=0` (the gate's IL pass,
+  `UAT/n64/gate.sh COR64_X64=0`, keeps checking parity). No more IL speed work.
+- Checked by `Workshop --n64session` (engine line, and a simulated non-x64 host refusing with the message).
+
 ## Ground rules that travel with the core
 
 - **SM64 stays bit-exact.** The goldens are the cold-boot hash `video=76B3F191B5360CB9 audio=E9A7D2766854D844`, the castle and title frame and audio goldens, and the low-end castle `video=880ADEAAAEEF93C3`.

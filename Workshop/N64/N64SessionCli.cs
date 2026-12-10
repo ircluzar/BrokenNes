@@ -74,6 +74,17 @@ internal static class N64SessionCli
 
         Check(!s.TrySwapCore(CoreSlot.Cpu, "COR64_X") && s.SwapRefusal(CoreSlot.Cpu, "COR64_X").Length > 0, $"CPU swap refused: {s.SwapRefusal(CoreSlot.Cpu, "COR64_X")}");
         Check(!s.TrySwapCore(CoreSlot.Ppu, "VGA"), $"another console's chip refused: {s.SwapRefusal(CoreSlot.Ppu, "VGA")}");
+        // [n64_x64_only 2026-12-10] the engine: the x64 emitter on an x64 PC (the IL reference engine only under COR64_X64=0); on another host
+        // (simulated here) the N64 is not offered, its ROM is still recognised and opening it says "N64 needs an x64 PC", no silent IL fallback
+        bool il = Environment.GetEnvironmentVariable("COR64_X64") == "0";
+        Check(cor64.Mips.R4300I.Interpreter.s_X64 == !il && Consoles.N64Engine == (il ? "IL reference engine (COR64_X64=0, developer switch)" : "x64 emitter"), $"engine: {Consoles.N64Engine}");
+        string? why = Consoles.N64UnavailableWhy;
+        Consoles.N64UnavailableWhy = "N64 needs an x64 PC (simulated)";
+        string refusal = ""; try { ConsoleSessions.Create(ConsoleKind.N64, data, "", "", "", fileName: name); } catch (NotSupportedException e) { refusal = e.Message; }
+        Check(!Consoles.IsAvailable(ConsoleKind.N64) && !Consoles.All.Contains(ConsoleKind.N64) && RomDetect.Detect(data, name) == ConsoleKind.N64 && refusal.StartsWith("N64 needs an x64 PC"),
+            $"not x64: N64 not offered, its ROM still recognised, opening it says: {refusal}");
+        Consoles.N64UnavailableWhy = why;
+        Check(Consoles.IsAvailable(ConsoleKind.N64), "NEGATIVE: on this x64 PC it is offered again (the check can fail)");
         Console.WriteLine(fail == 0 ? "  n64session: ok" : $"  n64session: {fail} FAILED");
         return fail == 0 ? 0 : 1;
     }
