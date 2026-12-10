@@ -129,7 +129,7 @@
     <BrokenNesModelsDir Condition="'$(BrokenNesModelsDir)' == ''">$(BROKENNES_MODELS_DIR)</BrokenNesModelsDir>
     <BrokenNesModelsDir Condition="'$(BrokenNesModelsDir)' == ''">C:\BrokenNes-work\shared\models</BrokenNesModelsDir>
   </PropertyGroup>
-  <ItemGroup Condition="!Exists('Dataƨ2_span_predictor_epoch30.onnx') And Exists('$(BrokenNesModelsDir)\Windows\Data')">
+  <ItemGroup Condition="!Exists('Data\6502_span_predictor_epoch30.onnx') And Exists('$(BrokenNesModelsDir)\Windows\Data')">
     <None Include="$(BrokenNesModelsDir)\Windows\Data\*.onnx" Link="Data\%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
