@@ -83,5 +83,80 @@ dos-486, win98-p166, win98-p2, win98-p3-866 (JIT on). win2k-p3-866 differs, but 
 - Loading a state saved at another clock moves the running clock but not `PcCpuClockHz`: the next cold start uses the clock picked in the menu.
 - 8086 segment wrap at offset FFFFh; the XT's lack of an A20 gate is not enforced (the AT board's KBC is there).
 - No 8087 / 287 (ESC is a no-op on the XT, the 286 behaves as the 386 without a 387).
-- NEC V20 / V30 (186 opcodes on an XT, 8080 mode) would be a cheap next model; 386SX (the plan's dos-386sx) too.
+- NEC V20 / V30 and the 386SX: done (x86more lane, below).
 - Lite UI (see above).
+
+# NEC V20 / V30 and the 386SX (lane x86more, 2026-12-10)
+
+User, 2026-12-10: "add NEC V20/V30 and a 386SX too."
+
+| Model | Id (Parse) | Gen | Clock steps (MHz) | Turbo | CPI | Machine preset |
+|---|---|---|---|---|---|---|
+| NEC V20 (uPD70108) | `V20`, `NECV20`, `UPD70108` | 1 | 4.77, 7.16, 8, 10 | 4.77 / 8 | 11.8 | `dos-xt-v20`: the dos-xt board (1 MB, CGA, BIOS disks) |
+| NEC V30 (uPD70116) | `V30`, `NECV30`, `UPD70116` | 1 | 8, 10 | 8 / 10 | 9.0 | `dos-xt-v30`: the same board |
+| Intel 386SX | `386SX`, `80386SX`, `SX` | 3 | 16, 20, 25, 33 | 16 / 25 | 5.2 | `dos-386sx`: the dos-386 board (16 MB, VGA), 25 MHz |
+
+Menu design: the x86 machine menu lists whole machines, so the NEC chips are their own presets beside `dos-xt` (the board is the same:
+`PcConfig.DosOld`, the CGA picture chip). `--cpu V20` on `--machine dos-xt` works too. The CPU clock and Turbo items of the machine menu
+(x86old) serve all three with no change: they read `CpuModel.ClockSteps` / `TurboSlowHz` / `TurboFastHz`. States record the model id and clock
+(`SaveModelState`): a V20 state refuses an 8088 machine, a 386SX state a 386DX one; a clock-step model loads a state at the state's clock.
+
+### NEC V20 / V30 (I386.Nec.cs, `CpuModel.Nec`)
+- The 8088 (V20) / 8086 (V30) bus and everything the core does for gen 1 (no #UD, FLAGS bits 12-15 read 1, PUSH SP pushes SP-2, MOV Sreg 2-bit
+  field, FF /7 = PUSH, the unmasked shift count as on the 8086), plus the 80186 set on the core (PUSHA / POPA, PUSH imm, IMUL imm, shift imm,
+  ENTER / LEAVE, BOUND, INS / OUTS).
+- NEC quirks: AAM / AAD ignore their immediate (base 10 always), D6 is a second XLAT (no SALC), MUL / IMUL leave ZF alone (CF = OF = upper half
+  significant), 63-67 never #UD (64 / 65 = REPC / REPNC run as no-ops, 66 / 67 / 63 decode a ModR/M and do nothing).
+- NEC 0F group: TEST1 / CLR1 / SET1 / NOT1 (0F 10-1F, CL or imm), ADD4S / SUB4S / CMP4S (0F 20 / 22 / 26), ROL4 / ROR4 (0F 28 / 2A),
+  INS / EXT bit fields (0F 31 / 33 / 39 / 3B), BRKEM (0F FF). Other 0F bytes: a two-byte no-op.
+- Not modelled: the 8080 emulation mode. BRKEM runs as BRK n (INT n) and stays native; RETEM / CALLN do not exist. The V20 / V30 prefetch
+  queue (4 / 6 bytes) is not modelled either, so queue-length tests cannot tell the V30 from the V20 (TOPBENCH names both "NEC V20").
+- Timing (`NecOpCosts`, `OldRepClocks`, `MemCost`): the uPD70108 / 70116 data-sheet column (CVTBD 15, CVTDB 7, MULU 21-30, DIVU 19-25, PUSH R 35,
+  string loops MOVBK 8n / STM 4n ...; the V20 adds 4 clocks per word), effective address 5 clocks on the V30 (hardware EA unit), 6 on the V20;
+  CPI and the V20 string rows then calibrated on TOPBENCH's real V20 / V30 machines (table below).
+
+### 386SX (`CpuModel.Sx`)
+- The 386DX core and opcode set, interpreter only (no JIT: the bus costs and the address wrap live on the interpreter's paths).
+- 16-bit data bus: every dword memory operand (ModR/M with a 32-bit operand) costs one more bus cycle (2 clocks, carried as a fixed-point
+  fraction `_sxFrac` that is saved with the model state), each dword a REP string instruction moves too; PUSHAD / POPAD +2 units; REP rows x1.2.
+- 24-bit address bus: physical addresses are masked to 24 bits in the interpreter's translation (`_amask`): linear 1000123h reads 123h.
+  `PcMachine` refuses more than 16 MB on a 386SX.
+- CPI 5.2 (the DX 4.4: the SX boards' slower memory), from TOPBENCH's real 386SX machines.
+
+### Proof (2026-12-10)
+`--x86cpu`: new `NecSxChecks` (AAD / AAM immediate, D6, MUL ZF, PUSHF / PUSH SP, 186 opcodes, no #UD, SET1 / CLR1 / NOT1 / TEST1, ROL4 / ROR4,
+ADD4S / SUB4S / CMP4S, INS / EXT, AAM cost, V20 clock step + state round trip + refusal by an 8088, 386SX 24-bit wrap, 32 MB refused, dword cost
+(1000 loads: SX word 4002 / dword 4386 units, DX 4002 / 4002), SX clock step + state + refusal by a 386DX, Parse aliases, presets): all pass.
+`--x86test` 106/106. No V20 SingleStepTests suite is on this PC (only sst8088 / sst80386; nothing downloaded).
+
+CPU detection (local tools only): TOPBENCH's own detection (Database Ops > Add this system) names **"NEC V20"** on dos-xt-v20 and on
+dos-xt-v30 (no queue model: see above), "Intel 80C88" on dos-xt (8088 and 8086). VINFO /P says "8086/8088" on the V20 / V30, as on real ones
+(its only pre-186 test is the shift count, which a V-series does not mask) and "80386" on the 386SX (it has no SX test). TOPBENCH's detection does
+not finish on any 386 model (386DX too, before this lane: it stops at "CPU speed..." with the CPU halted; unverified guess: it waits for the
+RTC periodic interrupt, which only the NT strict machines raise), so no detection tool here names the SX.
+
+TOPBENCH 0.40c `/i` (lower = faster):
+
+| Run | Score | Memory | Eff. addr. | Opcode | 3DGame | Real machine (DATABASE.INI) |
+|---|---|---|---|---|---|---|
+| V20 4.77 | 5 | 2443 | 1925 | 1456 | 1436 | IBM PC 5150 + V20: 6, 2481, 1858, 1510, 1396; NCR PC4: 5, 2478, 1860, 1511, 1394 |
+| V20 8 | 9 | 1457 | 1149 | 868 | 856 | PCjr V20-8: 9, 1440, 1060, 873, 805; Goldstar Turbo Plus-2: 10, 1455, 1076, 884, 815 |
+| V30 8 | 12 | 1139 | 876 | 659 | 676 | IBM PS/2 25 (V30): 12, 1214, 778, 602, 571; AT&amp;T 6300 (V30): 12, 1324, 874, 672, 635 |
+| V30 10 | 15 | 911 | 701 | 528 | 541 | AT&amp;T 6300 WGS (V30-10): 13, 1027, 648, 513, 494 |
+| 386SX 16 | 38 | 470 | 253 | 196 | 195 | PS/2 55SX: 21, 475, 265, 201, 196; Magnavox HeadStart 500: 30, 470, 237, 184, 174 |
+| 386SX 20 | 44 | 376 | 202 | 155 | 155 | PS/2 35SX: 40, 434, 209, 158, 156; Philips 386: 41, 372, 227, 177, 162 |
+| 386SX 25 | 51 | 300 | 161 | 124 | 124 | Amstrad MegaPC 386: 46, 304, 140, 108, 113; Dell 325SX: 47, 298, 161, 138, 120 |
+| 386SX 33 | 63 | 227 | 122 | 93 | 93 | M396B: 65, 227, 133, 113, 87; AMD 386SX-33 clone: 61, 241, 152, 118, 109 |
+
+Dhrystone 2.1 (DHRY16): V20 4.77 558/s (0.32 DMIPS), V20 8 934/s, V30 8 1218/s, V30 10 1524/s; 386SX 16 4214/s (2.40 DMIPS), 20 5262/s,
+25 6585/s, 33 8690/s (4.95 DMIPS) (RUNS=200000 for the SX).
+
+Existing models bit-exact: a 2500-frame FreeDOS (KERNL86) + Dhrystone + TOPBENCH run, `--savestate` sha256 with main (4c3b8dd0) and this branch:
+classic e218fc14.., dos-386 d4d664ff.., dos-486 f2f7136d.., win98-p166 d10b290a.. (JIT on), dos-xt 73dafe70.., dos-at 4be34523..: identical, disks identical.
+
+### Open (x86more)
+- 8080 emulation mode (BRKEM / RETEM / CALLN), the V20 / V30 prefetch queue (V30 shows as V20 to queue tests).
+- TOPBENCH's CPU detection hangs on every 386 model (pre-existing; RTC periodic interrupt guess, not verified).
+- The 24-bit wrap covers the interpreter's translation paths (the SX never runs the JIT); a paged access whose two halves straddle 16 MB is not split.
+- Lite: no x86 machine menu yet; presets `dos-xt-v20`, `dos-xt-v30`, `dos-386sx` and the session API (`PcSession.CpuModelNow`, `SetCpuClock`,
+  `Turbo`) are what it needs.

@@ -136,6 +136,8 @@ public sealed partial class I386
         _old = model.Pre386; _is8086 = _old && gen == 1; _is286 = _old && gen == 2;
         _pfx = _old ? OldPrefix : IsPrefix;
         _oldOp = _old ? OldOpTable(model) : null;
+        _isNec = _is8086 && model.Nec; _sx = !_legacy && model.Sx; _interp = _old || _sx;
+        if (_sx) { _amask = 0xffffff; _sxDw16 = (int)Math.Round(2 / model.Cpi * 65536); }
         _repCost16 = RepCosts(model);
         _memCost = MemCost(model);
         BuildOpCosts(model, out _opCost, out _opCost0F, out _mulCost, out _divCost);
@@ -409,15 +411,15 @@ public sealed partial class I386
         {
             uint lpgno = laddr >> 12;
             if (!TranslateLpgno(rwm, lpgno, laddr, cpl, out uint paddr)) return false;
-            res.Two = false; res.A1 = paddr;
+            res.Two = false; res.A1 = paddr & _amask;
             if ((laddr & 0xfff) > 0x1000 - size)
             {
                 lpgno++;
                 if (!TranslateLpgno(rwm, lpgno, lpgno << 12, cpl, out paddr)) return false;
-                res.Two = true; res.A2 = paddr;
+                res.Two = true; res.A2 = paddr & _amask;
             }
         }
-        else { res.Two = false; res.A1 = laddr; }
+        else { res.Two = false; res.A1 = laddr & _amask; }
         return true;
     }
 
@@ -495,9 +497,9 @@ public sealed partial class I386
                 return false;
             }
             RefillDone(true);
-            res.Two = false; res.A1 = _tlbXaddr[e] ^ laddr;
+            res.Two = false; res.A1 = (_tlbXaddr[e] ^ laddr) & _amask;
         }
-        else { res.Two = false; res.A1 = laddr; }
+        else { res.Two = false; res.A1 = laddr & _amask; }
         return true;
     }
 

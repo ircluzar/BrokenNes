@@ -42,6 +42,12 @@ public sealed record CpuModel
 
     /// <summary>8088: the 8-bit external bus (every word transfer is two bus cycles of 4 clocks).</summary>
     public bool Bus8 { get; init; }
+    /// <summary>NEC V20 / V30 (x86more lane): the 8088 / 8086 bus with the 80186 instruction set, NEC's timings and quirks (AAD / AAM ignore
+    /// their immediate, D6 = XLAT, MUL / IMUL keep ZF) and the NEC 0F opcodes (TEST1 .. NOT1, ADD4S / SUB4S / CMP4S, ROL4 / ROR4, INS / EXT, BRKEM).</summary>
+    public bool Nec { get; init; }
+    /// <summary>386SX (x86more lane): the 386DX core on a 16-bit data bus (every dword memory access is two bus cycles) and a 24-bit address bus
+    /// (physical addresses wrap at 16 MB). Interpreter only, like the pre-386 chips.</summary>
+    public bool Sx { get; init; }
     /// <summary>The clocks this model is offered at (Hz), slowest first; null = the clock is fixed by the preset (Parse "@MHz" still works).
     /// A model with steps can change its clock on a running machine (PcMachine.SetCpuClock, the desktop's CPU clock menu).</summary>
     public long[]? ClockSteps { get; init; }
@@ -87,6 +93,20 @@ public sealed record CpuModel
     /// <summary>Intel 80286 (IBM AT): 6 / 8 / 10 / 12 / 16 / 20 MHz, turbo AT boards 8 / 12. 186 + 286 opcodes (PUSHA, ENTER, IMUL imm, shift imm,
     /// INS / OUTS, BOUND, 0F 00-03 + 06), #UD on the rest; real mode FLAGS bits 12-15 read as 0; protected mode through LMSW (the 386
     /// core's protected mode with the 386-only opcodes gated: see docs/projects/x86-old-cpus.md for what differs from a real 286).</summary>
+    /// <summary>NEC V20 (uPD70108): the 8088's socket and 8-bit bus, the 80186 instruction set and NEC's faster microcode (hardware effective
+    /// address, MUL / DIV, string loops). 4.77 / 8 / 10 MHz (the clock of the XT board it was dropped into).</summary>
+    public static CpuModel NecV20 => I8088 with
+    {
+        Id = "V20", Name = "NEC V20 4.77 MHz", Nec = true, Cpi = 11.8,
+        ClockSteps = new[] { Xt477, 7_159_090, 8_000_000, 10_000_000 }, TurboSlowHz = Xt477, TurboFastHz = 8_000_000,
+    };
+    /// <summary>NEC V30 (uPD70116): the V20 on the 8086's 16-bit bus, 8 / 10 MHz (AT&amp;T 6300, IBM PS/2 25, Tandy 1000 SL).</summary>
+    public static CpuModel NecV30 => NecV20 with
+    {
+        Id = "V30", Name = "NEC V30 8 MHz", Bus8 = false, ClockHz = 8_000_000, Cpi = 9.0,
+        ClockSteps = new[] { 8_000_000L, 10_000_000 }, TurboSlowHz = 8_000_000, TurboFastHz = 10_000_000,
+    };
+
     public static CpuModel I80286 => new()
     {
         Id = "286", Name = "Intel 80286 12 MHz", Gen = 2, ClockHz = 12_000_000, Cpi = 5.1,
@@ -96,6 +116,12 @@ public sealed record CpuModel
     // CPI: 386 ~4.4 clocks per instruction on DOS integer code, 486 ~2 (1-clock ALU ops, cache hits), Pentium ~1.1 (U/V pairing on
     // compiler output). Calibrated against published Dhrystone / TopBench scores, not per opcode (open issue: a per-opcode table).
     public static CpuModel I386DX => new() { Id = "386DX", Name = "Intel 386DX 33 MHz", Gen = 3, ClockHz = 33_000_000, Cpi = 4.4 };
+    /// <summary>Intel 386SX: the 386DX core on a 16-bit data bus and a 24-bit address bus (16 MB), 16 / 20 / 25 / 33 MHz, turbo 16 / 25.</summary>
+    public static CpuModel I386SX => new()
+    {
+        Id = "386SX", Name = "Intel 386SX 25 MHz", Gen = 3, Sx = true, ClockHz = 25_000_000, Cpi = 5.2,
+        ClockSteps = new[] { 16_000_000L, 20_000_000, 25_000_000, 33_000_000 }, TurboSlowHz = 16_000_000, TurboFastHz = 25_000_000,
+    };
     public static CpuModel I386DXFpu => I386DX with { Id = "386DX+387", Name = "Intel 386DX + 387 33 MHz", Fpu = true };
     public static CpuModel I486DX => new() { Id = "486DX", Name = "Intel 486DX 33 MHz", Gen = 4, Fpu = true, Ops486 = true, ClockHz = 33_000_000, Cpi = 2.0, Signature = 0x0410 };
     public static CpuModel I486DX2 => I486DX with { Id = "486DX2", Name = "Intel 486DX2 66 MHz", ClockHz = 66_000_000, Signature = 0x0435 };
@@ -163,7 +189,8 @@ public sealed record CpuModel
         if (at >= 0) { id = s[..at]; mhz = s[(at + 1)..]; }
         CpuModel? m = id.ToUpperInvariant() switch
         {
-            "8088" or "XT" or "PC" => I8088, "8086" => I8086, "286" or "80286" or "AT" => I80286,
+            "8088" or "XT" or "PC" => I8088, "8086" => I8086, "V20" or "NECV20" or "UPD70108" => NecV20, "V30" or "NECV30" or "UPD70116" => NecV30,
+            "386SX" or "80386SX" or "SX" => I386SX, "286" or "80286" or "AT" => I80286,
             "LEGACY" => LegacyModel(), "386DX" or "386" => I386DX, "386DX+387" => I386DXFpu, "486DX" or "486" => I486DX,
             "486DX2" => I486DX2, "486DX4" => I486DX4, "P55C" or "PMMX" or "P166MMX" or "PENTIUMMMX" => PentiumMmx,
             "P2" or "PII" or "P2-400" or "DESCHUTES" or "PENTIUMII" => PentiumII,
@@ -187,6 +214,14 @@ public sealed partial class I386
     private readonly bool _old, _is8086, _is286;   // 8086 / 8088 / 286 (x86old lane): interpreter only, OldOp for the opcodes they lack or alias
     private readonly bool[] _pfx;                  // the prefix table: the pre-386 chips have no FS / GS / operand / address size prefixes
     private readonly byte[]? _oldOp;               // non-zero = the opcode goes to OldOp (null on every 386+ model)
+    private readonly bool _isNec, _sx, _interp;    // NEC V20 / V30; 386SX; the core never compiles (pre-386, 386SX)
+    private readonly uint _amask = 0xffffffff;     // physical address mask (386SX: 24 address lines, wraps at 16 MB)
+    private readonly int _sxDw16;                  // 386SX: one extra bus cycle (2 clocks) per dword access, in instruction units x 65536
+    private int _sxFrac;                           // 386SX: the fraction of those not charged yet (saved with the model state)
+
+    /// <summary>386SX: <paramref name="n"/> dword accesses, each one extra 16-bit bus cycle.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void SxDword(int n) { long f = _sxFrac + (long)n * _sxDw16; Cycle += f >> 16; _sxFrac = (int)(f & 0xffff); }
     private readonly bool _legacy, _hasFpu, _has486, _hasCpuid, _has586, _hasMmx, _has686, _hasSse;
 
     /// <summary>The clock RDTSC reads, in instructions (the machine passes its own: instructions + idle time); null = <see cref="Cycle"/>.</summary>
@@ -206,13 +241,15 @@ public sealed partial class I386
         if (m.Legacy) return null;
         var c = m.Gen <= 2 ? OldRepClocks(m) : RepClocks[Math.Clamp(m.Gen, 3, 6) - 3];
         var r = new long[c.Length];
-        for (int i = 0; i < c.Length; i++) r[i] = (long)Math.Round(c[i] / m.Cpi * 65536);
+        double bus = m.Sx ? 1.2 : 1.0;   // 386SX: string moves stream over the 16-bit bus (TopBench Memory on real SX boards: ~1.2x the DX column)
+        for (int i = 0; i < c.Length; i++) r[i] = (long)Math.Round(c[i] * bus / m.Cpi * 65536);
         return r;
     }
 
     /// <summary>REP iteration clocks of the 8086 / 8088 / 286 (Intel's tables: MOVS STOS LODS SCAS CMPS INS OUTS; the 8088 pays 4 more clocks per
     /// word it moves over its 8-bit bus: word forms are what REP loops mostly use, so the word cost is charged).</summary>
     private static int[] OldRepClocks(CpuModel m) => m.Gen == 2 ? new[] { 5, 4, 6, 10, 11, 5, 5 }
+        : m.Nec ? m.Bus8 ? new[] { 13, 7, 10, 11, 18, 8, 8 } : new[] { 8, 4, 9, 10, 14, 8, 8 }   // NEC: MOVBK 8n, STM 4n, LDM 9n, CMPM 10n, CMPBK 14n, INM / OUTM 8n (V20: +4 per word)
         : m.Bus8 ? new[] { 22, 13, 15, 17, 27, 8, 8 } : new[] { 17, 10, 13, 15, 22, 8, 8 };
 
     /// <summary>Charges the iterations of a REP string instruction past its first (no state: the fraction is dropped per instruction).</summary>
@@ -220,6 +257,7 @@ public sealed partial class I386
     private void RepCharge(int kind, uint iterations)
     {
         if (_repCost16 != null && iterations > 1) Cycle += ((iterations - 1) * _repCost16[kind]) >> 16;
+        if (_sx && !_opsz16 && iterations > 1 && kind <= 4) SxDword((int)Math.Min(iterations - 1, 1u << 20) * (kind == 0 || kind == 4 ? 2 : 1));   // 386SX: each dword of a REP string op is two bus cycles
     }
 
     // Instruction classes slower than the average (the CPI covers the average instruction): extra clocks per generation (386 / 486 / P5,
@@ -274,7 +312,38 @@ public sealed partial class I386
         op = t; op0f = t2;
         mul = new[] { U(12, 13, 11, 4), U(22, 26, 11, 5), U(38, 42, 10, 5) };
         div = new[] { U(14, 16, 17, 17), U(22, 24, 25, 25), U(38, 40, 41, 41) };
-        if (m.Gen <= 2) OldOpCosts(m, t, t2, mul, div);
+        if (m.Gen <= 2) { if (m.Nec) NecOpCosts(m, t, t2, mul, div); else OldOpCosts(m, t, t2, mul, div); }
+        else if (m.Sx) { t[0x60] += 2; t[0x61] += 2; }   // 386SX: PUSHAD / POPAD move eight dwords over the 16-bit bus (the class rows are 32-bit-heavy only there)
+    }
+
+    /// <summary>The NEC V20 / V30 column (uPD70108 / 70116 data sheet, the V30's 16-bit bus; the V20 adds 4 clocks per word it moves over its 8-bit
+    /// bus). The effective address is computed in hardware (MemCost) and MUL / DIV / AAM / AAD are microcoded far faster than Intel's.</summary>
+    private static void NecOpCosts(CpuModel m, byte[] t, byte[] t2, byte[] mul, byte[] div)
+    {
+        bool b8 = m.Bus8;
+        double cpi = m.Cpi;
+        byte O(int c, int w) { c += b8 ? 4 * w : 0; return (byte)Math.Clamp((int)Math.Round(c / cpi) - 1, 0, 255); }
+        Array.Clear(t); Array.Clear(t2);
+        void S(byte v, params int[] ops) { foreach (int o in ops) t[o] = v; }
+        S(O(30, 0), 0x69, 0x6b);                                       // MUL r, rm, imm
+        S(O(2, 0), 0x8e);                                              // MOV Sreg
+        S(O(18, 2), 0xc4, 0xc5);                                       // LES / LDS
+        S(O(21, 2), 0x9a); S(O(15, 0), 0xea);                          // CALL / BR far
+        S(O(21, 2), 0xca, 0xcb); S(O(27, 3), 0xcf);                    // RETF, RETI
+        S(O(50, 5), 0xcc, 0xcd, 0xce);                                 // BRK
+        S(O(35, 8), 0x60); S(O(43, 8), 0x61);                          // PUSH R / POP R
+        S(O(16, 1), 0xc8); S(O(6, 1), 0xc9);                           // PREPARE / DISPOSE
+        S(O(13, 0), 0xe2); S(O(14, 0), 0xe0, 0xe1); S(O(13, 0), 0xe3); // DBNZ / DBNZE / DBNZNE / BCWZ (taken)
+        S(O(9, 0), 0xe4, 0xe5); S(O(8, 0), 0xec, 0xed); S(O(8, 0), 0xe6, 0xe7); S(O(8, 0), 0xee, 0xef);   // IN / OUT
+        S(O(8, 1), 0x9c); S(O(8, 1), 0x9d);                            // PUSH PSW / POP PSW
+        S(O(15, 0), 0xd4); S(O(7, 0), 0xd5); S(O(9, 0), 0xd6, 0xd7);   // CVTBD / CVTDB / TRANS
+        S(O(3, 0), 0x27, 0x2f); S(O(3, 0), 0x37, 0x3f);                // ADJ4A / ADJ4S / ADJBA / ADJBS
+        S(O(11, 2), 0xa4, 0xa5); S(O(7, 1), 0xaa, 0xab); S(O(7, 1), 0xac, 0xad);   // MOVBK / STM / LDM (one)
+        S(O(7, 1), 0xae, 0xaf); S(O(13, 2), 0xa6, 0xa7); S(O(10, 1), 0x6c, 0x6d, 0x6e, 0x6f);
+        S(O(16, 1), 0xe8); S(O(12, 0), 0xe9, 0xeb); S(O(15, 1), 0xc3); S(O(9, 0), 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f);
+        S(O(10, 0), 0x0f);                                             // the NEC 0F group (bit / BCD string ops, mean)
+        mul[0] = O(24, 0); mul[1] = O(32, 0); mul[2] = mul[1];         // MULU / MUL r8 21-39, r16 29-47
+        div[0] = O(24, 0); div[1] = O(32, 0); div[2] = div[1];         // DIVU / DIV r8 19-29, r16 25-38
     }
 
     /// <summary>The 8086 / 8088 / 286 columns of the class table (Intel iAPX 86/88 and 80286 manuals, real mode; the 8088 column adds 4 clocks per
@@ -310,7 +379,7 @@ public sealed partial class I386
 
     /// <summary>A memory operand (ModRM with mod != 3, LEA too): address generation and the cache / bus, extra clock units (0 = legacy).</summary>
     private readonly int _memCost;
-    private static int MemCost(CpuModel m) => m.Legacy ? 0 : Math.Max(0, (int)Math.Round((m.Gen == 1 ? (m.Bus8 ? 13 : 9) : m.Gen == 2 ? 3 : m.Gen <= 3 ? 4 : m.Gen == 4 ? 6 : m.Gen == 5 ? 3 : 1) / m.Cpi));
+    private static int MemCost(CpuModel m) => m.Legacy ? 0 : Math.Max(0, (int)Math.Round((m.Gen == 1 ? m.Nec ? (m.Bus8 ? 6 : 5) : (m.Bus8 ? 13 : 9) : m.Gen == 2 ? 3 : m.Gen <= 3 ? 4 : m.Gen == 4 ? 6 : m.Gen == 5 ? 3 : 1) / m.Cpi));
 
     private static int SizeIdx(int bits) => bits == 8 ? 0 : bits == 16 ? 1 : 2;
 
@@ -382,6 +451,12 @@ public sealed partial class I386
     {
         var t = new byte[256];
         if (m.Gen == 2) { foreach (int b in new[] { 0x0f, 0x64, 0x65, 0x66, 0x67 }) t[b] = 1; return t; }
+        if (m.Nec)
+        {   // the 186 opcodes run on the core; NEC's own: 0F group, 63-67 (no #UD on a V20 / V30), D4 / D5 / D6, F1, PUSH SP
+            foreach (int b in new[] { 0x0f, 0x54, 0x63, 0x64, 0x65, 0x66, 0x67, 0xd4, 0xd5, 0xd6, 0xf1 }) t[b] = 1;
+            if (!m.Fpu) for (int b = 0xd8; b <= 0xdf; b++) t[b] = 1;
+            return t;
+        }
         t[0x0f] = 1; t[0x54] = 1; t[0xf1] = 1;
         for (int b = 0x60; b <= 0x6f; b++) t[b] = 1;
         foreach (int b in new[] { 0xc0, 0xc1, 0xc8, 0xc9 }) t[b] = 1;
@@ -397,6 +472,7 @@ public sealed partial class I386
     private int OldOp(uint b1)
     {
         if (_is286) return b1 == 0x0f ? ExecTwo() : K(Throw0(EX_UD));
+        if (_isNec) return NecOp(b1);
         switch (b1)
         {
             case 0x0f: Cycle += _opCost![0x07]; return K(PopSeg(SEG_CS));
@@ -587,6 +663,7 @@ public sealed partial class I386
             w.Write(_pmcEvt0); w.Write(_pmcEvt1); w.Write(_pmc0); w.Write(_pmc1); w.Write(_biosSign);
         }
         if (_hasSse) SaveSse(w);   // after the P6 block: P2 / P55C states keep their layout
+        if (_sx) w.Write(_sxFrac);   // 386SX: the dword bus-cycle fraction not charged yet
     }
 
     private void LoadModelState(System.IO.BinaryReader r)
@@ -604,6 +681,7 @@ public sealed partial class I386
             _pmcEvt0 = r.ReadUInt64(); _pmcEvt1 = r.ReadUInt64(); _pmc0 = r.ReadUInt64(); _pmc1 = r.ReadUInt64(); _biosSign = r.ReadUInt64();
         }
         if (_hasSse) LoadSse(r);
+        if (_sx) _sxFrac = r.ReadInt32();
         if (_old) FlagsMask = _is286 && (Cr0 & 1) != 0 ? 0x7fd7u : Model.FlagsMask;
     }
 }
