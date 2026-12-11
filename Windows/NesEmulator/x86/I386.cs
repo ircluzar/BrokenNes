@@ -136,6 +136,7 @@ public sealed partial class I386
         _old = model.Pre386; _is8086 = _old && gen == 1; _is286 = _old && gen == 2;
         _pfx = _old ? OldPrefix : IsPrefix;
         _oldOp = _old ? OldOpTable(model) : null;
+        _pqLen = _old && Environment.GetEnvironmentVariable("X86_NOPQ") != "1" ? (model.Bus8 ? 4 : 6) : 0; _pq = _pqLen > 0 ? new byte[8] : null;   // I386.Queue.cs
         _isNec = _is8086 && model.Nec; _sx = !_legacy && model.Sx; _interp = _old || _sx;
         if (_sx) { _amask = 0xffffff; _sxDw16 = (int)Math.Round(2 / model.Cpi * 65536); }
         _repCost16 = RepCosts(model);

@@ -93,7 +93,7 @@ public sealed partial class I386
             int t = (int)(d.TrCount++ % mask);
             d.TrCs[t] = SegSel[SEG_CS]; d.TrEip[t] = NextIp; d.TrLin[t] = lin; d.TrEsp[t] = R[4];
             d.TrMode[t] = (byte)((Cr0 & 1) == 0 ? 0 : (Flags & VM) != 0 ? 1 : Code16 ? 2 : 3);
-            int r = Step1(false);
+            int r = _pq != null ? PqStep1(false) : Step1(false);
             if (d.StepBudget > 0 && --d.StepBudget == 0 && !d.Stop)
             {
                 d.Stop = true; d.Reason = "step"; d.StopEvent = new(Cycle, SegSel[SEG_CS], NextIp, "step", 0, SegBase[SEG_CS] + NextIp, false, 0);

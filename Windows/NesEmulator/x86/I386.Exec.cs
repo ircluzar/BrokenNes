@@ -57,6 +57,7 @@ public sealed partial class I386
             if (JitStats) Step1Calls++;
             int r;
             if (IdleProf) { uint la0 = SegBase[SEG_CS] + NextIp; long c0 = Cycle; _profPa = 0; r = Step1(true); ProfStep(la0, c0); }
+            else if (_pq != null) r = PqStep1(true);   // 8088 / 8086 / V20 / V30 / 286: the prefetch queue (I386.Queue.cs)
             else r = PcMachine.TimeProbe ? Step1Timed() : Step1(true);
             if (r == OK) continue;
             if (r == FAIL) return false;
