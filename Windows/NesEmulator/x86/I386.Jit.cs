@@ -965,7 +965,8 @@ public sealed partial class I386
             int ji = JitIndex(pa);
             ref var e = ref _je[ji];
             e.Used = true;
-            if (pa != code.Start && e.Start == pa && e.C16 == code.C16 && e.Pg == code.Pg && _jcd[ji] is JitCode ec && ec.Start == pa) continue;   // keep a region that starts there itself
+            if (pa != code.Start && e.Start == pa && e.C16 == code.C16 && e.Pg == code.Pg && _jcd[ji] is JitCode ec && ec.Start == pa
+                && !(SuperTier && code.Super && !ec.Super)) continue;   // keep a region that starts there itself (not a normal one under a superblock that tiered up: it takes over)
             e.Start = pa; e.C16 = code.C16; e.Pg = code.Pg; e.Failed = false; e.Pending = false; _jcd[ji] = code; e.K = (ushort)k;
         }
     }
