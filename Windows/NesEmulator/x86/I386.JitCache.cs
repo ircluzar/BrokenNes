@@ -244,7 +244,7 @@ public sealed partial class I386
                 foreach (var r in batch)
                 {
                     string type = "b" + r.Key.ToString("X32");
-                    try { r.Owner.Emit(r.Start, r.Pas, r.Ins, r.Lo, r.Hi, r.C16, r.MemSize, r.IoMem, r.Pg, r.Spec, r.Extra, mod, type, JcTierOpt); ok.Add((r, type)); }
+                    try { r.Owner.Emit(r.Start, r.Pas, r.Ins, r.Lo, r.Hi, r.C16, r.MemSize, r.IoMem, r.Pg, r.Spec, out _, r.Extra, mod, type, JcTierOpt); ok.Add((r, type)); }
                     catch (Exception ex) { JcFlushErrors++; Console.Error.WriteLine($"jitcache: {r.Start:X8} not stored: {ex.Message}"); }
                 }
                 if (ok.Count == 0) return;
