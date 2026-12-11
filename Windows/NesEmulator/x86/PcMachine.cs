@@ -238,6 +238,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         if (S3 == null || bytes <= 0 || !S3.InLfbRam(a) || !S3.InLfbRam(a + (uint)bytes - 1)) return default;
         if (Mmio(a) != null || Mmio(a + (uint)bytes - 1) != null) return default;   // a PCI MMIO window over the range (chunks stay inside one page): element by element
         if (_vramNs != 0) _idle += accesses * Math.Max(1, _vramNs * InstructionsPerSecond / 1_000_000_000);
+        if (PcProbe.On2D) { PcProbe.LfbBulk++; PcProbe.LfbBulkBytes += bytes; }
         return S3.LfbSpan(a, bytes);
     }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]

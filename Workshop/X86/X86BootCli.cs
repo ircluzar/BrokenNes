@@ -562,7 +562,7 @@ internal static class X86BootCli
                 Console.WriteLine($"latency: try {t} {(idle ? "screen idle before" : "screen was changing")}: first change after {ln} frame(s)");
             }
         }
-        if (NesEmulator.X86.PcProbe.On) ProbeMark(m, true);
+        if (NesEmulator.X86.PcProbe.On || NesEmulator.X86.PcProbe.On2D) ProbeMark(m, true);
         if (m.Card is Dosbox072SoundBlaster sbm) Console.WriteLine("sbmixer: " + sbm.MixerSummary());
         if (PcMachine.AllocProbe) Console.WriteLine($"allocprobe: devices {m.AllocDevices / 1048576} MB, cpu {m.AllocCpu / 1048576} MB, render {m.AllocRender / 1048576} MB, total thread {GC.GetAllocatedBytesForCurrentThread() / 1048576} MB");
         if (_allocs != null) lock (_allocs.ByType) foreach (var kv in _allocs.ByType.OrderByDescending(x => x.Value).Take(15)) Console.WriteLine($"  alloc {kv.Value / 1048576,6} MB {kv.Key}");
@@ -737,18 +737,44 @@ internal static class X86BootCli
 
     /// <summary>X86_PRODPROBE (PcProbe.cs): the window lines, taken between frames.</summary>
     private static int _probeK;
+    /// <summary>X86_SESSIONWORK=1: what the desktop's session does on the emulation thread after each frame (PcSession.RunFrame + ReadSamples), inside the timed span;
+    /// with X86_2DPROBE=1 timed part by part.</summary>
+    private static readonly bool SessionWork = Environment.GetEnvironmentVariable("X86_SESSIONWORK") == "1";
+    private static bool _swOn; private static uint[] _swFrame = Array.Empty<uint>(); private static readonly short[] _swAudio = new short[8192]; private static readonly long[] _swT = new long[5], _swT0 = new long[5]; private static int _swK0;
+    private static void SessionFrame(PcMachine m)
+    {
+        if (!_swOn) { _swOn = true; m.Speaker.Enabled = true; m.Opl.Enabled = true; m.Speaker.Restart(); m.Opl.Restart(); m.Card?.Restart(); }
+        long a = Stopwatch.GetTimestamp(); m.Speaker.CatchUp();
+        long b = Stopwatch.GetTimestamp(); _swT[0] += b - a; m.Opl.CatchUp();
+        a = Stopwatch.GetTimestamp(); _swT[1] += a - b; m.Card?.Advance();
+        var v = m.Vga; int n = v.Width * v.Height; if (_swFrame.Length < n) _swFrame = new uint[n];
+        b = Stopwatch.GetTimestamp(); _swT[2] += b - a;
+        for (int i = 0; i < n; i++) _swFrame[i] = 0xff000000u | (uint)v.Frame[i];
+        a = Stopwatch.GetTimestamp(); _swT[3] += a - b;
+        int c; while ((c = m.Speaker.Read(_swAudio)) > 0) { m.Opl.MixInto(_swAudio, c); m.Card?.MixInto(_swAudio, c); m.Ata?.Secondary.MixCdAudio(_swAudio, c); }
+        _swT[4] += Stopwatch.GetTimestamp() - a;
+    }
+    private static void SessionReport(int k)
+    {
+        if (!SessionWork || k == _swK0) return;
+        double P(int i) => (_swT[i] - _swT0[i]) * 1000.0 / Stopwatch.Frequency / (k - _swK0);
+        Console.WriteLine(FormattableString.Invariant($"sessionwork frames {_swK0}-{k}: per frame ms: speaker {P(0):F4}, AdLib {P(1):F4}, card {P(2):F4}, frame copy {P(3):F4}, samples {P(4):F4}"));
+        _swK0 = k; Array.Copy(_swT, _swT0, 5);
+    }
     private static void ProbeMark(PcMachine m, bool last)
     {
         var nv = m.Nv;
         var l = NesEmulator.X86.PcProbe.Mark(_probeK, nv?.PushWords ?? 0, nv?.Methods ?? 0, nv?.RankineTris ?? 0, nv?.RasterPublished ?? 0, m.Cpu.Cycle, last);
         if (l != null) Console.WriteLine(l + (nv != null ? $"; so far: synchronous tris {nv.RasterSyncTris}, pixels (folded at joins) {nv.RankinePixels}" : ""));
+        if (NesEmulator.X86.PcProbe.Mark2D(_probeK, m.S3?.LfbWrites ?? 0, last) is { } l2) { Console.WriteLine(l2); SessionReport(_probeK); }
         if (!last) _probeK++;
     }
     private static bool Frame(PcMachine m)
     {
-        if (NesEmulator.X86.PcProbe.On) ProbeMark(m, false);
+        if (NesEmulator.X86.PcProbe.On || NesEmulator.X86.PcProbe.On2D) ProbeMark(m, false);
         _frameSw.Restart();
         bool r = m.RunFrame();
+        if (SessionWork) SessionFrame(m);
         if (BrokenNes.CogRig.CogPlant.Active) BrokenNes.CogRig.CogPlant.Burn();   // cogrig planted work (RIG-TIMING C4): only with COGRIG_PLANT=1 and COGRIG_PLANT_ITERS=N, inside the frame's timed span; off = one static readonly test
         System.Threading.Interlocked.Increment(ref _framesRun);
         if (_partner != null && m != _partner) _partner.RunFrame();

@@ -237,11 +237,11 @@ public sealed class S3Trio64
     /// <summary>Only the frame buffer RAM (not the ViRGE new MMIO window): the bulk REP span path uses this.</summary>
     public bool InLfbRam(uint a) => LinearOn && !Window64K && a - LfbBase < Math.Min(VramBytes, LfbSize);
     public bool InLfb(uint a) => (LinearOn && !Window64K && a - LfbBase < Math.Min(VramBytes, LfbSize)) || InMmio(a);
-    public byte LfbRead8(uint a) => InMmio(a) ? (byte)(Virge!.Read32((a - MmioBase) & ~3u) >> (int)(8 * (a & 3))) : _v.Ram[a - LfbBase];
+    public byte LfbRead8(uint a) => PcProbe.On2D && PcProbe.LfbReads++ < 0 ? (byte)0 : InMmio(a) ? (byte)(Virge!.Read32((a - MmioBase) & ~3u) >> (int)(8 * (a & 3))) : _v.Ram[a - LfbBase];
     public Span<byte> LfbSpan(uint a, int bytes) => _v.Ram.AsSpan((int)(a - LfbBase), bytes);
     public void LfbWrite8(uint a, byte v) { if (InMmio(a)) Virge!.Write(a - MmioBase, v, 8); else { LfbWrites++; _v.Ram[a - LfbBase] = v; } }
     public void LfbWrite16(uint a, ushort v) { if (InMmio(a)) Virge!.Write(a - MmioBase, v, 16); else { LfbWrite8(a, (byte)v); LfbWrite8(a + 1, (byte)(v >> 8)); } }
-    public uint LfbRead32(uint a) { if (InMmio(a)) return (a & 3) == 0 ? Virge!.Read32(a - MmioBase) : (uint)(LfbRead8(a) | LfbRead8(a + 1) << 8 | LfbRead8(a + 2) << 16 | LfbRead8(a + 3) << 24); uint o = a - LfbBase; return o <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)o) : LfbRead8(a); }
+    public uint LfbRead32(uint a) { if (PcProbe.On2D) PcProbe.LfbReads++; if (InMmio(a)) return (a & 3) == 0 ? Virge!.Read32(a - MmioBase) : (uint)(LfbRead8(a) | LfbRead8(a + 1) << 8 | LfbRead8(a + 2) << 16 | LfbRead8(a + 3) << 24); uint o = a - LfbBase; return o <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)o) : LfbRead8(a); }
     public void LfbWrite32(uint a, uint v)
     {
         if (InMmio(a)) { Virge!.Write(a - MmioBase, v, 32); return; }
@@ -285,6 +285,12 @@ public sealed class S3Trio64
 
     public void Render()
     {
+        if (PcProbe.SkipRender) return;
+        if (PcProbe.On2D) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); RenderNow(); PcProbe.RTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; return; }
+        RenderNow();
+    }
+    private void RenderNow()
+    {
         int w = Width, h = Height, stride = Stride, bpp = BytesPerPixel;
         _v.Ensure(w, h);
         w = _v.Width; h = _v.Height;
@@ -312,6 +318,7 @@ public sealed class S3Trio64
             var line = ram.AsSpan(src, lineBytes); var sh = _shadow.AsSpan(y * lineBytes, lineBytes);
             bool cursorLine = (y >= cTop && y < cBot) || (y >= _curTop && y < _curBot);
             if (valid && !cursorLine && line.SequenceEqual(sh)) continue;
+            if (PcProbe.On2D) PcProbe.RLines++;
             line.CopyTo(sh);
             switch (bpp)
             {
@@ -509,6 +516,12 @@ public sealed class S3Trio64
 
     private void Start()
     {
+        if (!PcProbe.On2D) { StartNow(); return; }
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); StartNow(); PcProbe.EngTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+        PcProbe.EngCmds++; PcProbe.EngPix += (long)(_majPcnt + 1) * (((_cmd >> 13) & 7) == 1 ? 1 : _minPcnt + 1);
+    }
+    private void StartNow()
+    {
         _waitCpu = false;
         int op = (_cmd >> 13) & 7;
         if (S3Log) Console.WriteLine($"s3 cmd {_cmd:X4} cur {_curX},{_curY} dst {_destX},{_destY} w {_majPcnt} h {_minPcnt} pix {_pixCtl:X3} fm {_fgMix:X2} bm {_bkMix:X2} fg {_fgColor:X} bg {_bkColor:X} rd {_rdMask:X} wr {_wrtMask:X} mm {_multiMisc:X3} sc {_scLeft},{_scTop}-{_scRight},{_scBottom}");
@@ -622,6 +635,11 @@ public sealed class S3Trio64
 
     /// <summary>CPU data for a waiting rectangle / BitBLT: colour pixels, or mono bits (bit 12 of the command: bytes swapped).</summary>
     public void PixelData(uint v, int bits)
+    {
+        if (!PcProbe.On2D) { PixelDataNow(v, bits); return; }
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); PixelDataNow(v, bits); PcProbe.EngDataTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PcProbe.EngData++;
+    }
+    private void PixelDataNow(uint v, int bits)
     {
         if (S3Log) Console.WriteLine($"s3 data {v:X8}/{bits}{(_waitCpu ? "" : " (not waiting)")}");
         if (!_waitCpu) return;
