@@ -1,6 +1,6 @@
 // Intel 80386 / 80486 core: cross-page superblocks for the block compiler (our own addition, not in tiny386; ticket X86-JIT M1).
 //
-// X86_SUPERB=1 (opt-in): a compiled region (I386.Jit.cs) also goes on through direct CALLs into their target, through near jumps onto another
+// On by default since 2026-12-11 (X86_SUPERB=0: off; certified A/B in C:/BrokenNes-work/cog/X86-JIT/MODEL.md section 8b): a compiled region (I386.Jit.cs) also goes on through direct CALLs into their target, through near jumps onto another
 // page, and through the RETs that return to a CALL of the same region. The CALL still pushes, the RET still pops (and its address is compared
 // with the region's return sites), every instruction still has its own budget test, clock and faults: only the trip out of the compiled code,
 // through Exec1's fetch, and into the next block is left out. 32-bit code with paging on only.
@@ -19,7 +19,7 @@ namespace NesEmulator.X86;
 
 public sealed partial class I386
 {
-    private static readonly bool SuperB = Environment.GetEnvironmentVariable("X86_SUPERB") == "1";
+    private static readonly bool SuperB = Environment.GetEnvironmentVariable("X86_SUPERB") != "0";
     /// <summary>X86_SUPERBMAX: the most instructions in a region that follows calls.</summary>
     private static readonly int SuperMax = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERBMAX"), out int sm) ? Math.Clamp(sm, 8, 400) : 128;
     /// <summary>Superblock statistics: regions built as superblocks, the pages / followed calls / return edges in them.</summary>
@@ -171,11 +171,11 @@ public sealed partial class I386
     }
 
     // ---- tier-up: a normal block first, the superblock only for what is proven hot, on the background compiler's spare time
-    /// <summary>X86_SUPERTIER=0: every region is gathered as a superblock at once (the first version: twice the compile time while a game starts).
-    /// Default: a region is compiled as without X86_SUPERB; the block that runs at the end of a batch gets a tick (a sample in proportion to the
+    /// <summary>X86_SUPERTIER=1 (opt-in, the first step of a background optimiser; it did NOT win, DIAMOND 2026-12-11 interleaved x5: AoE warm -0.4% vs off
+    /// where at-once gave -4.0%, cold +3.5% AoE / +3.7% Win98 boot; with X86_SUPERBUSY=4 warm -3.7% / -7.0% but cold +1.3..2.8%): a region is compiled as without X86_SUPERB; the block that runs at the end of a batch gets a tick (a sample in proportion to the
     /// instructions it runs, nothing is counted at its entry); with X86_SUPERHOT ticks the superblock from its start is compiled, at most
     /// X86_SUPERPEND at a time and only when no normal region waits. The block keeps running until the superblock takes its place.</summary>
-    private static readonly bool SuperTier = SuperB && Environment.GetEnvironmentVariable("X86_SUPERTIER") != "0";
+    private static readonly bool SuperTier = SuperB && Environment.GetEnvironmentVariable("X86_SUPERTIER") == "1";
     private static readonly int SuperHot = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERHOT"), out int sh) ? Math.Max(1, sh) : 64;
     /// <summary>X86_SUPERBUSY: a region asked for while fewer regions than this wait for the background compiler is gathered as a superblock at once
     /// (no normal block first); with the compiler this far behind (a boot, a game's first seconds) it is a normal one, which tiers up later.

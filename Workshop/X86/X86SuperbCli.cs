@@ -58,8 +58,8 @@ internal static class X86SuperbCli
         var arms = new (string name, (string, string)[] env)[]
         {
             ("superb at once, sync", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
-            ("superb tier-up, sync", new[] { ("X86_SUPERB", "1"), ("X86_SUPERBUSY", "0"), ("X86_SUPERHOT", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
-            ("superb tier-up, async", new[] { ("X86_SUPERB", "1"), ("X86_SUPERBUSY", "0"), ("X86_SUPERHOT", "1"), ("X86_SUPERPEND", "4"), ("X86_JITDELAY", "3"), ("X86_JITHOT", "4") }),
+            ("superb tier-up, sync", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "1"), ("X86_SUPERBUSY", "0"), ("X86_SUPERHOT", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
+            ("superb tier-up, async", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "1"), ("X86_SUPERBUSY", "0"), ("X86_SUPERHOT", "1"), ("X86_SUPERPEND", "4"), ("X86_JITDELAY", "3"), ("X86_JITHOT", "4") }),
             ("superb sync max400, cut to 9 KB of IL", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "2"), ("X86_SUPERBMAX", "400"), ("X86_JITILMAX", "9000") }),
             ("off", new[] { ("X86_SUPERB", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
         };
