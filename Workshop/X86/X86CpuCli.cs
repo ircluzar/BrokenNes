@@ -140,6 +140,33 @@ internal static class X86CpuCli
 
     /// <summary>NEC V20 / V30 and the 386SX (x86more lane): the NEC quirks detection programs test (AAD / AAM immediate ignored, D6 = XLAT, MUL keeps ZF),
     /// the 186 opcodes on an XT-bus chip, the NEC 0F group, and the 386SX's 24-bit address wrap, dword bus cost and clock steps.</summary>
+    /// <summary>The prefetch queue (x86queue lane, I386.Queue.cs): a backwards REP STOSB overwrites the 8 INC DX after it with NOPs; the
+    /// bytes already in the queue still run, so DX = the queue length (8088 / V20 4, 8086 / V30 / 286 6, 386+ 0: no queue model there).
+    /// A JMP $+2 after the REP empties the queue (DX = 0).</summary>
+    private static void QueueChecks()
+    {
+        Console.WriteLine("prefetch queue:");
+        uint Dx(CpuModel m, bool flush)
+        {
+            var (cpu, _) = Make(m);
+            int t = flush ? 0x0f : 0x0d;   // first INC DX
+            var code = new System.Collections.Generic.List<byte> { 0xfd, 0xb9, 0x08, 0x00, 0xbf, (byte)(t + 7), 0x00, 0xb0, 0x90, 0x31, 0xd2, 0xf3, 0xaa };
+            if (flush) code.AddRange(new byte[] { 0xeb, 0x00 });
+            for (int i = 0; i < 8; i++) code.Add(0x42);
+            code.Add(0xf4);
+            code.CopyTo(cpu.Mem, 0x10000);
+            Run(cpu, 100);
+            return cpu.R[2] & 0xffff;
+        }
+        foreach (var (m, want) in new[] { (CpuModel.I8088, 4u), (CpuModel.I8086, 6u), (CpuModel.NecV20, 4u), (CpuModel.NecV30, 6u), (CpuModel.I80286, 6u), (CpuModel.I386DX, 0u), (CpuModel.I386SX, 0u) })
+        {
+            uint got = Dx(m, false), fl = Dx(m, true);
+            Check(got == want, $"{m.Id} queue length {got} (want {want})");
+            Check(fl == 0, $"{m.Id} JMP $+2 flushes the queue (DX {fl})");
+            Console.WriteLine($"  {m.Id}: queue {got} bytes, after JMP $+2 {fl}");
+        }
+    }
+
     private static void NecSxChecks()
     {
         Console.WriteLine("NEC V20 / V30 and 386SX:");
@@ -437,6 +464,7 @@ internal static class X86CpuCli
 
         if (only == null) OldChecks();
         if (only == null) NecSxChecks();
+        if (only == null) QueueChecks();
 
         Console.WriteLine(_fails == 0 ? "x86cpu: all passed" : $"x86cpu: {_fails} FAILED");
         return _fails == 0 ? 0 : 1;
