@@ -141,7 +141,15 @@ namespace BrokenNes
                     }
                 }
                 if (string.IsNullOrWhiteSpace(full)) { Status.Set("No saved state"); return; }
-                if (!string.IsNullOrEmpty(full))
+                await ApplyNesStateJsonAsync(full, wasRunning);
+            }
+            catch (Exception ex) { nesController.ErrorMessage = "Load error: " + ex.Message; }
+            finally { stateBusy = false; }
+        }
+
+        /// <summary>Puts a NES JSON state (quick slot or a .state file) into the emulator; the caller paused it and holds stateBusy.</summary>
+        private async Task ApplyNesStateJsonAsync(string full, bool wasRunning)
+        {
                 {
                     try
                     {
@@ -195,9 +203,78 @@ namespace BrokenNes
                     Status.Set("State loaded");   // after the restart: StartEmulation sets "Emulation running...", which hid this (the other consoles never pause for a load)
                     StateHasChanged();
                 }
+        }
+
+        // ------------------------------------------------------------------ state files (Emulator > State in Lite): the same files the desktop writes
+        // NES: the JSON state as a .state file (the desktop's Load State... reads it); other consoles: the raw .bnstate bytes (the desktop's format).
+        public async Task DownloadStateFileAsync()
+        {
+            try
+            {
+                var s = session;
+                if (s != null)
+                {
+                    if (!s.SupportsState) { Status.Set(s.StateUnsupportedReason); StateHasChanged(); return; }
+                    byte[] state = s.SaveState();
+                    await JS.InvokeAsync<bool>("nesInterop.downloadBytes", SafeStateName(s.Title) + ".bnstate", state, "application/octet-stream");
+                    Status.Set($"State file saved ({state.Length / 1024} KB)");
+                }
+                else if (nes != null)
+                {
+                    var raw = await nes.CaptureAtomicSnapshotAsync(2000);
+                    if (string.IsNullOrEmpty(raw)) { Status.Set("State capture timed out"); StateHasChanged(); return; }
+                    string rom = string.IsNullOrEmpty(nesController.CurrentRomName) ? "brokennes" : System.IO.Path.GetFileNameWithoutExtension(nesController.CurrentRomName);
+                    await JS.InvokeAsync<bool>("nesInterop.downloadBytes", SafeStateName(rom) + ".state", Encoding.UTF8.GetBytes(raw), "application/json");
+                    Status.Set("State file saved");
+                }
             }
-            catch (Exception ex) { nesController.ErrorMessage = "Load error: " + ex.Message; }
+            catch (Exception ex) { nesController.ErrorMessage = "Save error: " + ex.Message; Status.Set(nesController.ErrorMessage); }
+            StateHasChanged();
+        }
+
+        public async Task UploadStateFileAsync()
+        {
+            byte[]? data;
+            try { data = await JS.InvokeAsync<byte[]?>("liteMenu.pickFileBytes", ".state,.bnstate,.json"); }
+            catch (Exception ex) { Status.Set("Could not read the file: " + ex.Message); StateHasChanged(); return; }
+            if (data == null || data.Length == 0) return;   // cancelled
+            var s = session;
+            if (s != null)
+            {
+                if (!s.SupportsState) { Status.Set(s.StateUnsupportedReason); StateHasChanged(); return; }
+                ClearStateCoreFix();
+                try
+                {
+                    s.LoadState(data);   // refuses a state of another game / sound unit with the reason
+                    try { await JS.InvokeVoidAsync("nesInterop.resetAudioTimeline"); } catch { }
+                    if (nesController.ErrorMessage?.StartsWith("Load error", StringComparison.Ordinal) == true) nesController.ErrorMessage = "";
+                    Status.Set("State file loaded");
+                }
+                catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
+                { nesController.ErrorMessage = "Load error: " + ex.Message; Status.Set(nesController.ErrorMessage); }   // no one-tap core switch here: that button reloads the quick slot, not this file
+                catch (Exception ex) { nesController.ErrorMessage = "Load error: " + ex.Message; Status.Set(nesController.ErrorMessage); }
+                StateHasChanged();
+                return;
+            }
+            string full;
+            try { full = Encoding.UTF8.GetString(data); if (full.StartsWith("GZ:")) full = DecompressString(full.Substring(3)); }
+            catch (Exception ex) { Status.Set("Load error: " + ex.Message); StateHasChanged(); return; }
+            if (!full.TrimStart().StartsWith("{")) { nesController.ErrorMessage = "Load error: not a NES .state file (load a game of that console first for a .bnstate)"; Status.Set(nesController.ErrorMessage); StateHasChanged(); return; }
+            if (stateBusy) return; stateBusy = true; bool wasRunning = nesController.IsRunning;
+            try
+            {
+                if (wasRunning) await PauseEmulation();
+                await ApplyNesStateJsonAsync(full, wasRunning);
+            }
+            catch (Exception ex) { nesController.ErrorMessage = "Load error: " + ex.Message; Status.Set(nesController.ErrorMessage); }
             finally { stateBusy = false; }
+        }
+
+        private static string SafeStateName(string name)
+        {
+            var bad = System.IO.Path.GetInvalidFileNameChars();
+            var sb = new StringBuilder(); foreach (var c in name ?? "") sb.Append(Array.IndexOf(bad, c) >= 0 ? '_' : c);
+            return sb.Length == 0 ? "brokennes" : sb.ToString();
         }
 
         private void DumpState()

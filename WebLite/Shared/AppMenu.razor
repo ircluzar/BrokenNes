@@ -97,6 +97,7 @@
     private string Title => (open, page) switch
     {
         (_, "recent") => "Recent ROMs",
+        (_, "state") => "State",
         (_, "debugwin") => "Debug Windows",
         (_, "gblook") => "Game Boy look",
         (_, "sega") => "Sega machine",
@@ -202,6 +203,7 @@
         {
             case "emulator": @EmulatorMenu() break;
             case "recent": @RecentMenu() break;
+            case "state": @StateMenu() break;
             case "debugwin": @DebugWindowsMenu() break;
             case "console": @ConsoleMenu() break;
             case "gblook": @GbLookMenu() break;
@@ -234,8 +236,7 @@
         @if (ShowSavestates)
         {
             @Sep()
-            @Row("Quick Save", () => Emu.SaveStateAsyncPublic(), disabled: !loaded, id: "am-quick-save")
-            @Row("Quick Load", () => Emu.LoadStateAsyncPublic(), disabled: !loaded, id: "am-quick-load")
+            @Sub("State", "state", disabled: !loaded)
         }
         @Sep()
         @Row("Take Screenshot", Screenshot, disabled: !loaded, id: "am-screenshot")
@@ -243,6 +244,17 @@
         @Row("Keep last 30 s", () => { Emu.ToggleKeepLastBug(); return Done; }, check: Emu.BugCaptureEnabled, close: false, id: "am-keep-bug")
         @Sep()
         @Sub("Debug Windows", "debugwin")
+    };
+
+    // Emulator > State: the quick slot (browser storage) and state files, like the desktop's State menu
+    private RenderFragment StateMenu() => __builder =>
+    {
+        bool loaded = Emu.Controller.nes != null || Emu.SessionActive;
+        @Row("Quick Save", () => Emu.SaveStateAsyncPublic(), disabled: !loaded, id: "am-quick-save")
+        @Row("Quick Load", () => Emu.LoadStateAsyncPublic(), disabled: !loaded, id: "am-quick-load")
+        @Sep()
+        @Row("Save State File…", () => Emu.DownloadStateFileAsync(), disabled: !loaded, id: "am-state-download", hint: "Download the state as a file (.state for NES, .bnstate for the other consoles - the desktop opens both)")
+        @Row("Load State File…", () => Emu.UploadStateFileAsync(), disabled: !loaded, id: "am-state-upload", hint: "Load a .state / .bnstate file into the running game")
     };
 
     private async Task Screenshot()
