@@ -707,11 +707,11 @@ public sealed partial class I386
         var fall = _jcFall; fall.Clear();
         todo.Enqueue(start);
         bool anyCompiled = false;
-        SuperInfo? sup = null;
-        if (SuperB && !SuperTier && pg && !_c16 && !UsePend && !JcOn)
+        SuperInfo? sup = null; bool tried = false;
+        if (SuperB && (!SuperTier || _jitPending < SuperBusy) && pg && !_c16 && !UsePend && !JcOn)
         {   // X86_SUPERB (I386.Super.cs): the region through its calls and across pages; nothing followed = the plain walk below
             sup = SuperGather(start, Ip, pg, found, ref anyCompiled);
-            if (sup == null) { found.Clear(); seen.Clear(); fall.Clear(); anyCompiled = false; }
+            if (sup == null) { found.Clear(); seen.Clear(); fall.Clear(); anyCompiled = false; tried = true; }
         }
         while (sup == null && todo.Count > 0 && found.Count < JitMaxInstr)
         {
@@ -733,7 +733,7 @@ public sealed partial class I386
         }
         if (!anyCompiled) { en.Failed = true; return; }
         if (sup == null) { JitOrder(found); found.Sort((x, y) => x.pa.CompareTo(y.pa)); }
-        JitBuild(start, key, pg, found, sup, false);
+        JitBuild(start, key, pg, found, sup, false, tried);
     }
 
     private readonly List<uint> _jcOrder = new();
@@ -742,7 +742,7 @@ public sealed partial class I386
 
     /// <summary>The region's bytes, assumptions and code (in the background, or at once with X86_JITSYNC). <paramref name="up"/>: a superblock that
     /// takes the place of a block that goes on running meanwhile (nothing waits for it).</summary>
-    private void JitBuild(uint start, ulong key, bool pg, List<(uint pa, DEntry e)> found, SuperInfo? sup, bool up)
+    private void JitBuild(uint start, ulong key, bool pg, List<(uint pa, DEntry e)> found, SuperInfo? sup, bool up, bool tried = false)
     {
         ref var en = ref _je[JitIndex(start)];
         var pas = new uint[found.Count]; var ins = new DEntry[found.Count];
@@ -765,7 +765,7 @@ public sealed partial class I386
         {
             Start = start, Count = pas.Length, C16 = _c16, Pg = pg, Bytes = bytes,
             RunAt = ranges.Select(r => (int)r.a).ToArray(), RunLen = ranges.Select(r => (int)(r.b - r.a)).ToArray(),
-            Addrs = pas, Super = sup != null,
+            Addrs = pas, Super = sup != null, Asked = tried ? 1 : 0,
         };
         var order = _jcOrder.ToArray();
         JitStamp(code);   // (a store to these bytes from now on moves their pages on: the install compares them then)

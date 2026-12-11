@@ -177,6 +177,10 @@ public sealed partial class I386
     /// X86_SUPERPEND at a time and only when no normal region waits. The block keeps running until the superblock takes its place.</summary>
     private static readonly bool SuperTier = SuperB && Environment.GetEnvironmentVariable("X86_SUPERTIER") != "0";
     private static readonly int SuperHot = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERHOT"), out int sh) ? Math.Max(1, sh) : 64;
+    /// <summary>X86_SUPERBUSY: a region asked for while fewer regions than this wait for the background compiler is gathered as a superblock at once
+    /// (no normal block first); with the compiler this far behind (a boot, a game's first seconds) it is a normal one, which tiers up later.
+    /// 0: always tier up.</summary>
+    private static readonly int SuperBusy = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERBUSY"), out int sbz) ? Math.Max(0, sbz) : 4;
     private static readonly int SuperPendMax = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERPEND"), out int spn) ? Math.Max(1, spn) : 1;
     private int _superPend;
     public long SuperAsks, SuperNone, SuperDropped;
