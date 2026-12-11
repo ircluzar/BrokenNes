@@ -286,7 +286,6 @@ namespace BrokenNes.Windows.WebApi
 
             app.UseCors();
             app.Use(WaitForUiReadyAsync);   // nothing runs before the window exists (WebApiServer.UiReadyGate.cs)
-            app.Use(ApplyProgressionGateAsync);
 
             // Register API endpoints
             RegisterMemoryAccessEndpoints(app);

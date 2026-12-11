@@ -92,8 +92,8 @@ namespace BrokenNes.Windows
             return (ownedCoreIds ?? Array.Empty<string>()).Concat(AlwaysAvailableCoreIds);
         }
 
-        /// <summary>BrokenNes 2: nothing is locked unless the legacy (BrokenNes 1 campaign) locks are switched on.</summary>
-        private bool LegacyLocksOff => config == null || !config.LegacyProgressionLocks;
+        /// <summary>BrokenNes 2: everything is unlocked from the start (the BrokenNes 1 campaign locks are gone).</summary>
+        private const bool LegacyLocksOff = true;
 
         private bool IsCpuCoreUnlocked(string coreId, GameSave? save = null)
         {
