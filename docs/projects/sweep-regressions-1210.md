@@ -53,6 +53,24 @@ Root-cause trail (debug build with conflict logging, Workshop --console-run, 300
   Zelda is back to its pre-t016 hash 8D616C8E601F270D; Shantae is a new value, DA92FAB763F268AB (pre-t016 1B8ABA45B56A7263).
   Not re-recorded: needs a decision.
 
+### Lane lego2, 2026-12-11: leak fixed, the two golden sounds checked against Gambatte and Mesen, still NOT landed
+- Review bug: the calibrated offsets (DsLcdOnGrid) leaked into single speed after double-speed LCD-on -> single speed -> LCD-on
+  (3 of 400 STAT reads at SCX 0 and 4; repro wt/lego.out/leak). The mirror bug too: a double-speed LCD-on after a trip through single
+  speed did not get them. Now every LCD switch-on sets phase 0 and DsLcdOnGrid = DoubleSpeed. Four gbtests controls (built in memory)
+  fail before and pass after.
+- halfPhase MAY be true in single speed, on purpose (reason in BOARD_GB). Forcing it false there changes no case of the sweep, so no
+  test ROM backs either choice.
+- gbtests DIAMOND 5295 -> 5300, +5 / -0, monochrome 0 changes. State audit gb + gbc 94 supported, 0 broken; version 10 states of 4
+  games load and draw the same 120 pictures as on main. LEGO probe good. Golden 220 / 2, only the two audio hashes.
+- The sound: LCD-on fix off = both goldens pass (golden_lcdon_off.log). Write times of the sound / LCDC registers since the LCD
+  switch-on, against Gambatte (BizHawk's libgambatte.dll, no firmware) and Mesen 2.1.1:
+  Zelda DX, 588 writes with the same order in Gambatte: the branch is a constant 1 M-cycle (0.5 us) late on 577 and exact on 11;
+  main is off by that 1 only on 432 and wanders (-151 .. +267 seen) on 145; nowhere is main closer. Mesen does not decide here (77 / 61).
+  Shantae, place within the frame: most common error branch 0 / main +1 M-cycle against both (exact: Gambatte 368 vs 214 of 1127,
+  Mesen 324 vs 218 of 1107). Both our builds reach the title music one frame before both references: an older difference.
+  Recorded sound: every Zelda onset sits at the same distance from Mesen's within 7 ms; main and branch differ by at most 3 ms.
+- Recommendation: re-record both hashes and land. Waits for the user's yes.
+
 ## (a) GBC LEGO Racers - c66fadac2, (c) SNES Captain Commando, (d) GBC Rayman / Puzzle Master
 Not started in this session. Bisect results in bisect_lego/rayman/puzzle.log (rayman good-hash cfb10454, puzzle 8b032dc4,
 lego 44679121 at frame 300).
