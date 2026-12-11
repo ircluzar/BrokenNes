@@ -42,6 +42,7 @@ public sealed partial class I386
         public uint[] Pages = Array.Empty<uint>(), Gens = Array.Empty<uint>();   // the 4 KB pages Bytes come from, and their code write generations when last checked
         public uint Epoch = 0xffffffff;   // _memEpoch when last checked (FFFFFFFF: never: compare the bytes)
         public bool SpecFail;
+        public AhRec? Ah;   // X86_AHEAD (I386.Ahead.cs): what a hot list keeps of it
         public uint SegKey = 0xffffffff;   // the JSegKey its last full segment check passed with (segment generation)   // its segment specialization no longer held at a run: compiled again without it
     }
 
@@ -258,6 +259,7 @@ public sealed partial class I386
         ref var en = ref _je[ji];
         en.Used = true;
         en.Start = paddr; en.C16 = _c16; en.Pg = (Cr0 & CR0_PG) != 0; en.Visits = 1; en.Failed = false; en.Pending = false; _jcd[ji] = null; en.K = 0;
+        if (_ahWaiting != null) AhVisited(paddr);
         return JIT_DECLINE;
     }
 
@@ -751,6 +753,7 @@ public sealed partial class I386
         bool c16 = _c16, ioMem = _ioMem;
         uint memSize = MemSize;
         var spec = JitSegSpec(key, ins);
+        if (AhOn) code.Ah = AhRecord(pas, ins, c16, pg, spec, code);
         // X86_JITCACHE (I386.JitCache.cs): the same region compiled before (this run or an earlier one, same bytes, same assumptions) -> its code
         JcReq? jc = JcOn ? JcRequest(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec) : null;
         if (jc != null && jc.Ready != null) { code.Fn = jc.Ready; JcHitsReady++; JitInstall(code, key); return; }
@@ -874,6 +877,8 @@ public sealed partial class I386
                 new System.Threading.Thread(() => { if (JitHotQ) for (;;) TakeHot()(); else foreach (var a in Q.GetConsumingEnumerable()) a(); })
                 { IsBackground = true, Name = "x86 block compiler", Priority = NormalPrio ? System.Threading.ThreadPriority.Normal : System.Threading.ThreadPriority.BelowNormal }.Start();
         }
+        /// <summary>Compile one waiting region on the caller's thread (X86_AHEADWAIT); false = nothing waits.</summary>
+        public static bool HelpOne() { if (JitHotQ || !Q.TryTake(out var a)) return false; a(); return true; }
         private static Action TakeHot()
         {
             HSem.Wait();

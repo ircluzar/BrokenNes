@@ -706,7 +706,7 @@ public sealed class PcSession : IConsoleSession
         var ms = _deferBuf[flip] ??= new MemoryStream(last + last / 16);
         ms.SetLength(0);
         if (ms.Capacity < last) ms.Capacity = last + last / 16;
-        try { if (lean) _m.SaveStateLean(ms); else _m.SaveState(ms); WriteSoundOutput(ms); }
+        try { if (lean) _m.SaveStateLean(ms); else _m.SaveStateRing(ms); WriteSoundOutput(ms); }
         catch { System.Threading.Volatile.Write(ref _deferBusy[flip], 0); throw; }
         if (lean) _leanLast = (int)ms.Length; else _deferLast = (int)ms.Length;
         var units = StateUnits(); string game = GameId, title = Title;
