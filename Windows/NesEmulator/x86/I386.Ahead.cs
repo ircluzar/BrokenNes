@@ -99,10 +99,10 @@ public sealed partial class I386
     }
 
     /// <summary>A state was saved at this moment (PcMachine.SaveState; not the undo copies, not the bug capture's lean ones).</summary>
-    internal void AheadSaved() { if (AhOn && !AhReadOnly) AhWrite(AhStateKey(), false); }
+    public void AheadSaved() { if (AhOn && !AhReadOnly) AhWrite(AhStateKey(), false); }
 
     /// <summary>A state was loaded: post its list.</summary>
-    internal void AheadLoaded()
+    public void AheadLoaded()
     {
         if (!AhOn) return;
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -239,6 +239,9 @@ public sealed partial class I386
 
     // ---- the files ----
 
+    private static int _ahWriting;
+    /// <summary>Tests: wait until the lists queued for writing are on disk.</summary>
+    public static void AheadFlush() { while (Volatile.Read(ref _ahWriting) > 0) Thread.Sleep(1); }
     private static string AhPath(ulong key) => Path.Combine(AhDir!, key.ToString("X16") + ".xah");
 
     private void AhWrite(ulong key, bool learned)
@@ -275,6 +278,7 @@ public sealed partial class I386
             ulong sum = AhHash(ms.GetBuffer().AsSpan(0, (int)ms.Length));
             w.Write(sum);
         }
+        Interlocked.Increment(ref _ahWriting);
         ThreadPool.QueueUserWorkItem(_ =>
         {
             lock (AhFiles)
@@ -288,6 +292,7 @@ public sealed partial class I386
                     if (all.Length > AhKeepFiles) foreach (var f in all.OrderByDescending(f => f.LastWriteTimeUtc).Skip(AhKeepFiles)) f.Delete();
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"ahead: list not written: {ex.Message}"); }
+                finally { Interlocked.Decrement(ref _ahWriting); }
         });
     }
 
