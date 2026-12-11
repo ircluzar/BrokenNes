@@ -100,7 +100,7 @@ namespace BrokenNes
             if (_corruptor.BlastType.StartsWith("IMAGINE", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Imagine predicts NES code: it works on the NES only");
             var selected = _corruptor.MemoryDomains.Where(d => d.Selected).Select(d => d.Key).ToList();
-            long seed = Random.Shared.NextInt64();
+            long seed = _corruptor.CorruptRnd.NextInt64();   // the corruptor's generator: seeded through /api/tools/seed, the blast repeats
             var type = BlastGenerator.Parse(_corruptor.BlastType);
             return host.BetweenFrames(() => farm.Blast(selected, _corruptor.CorruptIntensity, type, seed, false, out _));
         }

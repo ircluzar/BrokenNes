@@ -33,6 +33,7 @@ namespace NesEmulator.ToolApi
             RegisterButcherEndpoints(Router);
             RegisterGlitchHarvesterEndpoints(Router);
             RegisterGlitchHarvesterConsoleEndpoints(Router);
+            RegisterReproEndpoints(Router);
         }
     }
 }
