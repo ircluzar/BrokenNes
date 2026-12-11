@@ -39,6 +39,20 @@ Root-cause trail (debug build with conflict logging, Workshop --console-run, 300
 - Artifacts: branch lego fa484d26 (v2, WIP, not for main); C:/BrokenNes-work/wt/lego.out (sw0 = main sweep, sw1 = v1,
   sw2 = v2, flips_v1.txt / flips_v2.txt, naive.patch = v1); probes C:/BrokenNes-work/bisect5/out/lego_v1, lego_v2.
 
+### Lane lego, 2026-12-11: LEGO fixed on the branch, test-ROM gate holds, NOT landed (golden 220 / 2)
+- v2 plus three calibrated offsets while the LCD was switched on in double speed (PPU_GB.DsLcdOnGrid, state v11): from line 1
+  on, drawing 2 dots early, HBlank interrupt 2 dots after the last pixel, STAT mode 0 one dot early.
+- gbtests on DIAMOND, main and branch on the same PC: 5295 -> 5300 cases, per case +5 / -0, monochrome unchanged
+  (wt/lego.out/fleet_Main, fleet_G, cmpcase.py). LEGO probe = 44679121 / 0d4cf78e x3 / 9e5339ea.
+- This is a FIT, not the half-dot picture clock the ticket asks for: about 35 variants were tried on the same ROMs that then
+  judge it, so +5 / -0 is not independent evidence. (interrupt +3, mode 0 +1) also loses nothing (+3). Draw -1 / -3 were not
+  searched with those offsets. LEGO is no check of the offsets either: v1 and v2 already fixed it without them.
+- Golden: hb-gbc-zelda-dx and hc-gbc-shantae fail on audioHash only (pictures identical). Isolated: LCD-on fix off = both pass;
+  old 4-dot sound round trip forced = no change. Both games switch to double speed once and never back, then switch the LCD on.
+  So 10cb91bc's reason for re-recording Zelda (the sound unit's round trip) is wrong: it recorded the late LCD-on.
+  Zelda is back to its pre-t016 hash 8D616C8E601F270D; Shantae is a new value, DA92FAB763F268AB (pre-t016 1B8ABA45B56A7263).
+  Not re-recorded: needs a decision.
+
 ## (a) GBC LEGO Racers - c66fadac2, (c) SNES Captain Commando, (d) GBC Rayman / Puzzle Master
 Not started in this session. Bisect results in bisect_lego/rayman/puzzle.log (rayman good-hash cfb10454, puzzle 8b032dc4,
 lego 44679121 at frame 300).
