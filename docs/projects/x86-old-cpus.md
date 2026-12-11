@@ -155,8 +155,8 @@ Existing models bit-exact: a 2500-frame FreeDOS (KERNL86) + Dhrystone + TOPBENCH
 classic e218fc14.., dos-386 d4d664ff.., dos-486 f2f7136d.., win98-p166 d10b290a.. (JIT on), dos-xt 73dafe70.., dos-at 4be34523..: identical, disks identical.
 
 ### Open (x86more)
-- 8080 emulation mode (BRKEM / RETEM / CALLN), the V20 / V30 prefetch queue (V30 shows as V20 to queue tests).
-- TOPBENCH's CPU detection hangs on every 386 model (pre-existing; RTC periodic interrupt guess, not verified).
+- 8080 emulation mode (BRKEM / RETEM / CALLN). (The prefetch queue: done, x86queue lane below.)
+- TOPBENCH's CPU detection hangs on every 386+ model: cause found, not fixed (x86queue lane below; the RTC guess was wrong).
 - The 24-bit wrap covers the interpreter's translation paths (the SX never runs the JIT); a paged access whose two halves straddle 16 MB is not split.
 - NEC: REPNC / REPC (64h / 65h) run as no-ops (the next string op runs once); PUSH SP, 63/66/67/F1 skip their _opCost charge; IMUL imm (69/6B)
   runs on the shared core (ZF rule only checked for F6/F7); INS / EXT field order not checked against the manual or MAME.
@@ -165,3 +165,41 @@ classic e218fc14.., dos-386 d4d664ff.., dos-486 f2f7136d.., win98-p166 d10b290a.
 - The old det_V20.txt / det_386SX.txt in x86more_run predate the final CPI (they say 10.2 / 4.4, the model has 11.8 / 5.2).
 - Lite: no x86 machine menu yet; presets `dos-xt-v20`, `dos-xt-v30`, `dos-386sx` and the session API (`PcSession.CpuModelNow`, `SetCpuClock`,
   `Turbo`) are what it needs.
+
+# The prefetch queue (lane x86queue, 2026-12-10)
+
+Task: model the pre-386 instruction prefetch queue so self-modifying-code queue tests tell 8088 from 8086 and V20 from V30.
+
+`I386.Queue.cs` (`PqStep1`; `_pq` is null on every 386+ model, so `Exec1` / `Exec1Dbg` run exactly as before there):
+- Lengths: 8088 / V20 4 bytes (8-bit bus), 8086 / V30 / 286 6 bytes. `X86_NOPQ=1` turns it off (A/B).
+- Model ("full queue"): while an instruction runs, the queue holds the Q bytes after it as they were before it ran. Its writes reach memory
+  (data reads see them); the old bytes are what runs next. Done by swapping the stale bytes into RAM for the one instruction that runs them
+  (memory holds the true bytes between instructions, so states, the debugger and data reads are unchanged); only below A0000h.
+- Flushed by: a taken jump / call / return / INT / IRET / far transfer (opcode classes incl. the 8086 aliases 60-6F, C0/C1/C8/C9, POP CS, MOV CS,
+  FF /2-/5, NEC BRKEM), a fault, an interrupt between instructions, a CS change. A conditional branch of displacement 0 taken is not told apart
+  from not taken (no flush).
+- Not modelled: refill timing (Intel fetches when 1 / 2 bytes are free, the NEC parts have their own bus rules); the queue is always full,
+  which is what the long instructions the tests use (REP STOS / MUL / DIV) give on every one of these chips. Not saved in a state (a load
+  starts with an empty queue).
+
+Proof:
+- `--x86cpu` new "prefetch queue" checks: backwards REP STOSB over 8 INC DX: 8088 4, 8086 6, V20 4, V30 6, 286 6, 386DX / 386SX 0;
+  with JMP $+2 after it: 0 on all. All pass, `--x86test` 106/106.
+- TOPBENCH 0.40c detection (Database Operations > Add this system, tbu.img from x86more_run): dos-xt 8088 "Intel 80C88", dos-xt 8086@8
+  "Intel 80C86" (was 80C88), dos-xt-v20 "NEC V20", dos-xt-v30 "NEC V30" (was NEC V20), dos-at "Intel 80286". (Its MHz guesses come from the timing
+  model: V20 4.77 shows 3, V30 8 shows 6, unchanged by this lane.)
+- Bit-exact: the x86more 2500-frame A/B (x86more_run/ab/ab.img: FreeDOS KERNL86 + Dhrystone + TOPBENCH, `--x86boot --hdd COPY --machine M
+  --frames 2500 --savestate st.bin`; script x86queue_run/ab/ab.sh), main 32d0aa44 vs this branch, `--savestate` sha256 identical and disks
+  identical: classic e218fc14.. (no --machine), dos-386 d4d664ff.., dos-486 f2f7136d.., dos-386sx 69536eb9.., win98-p166 d10b290a.. (JIT on),
+  and also the queue machines dos-xt 73dafe70.., dos-at 4be34523.., dos-xt-v20 6b1a72df.., dos-xt-v30 212c7200.. (that run never writes into its
+  own queue).
+
+TOPBENCH on 386+ (dos-386, dos-486; "CPU speed..." forever): cause found, NOT fixed.
+- It is not the RTC: the CPU sits on a HLT at 347E:0533 with IF = 0, which no maskable interrupt can end (RTC or PIT).
+- IF goes to 0 in TOPBENCH's chipset / Cyrix probe at 3053:3829: CLI; IN AX, 22h; every exit of the routine (FFFFh = nothing there, and
+  the later checks) is CLC/STC + RET (3053:378C / 378E), with no STI or POPF; nothing sets IF again before the speed loop's HLT. The 286 path never
+  calls the probe (works). Reading ports 22h / 23h as a PIC alias (partial decoding on AT boards) was tried: it takes the other branch but
+  still leaves through 378E with IF = 0 (experiment removed).
+- So on our machines nothing re-enables interrupts there; on real PCs something does (unknown: a BIOS / DOS INT 21h path that returns with IF = 1,
+  or a chipset that answers on 22h). Not fixed: anything touching ports 22h / 23h or INT 21h returns would reach the Win98 machines.
+  Next step: run it under MS-DOS instead of FreeDOS (FreeDOS's INT 21h 25h / 35h fast path at 06C0:01A6 returns by IRET with the caller's IF = 0).
