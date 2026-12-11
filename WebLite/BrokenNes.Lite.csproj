@@ -28,6 +28,8 @@
          and the whole ported UI lives in the BrokenNes namespace. -->
     <RootNamespace>BrokenNes</RootNamespace>
     <AssemblyName>BrokenNesLite</AssemblyName>
+    <!-- BROKENNES_LITE: shared code that Mono WASM AOT cannot compile is fenced off with it (x86 NvGeForce.Rankine.Pipe Vector<T> skip) -->
+    <DefineConstants>$(DefineConstants);BROKENNES_LITE</DefineConstants>
 
     <!-- Required by NES.cs GetFrameBufferAddress, PPU_EIL/PPU_SPD, CoreRegistry, SpeedConfig -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

@@ -1237,8 +1237,12 @@ public sealed partial class NvGeForce
     }
 
     private static readonly bool VecSkip = Environment.GetEnvironmentVariable("X86_NVNOVECSKIP") != "1" && Vector.IsHardwareAccelerated;
+#if !BROKENNES_LITE
     private static readonly Vector<float> VecOff = MakeVecOff();
+#endif
+#if !BROKENNES_LITE
     private static Vector<float> MakeVecOff() { var o = new float[Vector<float>.Count]; for (int i = 0; i < o.Length; i++) o[i] = i + 0.5f; return new Vector<float>(o); }
+#endif
     /// <summary>The pixels of a set-up Rankine triangle in rows ya..yb (the draw state in _rs.Rt and the per-draw fields; called by the
     /// producer for the whole bbox, or by a raster worker for its bands).</summary>
     private void RPix(uint inst, RVert a, RVert b, RVert c, ref RSet q, int ya, int yb)
@@ -1273,14 +1277,19 @@ public sealed partial class NvGeForce
         // s13: whole runs of VN pixels whose edge weights all fail are skipped with one vector test (the same float operations
         // as the scalar test below, lane by lane; a run with any pixel that might be inside goes through the scalar loop as before)
         int vn = Vector<float>.Count; bool vskip = VecSkip && vn >= 4 && x1 - x0 + 1 >= vn;
+#if !BROKENNES_LITE
         Vector<float> vaX = new(aX), vbX = new(bX), vcX = new(cX), vinv = new(inv), vone = new(1f), vzero = Vector<float>.Zero, voff = VecOff;
+#endif
         for (int y = ya; y <= yb; y++)
         {
             float py = y + 0.5f;
+#if !BROKENNES_LITE
             Vector<float> vaY = new(aY - py), vbY = new(bY - py), vcY = new(cY - py);
+#endif
             int chk = x0;
             for (int x = x0; x <= x1; x++)
             {
+#if !BROKENNES_LITE   // Lite: Mono's WASM AOT (LLVM 19) emits bitcode emcc rejects ("Invalid record") for this Vector<T> block; Lite runs the scalar test only
                 if (vskip && x == chk)
                 {
                     chk = x + vn;
@@ -1293,6 +1302,7 @@ public sealed partial class NvGeForce
                         if (Vector.EqualsAll(Vector.LessThan(v0, vzero) | Vector.LessThan(v1, vzero) | Vector.LessThan(v2, vzero), new Vector<int>(-1))) { x += vn - 1; continue; }
                     }
                 }
+#endif
                 float px = x + 0.5f;
                 float w0 = ((bX - px) * (cY - py) - (cX - px) * (bY - py)) * inv;
                 float w1 = ((cX - px) * (aY - py) - (aX - px) * (cY - py)) * inv;
