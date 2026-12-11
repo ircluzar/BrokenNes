@@ -34,7 +34,7 @@
         <div class="am-head">
             @if (page != null)
             {
-                <button type="button" class="am-back" id="am-back" aria-label="Back" @onclick="(() => { page = null; })">&#8249;</button>
+                <button type="button" class="am-back" id="am-back" aria-label="Back" @onclick="GoBack">&#8249;</button>
             }
             <strong>@Title</strong>
             <button type="button" class="am-close" aria-label="Close" @onclick="Close">&times;</button>
@@ -101,6 +101,8 @@
         (_, "debugwin") => "Debug Windows",
         (_, "gblook") => "Game Boy look",
         (_, "sega") => "Sega machine",
+        (_, "pcmachine") => "x86 machine",
+        (_, "pcclock") => "CPU clock",
         (_, "widemess") => "WideMess enhancements",
         (_, "display") => "Display",
         (_, "sound") => "Sound",
@@ -137,6 +139,7 @@
             try { await JS.InvokeVoidAsync("liteMenu.applyStored"); } catch { }
             try { var sp = await JS.InvokeAsync<double>("liteMenu.getSpeed"); if (Math.Abs(sp - 1) > 0.01) await Emu.SetEmulationSpeed(sp); } catch { }
             await Emu.LoadSegaMachinePrefsAsync();
+            await Emu.LoadPcMachinePrefsAsync();
             if (StartAt == "controllers") { open = "config"; page = "controllers"; await Anchor(); }
             StateHasChanged();
         }
@@ -170,6 +173,7 @@
         catch { left = 0; top = 48; }
     }
 
+    private void GoBack() => page = page == "pcclock" ? "pcmachine" : null;
     private void Close() { open = null; page = null; }
 
     private async Task Do(Func<Task> act, bool close = true)
@@ -208,6 +212,8 @@
             case "console": @ConsoleMenu() break;
             case "gblook": @GbLookMenu() break;
             case "sega": @SegaMenu() break;
+            case "pcmachine": @PcMachineMenu() break;
+            case "pcclock": @PcClockMenu() break;
             case "widemess": @WideMessMenu() break;
             case "shader": @ShaderMenu() break;
             case "strength": @StrengthMenu() break;
@@ -304,6 +310,10 @@
         @Sep()
         @Sub("Game Boy look", "gblook", disabled: !Emu.ShowsGameBoyPicture)
         @Sub("Sega machine", "sega")
+        @if (Consoles.IsAvailable(ConsoleKind.Pc))
+        {
+            @Sub("x86 machine", "pcmachine")
+        }
         @if (Emu.ShowsWideMessEnhancements)
         {
             @Sub("WideMess enhancements", "widemess")
@@ -338,6 +348,41 @@
             @Row(mc == GenesisModelChoice.Auto ? "Auto" : mc.ToString().Replace("Model", "Model "), () => Emu.SetSegaMachineAsync(null, mc), check: Emu.GenesisModel == mc, close: false, id: $"am-md-model-{mc}")
         }
         @Note("Applies from the next game load.")
+    };
+
+    // the desktop's Console > x86 machine: every PcMachinePreset (DOS / Windows groups), CPU clock (the model's ClockSteps) and Turbo
+    private RenderFragment PcMachineMenu() => __builder =>
+    {
+        var cpu = Emu.PcCpuModel;
+        @Sub(cpu?.ClockSteps != null ? $"CPU clock ({NesEmulator.X86.CpuModel.MhzText(cpu.ClockHz)} MHz)" : "CPU clock", "pcclock", disabled: cpu?.ClockSteps == null)
+        @Row(cpu is { TurboFastHz: > 0 } ? $"Turbo ({NesEmulator.X86.CpuModel.MhzText(cpu.TurboSlowHz)} / {NesEmulator.X86.CpuModel.MhzText(cpu.TurboFastHz)} MHz)" : "Turbo",
+             () => Emu.TogglePcTurboAsync(), check: cpu is { TurboFastHz: > 0 } && cpu.ClockHz == cpu.TurboFastHz, disabled: cpu is not { TurboFastHz: > 0 }, close: false, id: "am-pc-turbo",
+             hint: "The turbo button: the board's fast clock or its slow one")
+        foreach (var (title, win) in new[] { ("DOS machines", false), ("Windows machines", true) })
+        {
+            @H(title)
+            bool anyWhy = false;
+            foreach (var pr in NesEmulator.X86.PcMachinePreset.All)
+            {
+                if ((pr.Config.Bus == NesEmulator.X86.PcBus.Pci430TX) != win) continue;
+                var key = pr.Key; var why = Emulator.PcMachineWhyNot(pr);
+                anyWhy |= why != null;
+                @Row(pr.Label, () => Emu.SetPcMachineAsync(key), check: Emu.PcMachineKey == key, disabled: why != null, close: false, id: $"am-pc-{key}", hint: why)
+            }
+            if (anyWhy) { @Note("Greyed: Windows machines need a big hard disk install; Lite boots floppies and small disk images. Desktop only.") }
+        }
+        @Note("The machine applies from the next x86 game load; the clock and Turbo apply at once.")
+    };
+
+    private RenderFragment PcClockMenu() => __builder =>
+    {
+        var cpu = Emu.PcCpuModel;
+        if (cpu?.ClockSteps is { } steps)
+            foreach (var hz in steps)
+            {
+                var h = hz;
+                @Row($"{NesEmulator.X86.CpuModel.MhzText(h)} MHz", () => Emu.SetPcCpuClockAsync(h), check: cpu.ClockHz == h, close: false, id: $"am-pc-clock-{h}")
+            }
     };
 
     private RenderFragment WideMessMenu() => __builder =>

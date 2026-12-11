@@ -62,6 +62,101 @@ namespace BrokenNes
             catch { }
         }
 
+        // ---- Console > x86 machine (docs/projects/x86-old-cpus.md; the desktop's MainForm.Consoles.cs BuildPcMachineMenu): the machine preset, its CPU clock and Turbo.
+        // The list is PcMachinePreset.All, so new presets appear without menu code; Lite boots floppies / small .img disks only, so the PCI (Windows) machines are greyed with the reason.
+
+        /// <summary>The machine preset key the next x86 game boots on (stored as pref "pcMachine").</summary>
+        public string PcMachineKey { get; private set; } = NesEmulator.X86.PcMachinePreset.ClassicKey;
+        /// <summary>The CPU clock picked in CPU clock (0 = the model's own); cleared when the machine changes (stored as pref "pcCpuClock").</summary>
+        public long PcCpuClockHz { get; private set; }
+        private long pcClockPending;   // a clock change asked for from the menu, applied by the frame loop between frames (ApplyPendingPcClock)
+
+        /// <summary>Null when Lite can run this machine; otherwise why not (the menu greys it and says so).</summary>
+        public static string? PcMachineWhyNot(NesEmulator.X86.PcMachinePreset p) =>
+            p.Config.Bus == NesEmulator.X86.PcBus.Pci430TX ? "Windows machines need a big hard disk install: desktop only" : null;
+
+        /// <summary>The running x86 session's CPU model (its live clock), or the selected preset's when no PC runs.</summary>
+        public NesEmulator.X86.CpuModel? PcCpuModel =>
+            session is NesEmulator.X86.PcSession pc && pc.MachineKey == PcMachineKey ? pc.CpuModelNow
+            : NesEmulator.X86.PcMachinePreset.Find(PcMachineKey).Cpu is { } m && m.ClockSteps != null && PcCpuClockHz > 0 ? m.WithClockHz(PcCpuClockHz) : NesEmulator.X86.PcMachinePreset.Find(PcMachineKey).Cpu;
+
+        public async Task SetPcMachineAsync(string key)
+        {
+            var p = NesEmulator.X86.PcMachinePreset.Find(key);
+            if (PcMachineWhyNot(p) is { } why) { Status.Set(why); StateHasChanged(); return; }
+            if (p.Key != PcMachineKey) PcCpuClockHz = 0;
+            PcMachineKey = p.Key;
+            await SavePcPrefsAsync();
+            Status.Set($"x86 machine: {p.Label} (applies from the next x86 game load)");
+            StateHasChanged();
+        }
+
+        /// <summary>Console > x86 machine > CPU clock: stored, and on a running PC of this machine applied between frames.</summary>
+        public async Task SetPcCpuClockAsync(long hz)
+        {
+            var m = PcCpuModel;
+            if (m?.ClockSteps == null || Array.IndexOf(m.ClockSteps, hz) < 0) return;
+            PcCpuClockHz = hz;
+            await SavePcPrefsAsync();
+            if (session is NesEmulator.X86.PcSession pc && pc.MachineKey == PcMachineKey)
+            {
+                pcClockPending = hz;
+                if (!nesController.IsRunning) ApplyPendingPcClock();   // paused: no frame is coming, so apply now (nothing is mid-frame)
+            }
+            else Status.Set($"CPU clock {NesEmulator.X86.CpuModel.MhzText(hz)} MHz: applies from the next x86 game load");
+            StateHasChanged();
+        }
+
+        /// <summary>Turbo: the board's fast clock or its slow one (XT 4.77 / 8, AT 8 / 12).</summary>
+        public Task TogglePcTurboAsync()
+        {
+            var m = PcCpuModel;
+            if (m is not { TurboFastHz: > 0 }) return Task.CompletedTask;
+            long cur = pcClockPending != 0 ? pcClockPending : m.ClockHz;
+            return SetPcCpuClockAsync(cur == m.TurboFastHz ? m.TurboSlowHz : m.TurboFastHz);
+        }
+
+        /// <summary>For the TURBO key on the PC touch pad.</summary>
+        [JSInvokable]
+        public Task PcTurboKey() => TogglePcTurboAsync();
+
+        /// <summary>Runs from the frame loop before a frame (Lite is single-threaded: never mid-frame).</summary>
+        private void ApplyPendingPcClock()
+        {
+            long hz = pcClockPending; pcClockPending = 0;
+            if (hz == 0 || session is not NesEmulator.X86.PcSession pc) return;
+            if (pc.SetCpuClock(hz)) Status.Set($"CPU {pc.CpuModelNow?.Name} ({pc.CpuModelNow?.Ips / 1000:N0} K instr/s){(pc.Turbo ? " TURBO" : "")}");
+        }
+
+        /// <summary>A freshly booted PC gets the stored clock (as the desktop does after building the session).</summary>
+        private void ApplyStoredPcClock(IConsoleSession s)
+        {
+            if (s is NesEmulator.X86.PcSession pc && PcCpuClockHz > 0 && pc.CpuModelNow?.ClockSteps is { } steps && Array.IndexOf(steps, PcCpuClockHz) >= 0) pc.SetCpuClock(PcCpuClockHz);
+        }
+
+        private async Task SavePcPrefsAsync()
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("liteMenu.prefSet", "pcMachine", PcMachineKey);
+                await JS.InvokeVoidAsync("liteMenu.prefSet", "pcCpuClock", PcCpuClockHz.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            catch { }
+        }
+
+        /// <summary>Reads the stored x86 machine choices once (with the Sega ones).</summary>
+        public async Task LoadPcMachinePrefsAsync()
+        {
+            try
+            {
+                var k = await JS.InvokeAsync<string?>("liteMenu.prefGet", "pcMachine");
+                var c = await JS.InvokeAsync<string?>("liteMenu.prefGet", "pcCpuClock");
+                if (!string.IsNullOrEmpty(k) && PcMachineWhyNot(NesEmulator.X86.PcMachinePreset.Find(k)) == null) PcMachineKey = NesEmulator.X86.PcMachinePreset.Find(k).Key;
+                if (long.TryParse(c, out var hz) && hz >= 0) PcCpuClockHz = hz;
+            }
+            catch { }
+        }
+
         /// <summary>Emulator > Recent ROMs: load one of the ROMs the ROM Manager knows by key.</summary>
         public async Task LoadRomByKeyAsync(string key)
         {
