@@ -34,7 +34,7 @@
         <div class="am-head">
             @if (page != null)
             {
-                <button type="button" class="am-back" id="am-back" aria-label="Back" @onclick="(() => { page = page == "pcclock" ? "pcmachine" : null; })">&#8249;</button>
+                <button type="button" class="am-back" id="am-back" aria-label="Back" @onclick="GoBack">&#8249;</button>
             }
             <strong>@Title</strong>
             <button type="button" class="am-close" aria-label="Close" @onclick="Close">&times;</button>
@@ -172,6 +172,7 @@
         catch { left = 0; top = 48; }
     }
 
+    private void GoBack() => page = page == "pcclock" ? "pcmachine" : null;
     private void Close() { open = null; page = null; }
 
     private async Task Do(Func<Task> act, bool close = true)
