@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 
 namespace NesEmulator.X86;
@@ -85,6 +86,7 @@ public sealed class DiskBigBase : IDisposable
                 SHA256.HashData(buf.AsSpan(0, len), parts.AsSpan(i * 32, 32));
                 return buf;
             }, _ => { });
+            System.Threading.Interlocked.Increment(ref FullPasses);
             string fh = "p256:" + Convert.ToHexString(SHA256.HashData(parts));
             _hash = fh; WriteSidecar();
             return fh;
@@ -164,6 +166,7 @@ public sealed class DiskBigBase : IDisposable
             long len = RandomAccess.GetLength(h);
             if (len <= 0 || len % DiskImage.SectorSize != 0) throw new InvalidDataException($"{path}: an x86 disk image is a whole number of 512-byte sectors ({len:N0} bytes)");
             var b = new DiskBigBase(path, h, len, File.GetLastWriteTimeUtc(path).Ticks);
+            b._stamp = FileStamp(h);
             b.ReadSidecar();
             return b;
         }
@@ -258,20 +261,53 @@ public sealed class DiskBigBase : IDisposable
     private string? _legacy, _sha1;
     private string StreamHash(HashAlgorithmName alg)
     {
+        System.Threading.Interlocked.Increment(ref FullPasses);
         using var h = IncrementalHash.CreateHash(alg);
         var buf = new byte[1 << 20];
         for (long off = 0; off < Length; off += buf.Length) { int n = (int)Math.Min(buf.Length, Length - off); ReadDirect(off, buf.AsSpan(0, n)); h.AppendData(buf, 0, n); }
         return Convert.ToHexString(h.GetHashAndReset());
     }
-    /// <summary>"sha256:HEX" of the whole content (states saved before p256 name their disks by it).</summary>
-    public string LegacyHash { get { lock (_idLock) return _legacy ??= "sha256:" + StreamHash(HashAlgorithmName.SHA256); } }
+    /// <summary>Times a base's whole content was read to make one of its identities (tests: a cached one costs none).</summary>
+    public static long FullPasses;
+    /// <summary>"sha256:HEX" of the whole content (states saved before p256 name their disks by it). Made once per file: IMAGE.p256 keeps it,
+    /// trusted only while <see cref="FileStamp"/> says no byte of the file was written since.</summary>
+    public string LegacyHash { get { lock (_idLock) { if (_legacy == null) { _legacy = "sha256:" + StreamHash(HashAlgorithmName.SHA256); WriteSidecar(); } return _legacy; } } }
     /// <summary>SHA-1 of the whole content, lower-case hex (the x86 session's game id: its save file and its states are named by it).</summary>
     public string Sha1 { get { lock (_idLock) { if (_sha1 == null) { _sha1 = StreamHash(HashAlgorithmName.SHA1).ToLowerInvariant(); WriteSidecar(); } return _sha1; } } }
     private readonly object _idLock = new();
     /// <summary>The hash in the form <paramref name="like"/> is written in ("p256:" now, "sha256:" in older states).</summary>
     public string HashLike(string like) => like.StartsWith("sha256:", StringComparison.Ordinal) ? LegacyHash : Hash;
 
-    // ---- IMAGE.p256 (DiskImage.ReadImageFile's sidecar; a sixth line carries the SHA-1): trusted when the size, the time and the sampled check match ----
+    // ---- what the file system knows of the file: its volume, its file id and its change time ----
+    private string _stamp = "";
+#if !BROKENNES_LITE
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct BasicInfo { public long Creation, Access, Write, Change; public uint Attributes, Pad; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct IdInfo { public ulong Volume, IdLow, IdHigh; }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    private static extern bool GetBasicInfo(Microsoft.Win32.SafeHandles.SafeFileHandle file, int kind, out BasicInfo info, int bytes);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    private static extern bool GetIdInfo(Microsoft.Win32.SafeHandles.SafeFileHandle file, int kind, out IdInfo info, int bytes);
+#endif
+    /// <summary>"VOLUME-FILEID-CHANGETIME" of an open file, or "" where there is no such thing (not Windows, a file system without change
+    /// times). The change time moves on every write to the file, also when the writer puts the last-write time back, and a copy or a
+    /// replacement has another file id: a file with the same stamp has the same bytes. (Renaming it moves the time too: it is hashed again.)</summary>
+    public static string FileStamp(Microsoft.Win32.SafeHandles.SafeFileHandle file)
+    {
+#if !BROKENNES_LITE
+        if (!OperatingSystem.IsWindows()) return "";
+        if (!GetBasicInfo(file, 0, out var b, System.Runtime.CompilerServices.Unsafe.SizeOf<BasicInfo>()) || b.Change == 0) return "";
+        if (!GetIdInfo(file, 18, out var i, System.Runtime.CompilerServices.Unsafe.SizeOf<IdInfo>())) return "";
+        return $"{i.Volume:X16}-{i.IdHigh:X16}{i.IdLow:X16}-{b.Change}";
+#else
+        return "";
+#endif
+    }
+
+    // ---- IMAGE.p256 (DiskImage.ReadImageFile's sidecar): the p256 ("-" while nobody needed it) and the SHA-1, trusted when the size, the time
+    // and the sampled check match (and the "id:" line, the file's stamp, does not say this file was written since), and the whole-image SHA-256,
+    // trusted only when the stamp matches ----
     private const string SidecarMagic = "brokennes-p256-cache v1";
     private string SampleHash()
     {
@@ -282,32 +318,60 @@ public sealed class DiskBigBase : IDisposable
         for (int i = 0; i < 64; i++) { long off = (Length - 4096) * i / 63; ReadDirect(off, buf.AsSpan(0, 4096)); h.AppendData(buf, 0, 4096); }
         return Convert.ToHexString(h.GetHashAndReset());
     }
+    private static readonly object _sideLock = new();
+    private static int _sideNo;
+    /// <summary>The sidecar's lines when they are of this very file as it is now, else null. <paramref name="sample"/>: this file's sampled check.</summary>
+    private string[]? ValidSidecar(string side, ref string? sample)
+    {
+        if (!File.Exists(side)) return null;
+        var l = File.ReadAllLines(side);
+        if (l.Length < 5 || l[0] != SidecarMagic || l[1] != Length.ToString() || l[2] != FileTicks.ToString()) return null;
+        // the "id:" line is of this very file, and the file was touched since: nothing in the sidecar counts (a copied sidecar beside a copied
+        // image names another file: its p256 and SHA-1 stay good on size, time and samples, as before)
+        int cut = _stamp.LastIndexOf('-') + 1;
+        if (cut > 0 && l.Skip(5).Any(x => x.StartsWith("id:" + _stamp[..cut], StringComparison.Ordinal) && x != "id:" + _stamp)) return null;
+        return l[3] == (sample ??= SampleHash()) ? l : null;
+    }
+    private void TakeSidecar(string[] l)
+    {
+        if (_hash == null && l[4].StartsWith("p256:", StringComparison.Ordinal) && l[4].Length == 69) _hash = l[4];
+        bool mine = _stamp.Length > 0 && Array.IndexOf(l, "id:" + _stamp, 5) >= 0;
+        for (int i = 5; i < l.Length; i++)
+        {
+            if (_sha1 == null && l[i].StartsWith("sha1:", StringComparison.Ordinal) && l[i].Length == 45) _sha1 = l[i][5..];
+            if (mine && _legacy == null && l[i].StartsWith("sha256:", StringComparison.Ordinal) && l[i].Length == 71) _legacy = l[i];
+        }
+    }
     private void ReadSidecar()
     {
         if (Length < 4 << 20 || Environment.GetEnvironmentVariable("X86_NOHASHCACHE") == "1") return;
         try
         {
             string side = FilePath + ".p256";
-            if (!File.Exists(side)) return;
-            var l = File.ReadAllLines(side);
-            if (l.Length < 5 || l[0] != SidecarMagic || l[1] != Length.ToString() || l[2] != FileTicks.ToString() || !l[4].StartsWith("p256:", StringComparison.Ordinal) || l[3] != SampleHash()) return;
-            _hash = l[4];
-            if (l.Length >= 6 && l[5].StartsWith("sha1:", StringComparison.Ordinal) && l[5].Length == 45) _sha1 = l[5][5..];
-            if (Environment.GetEnvironmentVariable("X86_HASHCACHE_LOG") == "1") Console.WriteLine($"diskimage: base hash from {side}");
+            string? sample = null;
+            if (ValidSidecar(side, ref sample) is not { } l) return;
+            TakeSidecar(l);
+            if (Environment.GetEnvironmentVariable("X86_HASHCACHE_LOG") == "1") Console.WriteLine($"diskimage: base hash from {side}{(_legacy != null ? " (sha256 too)" : "")}");
         }
         catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
     private void WriteSidecar()
     {
-        if (_file == null || _hash == null || Length < 4 << 20 || Environment.GetEnvironmentVariable("X86_NOHASHCACHE") == "1") return;
+        if (_file == null || Length < 4 << 20 || Environment.GetEnvironmentVariable("X86_NOHASHCACHE") == "1") return;
         try
         {
             if (X86Library.IsInLibrary(FilePath!)) return;   // (the asset library is read-only: its sidecars are written by its own copy tool)
-            string side = FilePath + ".p256", tmp = side + ".tmp" + Environment.ProcessId;
-            var lines = new List<string> { SidecarMagic, Length.ToString(), FileTicks.ToString(), SampleHash(), _hash };
-            if (_sha1 != null) lines.Add("sha1:" + _sha1);
-            File.WriteAllLines(tmp, lines);
-            File.Move(tmp, side, true);
+            string side = FilePath + ".p256", tmp = $"{side}.tmp{Environment.ProcessId}-{System.Threading.Interlocked.Increment(ref _sideNo)}";
+            lock (_sideLock)
+            {
+                string? sample = null;
+                if (ValidSidecar(side, ref sample) is { } had) TakeSidecar(had);   // (an identity another base of this file put there stays)
+                var lines = new List<string> { SidecarMagic, Length.ToString(), FileTicks.ToString(), sample ?? SampleHash(), _hash ?? "-" };
+                if (_sha1 != null) lines.Add("sha1:" + _sha1);   // (line 6: where the builds of 2026-12-07 look for it)
+                if (_stamp.Length > 0) { lines.Add("id:" + _stamp); if (_legacy != null) lines.Add(_legacy); }
+                File.WriteAllLines(tmp, lines);
+                File.Move(tmp, side, true);
+            }
         }
         catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
@@ -320,6 +384,14 @@ public sealed class DiskBigBase : IDisposable
     public static Func<string, long, DiskBigBase?>? Resolver;
     internal static DiskBigBase? Find(string hash, long length, IEnumerable<DiskBigBase?> candidates)
     {
+        // a state from before p256: its other disks will be asked for by their whole-image hash next, so theirs are made beside this one
+        if (hash.StartsWith("sha256:", StringComparison.Ordinal))
+        {
+            candidates = candidates.ToList();
+            foreach (var c in candidates)
+                if (c is { FileBacked: true, _legacy: null } && c.Length != length)
+                    System.Threading.Tasks.Task.Run(() => { try { _ = c.LegacyHash; } catch (IOException) { } });   // (a disk that cannot be read says so when it is asked for)
+        }
         foreach (var c in candidates) if (c != null && c.Length == length && c.HashLike(hash) == hash) return c;
         List<DiskBigBase> alive = new();
         lock (_lock) foreach (var w in _known) if (w.TryGetTarget(out var a) && a.Length == length) alive.Add(a);
