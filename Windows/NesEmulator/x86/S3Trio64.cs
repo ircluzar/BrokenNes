@@ -322,6 +322,7 @@ public sealed class S3Trio64
             line.CopyTo(sh);
             switch (bpp)
             {
+                case 1 when PicCopy.Fast: PicCopy.Pal8(line, fr.AsSpan(o, w), _pal); break;
                 case 1: for (int x = 0; x < w; x++) fr[o + x] = _pal[ram[src + x]]; break;
                 case 2:
                     bool r555 = r555k;

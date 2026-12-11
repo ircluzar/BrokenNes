@@ -503,7 +503,8 @@ public sealed class PcSession : IConsoleSession
         // POST frames (a white first picture while the video BIOS initializes, BIOS text) are not part of the seat's look
         if (Seat != null && (_seatBlank > 0 ? _seatBlank-- > 0 : !_seatPicture && (v.Gr[6] & 1) == 0)) { Array.Fill(_frame, 0xff000000u, 0, n); _w = w; _h = h; return; }
         if (Seat != null) _seatPicture = true;
-        for (int i = 0; i < n; i++) _frame[i] = 0xff000000u | (uint)v.Frame[i];
+        if (PicCopy.Fast) PicCopy.Opaque(v.Frame, _frame, n);
+        else for (int i = 0; i < n; i++) _frame[i] = 0xff000000u | (uint)v.Frame[i];
         _w = w; _h = h;
     }
 
