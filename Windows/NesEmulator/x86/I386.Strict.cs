@@ -78,6 +78,7 @@ public sealed partial class I386
         }
         if (Halt) return;
         if (!_jitDone.IsEmpty) JitDrain();
+        if (SuperTier) SuperSample();
         bool ret;
         _trap = false;
         try
