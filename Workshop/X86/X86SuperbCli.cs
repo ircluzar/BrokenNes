@@ -214,6 +214,13 @@ internal static class X86SuperbCli
                 if (c < 5 && i + 1 < nf && calls < (loop ? 2 : 3)) { calls++; CallOp(f, i + 1 + rng.Next(nf - i - 1)); }
                 else if (c == 5 && (!quiet || rng.Next(8) == 0)) { f.Db(0xCD, rng.Next(8) switch { 0 => 0x81, 1 => 0x82, 2 => 0x83, _ => 0x80 }); }
                 else if (c == 6 && imms.Count > 0 && rng.Next(quiet ? 24 : 3) == 0) f.Db(0x83, 0x05).D32(imms[rng.Next(imms.Count)]).Db(rng.Next(3) == 0 ? 0 : 1);   // add dword [code imm], 0 / 1
+                else if (c == 8 && rng.Next(quiet ? 12 : 4) == 0)
+                {   // the code right ahead is patched: add dword [the imm32 below], 1 or 0x11; ...; alu r,imm32
+                    f.Db(0x83, 0x05); int at = f.B.Count; f.D32(0).Db(rng.Next(2) == 0 ? 1 : 0x11);
+                    if (rng.Next(2) == 0) Plain(f);
+                    f.Db(0x81, 0xC0 | rng.Next(8) << 3 | rng.Next(4)); uint im = f.Here; f.D32((uint)rng.Next(5000));
+                    for (int q = 0; q < 4; q++) f.B[at + q] = (byte)(im >> (8 * q));
+                }
                 else if (c == 7)
                 {   // Jcc to a stub on another page that jumps back
                     int pg = rng.Next(CodePages); uint sAt = 0x400000 + (uint)pg * 0x1000;
@@ -307,7 +314,12 @@ internal static class X86SuperbCli
             u.Db(0xBE).D32(Data); CallOp(u, j);
             if (rng.Next(quiet ? 12 : 4) == 0) u.Db(0xCD, 0x80 + rng.Next(4));
         }
-        u.Jmp(l0); u.Put(m);
+        if (limit)
+        {   // the limited CS and the flat one in turns (what is past the limit compiles under the flat one): inc [n]; test byte [n],8; jz +7; jmp 08:l0; jmp 30:l0
+            u.Db(0xFF, 0x05).D32(Vars + 0x64).Db(0xF6, 0x05).D32(Vars + 0x64).Db(0x08, 0x74, 0x07, 0xEA).D32(l0).Db(0x08, 0x00, 0xEA).D32(l0).Db(0x30, 0x00);
+        }
+        else u.Jmp(l0);
+        u.Put(m);
         Array.Clear(stubN);
     }
     private static readonly int[] stubN = new int[CodePages];
