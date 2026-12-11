@@ -49,8 +49,9 @@ C:\BrokenNes-tools\x86\tests\topbench, see SOURCES.md there): the CPI and the RE
 ### Booting FreeDOS on them
 The FreeDOS 1.4 Lite image's KERNEL.SYS is the 386 build; on the 8088 / 286 it stops with "To use FreeDOS on this processor please obtain a
 compatible build" (its own CPU check sees a pre-386: correct). The same image carries KERNL86.SYS in \PACKAGES\BASE\KERNEL.ZIP:
-`tools/x86-tests/oldbench.sh` puts it on the disk as KERNEL.SYS. FreeCOM 0.86 runs on both. The app's own FreeDOS disks still carry the 386 kernel
-(open item: pick KERNL86.SYS for the pre-386 machines when the app builds a DOS disk).
+`tools/x86-tests/oldbench.sh` puts it on the disk as KERNEL.SYS. FreeCOM 0.86 runs on both. The app's own DOS-program disks
+(`PcDisks.ForProgram(..., pre386)`, from `PcSession` on dos-xt / dos-at) put KERNL86.SYS on as KERNEL.SYS (no download); their game id is `exe86<sha1>`, so a
+pre-386 disk and save never mix with the 386 one. Proof: `--x86cpu --dos HELLO.COM --machine dos-xt|dos-at` (port E9h "HELLO86 END": dos-xt 744 frames, dos-at 224).
 
 ## Proof (2026-12-10)
 
@@ -79,7 +80,7 @@ Existing models bit-exact: same state hash on main and this branch for a FreeDOS
 dos-486, win98-p166, win98-p2, win98-p3-866 (JIT on). win2k-p3-866 differs, but main against itself differs too (two runs of the main build: two hashes), so that run is not deterministic today; `--x86cpu` (cpuvec, gating, the new pre-386 checks) and `--x86test` pass.
 
 ## Open
-- The app's DOS disk builder should put KERNL86.SYS on disks for dos-xt / dos-at.
+- Loading a state saved at another clock moves the running clock but not `PcCpuClockHz`: the next cold start uses the clock picked in the menu.
 - 8086 segment wrap at offset FFFFh; the XT's lack of an A20 gate is not enforced (the AT board's KBC is there).
 - No 8087 / 287 (ESC is a no-op on the XT, the 286 behaves as the 386 without a 387).
 - NEC V20 / V30 (186 opcodes on an XT, 8080 mode) would be a cheap next model; 386SX (the plan's dos-386sx) too.
