@@ -350,6 +350,7 @@ internal static class BugRingMemCli
         }
         saving?.Wait();
         if (ring.Attached) { var d = ring.Capture(); Console.WriteLine($"capture at the end: {d.Frames} frames from {d.Start}, start state {(d.StartState?.Length ?? 0) >> 20} MB{(d.NoMovieWhy is { Length: > 0 } nm ? "; " + nm : "")}"); }
+        if (DiskImage.Prof) Console.WriteLine(DiskImage.ProfReport() + $" GC pause {GC.GetTotalPauseDuration().TotalMilliseconds:F0} ms; gen0/1/2 {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}; spilled {s.Machine.Hdd[0]?.SpilledSectors ?? 0}");
         Console.WriteLine($"done: {frames} frames in {sw.Elapsed.TotalSeconds:F0} s{(ring.StateError.Length > 0 ? "; " + ring.StateError : "")}");
         return 0;
     }
