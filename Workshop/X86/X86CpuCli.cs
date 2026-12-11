@@ -150,6 +150,15 @@ internal static class X86CpuCli
         {   // a DOS program on the FreeDOS disk, once per model: its port E9h output (CPUDET.COM prints its findings there)
             var prog = File.ReadAllBytes(dos);
             int frames = int.Parse(Arg(args, "--frames") ?? "3000");
+            if (Arg(args, "--machine") is string mach)
+            {   // --machine dos-xt / dos-at: the app's own disk for that board (PcSession builds it; pre-386 boards get the 8086 kernel), its CPU
+                var ses = new PcSession(prog, Path.GetFileName(dos), machine: mach);
+                int f = 0;
+                for (; f < frames && !ses.Machine.DebugPort.ToString().Contains("END"); f++) ses.RunFrame();
+                Console.WriteLine($"== {ses.MachineKey} {ses.CpuModelNow?.Id}: {f} frames{(ses.Machine.Stopped != null ? ", STOPPED " + ses.Machine.Stopped : "")}");
+                foreach (var l in ses.Machine.DebugPort.ToString().Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries)) Console.WriteLine("   " + l);
+                return ses.Machine.DebugPort.ToString().Contains("END") ? 0 : 1;
+            }
             foreach (var m in models)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();

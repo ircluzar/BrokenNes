@@ -594,7 +594,7 @@ public sealed partial class I386
         string id = r.ReadString(); long clk = r.ReadInt64();
         if (id == Model.Id && clk != Model.ClockHz && Model.ClockSteps != null) SetClockHz(clk);   // a clock-step model: the state's clock (the machine's IPS comes with it)
         if (id != Model.Id || clk != Model.ClockHz)
-            throw new System.IO.InvalidDataException($"the state is for CPU {id} at {clk / 1_000_000} MHz, this machine has {Model.Id} at {Model.ClockHz / 1_000_000} MHz");
+            throw new System.IO.InvalidDataException($"the state is for CPU {id} at {CpuModel.MhzText(clk)} MHz, this machine has {Model.Id} at {CpuModel.MhzText(Model.ClockHz)} MHz");
         Cr4 = r.ReadUInt32(); _tscOffset = r.ReadInt64(); _msrCesr = r.ReadUInt32(); _msrCtr0Lo = r.ReadUInt32(); _msrCtr1Lo = r.ReadUInt32();
         LoadFpu(r);
         if (_has686)

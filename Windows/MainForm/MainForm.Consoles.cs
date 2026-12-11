@@ -504,10 +504,10 @@ namespace BrokenNes.Windows
         /// <summary>Console > x86 machine > CPU clock: the running PC changes clock at once (guest time continuous); the choice is kept for the next start.</summary>
         private bool SetPcCpuClock(long hz)
         {
-            var m = NesEmulator.X86.PcMachinePreset.Find(config.PcMachine).Cpu;
-            if (m?.ClockSteps == null) return false;
+            var m = session is NesEmulator.X86.PcSession live ? live.CpuModelNow : NesEmulator.X86.PcMachinePreset.Find(config.PcMachine).Cpu;
+            if (m?.ClockSteps == null || System.Array.IndexOf(m.ClockSteps, hz) < 0) return false;
             Helpers.ConfigHelper.Update(config, c => c.PcCpuClockHz = hz);
-            if (session is NesEmulator.X86.PcSession pc) { pc.SetCpuClock(hz); consoleNote = $"CPU clock {NesEmulator.X86.CpuModel.MhzText(hz)} MHz"; UpdateConsoleTitle(); }
+            if (session is NesEmulator.X86.PcSession pc) { bool ok; lock (emulationLock) ok = pc.SetCpuClock(hz); if (!ok) return false; consoleNote = $"CPU clock {NesEmulator.X86.CpuModel.MhzText(hz)} MHz"; UpdateConsoleTitle(); }
             return true;
         }
 
@@ -630,7 +630,7 @@ namespace BrokenNes.Windows
             currentRomPath = romPath ?? romName;
             Helpers.ConfigHelper.Update(config, c => c.SelectedConsole = Consoles.Key(console));
             FarmAttach(s, rom, romName);        // record the game from its power-on (before the save RAM is loaded, so the farm can note it)
-            if (s is NesEmulator.X86.PcSession pcClk && config.PcCpuClockHz > 0) pcClk.SetCpuClock(config.PcCpuClockHz);   // the clock picked in CPU clock (8088 / 286 machines)
+            if (s is NesEmulator.X86.PcSession pcClk && config.PcCpuClockHz > 0 && pcClk.CpuModelNow?.ClockSteps is { } steps && System.Array.IndexOf(steps, config.PcCpuClockHz) >= 0) pcClk.SetCpuClock(config.PcCpuClockHz);   // the clock picked in CPU clock (8088 / 286 machines)
             LoadSessionSave();
             if (s is NesEmulator.X86.PcSession { Seat: not null, SavesMismatch: true } && SessionSavePath(s) is string sp && File.Exists(sp))
             {

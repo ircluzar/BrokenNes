@@ -68,8 +68,9 @@ public sealed class PcSession : IConsoleSession
         {
             string fd = PcDisks.FindFreeDos() ?? throw new FileNotFoundException($"a DOS program needs the FreeDOS boot disk ({PcDisks.FreeDosImageName} in the app's x86/freedos folder, or BROKENNES_FREEDOS); open a disk image instead");
             Program = PcDisks.DosName(fileName);
-            GameId = "exe" + ConsoleSessions.Sha1(image);   // the program's id: the disk made for it (and its save) is the same every time
-            image = PcDisks.ForProgram(File.ReadAllBytes(fd), image, fileName, PcSound.DosEnv(apu));   // the card's SET BLASTER / ULTRASND, fixed at creation (a live swap does not rewrite it)
+            bool pre386 = _model is { Pre386: true };
+            GameId = (pre386 ? "exe86" : "exe") + ConsoleSessions.Sha1(image);   // the program's id: the disk made for it (and its save) is the same every time (8088 / 286: its own disk, the 8086 kernel)
+            image = PcDisks.ForProgram(File.ReadAllBytes(fd), image, fileName, PcSound.DosEnv(apu), pre386);   // the card's SET BLASTER / ULTRASND, fixed at creation (a live swap does not rewrite it)
         }
         else if (DiskRef.Is(image))
         {   // a big hard disk image by name (DiskRef): the file is read on demand, never whole into memory; the same id as its bytes gave
