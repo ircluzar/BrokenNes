@@ -44,7 +44,7 @@ C:\BrokenNes-tools\x86\tests\topbench, see SOURCES.md there): the CPI and the RE
   rate comes with the state); a fixed-clock model still refuses one.
 - Desktop: Console > x86 machine > CPU clock (the steps, checked = current) and Turbo (slow / fast). A change applies to the running PC at once (no
   restart) and is kept in the config (`PcCpuClockHz`, cleared when the preset changes); the next start of that machine uses it.
-- Lite: nothing yet (Lite has no x86 machine menu at all; the session API above is what it needs). See docs/projects/lite-align-plan.md, x86 items.
+- Lite: Console > x86 machine (DOS machines; Windows machines greyed, desktop only), CPU clock and Turbo, plus a TURBO key on the PC touch pad. Stored as Lite prefs pcMachine / pcCpuClock; a clock change is queued and applied by the frame loop before the next frame (Emulator.LiteMenu.cs). lite-align-plan.md X2.
 
 ### Booting FreeDOS on them
 The FreeDOS 1.4 Lite image's KERNEL.SYS is the 386 build; on the 8088 / 286 it stops with "To use FreeDOS on this processor please obtain a
@@ -84,4 +84,3 @@ dos-486, win98-p166, win98-p2, win98-p3-866 (JIT on). win2k-p3-866 differs, but 
 - 8086 segment wrap at offset FFFFh; the XT's lack of an A20 gate is not enforced (the AT board's KBC is there).
 - No 8087 / 287 (ESC is a no-op on the XT, the 286 behaves as the 386 without a 387).
 - NEC V20 / V30 (186 opcodes on an XT, 8080 mode) would be a cheap next model; 386SX (the plan's dos-386sx) too.
-- Lite UI (see above).
