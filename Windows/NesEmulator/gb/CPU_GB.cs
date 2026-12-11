@@ -364,7 +364,10 @@ public sealed class CPU_GB : IGbCpu
             case 0xF8: { sbyte e = (sbyte)Fetch(); HL = SpPlus(e); bus.Idle(); return; }
             case 0xF9: SP = HL; bus.Idle(); return;
             case 0xF3: Ime = false; imePending = false; return;                                                           // DI
-            case 0xFB: imePending = true; return;                                                                         // EI
+            // EI while IME is already on, or right after an EI that turns it on at the end of this one, does nothing: it does not
+            // carry a second enable past an interrupt dispatch (EI;EI then an interrupt: the handler runs with IME off, SameBoy
+            // ime_toggle). Batman (DMG) relies on it: its timer handler ends EI;EI, a VBlank taken there must not let a STAT in.
+            case 0xFB: if (!Ime && !eiBeforeThis) imePending = true; return;                                              // EI
             default:
                 // $D3 $DB $DD $E3 $E4 $EB $EC $ED $F4 $FC $FD: the real CPU locks up until power-off.
                 Locked = true; return;
