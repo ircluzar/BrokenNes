@@ -39,6 +39,9 @@ public sealed record PcConfig
 
     public static readonly PcConfig Default = new();
     public static readonly PcConfig Dos386 = new() { CpuGen = 3 };
+    /// <summary>The XT / AT boards of the 8088 / 286 machines (x86old lane): 1 MB (DOS sees 640 KB), BIOS disks. CpuGen stays 3: it only
+    /// builds the legacy core, and these machines always carry their CPU model.</summary>
+    public static readonly PcConfig DosOld = new() { CpuGen = 3, MemoryMB = 1 };
     public static readonly PcConfig Dos486 = new() { CpuGen = 4, MemoryMB = 16, Storage = PcStorage.Ide };
     public static readonly PcConfig Win98 = new() { CpuGen = 5, MemoryMB = 64, Storage = PcStorage.Ide, BootOrder = "CHF", Bus = PcBus.Pci430TX };
     public static readonly PcConfig Win98Voodoo = Win98 with { Voodoo = true };
@@ -52,7 +55,7 @@ public sealed record PcConfig
 
     public static PcConfig Preset(string name) => name.ToUpperInvariant() switch
     {
-        "DEFAULT" => Default, "DOS-386" => Dos386, "DOS-486" => Dos486, "WIN98-P166" or "WIN98" => Win98, "WIN98-P166-VOODOO" => Win98Voodoo, "WIN98-P166-VIRGE" => Win98, "WIN98-P166-NANO" => Win98Nano, "WIN98-P166-VOODOO-NANO" => Win98VoodooNano,
+        "DEFAULT" => Default, "DOS-386" => Dos386, "DOS-XT" or "DOS-AT" => DosOld, "DOS-486" => Dos486, "WIN98-P166" or "WIN98" => Win98, "WIN98-P166-VOODOO" => Win98Voodoo, "WIN98-P166-VIRGE" => Win98, "WIN98-P166-NANO" => Win98Nano, "WIN98-P166-VOODOO-NANO" => Win98VoodooNano,
         // the Pentium II 400 machines: the same board (the CPU model comes from PcMachinePreset), so a P166 disk boots on either
         "WIN98-P2" => Win98, "WIN98-P2-VOODOO" => Win98Voodoo, "WIN98-P2-NANO" => Win98Nano, "WIN98-P166-NANO-256" or "WIN98-P2-NANO-256" => Win98Nano256, "WIN98-P166-GEFORCE" => Win98, "WIN98-P166-GEFORCE-NANO" => Win98Nano,
         "WIN98-P166-VOODOO-X2" or "WIN98-P2-VOODOO-X2" => Win98VoodooHd(2), "WIN98-P166-VOODOO-X3" or "WIN98-P2-VOODOO-X3" => Win98VoodooHd(3),
@@ -60,7 +63,7 @@ public sealed record PcConfig
         // the Pentium III 866 machines: the same board again (a P166 / P2 disk boots on them)
         "WIN98-P3-866" => Win98, "WIN98-P3-866-NANO" => Win98Nano, "WIN98-P3-866-NANO-256" => Win98Nano256, "WIN98-P3-866-FX5200" => Win98 with { MemoryMB = 256 }, "WIN2K-P3-866" => Win98 with { MemoryMB = 256 },
         "WIN98-P166-WIDE" => Win98 with { VramMB = 16 }, "WIN98-P166-WIDE-NANO" => Win98Nano with { VramMB = 16 },
-        _ => throw new ArgumentException($"no x86 machine preset '{name}' (DEFAULT, DOS-386, DOS-486, WIN98-P166)"),
+        _ => throw new ArgumentException($"no x86 machine preset '{name}' (DEFAULT, DOS-XT, DOS-AT, DOS-386, DOS-486, WIN98-P166)"),
     };
 
     public void Validate()
@@ -100,8 +103,9 @@ public sealed record PcConfig
 }
 
 /// <summary>A whole machine the app offers (the desktop's "x86 machine" menu): the board config, the CPU model and the video card.</summary>
-public sealed record PcMachinePreset(string Key, string Label, PcConfig Config, CpuModel? Cpu, PcVideo Video)
+public sealed record PcMachinePreset(string Key, string Label, PcConfig Config, CpuModel? Cpu, PcVideo Video, string? Ppu = null)
 {
+    // Ppu: the board's own picture chip (an x86 PPU id), used when the session was asked for the default "VGA" (dos-xt: the CGA)
     public const string ClassicKey = "classic";
     public bool IsClassic => Key == ClassicKey;
 
@@ -109,6 +113,8 @@ public sealed record PcMachinePreset(string Key, string Label, PcConfig Config, 
     public static readonly PcMachinePreset[] All =
     {
         new(ClassicKey, "Classic (486-class, VGA)", PcConfig.Default, null, PcVideo.Vga),
+        new("dos-xt", "DOS XT 8088 4.77 MHz (turbo 8), CGA, 640 KB", PcConfig.DosOld, CpuModel.I8088, PcVideo.Vga, "PCEM_CGA"),
+        new("dos-at", "DOS AT 286 12 MHz (turbo 8/12), VGA, 1 MB", PcConfig.DosOld, CpuModel.I80286, PcVideo.Vga),
         new("dos-386", "DOS 386DX-33, VGA", PcConfig.Dos386, CpuModel.I386DX, PcVideo.Vga),
         new("dos-486", "DOS 486DX2-66, VGA, IDE", PcConfig.Dos486, CpuModel.I486DX2, PcVideo.Vga),
         new("win98-p166", "Win98 Pentium MMX 166, S3 Trio64, PCI", PcConfig.Win98, CpuModel.PentiumMmx, PcVideo.S3Trio64),

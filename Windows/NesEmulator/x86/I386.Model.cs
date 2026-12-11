@@ -18,7 +18,7 @@ public sealed record CpuModel
     /// <summary>Short id: LEGACY, 386DX, 486DX, 486DX2, 486DX4, P55C.</summary>
     public string Id { get; init; } = "LEGACY";
     public string Name { get; init; } = "tiny386 486-class";
-    /// <summary>3 = 386, 4 = 486, 5 = Pentium.</summary>
+    /// <summary>1 = 8086 / 8088, 2 = 80286, 3 = 386, 4 = 486, 5 = Pentium, 6 = P6.</summary>
     public int Gen { get; init; } = 4;
     /// <summary>The tiny386 behaviour of the original x86 console (no gating, no FPU). Every other flag is ignored when set.</summary>
     public bool Legacy { get; init; }
@@ -40,19 +40,58 @@ public sealed record CpuModel
     /// <summary>Average core clocks per instruction of this generation (the timing model: instructions per second = clock / CPI).</summary>
     public double Cpi { get; init; } = 1.0;
 
+    /// <summary>8088: the 8-bit external bus (every word transfer is two bus cycles of 4 clocks).</summary>
+    public bool Bus8 { get; init; }
+    /// <summary>The clocks this model is offered at (Hz), slowest first; null = the clock is fixed by the preset (Parse "@MHz" still works).
+    /// A model with steps can change its clock on a running machine (PcMachine.SetCpuClock, the desktop's CPU clock menu).</summary>
+    public long[]? ClockSteps { get; init; }
+    /// <summary>The turbo button: the slow and the fast clock (Hz) a board of this model switched between (0 = no turbo button).</summary>
+    public long TurboSlowHz { get; init; }
+    public long TurboFastHz { get; init; }
+    /// <summary>True for the 8086 / 8088 / 80286 (no 386 opcodes, no 32-bit operands, real-mode-era FLAGS).</summary>
+    public bool Pre386 => !Legacy && Gen <= 2;
+
     /// <summary>The emulated instruction rate: the machine's InstructionsPerSecond for this model at its clock.</summary>
     public long Ips => Legacy ? 20_000_000 : Math.Max(1, (long)Math.Round(ClockHz / Cpi));
 
     public uint FlagsMask => Legacy ? (Gen == 3 ? 0x37fd7u : Gen == 4 ? 0x77fd7u : 0x277fd7u)
+        : Gen <= 2 ? 0x0fd7u   // 8086 / 286 real mode: bits 12-15 (IOPL, NT) cannot be written (the 286 in protected mode: I386 widens it to 7FD7h)
         : Cpuid ? 0x277fd7u : Ops486 ? 0x77fd7u : 0x37fd7u;
 
     public CpuModel WithClock(int mhz) => this with { ClockHz = mhz * 1_000_000L, Name = $"{BaseName} {mhz} MHz" };
+    /// <summary>This model at another clock in Hz (4.77 MHz = 4_772_727: the PC's 14.31818 MHz crystal / 3).</summary>
+    public CpuModel WithClockHz(long hz) => this with { ClockHz = hz, Name = $"{BaseName} {MhzText(hz)} MHz" };
+    public static string MhzText(long hz) => hz % 1_000_000 == 0 ? (hz / 1_000_000).ToString() : (hz / 1e6).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
     private string BaseName => Name.Contains(" MHz") ? Name[..Name.LastIndexOf(' ', Name.Length - 5)] : Name;
 
     // ---- presets ----
 
     /// <summary>The original x86 console's CPU (gen 4 unless told otherwise).</summary>
     public static CpuModel LegacyModel(int gen = 4) => new() { Id = "LEGACY", Name = "tiny386 486-class", Gen = gen, Legacy = true };
+
+    // ---- the pre-386 chips (x86old lane, 2026-12-10): real-mode PCs for old DOS games at their real speed ----
+    // CPI (clocks per average instruction), from the chips' published instruction rates (sources in docs/projects/x86-old-cpus.md):
+    //   8086 5 MHz ~0.33 MIPS (Intel) = CPI 15; the 8088's 8-bit bus starves its 4-byte prefetch queue: ~25-30 % slower on real code
+    //   (IBM PC 5150 4.77 MHz ~0.25-0.3 MIPS), CPI 19; 80286 ~0.21 instructions per clock (12.5 MHz 2.66 MIPS), CPI 4.8.
+    //   Then checked against TOPBENCH's DATABASE.INI scores of real IBM PC / XT / AT machines (tools/x86-tests/dosbench.sh).
+    public const long Xt477 = 4_772_727;   // 14.31818 MHz / 3
+    /// <summary>Intel 8088 (IBM PC / XT): 4.77 MHz, turbo XT boards 8 / 10 MHz. No 186 / 286 / 386 opcodes, no #UD (undefined opcodes alias
+    /// to defined ones), FLAGS bits 12-15 read as 1, shift counts not masked, PUSH SP pushes the new SP.</summary>
+    public static CpuModel I8088 => new()
+    {
+        Id = "8088", Name = "Intel 8088 4.77 MHz", Gen = 1, Bus8 = true, ClockHz = Xt477, Cpi = 12.8,
+        ClockSteps = new[] { Xt477, 7_159_090, 8_000_000, 9_545_454, 10_000_000 }, TurboSlowHz = Xt477, TurboFastHz = 8_000_000,
+    };
+    /// <summary>Intel 8086 (16-bit bus: the 8088's core without the prefetch starvation), 4.77 / 8 / 10 MHz (AT&amp;T 6300, Compaq Deskpro, Amstrad PC1512 at 8).</summary>
+    public static CpuModel I8086 => I8088 with { Id = "8086", Name = "Intel 8086 8 MHz", Bus8 = false, ClockHz = 8_000_000, Cpi = 9.5, TurboFastHz = 8_000_000 };
+    /// <summary>Intel 80286 (IBM AT): 6 / 8 / 10 / 12 / 16 / 20 MHz, turbo AT boards 8 / 12. 186 + 286 opcodes (PUSHA, ENTER, IMUL imm, shift imm,
+    /// INS / OUTS, BOUND, 0F 00-03 + 06), #UD on the rest; real mode FLAGS bits 12-15 read as 0; protected mode through LMSW (the 386
+    /// core's protected mode with the 386-only opcodes gated: see docs/projects/x86-old-cpus.md for what differs from a real 286).</summary>
+    public static CpuModel I80286 => new()
+    {
+        Id = "286", Name = "Intel 80286 12 MHz", Gen = 2, ClockHz = 12_000_000, Cpi = 5.1,
+        ClockSteps = new[] { 6_000_000L, 8_000_000, 10_000_000, 12_000_000, 16_000_000, 20_000_000 }, TurboSlowHz = 8_000_000, TurboFastHz = 12_000_000,
+    };
 
     // CPI: 386 ~4.4 clocks per instruction on DOS integer code, 486 ~2 (1-clock ALU ops, cache hits), Pentium ~1.1 (U/V pairing on
     // compiler output). Calibrated against published Dhrystone / TopBench scores, not per opcode (open issue: a per-opcode table).
@@ -124,21 +163,30 @@ public sealed record CpuModel
         if (at >= 0) { id = s[..at]; mhz = s[(at + 1)..]; }
         CpuModel? m = id.ToUpperInvariant() switch
         {
+            "8088" or "XT" or "PC" => I8088, "8086" => I8086, "286" or "80286" or "AT" => I80286,
             "LEGACY" => LegacyModel(), "386DX" or "386" => I386DX, "386DX+387" => I386DXFpu, "486DX" or "486" => I486DX,
             "486DX2" => I486DX2, "486DX4" => I486DX4, "P55C" or "PMMX" or "P166MMX" or "PENTIUMMMX" => PentiumMmx,
             "P2" or "PII" or "P2-400" or "DESCHUTES" or "PENTIUMII" => PentiumII,
             "P3" or "PIII" or "P3-866" or "COPPERMINE" or "PENTIUMIII" => PentiumIII, "P3NT" or "P3-866-NT" => PentiumIIINt, _ => null,
         };
         if (m == null) return null;
-        if (mhz.Length > 0) { if (m.Legacy || !int.TryParse(mhz, out int f) || f < 1 || f > 2000) return null; m = m.WithClock(f); }
+        if (mhz.Length > 0)
+        {
+            if (m.Legacy || !double.TryParse(mhz, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double f) || f < 1 || f > 2000) return null;
+            m = f == Math.Floor(f) ? m.WithClock((int)f) : m.WithClockHz(f is > 4.76 and < 4.78 ? Xt477 : (long)Math.Round(f * 1e6));
+        }
         return m;
     }
 }
 
 public sealed partial class I386
 {
-    public readonly CpuModel Model;
+    /// <summary>The CPU model. Only its clock ever changes on a running core (<see cref="SetClockHz"/>, models with <see cref="CpuModel.ClockSteps"/>).</summary>
+    public CpuModel Model { get; private set; }
     // the model's flags, read once (the interpreter and the compiled blocks test these fields only)
+    private readonly bool _old, _is8086, _is286;   // 8086 / 8088 / 286 (x86old lane): interpreter only, OldOp for the opcodes they lack or alias
+    private readonly bool[] _pfx;                  // the prefix table: the pre-386 chips have no FS / GS / operand / address size prefixes
+    private readonly byte[]? _oldOp;               // non-zero = the opcode goes to OldOp (null on every 386+ model)
     private readonly bool _legacy, _hasFpu, _has486, _hasCpuid, _has586, _hasMmx, _has686, _hasSse;
 
     /// <summary>The clock RDTSC reads, in instructions (the machine passes its own: instructions + idle time); null = <see cref="Cycle"/>.</summary>
@@ -156,11 +204,16 @@ public sealed partial class I386
     private static long[]? RepCosts(CpuModel m)
     {
         if (m.Legacy) return null;
-        var c = RepClocks[Math.Clamp(m.Gen, 3, 6) - 3];
+        var c = m.Gen <= 2 ? OldRepClocks(m) : RepClocks[Math.Clamp(m.Gen, 3, 6) - 3];
         var r = new long[c.Length];
         for (int i = 0; i < c.Length; i++) r[i] = (long)Math.Round(c[i] / m.Cpi * 65536);
         return r;
     }
+
+    /// <summary>REP iteration clocks of the 8086 / 8088 / 286 (Intel's tables: MOVS STOS LODS SCAS CMPS INS OUTS; the 8088 pays 4 more clocks per
+    /// word it moves over its 8-bit bus: word forms are what REP loops mostly use, so the word cost is charged).</summary>
+    private static int[] OldRepClocks(CpuModel m) => m.Gen == 2 ? new[] { 5, 4, 6, 10, 11, 5, 5 }
+        : m.Bus8 ? new[] { 22, 13, 15, 17, 27, 8, 8 } : new[] { 17, 10, 13, 15, 22, 8, 8 };
 
     /// <summary>Charges the iterations of a REP string instruction past its first (no state: the fraction is dropped per instruction).</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -221,11 +274,43 @@ public sealed partial class I386
         op = t; op0f = t2;
         mul = new[] { U(12, 13, 11, 4), U(22, 26, 11, 5), U(38, 42, 10, 5) };
         div = new[] { U(14, 16, 17, 17), U(22, 24, 25, 25), U(38, 40, 41, 41) };
+        if (m.Gen <= 2) OldOpCosts(m, t, t2, mul, div);
+    }
+
+    /// <summary>The 8086 / 8088 / 286 columns of the class table (Intel iAPX 86/88 and 80286 manuals, real mode; the 8088 column adds 4 clocks per
+    /// word moved over its 8-bit bus). Replaces the 386 column BuildOpCosts used for them; every other model's table is untouched.</summary>
+    private static void OldOpCosts(CpuModel m, byte[] t, byte[] t2, byte[] mul, byte[] div)
+    {
+        bool g2 = m.Gen == 2, b8 = m.Bus8;
+        double cpi = m.Cpi;
+        // c86 = 8086 clocks, w = words moved (the 8088 adds 4 each), c286 = 286 clocks
+        byte O(int c86, int w, int c286) { int c = g2 ? c286 : c86 + (b8 ? 4 * w : 0); return (byte)Math.Clamp((int)Math.Round(c / cpi) - 1, 0, 255); }
+        Array.Clear(t); Array.Clear(t2);
+        void S(byte v, params int[] ops) { foreach (int o in ops) t[o] = v; }
+        S(O(0, 0, 21), 0x69, 0x6b);                                   // IMUL r, rm, imm (186+)
+        S(O(2, 0, 2), 0x8e);                                          // MOV Sreg
+        S(O(16, 2, 7), 0xc4, 0xc5);                                   // LES / LDS
+        S(O(28, 2, 13), 0x9a); S(O(15, 0, 11), 0xea);                 // CALL / JMP far
+        S(O(26, 2, 15), 0xca, 0xcb); S(O(24, 3, 17), 0xcf);           // RETF, IRET
+        S(O(51, 5, 23), 0xcc, 0xcd, 0xce);                            // INT
+        S(O(0, 0, 17), 0x60); S(O(0, 0, 19), 0x61);                   // PUSHA / POPA
+        S(O(0, 0, 11), 0xc8); S(O(0, 0, 5), 0xc9);                    // ENTER / LEAVE
+        S(O(17, 0, 8), 0xe2); S(O(18, 0, 8), 0xe0, 0xe1); S(O(18, 0, 8), 0xe3);   // LOOP / LOOPcc / JCXZ (taken)
+        S(O(10, 0, 5), 0xe4, 0xe5); S(O(8, 0, 5), 0xec, 0xed); S(O(10, 0, 3), 0xe6, 0xe7); S(O(8, 0, 3), 0xee, 0xef);   // IN / OUT
+        S(O(10, 1, 3), 0x9c); S(O(8, 1, 5), 0x9d);                    // PUSHF / POPF
+        S(O(83, 0, 16), 0xd4); S(O(60, 0, 14), 0xd5); S(O(11, 0, 5), 0xd7);   // AAM / AAD / XLAT
+        S(O(4, 0, 3), 0x27, 0x2f); S(O(8, 0, 3), 0x37, 0x3f);       // DAA DAS / AAA AAS
+        S(O(18, 2, 5), 0xa4, 0xa5); S(O(11, 1, 3), 0xaa, 0xab); S(O(12, 1, 5), 0xac, 0xad);   // MOVS / STOS / LODS (one)
+        S(O(15, 1, 7), 0xae, 0xaf); S(O(22, 2, 8), 0xa6, 0xa7); S(O(0, 0, 5), 0x6c, 0x6d, 0x6e, 0x6f);
+        S(O(19, 1, 7), 0xe8); S(O(15, 0, 7), 0xe9, 0xeb); S(O(20, 1, 11), 0xc3); S(O(10, 0, 5), 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f);   // CALL / JMP / RET (the queue refills) / Jcc (taken or not: the mean)
+        if (g2) { t2[0x00] = t2[0x01] = O(0, 0, 17); t2[0x02] = t2[0x03] = O(0, 0, 14); }   // the 286's 0F group (SLDT .. LMSW, LAR / LSL)
+        mul[0] = O(70, 0, 13); mul[1] = O(118, 0, 21); mul[2] = mul[1];
+        div[0] = O(80, 0, 14); div[1] = O(144, 0, 22); div[2] = div[1];
     }
 
     /// <summary>A memory operand (ModRM with mod != 3, LEA too): address generation and the cache / bus, extra clock units (0 = legacy).</summary>
     private readonly int _memCost;
-    private static int MemCost(CpuModel m) => m.Legacy ? 0 : Math.Max(0, (int)Math.Round((m.Gen <= 3 ? 4 : m.Gen == 4 ? 6 : m.Gen == 5 ? 3 : 1) / m.Cpi));
+    private static int MemCost(CpuModel m) => m.Legacy ? 0 : Math.Max(0, (int)Math.Round((m.Gen == 1 ? (m.Bus8 ? 13 : 9) : m.Gen == 2 ? 3 : m.Gen <= 3 ? 4 : m.Gen == 4 ? 6 : m.Gen == 5 ? 3 : 1) / m.Cpi));
 
     private static int SizeIdx(int bits) => bits == 8 ? 0 : bits == 16 ? 1 : 2;
 
@@ -253,6 +338,7 @@ public sealed partial class I386
     private bool ModelAllows0F(uint b1)
     {
         // only called for a non-legacy model; true = the opcode exists on this chip
+        if (_old) return b1 is 0x00 or 0x01 or 0x02 or 0x03 or 0x06;   // the 286 (the 8086 never gets here: 0F is POP CS)
         switch (b1)
         {
             case 0x08: case 0x09: return _has486;
@@ -272,6 +358,58 @@ public sealed partial class I386
         }
         return true;
     }
+
+    /// <summary>A new clock for a model that offers clock steps (the MHz picker / turbo button). The machine follows with
+    /// PcMachine.SetIps(Model.Ips) (PcMachine.SetCpuClock does both): CPI and the class tables do not depend on the clock, so only the
+    /// instruction rate and the TSC scale move.</summary>
+    public bool SetClockHz(long hz)
+    {
+        if (Model.Legacy || Model.ClockSteps == null || hz < 1_000_000 || hz > 2_000_000_000) return false;
+        if (hz != Model.ClockHz) Model = Model.WithClockHz(hz);
+        return true;
+    }
+
+    private static readonly bool[] OldPrefix = BuildOldPrefixTable();
+    private static bool[] BuildOldPrefixTable()
+    {
+        var t = new bool[256];
+        foreach (int b in new[] { 0x26, 0x2e, 0x36, 0x3e, 0xf0, 0xf2, 0xf3 }) t[b] = true;
+        return t;
+    }
+
+    /// <summary>The opcodes the 8086 / 8088 / 286 run differently from the 386 core (see <see cref="OldOp"/>).</summary>
+    private static byte[] OldOpTable(CpuModel m)
+    {
+        var t = new byte[256];
+        if (m.Gen == 2) { foreach (int b in new[] { 0x0f, 0x64, 0x65, 0x66, 0x67 }) t[b] = 1; return t; }
+        t[0x0f] = 1; t[0x54] = 1; t[0xf1] = 1;
+        for (int b = 0x60; b <= 0x6f; b++) t[b] = 1;
+        foreach (int b in new[] { 0xc0, 0xc1, 0xc8, 0xc9 }) t[b] = 1;
+        if (!m.Fpu) for (int b = 0xd8; b <= 0xdf; b++) t[b] = 1;
+        return t;
+    }
+
+    /// <summary>One instruction of the 8086 / 8088 / 286 that the 386 core would run as something else (the first byte read, prefixes done).
+    /// 286: 0F goes to ExecTwo (ModelAllows0F lets only 0F 00-03 / 06 through; the near Jcc fast path of OpTwo is skipped), 64-67 are #UD.
+    /// 8086 / 8088 (no #UD at all): 0F = POP CS, 60-6F = 70-7F (Jcc), C0 / C1 = C2 / C3 (RET), C8 / C9 = CA / CB (RETF), PUSH SP pushes
+    /// the decremented SP, F1 = a LOCK prefix alias (run here as a one-byte no-op), D8-DF without an 8087 = ESC: the ModR/M is decoded, nothing runs.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private int OldOp(uint b1)
+    {
+        if (_is286) return b1 == 0x0f ? ExecTwo() : K(Throw0(EX_UD));
+        switch (b1)
+        {
+            case 0x0f: Cycle += _opCost![0x07]; return K(PopSeg(SEG_CS));
+            case >= 0x60 and <= 0x6f: Cycle += _opCost![b1 + 0x10]; return OpJcc8((int)b1 + 0x10);
+            case 0xc0: case 0xc1: case 0xc8: case 0xc9: Cycle += _opCost![b1 + 2]; return ExecOne((int)b1 + 2);
+            case 0x54: return K(Push(16, (R[4] - 2) & 0xffff));
+            case 0xf1: return OK;
+            default: return K(DecodeModrm());   // D8-DF: ESC, no coprocessor
+        }
+    }
+
+    /// <summary>#DE from DIV / IDIV: the 8086 / 8088 push the address of the next instruction (the 286+ the DIV itself).</summary>
+    private bool DivErr() { if (_is8086) Ip = NextIp; return Throw0(EX_DE); }
 
     /// <summary>The machine's instruction rate changes from <paramref name="oldIps"/> (what the TSC counted with so far) to the model's:
     /// move the TSC offset so RDTSC goes on from its value at instruction clock <paramref name="clk"/> (PcMachine.SetIps).</summary>
@@ -454,8 +592,9 @@ public sealed partial class I386
     private void LoadModelState(System.IO.BinaryReader r)
     {
         string id = r.ReadString(); long clk = r.ReadInt64();
+        if (id == Model.Id && clk != Model.ClockHz && Model.ClockSteps != null) SetClockHz(clk);   // a clock-step model: the state's clock (the machine's IPS comes with it)
         if (id != Model.Id || clk != Model.ClockHz)
-            throw new System.IO.InvalidDataException($"the state is for CPU {id} at {clk / 1_000_000} MHz, this machine has {Model.Id} at {Model.ClockHz / 1_000_000} MHz");
+            throw new System.IO.InvalidDataException($"the state is for CPU {id} at {CpuModel.MhzText(clk)} MHz, this machine has {Model.Id} at {CpuModel.MhzText(Model.ClockHz)} MHz");
         Cr4 = r.ReadUInt32(); _tscOffset = r.ReadInt64(); _msrCesr = r.ReadUInt32(); _msrCtr0Lo = r.ReadUInt32(); _msrCtr1Lo = r.ReadUInt32();
         LoadFpu(r);
         if (_has686)
@@ -465,5 +604,6 @@ public sealed partial class I386
             _pmcEvt0 = r.ReadUInt64(); _pmcEvt1 = r.ReadUInt64(); _pmc0 = r.ReadUInt64(); _pmc1 = r.ReadUInt64(); _biosSign = r.ReadUInt64();
         }
         if (_hasSse) LoadSse(r);
+        if (_old) FlagsMask = _is286 && (Cr0 & 1) != 0 ? 0x7fd7u : Model.FlagsMask;
     }
 }
