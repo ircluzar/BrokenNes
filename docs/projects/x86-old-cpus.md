@@ -158,5 +158,10 @@ classic e218fc14.., dos-386 d4d664ff.., dos-486 f2f7136d.., win98-p166 d10b290a.
 - 8080 emulation mode (BRKEM / RETEM / CALLN), the V20 / V30 prefetch queue (V30 shows as V20 to queue tests).
 - TOPBENCH's CPU detection hangs on every 386 model (pre-existing; RTC periodic interrupt guess, not verified).
 - The 24-bit wrap covers the interpreter's translation paths (the SX never runs the JIT); a paged access whose two halves straddle 16 MB is not split.
+- NEC: REPNC / REPC (64h / 65h) run as no-ops (the next string op runs once); PUSH SP, 63/66/67/F1 skip their _opCost charge; IMUL imm (69/6B)
+  runs on the shared core (ZF rule only checked for F6/F7); INS / EXT field order not checked against the manual or MAME.
+- 386SX cost: the dword charge hits every 32-bit ModR/M memory form (LEA and byte ops in 32-bit code too); 32-bit PUSH/POP, A1/A3 and far
+  pointer loads are not charged. Tuned to TOPBENCH, approximate. Page-table walks and JIT OptAddr are not 24-bit masked (JIT never runs on SX).
+- The old det_V20.txt / det_386SX.txt in x86more_run predate the final CPI (they say 10.2 / 4.4, the model has 11.8 / 5.2).
 - Lite: no x86 machine menu yet; presets `dos-xt-v20`, `dos-xt-v30`, `dos-386sx` and the session API (`PcSession.CpuModelNow`, `SetCpuClock`,
   `Turbo`) are what it needs.

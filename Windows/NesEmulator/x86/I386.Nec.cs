@@ -30,8 +30,7 @@ public sealed partial class I386
                 _ccDst = Sext8(res); _ccMask = ZF | SF | PF;
                 return OK;
             }
-            case 0xd6:   // not SALC: a second TRANS (XLAT)
-                if (_opCost != null) Cycle += _opCost[0xd7];
+            case 0xd6:   // not SALC: a second TRANS (XLAT); ExecOne charges _opCost[0xd7] itself
                 return ExecOne(0xd7);
             default: return K(DecodeModrm());   // D8-DF: ESC (FPO1), no coprocessor
         }
