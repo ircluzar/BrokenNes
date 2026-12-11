@@ -18,3 +18,16 @@ Root-cause trail (debug build with conflict logging, Workshop --console-run, 300
 ## (a) GBC LEGO Racers - c66fadac2, (c) SNES Captain Commando, (d) GBC Rayman / Puzzle Master
 Not started in this session. Bisect results in bisect_lego/rayman/puzzle.log (rayman good-hash cfb10454, puzzle 8b032dc4,
 lego 44679121 at frame 300).
+
+## (d) GBC Rayman / Puzzle Master - verdict: NOT regressions (timing phase only), no fix
+Lane rayman, 2026-12-10. Bisect (C:/BrokenNes-work/bisect5/bisect_rayman.log, bisect_puzzle.log):
+- Rayman: first bad 4d48201d0 (t013 CGB speed-switch stall = 32,768 M-cycles). Frame stream 590-610 (out/rl):
+  bad build is the good build delayed by exactly ONE frame, every picture identical (cfb10454 appears at 601).
+  Frames 900/1500/2400 already matched. The longer, test-ROM-correct speed-switch stall costs one frame.
+- Puzzle Master: first bad e05640273 (CGB+Color cart post-boot hand-over at line 144, DIV $1E9C; gambatte evidence).
+  Frame stream 600-1000 step 4 (out/rl3): bad build runs the title animation a few frames ahead; the scripted
+  Start at frame 630 then lands at a different game phase, so the PAUSE blink phase differs later. No corrupt
+  pictures, same screens. (Shifting input +-1 frame does not recover the hash: offset is several frames.)
+Both commits are test-ROM-backed accuracy fixes; reverting would lose gbtests passes. Mesen was not used to
+arbitrate: cross-emulator frame alignment is not tighter than the 1-few frame phase in question.
+Action: re-baseline the probe hashes for rayman (600) and puzzle (900+) to the current build; nothing shipped.
