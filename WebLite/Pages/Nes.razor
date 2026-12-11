@@ -167,6 +167,7 @@
                             <div class="system-row">
                                 <button class="sys-btn" data-act="exit">Exit Fullscreen</button>
                                 @if (padPc) { <button class="sys-btn sys-kbd" data-act="kbd" aria-label="Show the DOS keyboard">Keyboard</button> }
+                                @if (padPc && emu!.PcCpuModel is { TurboFastHz: > 0 } tcpu) { <button class="sys-btn sys-turbo @(tcpu.ClockHz == tcpu.TurboFastHz ? "active" : "")" data-act="turbo" aria-label="Turbo: the fast or slow CPU clock">TURBO @NesEmulator.X86.CpuModel.MhzText(tcpu.ClockHz)</button> }
                                 @if (ShowSavestates && !StageMode)
                                 {
                                     <button class="sys-btn" data-act="load">Load State</button>

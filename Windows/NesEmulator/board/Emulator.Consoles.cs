@@ -197,7 +197,8 @@ namespace BrokenNes
             IConsoleSession s;
             try
             {
-                s = ConsoleSessions.Create(console, rom, ConsoleCore(console, CoreSlot.Cpu), ConsoleCore(console, CoreSlot.Ppu), ConsoleCore(console, CoreSlot.Apu), fileName: romName);
+                s = ConsoleSessions.Create(console, rom, ConsoleCore(console, CoreSlot.Cpu), ConsoleCore(console, CoreSlot.Ppu), ConsoleCore(console, CoreSlot.Apu), fileName: romName, pcMachine: PcMachineKey);
+                ApplyStoredPcClock(s);
             }
             catch (Exception ex)
             {
@@ -464,6 +465,7 @@ namespace BrokenNes
                 s.SetPad(0, bp1);
                 s.SetPad(1, bp2);
                 if (s is NesEmulator.Snes.IPointerSession { HasPointer: true } ps) ps.SetPointer(litePointer);   // the WideMess pointer port (spec 10): the canvas's pointer
+                if (pcClockPending != 0) ApplyPendingPcClock();   // Console > x86 machine > CPU clock / Turbo: between frames
                 int runs = nesController.FastForward ? 3 : 1;
                 for (int i = 0; i < runs; i++) { BugBeforeSessionFrame(s, bp1, bp2); s.RunFrame(); }   // the bug capture (D6) first: it returns at once when off
                 sessionFrames += runs;
