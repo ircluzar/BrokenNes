@@ -55,3 +55,23 @@ Lane rayman, 2026-12-10. Bisect (C:/BrokenNes-work/bisect5/bisect_rayman.log, bi
 Both commits are test-ROM-backed accuracy fixes; reverting would lose gbtests passes. Mesen was not used to
 arbitrate: cross-emulator frame alignment is not tighter than the 1-few frame phase in question.
 Action: re-baseline the probe hashes for rayman (600) and puzzle (900+) to the current build; nothing shipped.
+
+## (c) SNES Captain Commando - FIXED (lane capcom, 2026-12-10): power-on S
+- The bisect "good" build was not good: 012d0d57f froze on a 3-colour picture (0ab2ff01 at every probe frame), and
+  6a2ea9b77 (auto-joypad leaves the serial registers exhausted) only changed how the crash looked (blank, ff0de078).
+  Both builds are already in RAM at frame 143 (`--snesrun --frames 143`: PC $28:2B75 on both).
+- Trace (temporary per-instruction hook in SnesRunCli): at frame 143 an RTS at C0:07D3 with S=$00FE pops $00FF/$0100 and
+  runs into RAM. The stack lives in page 0. Mesen lock-step (lua exec trace) shows S=$01FA in the same SPC-upload loop
+  (C0:3340) where we had S=$00FB: the game never sets S, Reset keeps S's low byte, and our CPU_SFC started with S=0, so
+  the stack began at $0100 and grew down over the direct-page variables. bsnes and Mesen power on with S=$01FF.
+- Fix: CPU_SFC constructor sets S=$01FF (bc0f1171). Title/menu/attract demo now run; the copyright screen matches
+  Mesen's frame 308 pixel for pixel (shape mask, 0 differing pixels). Probe (bisect5/out/capfix2.json):
+  360a2e06 / 47abc243 / 21dc76ea / bdfefde7 / 55bb0b73 (300/600/900/1500/2400) - the new baseline; the old "good"
+  hashes are a frozen screen and cannot be matched.
+- Gates: --snestest cputest-basic/full + spctest Success 0 failures; --snes-state-test 145/5/1 and --snes-timing-test PASS,
+  identical to main; golden 222 pass 0 fail (C:/BrokenNes-work/capcom/gold_fix2.log).
+- Side note, not fixed: our SPC upload runs ~5.6% faster than Mesen's (IRQs enabled at frame 140 vs Mesen 148):
+  394 vs 416 bytes per frame in the C0:3340 / SPC $067C handshake loop. The CPU side is clock-identical to Mesen; the
+  difference is when an SPC port read sees a CPU write (reading the port ~5/8 SPC cycle before instruction end matches
+  Mesen, but no principled model found; bsnes-style CPU read 4 clocks early moves it only part way). Logs/tools:
+  C:/BrokenNes-work/capcom (hs_*.txt, mesen/*.lua, SnesRunCli.trace.cs).
