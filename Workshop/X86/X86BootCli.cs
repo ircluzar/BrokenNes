@@ -741,7 +741,7 @@ internal static class X86BootCli
     /// <summary>X86_SESSIONWORK=1: what the desktop's session does on the emulation thread after each frame (PcSession.RunFrame + ReadSamples), inside the timed span;
     /// with X86_2DPROBE=1 timed part by part.</summary>
     private static readonly bool SessionWork = Environment.GetEnvironmentVariable("X86_SESSIONWORK") == "1";
-    private static int[] _swBack = Array.Empty<int>(); private static ulong _swH = 14695981039346656037UL; private static readonly string? _swHash = Environment.GetEnvironmentVariable("X86_SESSIONHASH");   // (=1: hashes every copied picture, printed at the end; not for timing)
+    private static readonly NesEmulator.X86.PicCopy.Receiver _swPic = new(); private static int[] _swBack = Array.Empty<int>(); private static ulong _swH = 14695981039346656037UL; private static readonly string? _swHash = Environment.GetEnvironmentVariable("X86_SESSIONHASH");   // (=1: hashes every copied picture, printed at the end; not for timing)
     private static bool _swOn; private static uint[] _swFrame = Array.Empty<uint>(); private static readonly short[] _swAudio = new short[8192]; private static readonly long[] _swT = new long[5], _swT0 = new long[5]; private static int _swK0;
     private static void SessionFrame(PcMachine m)
     {
@@ -751,7 +751,7 @@ internal static class X86BootCli
         a = Stopwatch.GetTimestamp(); _swT[1] += a - b; m.Card?.Advance();
         var v = m.Vga; int n = v.Width * v.Height; if (_swFrame.Length < n) _swFrame = new uint[n];
         b = Stopwatch.GetTimestamp(); _swT[2] += b - a;
-        if (NesEmulator.X86.PicCopy.Fast) NesEmulator.X86.PicCopy.Opaque(v.Frame, _swFrame, n);
+        if (NesEmulator.X86.PicCopy.Fast) _swPic.Copy(m, _swFrame, v.Width, v.Height);
         else for (int i = 0; i < n; i++) _swFrame[i] = 0xff000000u | (uint)v.Frame[i];
         if (_swBack.Length < n) _swBack = new int[n];   // MainForm.Consoles: the session's picture to the window's back buffer
         if (NesEmulator.X86.PicCopy.Fast) System.Runtime.InteropServices.MemoryMarshal.Cast<uint, int>(_swFrame.AsSpan(0, n)).CopyTo(_swBack);

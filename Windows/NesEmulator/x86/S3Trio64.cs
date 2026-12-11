@@ -281,6 +281,8 @@ public sealed class S3Trio64
     private int[]? _shadowFrame;
     private long _shadowSerial = -10, _shadowKey;
     private int _curTop = -1, _curBot = -1;   // the lines the hardware cursor covered in the last picture
+    /// <summary>PicCopy.Receiver: the lines the picture numbered DrawnSerial (Vga.RenderSerial) drew; DrawnAll: it was not a continuation of the one before.</summary>
+    public bool[] Drawn = Array.Empty<bool>(); public long DrawnSerial = -10; public bool DrawnAll;
     public void InvalidateLines() => _shadowFrame = null;
 
     public void Render()
@@ -309,15 +311,18 @@ public sealed class S3Trio64
         }
         if (bpp == 1) _pal.CopyTo(_shadowPal, 0);
         _shadowSerial = _v.RenderSerial;
+        if (Drawn.Length < h) Drawn = new bool[h];
+        Array.Clear(Drawn); DrawnSerial = _v.RenderSerial; DrawnAll = !valid;
         int cTop = -1, cBot = -1;
         if ((_v.Cr[0x45] & 1) != 0) { int cy = (_v.Cr[0x48] & 7) << 8 | _v.Cr[0x49]; cTop = cy - (_v.Cr[0x4f] & 63); cBot = cTop + 64; }
         for (int y = 0; y < h; y++)
         {
             int src = start + y * stride, o = y * w;
-            if (src < 0 || src + w * bpp > VramBytes) { Array.Fill(fr, unchecked((int)0xff000000), o, w); continue; }
+            if (src < 0 || src + w * bpp > VramBytes) { Drawn[y] = true; Array.Fill(fr, unchecked((int)0xff000000), o, w); continue; }
             var line = ram.AsSpan(src, lineBytes); var sh = _shadow.AsSpan(y * lineBytes, lineBytes);
             bool cursorLine = (y >= cTop && y < cBot) || (y >= _curTop && y < _curBot);
             if (valid && !cursorLine && line.SequenceEqual(sh)) continue;
+            Drawn[y] = true;
             if (PcProbe.On2D) PcProbe.RLines++;
             line.CopyTo(sh);
             switch (bpp)
