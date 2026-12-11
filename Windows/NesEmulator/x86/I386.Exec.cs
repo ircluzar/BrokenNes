@@ -82,7 +82,7 @@ public sealed partial class I386
             {
                 uint paddr = _ifXaddr ^ laddr;
                 if (IdleProf) _profPa = paddr;
-                if (jit && JitOn && !_old && !(_seqArm && paddr == _ifPaddr && JitSeqSkip))
+                if (jit && JitOn && !_interp && !(_seqArm && paddr == _ifPaddr && JitSeqSkip))
                 {
                     // a compiled block from here (I386.Jit.cs), else interpret this instruction
                     _seqArm = false;
@@ -109,7 +109,7 @@ public sealed partial class I386
                 {
                     uint paddr = _ifXaddr ^ laddr;
                     if (IdleProf) _profPa = paddr;
-                    if (jit && JitOn && !_old)
+                    if (jit && JitOn && !_interp)
                     {
                         _seqArm = false;
                         int rc = JitTry(paddr);
@@ -350,7 +350,7 @@ public sealed partial class I386
     {
         if (!Fetch8(out uint modrm)) return false;
         _mod = (int)(modrm >> 6); _reg = (int)((modrm >> 3) & 7); _rm = (int)(modrm & 7);
-        if (_mod != 3) { Cycle += _memCost; return Modsib(_adsz16, _mod, _rm, out _addr, ref _curSeg); }
+        if (_mod != 3) { Cycle += _memCost; if (_sx && !_opsz16) SxDword(1); return Modsib(_adsz16, _mod, _rm, out _addr, ref _curSeg); }
         return true;
     }
 
@@ -672,7 +672,7 @@ public sealed partial class I386
         if (!TranslateE(bits, 3)) return false;
         if (_old && countKind != 1)
         {   // 8086: 4 clocks per bit, 286: 1; the 8086 does not mask the count (SHL AX, CL with CL = 32 gives 0: the classic 8086-vs-186 test)
-            Cycle += (long)Math.Round((count & (_is8086 ? 0xffu : 0x1fu)) * (_is8086 ? 4 : 1) / Model.Cpi);
+            Cycle += (long)Math.Round((count & (_is8086 ? 0xffu : 0x1fu)) * (_is8086 && !_isNec ? 4 : 1) / Model.Cpi);   // (NEC: 1 clock per bit, the count unmasked as on the 8086)
             if (_is8086) { while (count > 31) { Grp2(_reg, bits, 31); count -= 31; } if (count == 0) return true; }
         }
         Grp2(_reg, bits, count);
@@ -747,6 +747,7 @@ public sealed partial class I386
         if (_mulCost != null) Cycle += _reg < 6 ? _mulCost[SizeIdx(bits)] : _divCost![SizeIdx(bits)];
         if (!TranslateE(bits, 1)) return false;
         uint v = ReadE(bits);
+        if (_isNec && _reg < 6) return NecMul(bits, v);
         switch (_reg)
         {
             case 4: // MUL

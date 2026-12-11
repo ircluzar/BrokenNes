@@ -134,6 +134,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         config.Validate();
         if (video == PcVideo.RetiredGeForce4Mx) throw new ArgumentException("the GeForce4 MX card was retired (2026-11-28): use the GeForce FX 5200 (win98-p166-fx5200) or the GeForce 256 (win98-p166-geforce)");
         if (video is PcVideo.GeForce256 or PcVideo.GeForceFx5200 && config.Bus != PcBus.Pci430TX) throw new ArgumentException("the GeForce needs the PCI board");
+        if (cpu is { Sx: true } && memBytes > 16 << 20) throw new ArgumentException("the 386SX addresses 16 MB (24 address lines): MemoryMB is at most 16");
         Config = config with { MemoryMB = Math.Max(1, memBytes >> 20) };
         MemKb = memBytes / 1024;
         Cpu = cpu == null || cpu.Legacy ? new I386(config.CpuGen, memBytes, this) : new I386(cpu, memBytes, this);

@@ -53,6 +53,17 @@
         },
         isMuted() { return lm.prefGet('muted') === '1'; },
 
+        // ---- Emulator > State > Load State File: the browser's file picker; resolves the bytes, or null when cancelled ----
+        pickFileBytes(accept) {
+            return new Promise(resolve => {
+                const inp = document.createElement('input'); inp.type = 'file'; if (accept) inp.accept = accept; inp.style.display = 'none';
+                let done = false; const fin = v => { if (done) return; done = true; inp.remove(); resolve(v); };
+                inp.addEventListener('change', async () => { const f = inp.files && inp.files[0]; if (!f) { fin(null); return; } try { fin(new Uint8Array(await f.arrayBuffer())); } catch { fin(null); } });
+                inp.addEventListener('cancel', () => fin(null));
+                document.body.appendChild(inp); inp.click();
+            });
+        },
+
         // ---- Display: smoothing off = pixel-perfect nearest (default); on = bilinear ----
         setSmooth(on) { const c = document.getElementById('nes-canvas'); if (c) c.style.imageRendering = on ? 'auto' : ''; lm.prefSet('smooth', on ? '1' : null); return !!on; },
         applyStored() {

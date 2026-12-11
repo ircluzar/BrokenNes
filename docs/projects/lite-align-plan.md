@@ -99,7 +99,7 @@ Lite gets an app menu bar: a horizontal bar from 900 px wide, and a hamburger dr
   *Proof:* build a board, reload, and the board persists.
 - **X1 x86 models + presets (desktop).** 8088/286/386SX, grouped menu, MHz picker, turbo.
   *Proof:* a desktop build plus a timing check of an old DOS game at 4.77/8/12 MHz against reference speed (golden suite unchanged for existing presets).
-- **X2 x86 in Lite.** Machine/MHz/turbo in the Lite Console menu, plus the TURBO touch key.
+- **X2 x86 in Lite.** Machine/MHz/turbo in the Lite Console menu, plus the TURBO touch key. DONE (branch lite-x86): Console > x86 machine lists PcMachinePreset.All as DOS / Windows groups (Windows = PCI board, greyed: desktop only), CPU clock (model ClockSteps), Turbo; prefs pcMachine / pcCpuClock; clock applied between frames.
   *Proof:* Lite AOT boots a DOS game on dos-286@12 and turbo switches speed live.
 
 ## Risks

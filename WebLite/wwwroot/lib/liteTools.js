@@ -6,7 +6,7 @@
   'use strict';
   let hostRef = null;
   let overlay = null;
-  const TITLES = { GlitchHarvester: 'Glitch Harvester', CorruptionSlop: 'Corruption Slop', ButcheringMode: 'Butchering Mode' };
+  const TITLES = { GlitchHarvester: 'Glitch Harvester', CorruptionSlop: 'Corruption Slop', ButcheringMode: 'Butchering Mode', HexEditor: 'Hex Editor' };
 
   async function call(verb, path, query, body) {
     if (!hostRef) return { status: 503, body: JSON.stringify({ success: false, notReady: true, error: 'Lite is still starting' }) };

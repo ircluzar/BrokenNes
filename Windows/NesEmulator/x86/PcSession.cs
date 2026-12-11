@@ -41,8 +41,8 @@ public sealed class PcSession : IConsoleSession
         N98Seat? seat = preparedSeat ?? (N98Seat.IsPackage(fileName) ? N98Seat.Prepare(image, fileName) : null);
         if (seat != null) { image = seat.Image; machine = seat.Machine; if (seat.Sound.Length > 0 && PcSound.CardOptions().Any(o => o.id.Equals(seat.Sound, StringComparison.OrdinalIgnoreCase))) apu = seat.Sound; }
         var preset = PcMachinePreset.Find(machine);
-        // X86-02: background (non-blocking) gen2 collections while a PC runs: the JIT's Reflection.Emit garbage made blocking collections the worst frames (A/B: p99 163 -> 124 ms). BROKENNES_X86_GCLAT=0 opts out.
-        if (Environment.GetEnvironmentVariable("BROKENNES_X86_GCLAT") != "0") System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
+        // X86-02: background (non-blocking) gen2 collections while a PC runs: the JIT's Reflection.Emit garbage made blocking collections the worst frames (A/B: p99 163 -> 124 ms). BROKENNES_X86_GCLAT=0 opts out. Not in the browser: WASM throws PlatformNotSupported there (it broke every x86 boot in Lite).
+        if (!OperatingSystem.IsBrowser() && Environment.GetEnvironmentVariable("BROKENNES_X86_GCLAT") != "0") System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
         MachineKey = preset.Key;
         if (preset.Ppu != null && ppu.Equals("VGA", StringComparison.OrdinalIgnoreCase)) ppu = preset.Ppu;   // the board's own picture chip (dos-xt: CGA)
         if (!preset.IsClassic) model = preset.Cpu;

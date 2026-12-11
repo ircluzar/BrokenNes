@@ -318,7 +318,7 @@ window.nesInterop = {
                     window._nesMusicGain = ctx.createGain();
                     window._nesSfxGain = ctx.createGain();
                     // default values until persisted values applied
-                    window._nesMasterGain.gain.value = this._audioVolumes.master;
+                    window._nesMasterGain.gain.value = this._effMaster();
                     window._nesMusicGain.gain.value = this._audioVolumes.music;
                     window._nesSfxGain.gain.value = this._audioVolumes.sfx;
                     // Route: music/sfx -> master -> destination
@@ -374,7 +374,7 @@ window.nesInterop = {
                 window._nesSfxGain.connect(window._nesMasterGain);
                 window._nesMasterGain.connect(ctx.destination);
             }
-            window._nesMasterGain.gain.value = this._audioVolumes.master;
+            window._nesMasterGain.gain.value = this._effMaster();
             window._nesMusicGain.gain.value = this._audioVolumes.music;
             window._nesSfxGain.gain.value = this._audioVolumes.sfx;
             this._audioLoaded = true;
@@ -382,6 +382,8 @@ window.nesInterop = {
         } catch(e){ console.warn('applySavedAudioVolumes failed', e); return { ...this._audioVolumes }; }
     },
     getAudioVolumes(){ return { ...this._audioVolumes }; },
+    // Lite menu mute (lite.menu.muted) survives reloads: every place that (re)applies the master gain uses this
+    _effMaster(){ try { if(localStorage.getItem('lite.menu.muted')==='1') return 0; } catch{} return this._audioVolumes.master; },
     getMasterVolume(){ return (this._audioVolumes && typeof this._audioVolumes.master==='number') ? this._audioVolumes.master : 1.0; },
     getMusicVolume(){ return (this._audioVolumes && typeof this._audioVolumes.music==='number') ? this._audioVolumes.music : 0.42; },
     getSfxVolume(){ return (this._audioVolumes && typeof this._audioVolumes.sfx==='number') ? this._audioVolumes.sfx : 0.8; },
@@ -389,7 +391,7 @@ window.nesInterop = {
         try {
             let val = Number(v); if(!isFinite(val)) return this._audioVolumes.master; val = Math.max(0, Math.min(1, val));
             this._audioVolumes.master = val;
-            if(window._nesMasterGain){ try { window._nesMasterGain.gain.value = val; } catch{} }
+            if(window._nesMasterGain){ try { window._nesMasterGain.gain.value = this._effMaster(); } catch{} }
             if(persist){ try { await this.idbSetItem('audio_master', val); } catch{} }
             return val;
         } catch { return this._audioVolumes.master; }
@@ -474,7 +476,7 @@ window.nesInterop = {
                 const masterOut = window._nesMasterGain || (window._nesMasterGain = ctx.createGain());
                 try {
                     musicOut.gain.value = this._audioVolumes.music;
-                    masterOut.gain.value = this._audioVolumes.master;
+                    masterOut.gain.value = this._effMaster();
                 } catch{}
                     if(!masterOut._nesConnected){ try { masterOut.connect(ctx.destination); masterOut._nesConnected = true; } catch{} }
                 try { musicOut.disconnect(); } catch{}
@@ -523,7 +525,7 @@ window.nesInterop = {
             const src = ctx.createMediaElementSource(el);
             const sfx = window._nesSfxGain || (window._nesSfxGain = ctx.createGain());
             const master = window._nesMasterGain || (window._nesMasterGain = ctx.createGain());
-            try { sfx.gain.value = this._audioVolumes.sfx; master.gain.value = this._audioVolumes.master; } catch{}
+            try { sfx.gain.value = this._audioVolumes.sfx; master.gain.value = this._effMaster(); } catch{}
             try { master.disconnect(); } catch{}
             try { master.connect(ctx.destination); } catch{}
             src.connect(sfx).connect(master);
@@ -584,7 +586,7 @@ window.nesInterop = {
                 const node = new AudioWorkletNode(ctx, 'nes-ring-proc', { processorOptions: { sab, ctrl } });
                 // Route worklet output through master gain
                 const master = window._nesMasterGain || (window._nesMasterGain = ctx.createGain());
-                try { master.gain.value = this._audioVolumes.master; } catch{}
+                try { master.gain.value = this._effMaster(); } catch{}
                 try { master.disconnect(); } catch{}
                 try { master.connect(ctx.destination); } catch{}
                 node.connect(master);
@@ -1539,7 +1541,7 @@ window.nesInterop = {
                 const gain = ctx.createGain();
                 // Route emulator audio through master gain
                 const master = window._nesMasterGain || (window._nesMasterGain = ctx.createGain());
-                try { master.gain.value = this._audioVolumes.master; } catch{}
+                try { master.gain.value = this._effMaster(); } catch{}
                 // Ensure master connected
                 try { master.disconnect(); } catch{}
                 try { master.connect(ctx.destination); } catch{}
@@ -1595,7 +1597,7 @@ window.nesInterop = {
             source.buffer = buffer;
             // Route classic path through master gain
             const master = window._nesMasterGain || (window._nesMasterGain = ctx.createGain());
-            try { master.gain.value = this._audioVolumes.master; } catch{}
+            try { master.gain.value = this._effMaster(); } catch{}
             try { master.disconnect(); } catch{}
             try { master.connect(ctx.destination); } catch{}
             source.connect(master);
@@ -2072,7 +2074,7 @@ window.nesInterop = {
             const beginTouch = (touch)=>{ const target = elementFromTouch(touch); if(!target) return; const key = target.dataset.btn; if(!key) return; activeTouches.set(touch.identifier,key); setState(key,true); updateBtnVisual(target,true); };
             const moveTouch = (touch)=>{ const prevKey = activeTouches.get(touch.identifier); const currentEl = elementFromTouch(touch); const newKey = currentEl?.dataset.btn; if(prevKey && prevKey!==newKey){ setState(prevKey,false); const prevEl = ctl.querySelector(`[data-btn="${prevKey}"]`); updateBtnVisual(prevEl,false); activeTouches.delete(touch.identifier);} if(newKey && newKey!==prevKey){ activeTouches.set(touch.identifier,newKey); setState(newKey,true); updateBtnVisual(currentEl,true);} };
             const endTouch = (touch)=>{ const key = activeTouches.get(touch.identifier); if(key){ const still = [...activeTouches.entries()].some(([id,k])=>id!==touch.identifier && k===key); if(!still) setState(key,false); const el = ctl.querySelector(`[data-btn="${key}"]`); if(!still) updateBtnVisual(el,false); activeTouches.delete(touch.identifier);} };
-            const invokeSystemAction = (act)=>{ switch(act){ case 'exit': this.toggleFullscreen(); break; case 'load': if(this._mainRef) try{ this._mainRef.invokeMethodAsync('JsLoadState'); }catch{} break; case 'save': if(this._mainRef) try{ this._mainRef.invokeMethodAsync('JsSaveState'); }catch{} break; case 'kbd': this.toggleX86Keyboard(); break; } };
+            const invokeSystemAction = (act)=>{ switch(act){ case 'exit': this.toggleFullscreen(); break; case 'load': if(this._mainRef) try{ this._mainRef.invokeMethodAsync('JsLoadState'); }catch{} break; case 'save': if(this._mainRef) try{ this._mainRef.invokeMethodAsync('JsSaveState'); }catch{} break; case 'kbd': this.toggleX86Keyboard(); break; case 'turbo': if(this._mainRef) try{ this._mainRef.invokeMethodAsync('PcTurboKey'); }catch{} break; } };
             // Pointer events: a finger, a pen and a mouse all press the pad (each pointer is its own press, so multi-touch stays). A touch pointer keeps sliding
             // between buttons (Right to Up); a mouse or pen presses only while its button is down. System buttons answer the click that follows a tap.
             const asTouch = (e)=>({ identifier: e.pointerId, clientX: e.clientX, clientY: e.clientY });
