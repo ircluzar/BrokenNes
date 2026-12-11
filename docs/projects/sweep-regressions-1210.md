@@ -75,3 +75,16 @@ Action: re-baseline the probe hashes for rayman (600) and puzzle (900+) to the c
   difference is when an SPC port read sees a CPU write (reading the port ~5/8 SPC cycle before instruction end matches
   Mesen, but no principled model found; bsnes-style CPU read 4 clocks early moves it only part way). Logs/tools:
   C:/BrokenNes-work/capcom (hs_*.txt, mesen/*.lua, SnesRunCli.trace.cs).
+
+## spillprof (2026-12-10): the x86 overlay spill cost found and fixed
+
+Win2k soak (`--bugringmem --pc` st_k1, 4000 frames, `--disk-save`, SAPPHIRE): spill on 340 s vs spill off 319 s. Profile
+(`X86_SPILL_PROF=1`, new counters in DiskImage, printed by `--bugringmem --pc`): one ReadFile per spilled sector cost ~85 us on the
+i3; 274k of them on the emulation thread (23.3 s), 967k in the periodic disk saves' worker (27.5 s), SaveDiffAt 4.6 s. Spill-outs
+(1 call, 0.1 s) and GC (pause ~1.05 s on vs 1.31 s off) were not the cost, so batching (branch spillbatch) could not help much.
+Fix: the spill file is mapped into memory in 64 MB segments (each a DeleteOnClose temp file); a spilled sector read/write is a copy.
+After: slot reads 274k calls 0.1 s, snapshot reads 0.3 s. Interleaved A/B on SAPPHIRE: main 338/333/334 s, fix 316/314/313 s
+(= spill off). Bit-exact: state 5ec01a8f...cb52 at 1800 frames with spill default/0/32 MB. `--bugringmem` self-test OK, golden
+suite 222 pass 0 fail (merged build). Logs: C:/BrokenNes-work/heavy/spillprof_ab (out_sp = profile, out_sp2 = exactness + A/B),
+C:/BrokenNes-work/wt/spillprof_pub/gold. Open: SaveDiffAt still 2.9 s for one call on spill (0.7 s off): its per-sector
+SlotArray allocations (journal path), small.
