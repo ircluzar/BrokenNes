@@ -33,7 +33,7 @@ public interface INesInstructionHook
 
 /// <summary>
 /// The switches of the NES-LAZY climb (docs/projects/cognitive-climb; model C:/BrokenNes-work/cog/NES-LAZY/MODEL.md, round 1): one per ticket,
-/// all off by default. One source, two flavours. In a timed build (and the app, the plugin, Lite) a switch is a <c>static readonly</c> read once
+/// on by default when listed in <see cref="DefaultOn"/>. One source, two flavours. In a timed build (and the app, the plugin, Lite) a switch is a <c>static readonly</c> read once
 /// from the environment (<c>NESLAZY=LOOP,PRGPAGES</c> or <c>NESLAZY_LOOP=1</c>), so the JIT folds <c>bus.Lazy.Loop</c> to a constant. In a twin
 /// build (NES_TWIN: Workshop) it is a field of the machine fixed when its bus is built, so one process can hold a reference machine (all off)
 /// and a candidate (some on) side by side: the twin sets <see cref="NextSpec"/> before it builds each one.
@@ -41,15 +41,21 @@ public interface INesInstructionHook
 public sealed class NesLazySwitches
 {
 	public static readonly string[] Names = { "LOOP", "MMC5DEBT", "PRGPAGES", "APUDEBT", "CHRPAGES" };
+	/// <summary>The switches on when the environment names none (NESLAZY / NESLAZY_&lt;name&gt; unset): the ones that won their fleet A/Bs
+	/// (docs/projects/nes-lazy-switches.md). NESLAZY_&lt;name&gt;=0 turns one off; NESLAZY=NONE turns them all off.</summary>
+	public static readonly string[] DefaultOn = { "LOOP", "MMC5DEBT", "PRGPAGES", "APUDEBT", "CHRPAGES" };
 	private static bool FromEnvironment(string name)
 	{
 		try
 		{
-			if (System.Environment.GetEnvironmentVariable("NESLAZY_" + name) == "1") return true;
+			string? one = System.Environment.GetEnvironmentVariable("NESLAZY_" + name);
+			if (one == "1") return true;
+			if (one == "0") return false;
 			string? all = System.Environment.GetEnvironmentVariable("NESLAZY");
-			return all != null && System.Array.IndexOf(all.ToUpperInvariant().Split(',', ';', ' '), name) >= 0;
+			if (all != null) return System.Array.IndexOf(all.ToUpperInvariant().Split(',', ';', ' '), name) >= 0;   // NESLAZY="" or "NONE" = all off
+			return System.Array.IndexOf(DefaultOn, name) >= 0;
 		}
-		catch { return false; }
+		catch { return System.Array.IndexOf(DefaultOn, name) >= 0; }
 	}
 #if NES_TWIN
 	public const string Flavour = "instance";
