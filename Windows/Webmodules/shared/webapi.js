@@ -103,7 +103,33 @@
     return '';
   }
 
+  // ------------------------------------------------------------------ in-browser transport (BrokenNes Lite)
+  // Lite has no HTTP server: the page that hosts this module (or the module itself) exposes window.brokenNesLiteTools, whose
+  // call(verb, path, query, body) runs the SAME shared C# endpoint handlers in-process (NesEmulator/toolapi via WebLite's
+  // ToolApiHost). Every function below keeps its name and its answers; a route Lite does not have answers 501 with
+  // { success: false, notAvailableInLite: true }, which callers already treat as a failed call.
+  function getLiteTransport() {
+    try {
+      if (window.brokenNesLiteTools) return window.brokenNesLiteTools;
+      if (window.parent && window.parent !== window && window.parent.brokenNesLiteTools) return window.parent.brokenNesLiteTools;
+    } catch { /* a cross-origin parent: not Lite */ }
+    return null;
+  }
+
+  function isLite() { return !!getLiteTransport(); }
+
+  // Lite shows these pages in a phone-sized overlay: modules scope their small-screen fixes under html.bn-lite, so the desktop look never changes
+  try { if (getLiteTransport()) document.documentElement.classList.add('bn-lite'); } catch { /* no document */ }
+
   async function executeFetch(url, fetchOptions) {
+    const lite = getLiteTransport();
+    if (lite) {
+      const u = new URL(url, window.location.href);
+      const method = (fetchOptions?.method || 'GET').toUpperCase();
+      const body = typeof fetchOptions?.body === 'string' ? fetchOptions.body : null;
+      const answer = await lite.call(method, u.pathname, u.search, body);
+      return new Response(answer.body ?? 'null', { status: answer.status || 200, headers: { 'content-type': 'application/json' } });
+    }
     return fetch(url, fetchOptions);
   }
 
@@ -120,7 +146,7 @@
 
     // Fail fast and honestly rather than guessing an endpoint that may belong to another
     // BrokenNes instance. Callers can retry; the shell re-injects the real base once it binds.
-    if (isEndpointUnresolved() && !/^https?:\/\//i.test(path || '')) {
+    if (!isLite() && isEndpointUnresolved() && !/^https?:\/\//i.test(path || '')) {
       return {
         success: false,
         notReady: true,
@@ -219,6 +245,7 @@
   }
 
   const webapi = {
+    isLite,
     setBaseUrl,
     getBaseUrl,
     setDefaultTimeoutMs,

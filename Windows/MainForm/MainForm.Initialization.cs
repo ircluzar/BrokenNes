@@ -406,10 +406,6 @@ namespace BrokenNes.Windows
             showWebmodulesMenuItem.CheckOnClick = true;
             debugToolsMenu.DropDownItems.Add(showWebmodulesMenuItem);
 
-            var showLockedItemsItem = new ToolStripMenuItem("Show locked items", null, ToggleShowLockedItems_Click);
-            showLockedItemsItem.CheckOnClick = true;
-            debugToolsMenu.DropDownItems.Add(showLockedItemsItem);
-
             var webmoduleSavestateShortcutsItem = new ToolStripMenuItem("Enable webmodule O/P savestate shortcuts", null, ToggleWebmoduleSavestateDebugShortcuts_Click);
             webmoduleSavestateShortcutsItem.CheckOnClick = true;
             debugToolsMenu.DropDownItems.Add(webmoduleSavestateShortcutsItem);

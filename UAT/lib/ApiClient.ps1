@@ -92,9 +92,8 @@
 #     base64-encodes byte[]), 256*240*4 = 245760 bytes of RGBA. By contrast /api/memory/peek-range
 #     deliberately converts to int[] first, so THAT one is a JSON array of numbers. Same server,
 #     two different encodings - do not assume.
-#   - /api/rtc/*, /api/gh/*, /api/timejump/*, /api/imagine/* sit behind a progression gate
-#     (WebApiServer.ProgressionGate.cs) and answer 403 { success:false, error:"... is locked" }
-#     when the corresponding webmodule is not unlocked in the save.
+#   - /api/rtc/*, /api/gh/*, /api/timejump/*, /api/imagine/* used to sit behind a BrokenNes 1
+#     progression gate (403 "... is locked"); BrokenNes 2 removed it, they always answer.
 #   - DANGER: POST /api/save/reset wipes progression back to a fresh canonical save. Never call it
 #     casually on a dev machine - this repo's save is a real, heavily-progressed one.
 #

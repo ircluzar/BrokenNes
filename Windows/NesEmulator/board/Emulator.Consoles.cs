@@ -32,6 +32,8 @@ namespace BrokenNes
         /// <summary>The console actually running: a session's console, or the NES.</summary>
         public ConsoleKind ActiveConsole => session?.Console ?? SelectedConsole;
         public bool SessionActive => session != null;
+        /// <summary>The running console session (null on the NES): the shared tool endpoints reach Butchering / GH hosts through it.</summary>
+        public IConsoleSession? ActiveSession => session;
         public string? SessionTitle => session?.Title;
         public string? SessionDescription => session?.Description;
         public string ActiveConsoleName => Consoles.DisplayName(ActiveConsole);
@@ -195,7 +197,8 @@ namespace BrokenNes
             IConsoleSession s;
             try
             {
-                s = ConsoleSessions.Create(console, rom, ConsoleCore(console, CoreSlot.Cpu), ConsoleCore(console, CoreSlot.Ppu), ConsoleCore(console, CoreSlot.Apu), fileName: romName);
+                s = ConsoleSessions.Create(console, rom, ConsoleCore(console, CoreSlot.Cpu), ConsoleCore(console, CoreSlot.Ppu), ConsoleCore(console, CoreSlot.Apu), fileName: romName, pcMachine: PcMachineKey);
+                ApplyStoredPcClock(s);
             }
             catch (Exception ex)
             {
@@ -205,7 +208,9 @@ namespace BrokenNes
                 return;
             }
             session?.Dispose();
+            if (session != null) FarmDetach();
             session = s; sessionRom = rom; sessionRomName = romName; sessionFrames = 0;
+            FarmAttach(s, rom, romName);   // the Glitch Harvester records it from power-on (Emulator.LiteFarm.cs)
             SelectedConsole = console;
             try { await JS.InvokeVoidAsync("nesInterop.idbSetItem", "pref_console", Consoles.Key(console)); } catch { }
             nesController.CurrentRomName = romName; nesController.LastLoadedRomSize = rom.Length;
@@ -225,6 +230,7 @@ namespace BrokenNes
             bool wasRunning = nesController.IsRunning;
             if (wasRunning) await PauseEmulation();
             await SaveSessionBatteryAsync(force: true);
+            FarmDetach();
             session.Dispose();
             session = null; sessionRom = null; sessionLastSave = null;
             nesController.CurrentRomName = nes?.RomName ?? "test.nes";
@@ -462,8 +468,9 @@ namespace BrokenNes
                 s.SetPad(0, bp1);
                 s.SetPad(1, bp2);
                 if (s is NesEmulator.Snes.IPointerSession { HasPointer: true } ps) ps.SetPointer(litePointer);   // the WideMess pointer port (spec 10): the canvas's pointer
+                if (pcClockPending != 0) ApplyPendingPcClock();   // Console > x86 machine > CPU clock / Turbo: between frames
                 int runs = nesController.FastForward ? 3 : 1;
-                for (int i = 0; i < runs; i++) { BugBeforeSessionFrame(s, bp1, bp2); s.RunFrame(); }   // the bug capture (D6) first: it returns at once when off
+                for (int i = 0; i < runs; i++) { BugBeforeSessionFrame(s, bp1, bp2); FarmBeforeFrame(bp1, bp2); s.RunFrame(); }   // the bug capture (D6) first: it returns at once when off
                 sessionFrames += runs;
                 if (sessionFrames % 600 < runs) _ = SaveSessionBatteryAsync(force: false);
                 long tRun = System.Diagnostics.Stopwatch.GetTimestamp();

@@ -147,7 +147,8 @@ public class CPU_FIX : ICPU {
 	//    cycle out of phase, which the earlier sub-cycle and MMC3-dot fits had been compensating.
 	//  - Anything else (APU frame/DMC IRQ): by bus access - raised during the last access, or after
 	//    it (Bus.PreciseInterruptPhase == MaxValue), waits one instruction.
-	public void RequestIRQ(bool line) { otherIrqLine = line; RaiseIrqLine(line); }
+	// An APU source falling must not drop an MMC3 request still held on the shared line (NWC).
+	public void RequestIRQ(bool line) { otherIrqLine = line; if (!line && Mmc3IrqHeld) return; RaiseIrqLine(line); }
 	private void RaiseIrqLine(bool line)
 	{
 		if (line && !irqRequested)

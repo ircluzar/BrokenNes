@@ -12,7 +12,9 @@ namespace BrokenNes
     public int CorruptIntensity { get; set; } = 1;
     public string BlastType { get; set; } = "RANDOM";
     public bool AutoCorrupt { get; set; } = false;
-    public Random CorruptRnd { get; } = new();
+    public Random CorruptRnd { get; private set; } = new();
+    /// <summary>Makes the next blasts repeatable: the same seed gives the same writes on the desktop and in Lite (POST /api/tools/seed).</summary>
+    public void Seed(int seed) => CorruptRnd = new Random(seed);
     public string LastBlastInfo = string.Empty;
     public bool LetItRipUsed = false;
     public string CrashBehavior = "IgnoreErrors";

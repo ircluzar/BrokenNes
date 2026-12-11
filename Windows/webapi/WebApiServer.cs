@@ -286,16 +286,14 @@ namespace BrokenNes.Windows.WebApi
 
             app.UseCors();
             app.Use(WaitForUiReadyAsync);   // nothing runs before the window exists (WebApiServer.UiReadyGate.cs)
-            app.Use(ApplyProgressionGateAsync);
 
             // Register API endpoints
             RegisterMemoryAccessEndpoints(app);
             RegisterCpuStateEndpoints(app);
             RegisterPpuStateEndpoints(app);
             RegisterApuStateEndpoints(app);
-            RegisterRtcEndpoints(app);
+            MapToolApi(app);   // /api/rtc, /api/gh, /api/butcher and the NES state reads: shared with BrokenNes Lite (NesEmulator/toolapi)
             RegisterButcherEndpoints(app);   // Butchering mode: reach, controls, presets
-            RegisterGlitchHarvesterEndpoints(app);
             RegisterGlitchHarvesterConsoleEndpoints(app);
             RegisterImagineEndpoints(app);
             RegisterAchievementsEndpoints(app);

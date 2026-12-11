@@ -57,6 +57,7 @@ public sealed partial class I386
             if (JitStats) Step1Calls++;
             int r;
             if (IdleProf) { uint la0 = SegBase[SEG_CS] + NextIp; long c0 = Cycle; _profPa = 0; r = Step1(true); ProfStep(la0, c0); }
+            else if (_pq != null) r = PqStep1(true);   // 8088 / 8086 / V20 / V30 / 286: the prefetch queue (I386.Queue.cs)
             else r = PcMachine.TimeProbe ? Step1Timed() : Step1(true);
             if (r == OK) continue;
             if (r == FAIL) return false;
@@ -82,7 +83,7 @@ public sealed partial class I386
             {
                 uint paddr = _ifXaddr ^ laddr;
                 if (IdleProf) _profPa = paddr;
-                if (jit && JitOn && !(_seqArm && paddr == _ifPaddr && JitSeqSkip))
+                if (jit && JitOn && !_interp && !(_seqArm && paddr == _ifPaddr && JitSeqSkip))
                 {
                     // a compiled block from here (I386.Jit.cs), else interpret this instruction
                     _seqArm = false;
@@ -109,7 +110,7 @@ public sealed partial class I386
                 {
                     uint paddr = _ifXaddr ^ laddr;
                     if (IdleProf) _profPa = paddr;
-                    if (jit && JitOn)
+                    if (jit && JitOn && !_interp)
                     {
                         _seqArm = false;
                         int rc = JitTry(paddr);
@@ -125,7 +126,7 @@ public sealed partial class I386
             Cycle++;
             _opsz16 = _c16; _adsz16 = _c16; _rep = 0; _curSeg = -1;
             bool lockPfx = false;
-            while (IsPrefix[b1])   // a table test, not a switch: an indirect jump on every opcode costs as much as the dispatch itself
+            while (_pfx[b1])   // a table test, not a switch: an indirect jump on every opcode costs as much as the dispatch itself
             {
                 switch (b1)
                 {
@@ -143,6 +144,7 @@ public sealed partial class I386
                 }
                 if (!Fetch8(out b1)) return FAIL;
             }
+            if (_oldOp != null && _oldOp[b1] != 0) return OldOp(b1);   // 8086 / 8088 / 286 only (null on every other model)
             if (_opCost != null) Cycle += _opCost[b1];
             if (lockPfx && !LockAllowed(b1)) { Throw0(EX_UD); return FAIL; }
             // the everyday opcodes are dispatched here, to small handlers: going through ExecOne's big switch costs about as much as
@@ -349,7 +351,7 @@ public sealed partial class I386
     {
         if (!Fetch8(out uint modrm)) return false;
         _mod = (int)(modrm >> 6); _reg = (int)((modrm >> 3) & 7); _rm = (int)(modrm & 7);
-        if (_mod != 3) { Cycle += _memCost; return Modsib(_adsz16, _mod, _rm, out _addr, ref _curSeg); }
+        if (_mod != 3) { Cycle += _memCost; if (_sx && !_opsz16) SxDword(1); return Modsib(_adsz16, _mod, _rm, out _addr, ref _curSeg); }
         return true;
     }
 
@@ -610,6 +612,9 @@ public sealed partial class I386
                 }
                 break;
             }
+            case 6 when _is8086:
+                if (b != 0) WriteE(bits, Alu(1, bits, x, bits == 8 ? 0xffu : 0xffffu));   // 8086 / 8088 SETMO / SETMOC: OR with all ones (count 0: nothing)
+                break;
             case 4:
             case 6:
             {
@@ -666,6 +671,11 @@ public sealed partial class I386
         if (countKind == 0) { if (!Fetch8(out count)) return false; }
         else if (countKind == 2) count = L8(1);
         if (!TranslateE(bits, 3)) return false;
+        if (_old && countKind != 1)
+        {   // 8086: 4 clocks per bit, 286: 1; the 8086 does not mask the count (SHL AX, CL with CL = 32 gives 0: the classic 8086-vs-186 test)
+            Cycle += (long)Math.Round((count & (_is8086 ? 0xffu : 0x1fu)) * (_is8086 && !_isNec ? 4 : 1) / Model.Cpi);   // (NEC: 1 clock per bit, the count unmasked as on the 8086)
+            if (_is8086) { while (count > 31) { Grp2(_reg, bits, 31); count -= 31; } if (count == 0) return true; }
+        }
         Grp2(_reg, bits, count);
         return true;
     }
@@ -738,6 +748,7 @@ public sealed partial class I386
         if (_mulCost != null) Cycle += _reg < 6 ? _mulCost[SizeIdx(bits)] : _divCost![SizeIdx(bits)];
         if (!TranslateE(bits, 1)) return false;
         uint v = ReadE(bits);
+        if (_isNec && _reg < 6) return NecMul(bits, v);
         switch (_reg)
         {
             case 4: // MUL
@@ -762,27 +773,27 @@ public sealed partial class I386
                 if (bits == 8)
                 {
                     uint s1 = L16(0), s2 = v;
-                    if (s2 == 0) return Throw0(EX_DE);
+                    if (s2 == 0) return DivErr();
                     uint res = s1 / s2;
-                    if (res > 0xff) return Throw0(EX_DE);
+                    if (res > 0xff) return DivErr();
                     if (s1 == 5 && s2 == 2) { _ccMask &= ~ZF; Flags |= ZF; } // tiny386: pass the Cyrix 5/2 test
                     S8(0, res); S8(4, s1 % s2);
                 }
                 else if (bits == 16)
                 {
                     uint s1 = L16(0) | (L16(2) << 16), s2 = v;
-                    if (s2 == 0) return Throw0(EX_DE);
+                    if (s2 == 0) return DivErr();
                     uint res = s1 / s2;
-                    if (res > 0xffff) return Throw0(EX_DE);
+                    if (res > 0xffff) return DivErr();
                     if (s1 == 0x5555 && s2 == 2) { _ccMask &= ~ZF; Flags &= ~ZF; } // tiny386: pass the NexGen test
                     S16(0, res); S16(2, s1 % s2);
                 }
                 else
                 {
                     ulong s1 = ((ulong)R[2] << 32) | R[0], s2 = v;
-                    if (s2 == 0) return Throw0(EX_DE);
+                    if (s2 == 0) return DivErr();
                     ulong res = s1 / s2;
-                    if (res > 0xffffffff) return Throw0(EX_DE);
+                    if (res > 0xffffffff) return DivErr();
                     R[0] = (uint)res; R[2] = (uint)(s1 % s2);
                 }
                 return true;
@@ -790,17 +801,17 @@ public sealed partial class I386
                 if (bits == 8)
                 {
                     int s1 = (int)Sext16(L16(0)), s2 = (int)Sext8(v);
-                    if (s2 == 0) return Throw0(EX_DE);
+                    if (s2 == 0) return DivErr();
                     int res = s1 / s2;
-                    if (res > 127 || res < -128) return Throw0(EX_DE);
+                    if (res > 127 || res < -128) return DivErr();
                     S8(0, (uint)res); S8(4, (uint)(s1 % s2));
                 }
                 else if (bits == 16)
                 {
                     long s1 = (int)(L16(0) | (L16(2) << 16)), s2 = (int)Sext16(v);
-                    if (s2 == 0) return Throw0(EX_DE);
+                    if (s2 == 0) return DivErr();
                     long res = s1 / s2;
-                    if (res > 32767 || res < -32768) return Throw0(EX_DE);
+                    if (res > 32767 || res < -32768) return DivErr();
                     S16(0, (uint)res); S16(2, (uint)(s1 % s2));
                 }
                 else
@@ -967,7 +978,7 @@ public sealed partial class I386
             if (!Translate(ref _meml, 2, SEG_SS, (sp - 2) & _spm, 2)) return false;
             RefreshFlags(); _ccMask = 0;
             SetSp(sp - 2, _spm);
-            Store16(ref _meml, Flags);
+            Store16(ref _meml, _is8086 ? Flags | 0xf000 : Flags);   // the 8086 / 8088 read FLAGS bits 12-15 as 1 (CPU detection tests them)
         }
         else
         {
@@ -1660,6 +1671,7 @@ public sealed partial class I386
             case 0x8c: // MOV Ew, Sw
             {
                 if (!DecodeModrm()) return FAIL;
+                if (_old) { if (_is8086) _reg &= 3; else if (_reg > 3) return K(Throw0(EX_UD)); }   // 8086: a 2-bit Sreg field; 286: no FS / GS
                 if (_reg > 5) return K(Throw0(EX_UD));
                 if (_mod == 3) { SReg(V, _rm, SegSel[_reg] & 0xffff); return OK; }
                 if (!TranslateE(16, 2)) return FAIL;
@@ -1674,6 +1686,7 @@ public sealed partial class I386
             case 0x8e: // MOV Sw, Ew
             {
                 if (!DecodeE(16, 1)) return FAIL;
+                if (_old) { if (_is8086) { _reg &= 3; if (_reg == SEG_CS) return K(SetSeg(SEG_CS, ReadE(16))); } else if (_reg > 3) return K(Throw0(EX_UD)); }   // 8086: MOV CS works
                 if (_reg == SEG_CS || _reg > 5) return K(Throw0(EX_UD));
                 if (_reg == SEG_SS) _steps++;
                 return K(LoadSegChecked(_reg, ReadE(16)));
@@ -1849,6 +1862,7 @@ public sealed partial class I386
     {
         if (!DecodeModrm()) return FAIL;
         int bits = V;
+        if (_is8086 && _reg == 7) _reg = 6;   // 8086 / 8088: FF /7 is PUSH (FF /6)
         switch (_reg)
         {
             case 0: case 1:
@@ -2111,7 +2125,7 @@ public sealed partial class I386
                 var m1 = new OptAddr(); var m2 = new OptAddr();
                 if (!Translate(ref m1, 2, _curSeg, _addr, 2) || !Translate(ref m2, 2, _curSeg, _addr + 2, 4)) return FAIL;
                 Store16(ref m1, _reg == 0 ? GdtLimit : IdtLimit);
-                Store32(ref m2, _reg == 0 ? GdtBase : IdtBase);
+                Store32(ref m2, _is286 ? (_reg == 0 ? GdtBase : IdtBase) | 0xff000000 : _reg == 0 ? GdtBase : IdtBase);   // the 286 stores FFh above its 24-bit base (286-vs-386 detection)
                 return OK;
             }
             case 2: case 3: // LGDT / LIDT
@@ -2127,7 +2141,8 @@ public sealed partial class I386
             }
             case 4: // SMSW
                 if (!TranslateE(16, 2)) return FAIL;
-                if (_mod == 3) SReg(V, _rm, Cr0 & 0xffff); else Store16(ref _meml, Cr0 & 0xffff);
+                uint msw = _is286 ? Cr0 & 0xf | 0xfff0 : Cr0 & 0xffff;   // the 286 MSW: bits 4-15 read as 1
+                if (_mod == 3) SReg(V, _rm, msw); else Store16(ref _meml, msw);
                 return OK;
             case 6: // LMSW
             {
@@ -2135,6 +2150,7 @@ public sealed partial class I386
                 uint v = _mod == 3 ? LReg(V, _rm) : Load16(ref _meml);
                 if (Cpl != 0) return K(Throw(EX_GP, 0));
                 Cr0 = (Cr0 & (~0xfu | 1)) | (v & 0xf);
+                if (_is286 && (Cr0 & 1) != 0) FlagsMask = 0x7fd7;   // protected mode: IOPL and NT become writable
                 return OK;
             }
             case 7: // INVLPG

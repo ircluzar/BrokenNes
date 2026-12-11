@@ -179,6 +179,9 @@ namespace NesEmulator
 		/// </summary>
 		public string? CaptureAtomicSnapshot(int timeoutMs = 2000)
 		{
+			// In the browser (BrokenNes Lite) there is one thread and the caller already runs between frames (the rAF tick is not
+			// inside RunFrame), so blocking on the next frame boundary would deadlock: the state now IS the frame-boundary state.
+			if (OperatingSystem.IsBrowser()) { try { return SaveState(); } catch { return null; } }
 			try { return CaptureAtomicSnapshotAsync(timeoutMs).GetAwaiter().GetResult(); }
 			catch { return null; }
 		}

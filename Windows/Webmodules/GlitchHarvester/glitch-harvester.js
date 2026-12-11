@@ -378,6 +378,13 @@ function attachEventListeners() {
   if (elements.btnSaveFile) elements.btnSaveFile.addEventListener('click', saveStockpileFile);
   if (elements.btnOpenFile) elements.btnOpenFile.addEventListener('click', openStockpileFile);
   if (elements.chkTrueSizes) elements.chkTrueSizes.addEventListener('change', toggleTrueSizes);
+
+  // BrokenNes Lite (in-browser transport): no file dialogs and no desktop config behind these, so they are hidden; Export/Import cover the stockpile there.
+  if (api.isLite && api.isLite()) {
+    for (const el of [elements.btnSaveFile, elements.btnOpenFile, document.getElementById('stockpileFile'), document.getElementById('rowTrueSizes')]) {
+      if (el) el.style.display = 'none';
+    }
+  }
   
   // Imagine
   if (elements.btnLoadModel) elements.btnLoadModel.addEventListener('click', imagineLoadModel);
