@@ -166,7 +166,7 @@ if ($Skip -notcontains 'determinism' -and $Consoles.Count -gt 0) {
     $groups['Replay determinism'] = [pscustomobject]@{ ok = ($df -eq 0 -and $dp -gt 0); line = "$dp pass, $df fail, $dn not run"; details = $det }
 }
 
-# ---- 4c. the Nintendo 64 (cor64): --n64session on each ROM in BROKENNES_N64_ROMS (a folder; ROMs are never in the repo): detection, menus, 1000 frames (SM64 is black from power-on until about frame 700),
+# ---- 4c. the Nintendo 64 (cor64): --n64session on each ROM in BROKENNES_N64_ROMS (a folder; ROMs are never in the repo): detection, menus, 2000 frames (SM64 is black until about frame 700; Gauntlet Legends, Indiana Jones and Racer still are at 1000),
 # a picture, a save state round trip (the same frames after a load give the same pictures and sound), the battery. One ROM at a time (an N64 session is large).
 if ($runN64 -and $Skip -notcontains 'n64') {
     Note "N64 console checks" White
@@ -175,9 +175,11 @@ if ($runN64 -and $Skip -notcontains 'n64') {
     $det = @(); $okN = 0
     foreach ($r in $roms) {
         $log = Join-Path $nd ($r.BaseName + '.txt')
-        & $exe --n64session $r.FullName --frames 1000 --ppu MADCAT *> $log
-        $txt = Get-Content $log -ErrorAction SilentlyContinue
-        if ($LASTEXITCODE -ne 0 -or @(@($txt) -cmatch 'FAIL').Count -gt 0) { $det += "$($r.Name): exit $LASTEXITCODE"; $det += @($txt | Where-Object { $_ -cmatch 'FAIL' } | Select-Object -First 8 | ForEach-Object { "  $_" }) } else { $okN++ }
+        # the Workshop is a WinExe: "& $exe" returns at once with no exit code (empty logs counted as passes until 2026-12-11), so start it, wait, and require its "ok" line
+        $p = Start-Process -FilePath $exe -ArgumentList @('--n64session', ('"' + $r.FullName + '"'), '--frames', '2000', '--ppu', 'MADCAT') -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError (Join-Path $nd ($r.BaseName + '.err.txt'))
+        $null = $p.Handle; $p | Wait-Process
+        $txt = @(Get-Content $log -ErrorAction SilentlyContinue)
+        if ($p.ExitCode -ne 0 -or @($txt -cmatch 'FAIL').Count -gt 0 -or @($txt -match 'n64session: ok').Count -eq 0) { $det += "$($r.Name): exit $($p.ExitCode)$(if ($txt.Count -eq 0) { ', empty log' })"; $det += @($txt | Where-Object { $_ -cmatch 'FAIL' } | Select-Object -First 8 | ForEach-Object { "  $_" }) } else { $okN++ }
     }
     $groups['N64 console'] = [pscustomobject]@{ ok = ($roms.Count -gt 0 -and $det.Count -eq 0); line = $(if ($roms.Count -eq 0) { 'no ROMs (set BROKENNES_N64_ROMS)' } else { "$okN of $($roms.Count) ROMs pass" }); details = $det }
 }
