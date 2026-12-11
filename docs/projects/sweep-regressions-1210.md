@@ -23,6 +23,22 @@ Root-cause trail (debug build with conflict logging, Workshop --console-run, 300
   gbtests full sweep 0 verdict changes vs main (C:/BrokenNes-work/wt/gbt_main, gbt_fix); golden 222 pass 0 fail
   (C:/BrokenNes-work/wt/gold_batman.log). Not cross-checked in Mesen lock-step (root cause found from our own trace).
 
+## (a) GBC LEGO Racers - lane lego, 2026-12-10: root-caused, NOT shipped (gbtests twin trade)
+- What the game does: switches to double speed with the LCD off, writes LCDC=$81 in double speed, then polls LY every
+  5 M-cycles (10 dots) for LY=153. Line 153 reads 153 for only 4 dots, so the poll phase decides whether it is ever seen.
+  Since c66fadac2 (t016) the LCD-on write's half-dot pre-tick is swallowed by the still-off LCD and the next M-cycle runs
+  one dot less: the LCD starts one dot late, every later read sees it one dot behind, the poll never hits 153.
+- Two models fix LEGO (probe = 44679121 / 0d4cf78e / 0d4cf78e / 0d4cf78e / 9e5339ea, same as the good build at 300-2400):
+  v1 "LCD-on not swallowed" (pre-tick after the write): gbtests 5295 -> 5293 cases (+12 / -14);
+  v2 "half-dot phase as state, LCD-on in double speed puts the CPU back on the dot grid" (gambatte-style, state v11):
+  5295 -> 5291 (+9 / -13). Gains in both: enable_display *_ds_2 (5), scx_during_m3_ds_5/8, scy spx09_ds_3; losses: the
+  m3 twins t016 won (scx_during_m3_ds_2/6/7, bgtilemap spx08/09 _ds, scy spx09_ds_2, stat-mode-sprites-ds, m2int lcdoffds_2).
+  These are exactly the t016 twin pairs (GB-TESTROMS/t016/RESULT.md "per-register write commit point" ticket): the m3
+  tests sync on a mode-2 IRQ after a double-speed LCD-on, and their pass windows need the late LCD phase. Moving the write
+  commit or the DS late-IRQ rule did not change them (tried). Needs the per-register commit / half-dot PPU ticket first.
+- Artifacts: branch lego fa484d26 (v2, WIP, not for main); C:/BrokenNes-work/wt/lego.out (sw0 = main sweep, sw1 = v1,
+  sw2 = v2, flips_v1.txt / flips_v2.txt, naive.patch = v1); probes C:/BrokenNes-work/bisect5/out/lego_v1, lego_v2.
+
 ## (a) GBC LEGO Racers - c66fadac2, (c) SNES Captain Commando, (d) GBC Rayman / Puzzle Master
 Not started in this session. Bisect results in bisect_lego/rayman/puzzle.log (rayman good-hash cfb10454, puzzle 8b032dc4,
 lego 44679121 at frame 300).
