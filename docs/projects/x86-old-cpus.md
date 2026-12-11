@@ -209,9 +209,15 @@ TOPBENCH on 386+ (dos-386, dos-486; "CPU speed..." forever): cause found, NOT fi
      ADD SP,4; POPF, which pops the FLAGS of the fault (IF = 0 still). No STI, no POPF / IRET with IF = 1 anywhere after.
   3. 3053:314D ("CPU speed") far-calls 347E:0514, the tick sync: HLT, then a loop on BIOS 40:3F (floppy motor) and 40:6C; with IF = 0 the first HLT never ends.
      The same routine ran earlier with IF = 1 (its two HLTs wake on IRQ 0 as they should), so the timer, PIC and HLT model are fine.
-  - Only INT 10h AH=03 (our BIOS stub, IRET) is called between the probe and the HLT. On a real PC the only candidate left is a BIOS / DOS
-    handler that returns with IF = 1 (RETF 2 after STI); not checked on real hardware or MS-DOS (none here).
-  - Under a V86 monitor it would get past the HLT (JemmEx 5.85 from the FreeDOS 1.4 package: its HLT emulation does STI; HLT in ring 0 even
-    with the client's IF = 0; MS EMM386 freezes, per Jemm's own comment), but TOPBENCH refuses to run in V86 mode ("The system appears to be in
-    protected mode ... boot clean"), tried: DEVICE=\JEMMEX.EXE NOEMS on dos-386.
+  - Between the probe and the HLT our BIOS / DOS is entered eight times: six INT 21h inside step 2 (350Dh, 250Dh, 3506h, 2506h, then 2506h and 250Dh
+    again to put the vectors back, each of these two between PUSHF and POPF), and from 3053:3A06 on only INT 10h AH=03 (our BIOS stub, IRET),
+    twice (re-traced 2026-12-11, about 1,270 steps from 3053:3829 to the HLT; the IVT's INT 21h segment 00D8 is not entered after 3A06).
+  - On a real PC there are two ways past it, neither checked on real hardware or MS-DOS (none here): a BIOS / DOS handler that returns with
+    IF = 1 (RETF 2 after STI), or the CLI never runs: step 1's INT 15h C910h answered with CF = 0 and a CH the routine knows (3053:3681..36DF:
+    33h, 43h, A3h, A4h, 84h, or 04h with CL = 02h) sets the CPU type and returns before the port 22h probe. Ours answers CF = 1.
+  - Under a V86 monitor it gets past the HLT (JemmEx 5.85 from the FreeDOS 1.4 package, DEVICE=\JEMMEX.EXE NOEMS X=TEST on dos-386; its HLT
+    emulation does STI; HLT in ring 0 even with the client's IF = 0; MS EMM386 freezes, per Jemm's own comment). Plain TOPBENCH refuses to start
+    there ("The system appears to be in protected mode ... boot clean") and names its own override: `TOPBENCH /p` starts, and Database
+    Operations > Add this system finishes: "C&T 38600SX @ 31 MHz", VGA, the entry ready to edit. (The name is wrong, the machine is a 386DX 33,
+    and TOPBENCH itself warns that results in protected mode are skewed.) `/p` without JemmEx still hangs at "CPU speed..." after 6,000 frames.
   - So no emulator change: making HLT wake with IF = 0, or IRET leave IF set, would be a cheat visible to every guest. Left open.

@@ -977,6 +977,7 @@ public sealed partial class I386
         }
         if (Halt) return;
         if (!_jitDone.IsEmpty) JitDrain();
+        if (AhOn) AhSample();
         long tq0 = PcMachine.TimeProbe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         bool ret = Debug == null ? Exec1(stepcount) : Exec1Dbg(stepcount);
         if (PcMachine.TimeProbe) TicksExec1 += System.Diagnostics.Stopwatch.GetTimestamp() - tq0;

@@ -166,7 +166,7 @@ if ($Skip -notcontains 'determinism' -and $Consoles.Count -gt 0) {
     $groups['Replay determinism'] = [pscustomobject]@{ ok = ($df -eq 0 -and $dp -gt 0); line = "$dp pass, $df fail, $dn not run"; details = $det }
 }
 
-# ---- 4c. the Nintendo 64 (cor64): --n64session on each ROM in BROKENNES_N64_ROMS (a folder; ROMs are never in the repo): detection, menus, 1000 frames (SM64 is black from power-on until about frame 700),
+# ---- 4c. the Nintendo 64 (cor64): --n64session on each ROM in BROKENNES_N64_ROMS (a folder; ROMs are never in the repo): detection, menus, 2000 frames (SM64 is black until about frame 700; Gauntlet Legends, Indiana Jones and Racer still are at 1000),
 # a picture, a save state round trip (the same frames after a load give the same pictures and sound), the battery. One ROM at a time (an N64 session is large).
 if ($runN64 -and $Skip -notcontains 'n64') {
     Note "N64 console checks" White
@@ -175,9 +175,11 @@ if ($runN64 -and $Skip -notcontains 'n64') {
     $det = @(); $okN = 0
     foreach ($r in $roms) {
         $log = Join-Path $nd ($r.BaseName + '.txt')
-        & $exe --n64session $r.FullName --frames 1000 --ppu MADCAT *> $log
-        $txt = Get-Content $log -ErrorAction SilentlyContinue
-        if ($LASTEXITCODE -ne 0 -or @(@($txt) -cmatch 'FAIL').Count -gt 0) { $det += "$($r.Name): exit $LASTEXITCODE"; $det += @($txt | Where-Object { $_ -cmatch 'FAIL' } | Select-Object -First 8 | ForEach-Object { "  $_" }) } else { $okN++ }
+        # the Workshop is a WinExe: "& $exe" returns at once with no exit code (empty logs counted as passes until 2026-12-11), so start it, wait, and require its "ok" line
+        $p = Start-Process -FilePath $exe -ArgumentList @('--n64session', ('"' + $r.FullName + '"'), '--frames', '2000', '--ppu', 'MADCAT') -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError (Join-Path $nd ($r.BaseName + '.err.txt'))
+        $null = $p.Handle; $p | Wait-Process
+        $txt = @(Get-Content $log -ErrorAction SilentlyContinue)
+        if ($p.ExitCode -ne 0 -or @($txt -cmatch 'FAIL').Count -gt 0 -or @($txt -match 'n64session: ok').Count -eq 0) { $det += "$($r.Name): exit $($p.ExitCode)$(if ($txt.Count -eq 0) { ', empty log' })"; $det += @($txt | Where-Object { $_ -cmatch 'FAIL' } | Select-Object -First 8 | ForEach-Object { "  $_" }) } else { $okN++ }
     }
     $groups['N64 console'] = [pscustomobject]@{ ok = ($roms.Count -gt 0 -and $det.Count -eq 0); line = $(if ($roms.Count -eq 0) { 'no ROMs (set BROKENNES_N64_ROMS)' } else { "$okN of $($roms.Count) ROMs pass" }); details = $det }
 }
@@ -186,11 +188,12 @@ if ($runN64 -and $Skip -notcontains 'n64') {
 if ($runPc -and $Skip -notcontains 'x86') {
     Note "x86 PC console checks" White
     $xd = Join-Path $Out 'x86'; New-Item -ItemType Directory -Force -Path $xd | Out-Null
-    $runs = [ordered]@{ 'x86test' = @('--x86test'); 'x86dev' = @('--x86dev'); 'x86video' = @('--x86video'); 'x86ide' = @('--x86ide'); 'x86pci' = @('--x86pci'); 'x86voodoo' = @('--x86voodoo'); 'x86engines' = @('--x86engines'); 'x86cards' = @('--x86cards'); 'x86fdc' = @('--x86fdc'); 'x86cpu' = @('--x86cpu', '--vec', (Join-Path $Repo 'tools\x86-cpu\cpuvec.bin')) }
+    $runs = [ordered]@{ 'x86test' = @('--x86test'); 'x86superb' = @('--x86superb', '--seeds', '8', '--batches', '1000'); 'x86dev' = @('--x86dev'); 'x86video' = @('--x86video'); 'x86ide' = @('--x86ide'); 'x86pci' = @('--x86pci'); 'x86voodoo' = @('--x86voodoo'); 'x86engines' = @('--x86engines'); 'x86cards' = @('--x86cards'); 'x86fdc' = @('--x86fdc'); 'x86cpu' = @('--x86cpu', '--vec', (Join-Path $Repo 'tools\x86-cpu\cpuvec.bin')) }
     $fd = if ($env:BROKENNES_FREEDOS) { $env:BROKENNES_FREEDOS } else { 'C:\BrokenNes-tools\dos\freedos\FD14LITE.img' }
     if (Test-Path $fd) { foreach ($cpu in 'I386', 'I386_D074') { $runs["x86session-$cpu"] = @('--x86session', $fd, '--frames', '600', '--cpu', $cpu) } }
     if (Test-Path $fd) { $runs['x86bugrt'] = @('--x86bugrt', $fd) }   # the bug capture's x86 round trip: keys recorded, replayed in sync, off course without them
     $runs['bugringmem'] = @('--bugringmem')   # the bug capture ring's memory budget: big states (a PC with a big disk diff) stay inside it, still 30 s
+    $runs['diskhash'] = @('--diskhashtest')   # a big disk image's cached hashes: a changed or replaced image is hashed again and refused
     if (Test-Path $fd) { $runs['x86bugrt-jitdelay'] = @('--x86bugrt', $fd) }   # the same with X86_JITDELAY=8: compiled code takes over at random moments, async JIT must stay exact
     $procs = foreach ($k in $runs.Keys) { if ($k -eq 'x86bugrt-jitdelay') { $env:X86_JITDELAY = '8' }; $p = Start-Process -FilePath $exe -ArgumentList $runs[$k] -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $xd "$k.txt") -RedirectStandardError (Join-Path $xd "$k.err.txt"); $null = $p.Handle; Remove-Item Env:X86_JITDELAY -ErrorAction SilentlyContinue; [pscustomobject]@{ k = $k; p = $p } }
     $procs.p | Wait-Process

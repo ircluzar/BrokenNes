@@ -40,6 +40,21 @@ public static class PcProbe
     public static readonly int ScanSync = Environment.GetEnvironmentVariable("X86_NVSCANSYNC") switch { "notext" => 1, "none" => 2, _ => 0 };
     // ---- frame ends (ScanoutSync, producer): batches in flight and the prefix of them the frame end really needs ----
     public static long ScanFrames, ScanBusy, ScanNeedAny, ScanBacklog, ScanNeedText, ScanNeedScan, ScanPix, ScanPixText, ScanPixScan;
+    // ---- X86_2DPROBE=1: the 2D card and the sound (offthread2d, 2026-12-11): what could leave the CPU thread ----
+    public static readonly bool On2D = Environment.GetEnvironmentVariable("X86_2DPROBE") == "1";
+    /// <summary>X86_2DSKIP=render[,session]: ceiling test, the S3 picture conversion / the session's per-frame work is not done at all.</summary>
+    public static readonly bool SkipRender = (Environment.GetEnvironmentVariable("X86_2DSKIP") ?? "").Contains("render");
+    public static long EngCmds, EngTicks, EngPix, EngData, EngDataTicks, LfbBulk, LfbBulkBytes, LfbReads, MixTicks, MixRuns, RLines, RTicks;
+    private static long[]? _2d0; private static int _2dK;
+    public static string? Mark2D(int k, long lfbWrites, bool last)
+    {
+        if (!On2D || !(k == 0 || k == 600 || last)) return null;
+        var a = new[] { Stopwatch.GetTimestamp(), EngCmds, EngTicks, EngPix, EngData, EngDataTicks, LfbBulk, LfbBulkBytes, LfbReads, MixTicks, MixRuns, RLines, RTicks, lfbWrites };
+        var b = _2d0; int k0 = _2dK; _2d0 = a; _2dK = k;
+        if (b == null || k == k0) return null;
+        double n = k - k0, t = 1000.0 / Stopwatch.Frequency / n; double D(int i) => a[i] - b[i];
+        return FormattableString.Invariant($"2dprobe frames {k0}-{k}: per frame: wall {D(0) * t:F3} ms; S3 engine commands {D(1) / n:F1} = {D(2) * t:F4} ms, {D(3) / n:F0} pixels; CPU data writes {D(4) / n:F1} = {D(5) * t:F4} ms; LFB writes {D(13) / n:F0}, bulk spans {D(6) / n:F0} of {D(7) / n:F0} bytes, LFB reads {D(8) / n:F0}; sound ticks {D(10) / n:F1} = {D(9) * t:F4} ms; picture {D(12) * t:F4} ms, {D(11) / n:F0} lines drawn");
+    }
     // ---- producer thread only (plain longs) ----
     public static long PusherTicks, PusherRuns, FlushTicks, Flushes, DevTicks, CardTicks, CpuBatches, RenderTicks, Renders;
     public static long Bar0User, Bar0Other, Bar0Reads, Bar1Reads, Bar1Writes;

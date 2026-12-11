@@ -731,5 +731,34 @@ internal static class Program
         yield return new Case { Rom = "(built in memory) does nothing, picture at LD B,B", Model = "dmg", Detector = "image", Exit = "ldbb", Frames = 60, Control = "must-timeout", RomBytes = Synth(false, 0x18, 0xFE) };
         // ... and under the gambatte hex detector it must FAIL (a blank tile is no glyph).
         yield return new Case { Rom = "(built in memory) does nothing, gambatte hex 0", Model = "dmg", Detector = "gambatte", Frames = 15, Hex = "0", GambatteColours = true, Control = "must-fail", RomBytes = Synth(false, 0x18, 0xFE) };
+        // An LCD switch-on starts the picture from scratch, whatever the speed history: 400 STAT reads after it must be the same before
+        // and after a detour through the other speed. Single speed: the detour switches the LCD on in double speed (the double-speed
+        // calibration of PPU_GB.DsLcdOnGrid once leaked out of it). Double speed: the detour goes through single speed and back.
+        byte[] LcdOnTwice(bool atDouble, byte scx)
+        {
+            var c = new List<byte> { 0xF3 };
+            void Ldh(byte reg, byte v) => c.AddRange(new byte[] { 0x3E, v, 0xE0, reg });
+            void Wait() => c.AddRange(new byte[] { 0x01, 0x00, 0x08, 0x0B, 0x78, 0xB1, 0x20, 0xFB });
+            void Switch() { Ldh(0x00, 0x30); Ldh(0x4D, 1); c.AddRange(new byte[] { 0x10, 0x00 }); }
+            void Sample(byte page)
+            {
+                Wait(); c.AddRange(new byte[] { 0x21, 0x00, page }); Ldh(0x40, 0x91);
+                for (int i = 0; i < 400; i++) c.AddRange(new byte[] { 0xF0, 0x41, 0x22 });
+                Ldh(0x40, 0x11);
+            }
+            Ldh(0xFF, 0); Ldh(0x43, scx); Ldh(0x40, 0x11);
+            if (atDouble) Switch();
+            Sample(0xC0);
+            if (atDouble) { Switch(); Switch(); }
+            else { Switch(); Ldh(0x40, 0x91); Wait(); Ldh(0x40, 0x11); Switch(); }
+            Sample(0xC4);
+            c.AddRange(new byte[] { 0x21, 0x00, 0xC0, 0x11, 0x00, 0xC4, 0x01, 0x90, 0x01,
+                0x1A, 0xBE, 0x20, 0x16, 0x23, 0x13, 0x0B, 0x78, 0xB1, 0x20, 0xF5 });                    // compare 400 bytes; JR NZ to the second set
+            c.AddRange(Regs(3, 5, 8, 13, 21, 34, 0x40)); c.AddRange(Regs(0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x40));
+            return Synth(true, c.ToArray());
+        }
+        foreach (bool dbl in new[] { false, true })
+            foreach (byte scx in new byte[] { 0, 4 })
+                yield return new Case { Rom = $"(built in memory) LCD on in {(dbl ? "double" : "single")} speed, STAT same after a speed detour, SCX {scx}", Model = "cgb", Detector = "fib", Opcode = 0x40, Strict = true, Frames = 120, Control = "must-pass", RomBytes = LcdOnTwice(dbl, scx) };
     }
 }
