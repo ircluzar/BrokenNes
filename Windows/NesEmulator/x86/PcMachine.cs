@@ -238,6 +238,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         if (S3 == null || bytes <= 0 || !S3.InLfbRam(a) || !S3.InLfbRam(a + (uint)bytes - 1)) return default;
         if (Mmio(a) != null || Mmio(a + (uint)bytes - 1) != null) return default;   // a PCI MMIO window over the range (chunks stay inside one page): element by element
         if (_vramNs != 0) _idle += accesses * Math.Max(1, _vramNs * InstructionsPerSecond / 1_000_000_000);
+        if (PcProbe.On2D) { PcProbe.LfbBulk++; PcProbe.LfbBulkBytes += bytes; }
         return S3.LfbSpan(a, bytes);
     }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -715,7 +716,9 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         return parts;
     }
 
-    public void SaveState(Stream stream) => SaveState(stream, false);
+    public void SaveState(Stream stream) { SaveState(stream, false, false); Cpu.AheadSaved(); }
+    /// <summary>The same bytes, without a hot list beside them (X86_AHEAD): the bug capture's, one a second.</summary>
+    public void SaveStateRing(Stream stream) => SaveState(stream, false, false);
 
     /// <summary>
     /// A state without the disks (the bug capture's, one a second): where <see cref="SaveState(Stream)"/> ends with the "DSKD" block (every
@@ -807,11 +810,12 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
     /// <summary>Loads a state; a state that does not fit this machine (another video card) throws and leaves the machine as it was.</summary>
     public void LoadState(byte[] s)
     {
-        if (S3 == null && Nv == null) { LoadStateCore(s); return; }       // the plain VGA: exactly as before
+        if (S3 == null && Nv == null) { LoadStateCore(s); Cpu.AheadLoaded(); return; }       // the plain VGA: exactly as before
         // the undo copy sized from the incoming state (no doubling chain) and read from its own buffer (no ToArray copy)
         var um = new MemoryStream((int)Math.Min((long)s.Length + (s.Length >> 4) + (16 << 20), Array.MaxLength)); SaveState(um, undo: true);
         try { LoadStateCore(s); }
         catch { LoadStateCore(um.GetBuffer(), (int)um.Length); throw; }
+        Cpu.AheadLoaded();   // X86_AHEAD (I386.Ahead.cs)
     }
 
     private void LoadStateCore(byte[] s) => LoadStateCore(s, s.Length);

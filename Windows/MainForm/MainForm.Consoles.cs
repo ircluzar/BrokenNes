@@ -945,7 +945,8 @@ namespace BrokenNes.Windows
                 {
                     var src = s.Frame; var dst = bb.Bits;
                     int n = Math.Min(w * h, Math.Min(src.Length, dst.Length));
-                    for (int i = 0; i < n; i++) dst[i] = (int)src[i];
+                    if (NesEmulator.X86.PicCopy.Fast) System.Runtime.InteropServices.MemoryMarshal.Cast<uint, int>(src.AsSpan(0, n)).CopyTo(dst);
+                    else for (int i = 0; i < n; i++) dst[i] = (int)src[i];
                 }
             }
             if (SlowFrameLog != null) SlowFrameEnd();
