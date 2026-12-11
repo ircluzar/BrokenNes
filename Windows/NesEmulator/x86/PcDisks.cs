@@ -69,13 +69,28 @@ public static class PcDisks
     /// starting it; when it returns, the DOS prompt. Whatever the program writes (its save file) stays on this disk, which the app keeps as the game's save.
     /// </summary>
     /// <param name="env">Extra FDAUTO.BAT lines run before the program (the sound card's SET BLASTER / ULTRASND, <see cref="PcSound.DosEnv"/>).</param>
-    public static byte[] ForProgram(byte[] freeDos, byte[] program, string fileName, string env = "")
+    /// <param name="pre386">An 8088 / 8086 / 286 machine: the disk gets FreeDOS's 8086 kernel (KERNL86.SYS from the image's own \PACKAGES\BASE\KERNEL.ZIP) as KERNEL.SYS;
+    /// the image's KERNEL.SYS is the 386 build, which stops on a pre-386 CPU.</param>
+    public static byte[] ForProgram(byte[] freeDos, byte[] program, string fileName, string env = "", bool pre386 = false)
     {
         string name = DosName(fileName);
         string stem = name.Contains('.') ? name[..name.IndexOf('.')] : name, ext = name.Contains('.') ? name[name.IndexOf('.')..] : "";
         if (new FatImage((byte[])freeDos.Clone()).Exists(name) || stem is "FDAUTO" or "FDCONFIG" or "SETUP") name = "G" + stem[..Math.Min(7, stem.Length)] + ext;
         string auto = "@ECHO OFF\r\nSET DOSDIR=\\FREEDOS\r\nSET PATH=%DOSDIR%\\BIN\r\n" + env + "\\" + name + "\r\n";   // with its path: a name like BEEP is never taken for a shell command
-        return BuildDisk(freeDos, DefaultConfig, auto, new[] { (program, name) }, new[] { "PACKAGES" });
+        var puts = new List<(byte[] data, string dos)> { (program, name) };
+        if (pre386) puts.Add((Kernel86(freeDos) ?? throw new InvalidDataException("the FreeDOS image has no 8086 kernel (PACKAGES/BASE/KERNEL.ZIP, BIN/KERNL86.SYS) for this 8088 / 286 machine"), "KERNEL.SYS"));
+        return BuildDisk(freeDos, DefaultConfig, auto, puts, new[] { "PACKAGES" });
+    }
+
+    /// <summary>FreeDOS's 8086 kernel (BIN/KERNL86.SYS inside the image's \PACKAGES\BASE\KERNEL.ZIP), or null when the image has none.</summary>
+    public static byte[]? Kernel86(byte[] freeDos)
+    {
+        var zip = new FatImage((byte[])freeDos.Clone()).ReadFile(@"PACKAGES\BASE\KERNEL.ZIP");
+        if (zip == null) return null;
+        using var za = new System.IO.Compression.ZipArchive(new MemoryStream(zip), System.IO.Compression.ZipArchiveMode.Read);
+        var e = za.GetEntry("BIN/KERNL86.SYS");
+        if (e == null) return null;
+        using var st = e.Open(); var ms = new MemoryStream(); st.CopyTo(ms); return ms.ToArray();
     }
 
     /// <summary>The 8.3 upper-case DOS name of a host file name (letters, digits and _-~ kept, others become _).</summary>

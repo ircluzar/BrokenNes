@@ -130,6 +130,8 @@
     <Compile Include="$(NesRoot)board\Emulator.DebugBridge.cs"   Link="NesEmulator\board\Emulator.DebugBridge.cs" />
     <Compile Include="$(NesRoot)board\NesController.cs"           Link="NesEmulator\board\NesController.cs" />
     <Compile Include="$(NesRoot)board\NesControllerModels.cs"     Link="NesEmulator\board\NesControllerModels.cs" />
+    <!-- the memory-domain reads the Hex Editor's /api/memory routes answer with (pure C#; Services/ToolApiHost.cs) -->
+    <Compile Include="$(NesRoot)board\NesMemoryExtensions.cs"       Link="NesEmulator\board\NesMemoryExtensions.cs" />
     <Compile Include="$(NesRoot)board\StatePersistence.cs"        Link="NesEmulator\board\StatePersistence.cs" />
     <Compile Include="$(NesRoot)board\Benchmark.cs"               Link="NesEmulator\board\Benchmark.cs" />
     <Compile Include="$(NesRoot)UI.cs"                            Link="NesEmulator\UI.cs" />
@@ -180,6 +182,11 @@
     <Compile Include="$(NesRoot)md\**\*.cs"      LinkBase="NesEmulator\md" />
     <Compile Include="$(NesRoot)Shaders\**\*.cs"           LinkBase="NesEmulator\Shaders" />
 
+    <!-- The corruption tools' endpoints, shared with the desktop HTTP server (NesEmulator/toolapi; docs/projects/lite-align-plan.md):
+         Services/ToolApiHost.cs runs them in-process for the linked Webmodules pages. WebApiModels.cs holds their request types. -->
+    <Compile Include="$(NesRoot)toolapi\**\*.cs" LinkBase="NesEmulator\toolapi" />
+    <Compile Include="..\Windows\webapi\WebApiModels.cs" Link="Models\WebApiModels.cs" />
+
     <!-- Models shared with the desktop build. -->
     <Compile Include="..\Windows\Models\GameSave.cs"    Link="Models\GameSave.cs" />
     <Compile Include="..\Windows\Models\InputConfig.cs" Link="Models\InputConfig.cs" />
@@ -219,6 +226,17 @@
     <Content Include="..\LICENSE.txt" Link="wwwroot\LICENSE.txt" />
     <!-- BrokenDev D8: the read-only debug pages, opened from the Debug button with ?lite=1 (they read window.opener.brokenNesDebug) -->
     <Content Include="..\BrokenDev\web\debugger.html" Link="wwwroot\debug\debugger.html" />
+    <!-- The desktop tool pages, LINKED (never copied): one copy in Windows/Webmodules serves both apps. shared/webapi.js picks its
+         in-browser transport when wwwroot/lib/liteTools.js is present (the page's parent), so the pages run unchanged. -->
+    <Content Include="..\Windows\Webmodules\shared\webapi.js;..\Windows\Webmodules\shared\fonts.css" Link="wwwroot\Webmodules\shared\%(Filename)%(Extension)" />
+    <Content Include="..\Windows\Webmodules\shared\controls\**\*" Link="wwwroot\Webmodules\shared\controls\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="..\Windows\Webmodules\shared\fonts\**\*" Link="wwwroot\Webmodules\shared\fonts\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="..\Windows\Webmodules\GlitchHarvester\**\*" Link="wwwroot\Webmodules\GlitchHarvester\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="..\Windows\Webmodules\CorruptionSlop\**\*" Link="wwwroot\Webmodules\CorruptionSlop\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="..\Windows\Webmodules\HexEditor\**\*" Link="wwwroot\Webmodules\HexEditor\%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- Corruption Slop's intermission page (the desktop loads it from Data/story) -->
+    <Content Include="..\Windows\Data\story\page5.nes" Link="wwwroot\page5.nes" />
+    <Content Include="..\Windows\Webmodules\ButcheringMode\**\*" Link="wwwroot\Webmodules\ButcheringMode\%(RecursiveDir)%(Filename)%(Extension)" />
     <Content Include="..\BrokenDev\web\viewers.html" Link="wwwroot\debug\viewers.html" />
     <Content Include="..\Windows\NesEmulator\gb\THIRD_PARTY_NOTICES.md" Link="wwwroot\THIRD_PARTY_NOTICES-gb.md" />
     <Content Include="..\Windows\NesEmulator\snes\THIRD_PARTY_NOTICES.md" Link="wwwroot\THIRD_PARTY_NOTICES-snes.md" />

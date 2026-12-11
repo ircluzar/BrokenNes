@@ -166,6 +166,9 @@ namespace BrokenNes.Windows
         public string MasterSystemModel { get; set; } = "auto";
         /// <summary>The x86 PC's machine preset (NesEmulator.X86.PcMachinePreset key): "classic" is the console as it always was.</summary>
         public string PcMachine { get; set; } = "classic";
+        /// <summary>The x86 CPU clock in Hz picked in Console > x86 machine > CPU clock (8088 / 8086 / 286 machines; 0 = the preset's own clock).
+        /// Cleared when the machine preset changes.</summary>
+        public long PcCpuClockHz { get; set; }
 
         /// <summary>
         /// The Game Boy look: green (original DMG), grey, pocket, or color (Game Boy pictures run as a GBC)

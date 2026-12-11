@@ -245,7 +245,7 @@ public sealed partial class I386
             Try1(TranslateLaddr(ref m2, 2, SegBase[SEG_SS] + ((sp - 4) & spMask), 2, 0), "rm isr");   // (no limit check: a real-mode frame push wraps, as before)
             Try1(TranslateLaddr(ref m3, 2, SegBase[SEG_SS] + ((sp - 6) & spMask), 2, 0), "rm isr");   // (no limit check: a real-mode frame push wraps, as before)
             RefreshFlags(); _ccMask = 0;
-            Store16(ref m1, Flags); Store16(ref m2, SegSel[SEG_CS]); Store16(ref m3, Ip);
+            Store16(ref m1, _is8086 ? Flags | 0xf000 : Flags); Store16(ref m2, SegSel[SEG_CS]); Store16(ref m3, Ip);   // (8086 / 8088: FLAGS bits 12-15 read as 1)
             SetSp(sp - 6, spMask);
             Try1(SetSeg(SEG_CS, newcs), "rm isr cs");
             NextIp = newip; Ip = newip;

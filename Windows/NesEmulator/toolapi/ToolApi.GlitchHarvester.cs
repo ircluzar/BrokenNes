@@ -1,16 +1,19 @@
 using System;
+using BrokenNes;
+using NesEmulator;
+using NesEmulator.Systems;
+using BrokenNes.Windows.WebApi;
 using System.Linq;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
+using System.Threading.Tasks;
 
-namespace BrokenNes.Windows.WebApi
+namespace NesEmulator.ToolApi
 {
-    public partial class WebApiServer
+    public sealed partial class ToolApi
     {
         /// <summary>
         /// Register Glitch Harvester (GH) API endpoints
         /// </summary>
-        private void RegisterGlitchHarvesterEndpoints(WebApplication app)
+        private void RegisterGlitchHarvesterEndpoints(ToolRouter app)
         {
             // GET /api/gh/base-states - Get all base states
             app.MapGet("/api/gh/base-states", () =>
@@ -18,7 +21,7 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -26,7 +29,7 @@ namespace BrokenNes.Windows.WebApi
                     var gh = corruptor.GlitchHarvester;
                     var baseStates = gh.GetAllBaseStates();
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         selectedId = gh.SelectedBaseId,
@@ -41,19 +44,19 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
             // POST /api/gh/base-state - Add a new base state
-            app.MapPost("/api/gh/base-state", async (HttpContext context) =>
+            app.MapPost("/api/gh/base-state", async (ToolContext context) =>
             {
                 var nes = _getNes();
                 var corruptor = _getCorruptor();
                 var consoleGh = ConsoleGhHost();
                 if ((nes == null && consoleGh == null) || corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
                 }
 
                 try
@@ -65,7 +68,7 @@ namespace BrokenNes.Windows.WebApi
                     // a console game (SNES, Game Boy, Master System, Game Gear, Genesis) takes its position as a saved state or a replay from power-on; the NES as its saved state
                     var baseState = consoleGh != null ? gh.AddBaseState(consoleGh, name) : await gh.AddBaseStateAsync(nes!, name);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         baseState = new
@@ -79,7 +82,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -89,11 +92,11 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 var gh = corruptor.GlitchHarvester;
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     selectedId = gh.SelectedBaseId
@@ -101,12 +104,12 @@ namespace BrokenNes.Windows.WebApi
             });
 
             // POST /api/gh/select-base - Set selected base state
-            app.MapPost("/api/gh/select-base", async (HttpContext context) =>
+            app.MapPost("/api/gh/select-base", async (ToolContext context) =>
             {
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -114,13 +117,13 @@ namespace BrokenNes.Windows.WebApi
                     var form = await context.Request.ReadFromJsonAsync<SelectBaseRequest>();
                     if (form == null || string.IsNullOrEmpty(form.Id))
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     var gh = corruptor.GlitchHarvester;
                     gh.SelectBaseState(form.Id);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         selectedId = gh.SelectedBaseId
@@ -128,19 +131,19 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
             // POST /api/gh/load-base - Load base state (by ID or currently selected)
-            app.MapPost("/api/gh/load-base", async (HttpContext context) =>
+            app.MapPost("/api/gh/load-base", async (ToolContext context) =>
             {
                 var nes = _getNes();
                 var corruptor = _getCorruptor();
                 var consoleGh = ConsoleGhHost();
                 if ((nes == null && consoleGh == null) || corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
                 }
 
                 try
@@ -154,8 +157,8 @@ namespace BrokenNes.Windows.WebApi
                     {
                         string id = form != null && !string.IsNullOrEmpty(form.Id) ? form.Id : gh.SelectedBaseId;
                         var started = gh.LoadBase(consoleGh, id);
-                        if (!started.Ok) return Results.BadRequest(new { success = false, error = started.Message });
-                        return Results.Ok(new { success = true, message = started.Message, warnings = started.Warnings });
+                        if (!started.Ok) return ToolResults.BadRequest(new { success = false, error = started.Message });
+                        return ToolResults.Ok(new { success = true, message = started.Message, warnings = started.Warnings });
                     }
                     if (form != null && !string.IsNullOrEmpty(form.Id))
                     {
@@ -168,7 +171,7 @@ namespace BrokenNes.Windows.WebApi
                         gh.LoadSelectedBase(nes!);
                     }
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Base state loaded"
@@ -176,7 +179,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -186,7 +189,7 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -194,7 +197,7 @@ namespace BrokenNes.Windows.WebApi
                     var gh = corruptor.GlitchHarvester;
                     gh.DeleteBaseState(id);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Base state deleted"
@@ -202,7 +205,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -212,11 +215,11 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 var gh = corruptor.GlitchHarvester;
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     loadOnOperation = gh.LoadOnOperation
@@ -224,12 +227,12 @@ namespace BrokenNes.Windows.WebApi
             });
 
             // POST /api/gh/load-on-operation - Set load on operation setting
-            app.MapPost("/api/gh/load-on-operation", async (HttpContext context) =>
+            app.MapPost("/api/gh/load-on-operation", async (ToolContext context) =>
             {
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -237,13 +240,13 @@ namespace BrokenNes.Windows.WebApi
                     var form = await context.Request.ReadFromJsonAsync<LoadOnOperationRequest>();
                     if (form == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     var gh = corruptor.GlitchHarvester;
                     gh.LoadOnOperation = form.Enabled;
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         loadOnOperation = gh.LoadOnOperation
@@ -251,19 +254,19 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
             // POST /api/gh/corrupt-and-stash - Corrupt and add to stash
-            app.MapPost("/api/gh/corrupt-and-stash", (HttpContext context) =>
+            app.MapPost("/api/gh/corrupt-and-stash", (ToolContext context) =>
             {
                 var nes = _getNes();
                 var corruptor = _getCorruptor();
                 var consoleGh = ConsoleGhHost();
                 if ((nes == null && consoleGh == null) || corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
                 }
 
                 try
@@ -281,7 +284,7 @@ namespace BrokenNes.Windows.WebApi
                     // Use the provided base state ID if available, otherwise use the selected one
                     var entry = consoleGh != null ? gh.CorruptAndStash(consoleGh, form?.Id) : (form?.Id != null) ? gh.CorruptAndStash(nes!, form.Id) : gh.CorruptAndStash(nes!);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         entry = new
@@ -297,7 +300,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -307,7 +310,7 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -315,7 +318,7 @@ namespace BrokenNes.Windows.WebApi
                     var gh = corruptor.GlitchHarvester;
                     var stash = gh.GetStash();
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         stash = stash.Select(e => new
@@ -331,7 +334,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -343,7 +346,7 @@ namespace BrokenNes.Windows.WebApi
                 var consoleGh = ConsoleGhHost();
                 if ((nes == null && consoleGh == null) || corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
                 }
 
                 try
@@ -353,12 +356,12 @@ namespace BrokenNes.Windows.WebApi
                     {
                         var entry = gh.GetStashEntry(id) ?? throw new ArgumentException($"Stash entry with ID '{id}' not found");
                         var started = gh.ReplayEntry(consoleGh, entry);
-                        if (!started.Ok) return Results.BadRequest(new { success = false, error = started.Message });
-                        return Results.Ok(new { success = true, message = started.Message, warnings = started.Warnings });
+                        if (!started.Ok) return ToolResults.BadRequest(new { success = false, error = started.Message });
+                        return ToolResults.Ok(new { success = true, message = started.Message, warnings = started.Warnings });
                     }
                     gh.ReplayStashEntry(nes!, id);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Stash entry replayed"
@@ -366,7 +369,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -376,7 +379,7 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -384,7 +387,7 @@ namespace BrokenNes.Windows.WebApi
                     var gh = corruptor.GlitchHarvester;
                     var entry = gh.PromoteToStockpile(id);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         entry = new
@@ -397,7 +400,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -407,7 +410,7 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -415,7 +418,7 @@ namespace BrokenNes.Windows.WebApi
                     var gh = corruptor.GlitchHarvester;
                     gh.DeleteStashEntry(id);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Stash entry deleted"
@@ -423,7 +426,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -433,7 +436,7 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -441,7 +444,7 @@ namespace BrokenNes.Windows.WebApi
                     var gh = corruptor.GlitchHarvester;
                     gh.ClearStash();
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Stash cleared"
@@ -449,7 +452,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -459,7 +462,7 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -467,7 +470,7 @@ namespace BrokenNes.Windows.WebApi
                     var gh = corruptor.GlitchHarvester;
                     var stockpile = gh.GetStockpile();
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         stockpile = stockpile.Select(e => new
@@ -483,19 +486,19 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
             // POST /api/gh/stockpile/{id}/replay - Replay a stockpile entry
-            app.MapPost("/api/gh/stockpile/{id}/replay", (string id, HttpContext context) =>
+            app.MapPost("/api/gh/stockpile/{id}/replay", (string id, ToolContext context) =>
             {
                 var nes = _getNes();
                 var corruptor = _getCorruptor();
                 var consoleGh = ConsoleGhHost();
                 if ((nes == null && consoleGh == null) || corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator or corruptor not initialized" });
                 }
 
                 try
@@ -505,12 +508,12 @@ namespace BrokenNes.Windows.WebApi
                     {
                         var entry = gh.GetStockpileEntry(id) ?? throw new ArgumentException($"Stockpile entry with ID '{id}' not found");
                         var started = gh.ReplayEntry(consoleGh, entry, allowOtherGame: AllowOtherGame(context));
-                        if (!started.Ok) return Results.BadRequest(new { success = false, error = started.Message });
-                        return Results.Ok(new { success = true, message = started.Message, warnings = started.Warnings });
+                        if (!started.Ok) return ToolResults.BadRequest(new { success = false, error = started.Message });
+                        return ToolResults.Ok(new { success = true, message = started.Message, warnings = started.Warnings });
                     }
                     gh.ReplayStockpileEntry(nes!, id);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Stockpile entry replayed"
@@ -518,17 +521,17 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
             // PUT /api/gh/stockpile/{id}/rename - Rename a stockpile entry
-            app.MapPut("/api/gh/stockpile/{id}/rename", async (string id, HttpContext context) =>
+            app.MapPut("/api/gh/stockpile/{id}/rename", async (string id, ToolContext context) =>
             {
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -536,14 +539,14 @@ namespace BrokenNes.Windows.WebApi
                     var form = await context.Request.ReadFromJsonAsync<RenameRequest>();
                     if (form == null || string.IsNullOrWhiteSpace(form.Name))
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     var gh = corruptor.GlitchHarvester;
                     gh.RenameStockpileEntry(id, form.Name);
                     if (form.Description != null) gh.DescribeStockpileEntry(id, form.Description);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Stockpile entry renamed"
@@ -551,7 +554,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -561,7 +564,7 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -569,7 +572,7 @@ namespace BrokenNes.Windows.WebApi
                     var gh = corruptor.GlitchHarvester;
                     gh.DeleteStockpileEntry(id);
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Stockpile entry deleted"
@@ -577,7 +580,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -587,7 +590,7 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -595,7 +598,7 @@ namespace BrokenNes.Windows.WebApi
                     var gh = corruptor.GlitchHarvester;
                     var json = gh.ExportStockpile();
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         json = json
@@ -603,17 +606,17 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
             // POST /api/gh/stockpile/import - Import stockpile from JSON
-            app.MapPost("/api/gh/stockpile/import", async (HttpContext context) =>
+            app.MapPost("/api/gh/stockpile/import", async (ToolContext context) =>
             {
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -621,12 +624,12 @@ namespace BrokenNes.Windows.WebApi
                     var form = await context.Request.ReadFromJsonAsync<ImportRequest>();
                     if (form == null || string.IsNullOrWhiteSpace(form.Json))
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     var gh = corruptor.GlitchHarvester;
                     var result = gh.ImportStockpile(form.Json);
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Stockpile imported: " + result.Summary,
@@ -637,7 +640,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
         }

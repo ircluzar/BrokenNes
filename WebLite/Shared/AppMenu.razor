@@ -1,0 +1,536 @@
+@* Lite's app menu (docs/projects/lite-align-plan.md L1-L3): the desktop's top-level menus in the desktop's order and names.
+   From 900 px wide it is a menu bar with drop-downs; below that a hamburger opens a drawer of the same menus and each menu opens as a
+   bottom sheet (44 px rows, close with x or a tap outside; the CoreMenuSheet pattern). Sub-menus open in place with a Back row.
+   CPU / PPU / APU open the existing core sheets. Tools & Activities entries call the page's OpenToolModule(name) hook. *@
+@using NesEmulator
+@using NesEmulator.Systems
+@using NesEmulator.Mix
+@using NesEmulator.Sega
+@inject IJSRuntime JS
+
+<nav class="am-bar" id="app-menu" aria-label="Application menu">
+    <button type="button" class="am-burger" id="am-burger" aria-label="Menu" aria-expanded="@drawer" @onclick="ToggleDrawer">&#9776;</button>
+    <span class="am-now">@NowLabel</span>
+    @if (drawer)
+    {
+        @* inside the bar: the bar is a stacking context, so the drawer and its backdrop must share it *@
+        <div class="am-drawer-backdrop" @onclick="(() => { drawer = false; })"></div>
+    }
+    <div class="am-tops @(drawer ? "am-drawer-open" : "")" id="am-tops" role="menubar">
+        @foreach (var m in TopMenus)
+        {
+            if (!m.Visible) continue;
+            var id = m.Id;
+            <button type="button" role="menuitem" class="am-top @(open == id ? "am-on" : "")" id="@($"am-top-{id}")" data-menu="@id" @onclick="(() => OpenTop(id))">@m.Name</button>
+        }
+    </div>
+    <button type="button" class="am-top am-volume @(open == "volume" ? "am-on" : "")" id="am-top-volume" title="Volume" aria-label="Volume" @onclick='(() => OpenTop("volume"))'>@(muted ? "\U0001F507" : "\U0001F50A") <span class="am-vol-txt">Volume</span></button>
+</nav>
+
+@if (open != null)
+{
+    <div class="am-backdrop" @onclick="Close"></div>
+    <div class="am-panel" id="am-panel" role="menu" data-menu="@open" data-page="@(page ?? "")" style="@PanelStyle" @onclick:stopPropagation="true">
+        <div class="am-head">
+            @if (page != null)
+            {
+                <button type="button" class="am-back" id="am-back" aria-label="Back" @onclick="GoBack">&#8249;</button>
+            }
+            <strong>@Title</strong>
+            <button type="button" class="am-close" aria-label="Close" @onclick="Close">&times;</button>
+        </div>
+        <div class="am-body">
+            @Body()
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public Emulator Emu { get; set; } = default!;
+    [Parameter] public bool ShowSavestates { get; set; }
+    [Parameter] public bool ShowCpu { get; set; }
+    [Parameter] public bool ShowPpu { get; set; }
+    [Parameter] public bool ShowApu { get; set; }
+    [Parameter] public bool ShowShader { get; set; }
+    [Parameter] public bool ShowClock { get; set; }
+    [Parameter] public bool ToolsAllowed { get; set; } = true;
+    [Parameter] public string ShaderLabel { get; set; } = "";
+    [Parameter] public bool ShowBadges { get; set; } = true;
+    [Parameter] public EventCallback<bool> ShowBadgesChanged { get; set; }
+    [Parameter] public EventCallback<CoreSlot> OnCoreMenu { get; set; }
+    [Parameter] public EventCallback OnShaderPicker { get; set; }
+    [Parameter] public EventCallback OnClockPicker { get; set; }
+    [Parameter] public EventCallback<string> OnTool { get; set; }
+    [Parameter] public EventCallback OnRomManager { get; set; }
+    [Parameter] public string? StartAt { get; set; }
+
+    private string? open;     // top menu id
+    private string? page;     // sub-menu id inside it
+    private bool drawer;
+    private bool muted;
+    private double volume = 1;
+    private double shaderStrength = 1;
+    private List<string> recents = new();
+    private string lastRom = "";
+    private double left = 0, top = 0;
+    private bool started;
+
+    private record Top(string Id, string Name, bool Visible);
+    private bool IsNes => Emu.ActiveConsole == ConsoleKind.Nes;
+    private IEnumerable<Top> TopMenus => new[]
+    {
+        new Top("emulator", "Emulator", true),
+        new Top("console", "Console", true),
+        new Top("cpu", "CPU", IsNes ? ShowCpu : true),
+        new Top("ppu", "PPU", IsNes ? ShowPpu : true),
+        new Top("apu", "APU", IsNes ? ShowApu : true),
+        new Top("shader", "SHADER", ShowShader),
+        new Top("config", "Config", true),
+        new Top("tools", "Tools & Activities", ToolsAllowed),
+        new Top("help", "Help", true),
+    };
+
+    private string NowLabel => string.IsNullOrEmpty(Emu.Controller.CurrentRomName) ? Emu.ActiveConsoleName : $"{Emu.ActiveConsoleName} · {Emu.Controller.CurrentRomName}";
+
+    private string PanelStyle => $"--am-left:{left.ToString(System.Globalization.CultureInfo.InvariantCulture)}px;--am-top:{top.ToString(System.Globalization.CultureInfo.InvariantCulture)}px";
+
+    private string Title => (open, page) switch
+    {
+        (_, "recent") => "Recent ROMs",
+        (_, "state") => "State",
+        (_, "debugwin") => "Debug Windows",
+        (_, "gblook") => "Game Boy look",
+        (_, "sega") => "Sega machine",
+        (_, "pcmachine") => "x86 machine",
+        (_, "pcclock") => "CPU clock",
+        (_, "widemess") => "WideMess enhancements",
+        (_, "display") => "Display",
+        (_, "sound") => "Sound",
+        (_, "controllers") => "Controllers",
+        (_, "speed") => "Emulation Speed",
+        (_, "behaviors") => "Emulator Behaviors",
+        (_, "strength") => "Shader strength",
+        ("volume", _) => "Volume",
+        _ => TopMenus.FirstOrDefault(t => t.Id == open)?.Name ?? "",
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var rom = Emu.Controller.CurrentRomName ?? "";
+        if (rom.Length > 0 && rom != lastRom)
+        {
+            lastRom = rom;
+            try { recents = (await JS.InvokeAsync<string[]>("liteMenu.pushRecent", rom)).ToList(); } catch { }
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (open == "volume") { try { await JS.InvokeAsync<bool>("liteMenu.mountKnobs", "am-volume-knobs", "volume", volume); } catch { } }
+        if (page == "speed")
+        {
+            try { if (!await JS.InvokeAsync<bool>("liteMenu.mountKnobs", "am-speed-knobs", "speed", Emu.EmulationSpeed)) await JS.InvokeVoidAsync("liteMenu.syncKnob", "speed", Emu.EmulationSpeed); } catch { }
+        }
+        if (firstRender && !started)
+        {
+            started = true;
+            try { recents = (await JS.InvokeAsync<string[]>("liteMenu.recents")).ToList(); } catch { }
+            try { muted = await JS.InvokeAsync<bool>("liteMenu.isMuted"); } catch { }
+            try { await JS.InvokeVoidAsync("liteMenu.applyStored"); } catch { }
+            try { var sp = await JS.InvokeAsync<double>("liteMenu.getSpeed"); if (Math.Abs(sp - 1) > 0.01) await Emu.SetEmulationSpeed(sp); } catch { }
+            await Emu.LoadSegaMachinePrefsAsync();
+            await Emu.LoadPcMachinePrefsAsync();
+            if (StartAt == "controllers") { open = "config"; page = "controllers"; await Anchor(); }
+            StateHasChanged();
+        }
+    }
+
+    private void ToggleDrawer() { drawer = !drawer; if (drawer) open = null; }
+
+    /// <summary>Opens a top-level menu (or the core sheet for CPU / PPU / APU). Public so the page and tests can drive it.</summary>
+    public async Task OpenTop(string id)
+    {
+        drawer = false;
+        switch (id)
+        {
+            case "cpu": open = null; await OnCoreMenu.InvokeAsync(CoreSlot.Cpu); return;
+            case "ppu": open = null; await OnCoreMenu.InvokeAsync(CoreSlot.Ppu); return;
+            case "apu": open = null; await OnCoreMenu.InvokeAsync(CoreSlot.Apu); return;
+        }
+        if (open == id) { Close(); return; }
+        open = id; page = null;
+        if (id == "volume") { try { volume = await JS.InvokeAsync<double>("liteMenu.getVolume"); muted = await JS.InvokeAsync<bool>("liteMenu.isMuted"); } catch { } }
+        await Anchor();
+    }
+
+    private async Task Anchor()
+    {
+        try
+        {
+            var r = await JS.InvokeAsync<double[]>("eval", $"(function(){{var b=document.getElementById('am-top-{open}')||document.getElementById('app-menu');var q=b.getBoundingClientRect();return [q.left,q.bottom];}})()");
+            left = r[0]; top = r[1];
+        }
+        catch { left = 0; top = 48; }
+    }
+
+    private void GoBack() => page = page == "pcclock" ? "pcmachine" : null;
+    private void Close() { open = null; page = null; }
+
+    private async Task Do(Func<Task> act, bool close = true)
+    {
+        if (close) Close();
+        try { await act(); } catch (Exception ex) { Console.WriteLine("[AppMenu] " + ex.Message); }
+    }
+
+    // ---------------------------------------------------------------- rows
+    private RenderFragment Row(string text, Func<Task> act, bool? check = null, bool disabled = false, string? id = null, bool close = true, string? hint = null) => __builder =>
+    {
+        <button type="button" role="@(check.HasValue ? "menuitemcheckbox" : "menuitem")" aria-checked="@(check.HasValue ? (check.Value ? "true" : "false") : null)" class="am-row @(check == true ? "am-checked" : "")" id="@id" disabled="@disabled" title="@hint" @onclick="(() => Do(act, close))">
+            <span class="am-tick">@(check == true ? "✓" : "")</span><span class="am-text">@text</span>
+        </button>
+    };
+    private RenderFragment Sub(string text, string pageId, bool disabled = false) => __builder =>
+    {
+        <button type="button" role="menuitem" class="am-row am-sub" id="@($"am-sub-{pageId}")" disabled="@disabled" @onclick="(() => { page = pageId; })">
+            <span class="am-tick"></span><span class="am-text">@text</span><span class="am-chev">&#8250;</span>
+        </button>
+    };
+    private RenderFragment Sep() => __builder => { <div class="am-sep" role="separator"></div> };
+    private RenderFragment H(string text) => __builder => { <div class="am-h">@text</div> };
+    private RenderFragment Note(string text) => __builder => { <div class="am-note">@text</div> };
+
+    private static Task Done => Task.CompletedTask;
+
+    private RenderFragment Body() => __builder =>
+    {
+        switch (page ?? open)
+        {
+            case "emulator": @EmulatorMenu() break;
+            case "recent": @RecentMenu() break;
+            case "state": @StateMenu() break;
+            case "debugwin": @DebugWindowsMenu() break;
+            case "console": @ConsoleMenu() break;
+            case "gblook": @GbLookMenu() break;
+            case "sega": @SegaMenu() break;
+            case "pcmachine": @PcMachineMenu() break;
+            case "pcclock": @PcClockMenu() break;
+            case "widemess": @WideMessMenu() break;
+            case "shader": @ShaderMenu() break;
+            case "strength": @StrengthMenu() break;
+            case "config": @ConfigMenu() break;
+            case "display": @DisplayMenu() break;
+            case "sound": @SoundMenu() break;
+            case "controllers": <ControllersPanel Emu="Emu" /> break;
+            case "speed": @SpeedMenu() break;
+            case "behaviors": @BehaviorsMenu() break;
+            case "tools": @ToolsMenu() break;
+            case "help": @HelpMenu() break;
+            case "volume": @VolumeMenu() break;
+        }
+    };
+
+    // ---------------------------------------------------------------- Emulator
+    private RenderFragment EmulatorMenu() => __builder =>
+    {
+        bool loaded = Emu.Controller.nes != null || Emu.SessionActive;
+        @Row("Load ROM…", () => Emu.TriggerRomImportDialogPublic(), id: "am-load-rom")
+        @Row("ROM Manager…", () => OnRomManager.InvokeAsync(), id: "am-rom-manager")
+        @Sub("Recent ROMs", "recent")
+        @Sep()
+        @Row(Emu.Controller.IsRunning ? "Pause" : "Resume", () => Emu.TogglePauseAsync(), disabled: !loaded, id: "am-pause")
+        @Row("Reset", () => Emu.ResetAsyncFacade(), disabled: !loaded, id: "am-reset")
+        @if (ShowSavestates)
+        {
+            @Sep()
+            @Sub("State", "state", disabled: !loaded)
+        }
+        @Sep()
+        @Row("Take Screenshot", Screenshot, disabled: !loaded, id: "am-screenshot")
+        @Row("Capture Bug (30 s)", () => Emu.CaptureBugDownloadAsync(), id: "am-capture-bug")
+        @Row("Keep last 30 s", () => { Emu.ToggleKeepLastBug(); return Done; }, check: Emu.BugCaptureEnabled, close: false, id: "am-keep-bug")
+        @Sep()
+        @Sub("Debug Windows", "debugwin")
+    };
+
+    // Emulator > State: the quick slot (browser storage) and state files, like the desktop's State menu
+    private RenderFragment StateMenu() => __builder =>
+    {
+        bool loaded = Emu.Controller.nes != null || Emu.SessionActive;
+        @Row("Quick Save", () => Emu.SaveStateAsyncPublic(), disabled: !loaded, id: "am-quick-save")
+        @Row("Quick Load", () => Emu.LoadStateAsyncPublic(), disabled: !loaded, id: "am-quick-load")
+        @Sep()
+        @Row("Save State File…", () => Emu.DownloadStateFileAsync(), disabled: !loaded, id: "am-state-download", hint: "Download the state as a file (.state for NES, .bnstate for the other consoles - the desktop opens both)")
+        @Row("Load State File…", () => Emu.UploadStateFileAsync(), disabled: !loaded, id: "am-state-upload", hint: "Load a .state / .bnstate file into the running game")
+    };
+
+    private async Task Screenshot()
+    {
+        string name = (string.IsNullOrEmpty(Emu.Controller.CurrentRomName) ? "brokennes" : System.IO.Path.GetFileNameWithoutExtension(Emu.Controller.CurrentRomName)) + $"_{DateTime.Now:yyyyMMdd_HHmmss}.png";
+        bool ok = await JS.InvokeAsync<bool>("liteMenu.screenshot", name);
+        Emu.SetStatus(ok ? $"Screenshot saved: {name}" : "Screenshot failed");
+    }
+
+    private RenderFragment RecentMenu() => __builder =>
+    {
+        var known = Emu.Controller.RomOptions.Select(o => o.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var list = recents.Where(known.Contains).ToList();
+        if (list.Count == 0) { @Note("No recent ROMs yet.") }
+        foreach (var k in list)
+        {
+            var key = k;
+            @Row(key, () => Emu.LoadRomByKeyAsync(key), check: string.Equals(key, Emu.Controller.CurrentRomName, StringComparison.OrdinalIgnoreCase))
+        }
+        @Sep()
+        @Row("Clear", async () => { recents = (await JS.InvokeAsync<string[]>("liteMenu.clearRecents")).ToList(); }, close: false, id: "am-recent-clear")
+    };
+
+    private static readonly (string Id, string Name)[] Viewers =
+    {
+        ("memory", "Memory"), ("palettes", "Palettes"), ("tiles", "Tiles"), ("map", "Map"), ("sprites", "Sprites"), ("sound", "Sound"),
+    };
+    private RenderFragment DebugWindowsMenu() => __builder =>
+    {
+        @Row("All viewers…", () => JS.InvokeVoidAsync("liteMenu.openDebugViewer", "").AsTask())
+        foreach (var v in Viewers)
+        {
+            var id = v.Id;
+            @Row(v.Name, () => JS.InvokeVoidAsync("liteMenu.openDebugViewer", id).AsTask())
+        }
+        @Note("Timeflow and LAN share are desktop-only.")
+    };
+
+    // ---------------------------------------------------------------- Console
+    private RenderFragment ConsoleMenu() => __builder =>
+    {
+        foreach (var k in Consoles.All)
+        {
+            var kind = k;
+            @Row(Consoles.DisplayName(kind), async () => { await Emu.SelectConsoleAsync(kind); }, check: Emu.ActiveConsole == kind, id: $"am-console-{Consoles.Key(kind)}")
+        }
+        @Sep()
+        @Sub("Game Boy look", "gblook", disabled: !Emu.ShowsGameBoyPicture)
+        @Sub("Sega machine", "sega")
+        @if (Consoles.IsAvailable(ConsoleKind.Pc))
+        {
+            @Sub("x86 machine", "pcmachine")
+        }
+        @if (Emu.ShowsWideMessEnhancements)
+        {
+            @Sub("WideMess enhancements", "widemess")
+        }
+    };
+
+    private RenderFragment GbLookMenu() => __builder =>
+    {
+        foreach (var (key, name) in new[] { ("green", "Original green"), ("grey", "Greyscale"), ("pocket", "Game Boy Pocket"), ("color", "Game Boy Color") })
+        {
+            var k = key;
+            @Row(name, () => Emu.SetGbLookAsync(GbLook.FromKey(k), null, null), check: GbLook.Key(Emu.GbLookChoice) == k, close: false, id: $"am-gb-{k}")
+        }
+        @Sep()
+        @Row("Invert background lightness", () => Emu.SetGbLookAsync(null, !Emu.GbInvertBackground, null), check: Emu.GbInvertBackground, close: false)
+        @Row("Invert sprite lightness", () => Emu.SetGbLookAsync(null, null, !Emu.GbInvertSprites), check: Emu.GbInvertSprites, close: false)
+        @Row("Dual carts as Game Boy", () => Emu.SetGbDualModeAsDmgAsync(!Emu.GbDualModeAsDmg), check: Emu.GbDualModeAsDmg, close: false, hint: "Carts made for both boot in colour; tick to boot them as a plain Game Boy (a running game restarts)")
+    };
+
+    private RenderFragment SegaMenu() => __builder =>
+    {
+        @H("Region")
+        foreach (var r in Enum.GetValues<RegionChoice>())
+        {
+            var rc = r;
+            @Row(rc == RegionChoice.Auto ? "Auto (from the game)" : rc.ToString().ToUpperInvariant(), () => Emu.SetSegaMachineAsync(rc, null), check: Emu.SegaRegion == rc, close: false, id: $"am-sega-region-{rc}")
+        }
+        @H("Genesis model")
+        foreach (var m in Enum.GetValues<GenesisModelChoice>())
+        {
+            var mc = m;
+            @Row(mc == GenesisModelChoice.Auto ? "Auto" : mc.ToString().Replace("Model", "Model "), () => Emu.SetSegaMachineAsync(null, mc), check: Emu.GenesisModel == mc, close: false, id: $"am-md-model-{mc}")
+        }
+        @Note("Applies from the next game load.")
+    };
+
+    // the desktop's Console > x86 machine: every PcMachinePreset (DOS / Windows groups), CPU clock (the model's ClockSteps) and Turbo
+    private RenderFragment PcMachineMenu() => __builder =>
+    {
+        var cpu = Emu.PcCpuModel;
+        @Sub(cpu?.ClockSteps != null ? $"CPU clock ({NesEmulator.X86.CpuModel.MhzText(cpu.ClockHz)} MHz)" : "CPU clock", "pcclock", disabled: cpu?.ClockSteps == null)
+        @Row(cpu is { TurboFastHz: > 0 } ? $"Turbo ({NesEmulator.X86.CpuModel.MhzText(cpu.TurboSlowHz)} / {NesEmulator.X86.CpuModel.MhzText(cpu.TurboFastHz)} MHz)" : "Turbo",
+             () => Emu.TogglePcTurboAsync(), check: cpu is { TurboFastHz: > 0 } && cpu.ClockHz == cpu.TurboFastHz, disabled: cpu is not { TurboFastHz: > 0 }, close: false, id: "am-pc-turbo",
+             hint: "The turbo button: the board's fast clock or its slow one")
+        foreach (var (title, win) in new[] { ("DOS machines", false), ("Windows machines", true) })
+        {
+            @H(title)
+            bool anyWhy = false;
+            foreach (var pr in NesEmulator.X86.PcMachinePreset.All)
+            {
+                if ((pr.Config.Bus == NesEmulator.X86.PcBus.Pci430TX) != win) continue;
+                var key = pr.Key; var why = Emulator.PcMachineWhyNot(pr);
+                anyWhy |= why != null;
+                @Row(pr.Label, () => Emu.SetPcMachineAsync(key), check: Emu.PcMachineKey == key, disabled: why != null, close: false, id: $"am-pc-{key}", hint: why)
+            }
+            if (anyWhy) { @Note("Greyed: Windows machines need a big hard disk install; Lite boots floppies and small disk images. Desktop only.") }
+        }
+        @Note("The machine applies from the next x86 game load; the clock and Turbo apply at once.")
+    };
+
+    private RenderFragment PcClockMenu() => __builder =>
+    {
+        var cpu = Emu.PcCpuModel;
+        if (cpu?.ClockSteps is { } steps)
+            foreach (var hz in steps)
+            {
+                var h = hz;
+                @Row($"{NesEmulator.X86.CpuModel.MhzText(h)} MHz", () => Emu.SetPcCpuClockAsync(h), check: cpu.ClockHz == h, close: false, id: $"am-pc-clock-{h}")
+            }
+    };
+
+    private RenderFragment WideMessMenu() => __builder =>
+    {
+        <div class="am-note" id="wms-enh-status">@Emu.WideMessEnhanceStatus</div>
+        @Row("Test cartridge", () => Emu.StartWideMessTestCartAsync(), id: "wms-testcart", hint: "The WideMess conformance cartridge: every feature tested from inside, a results table, run-all")
+        @Row(Emu.WideMessProfileOn ? "Profile on" : "Use the profile", () => Emu.ToggleWideMessProfileAsync(), check: Emu.WideMessProfileOn, close: false, id: "wms-use-profile")
+        @Sep()
+        for (int i = 0; i < 4; i++)
+        {
+            var which = i;
+            var why = Emu.WideMessEnhanceWhyNot(which);
+            bool on = Emu.WideMessEnhanceOn(which);
+            @Row(Emulator.WideMessEnhanceLabels[which], () => Emu.SetWideMessEnhancementAsync(which, !on), check: on, disabled: why != null && !on, close: false, id: $"wms-enh-{which}",
+                 hint: why ?? $"profile: {Emu.WideMessEnhanceVerdict(which)}{(which == 3 ? " (changes the game's timing; never kept)" : "")}")
+        }
+    };
+
+    // ---------------------------------------------------------------- SHADER
+    private RenderFragment ShaderMenu() => __builder =>
+    {
+        <div class="am-note">Current: @ShaderLabel</div>
+        @Row("Choose shader…", () => OnShaderPicker.InvokeAsync(), id: "am-shader-pick")
+        @Sub("Strength", "strength")
+    };
+    private RenderFragment StrengthMenu() => __builder =>
+    {
+        foreach (var s in new[] { 0.5, 0.75, 1.0, 1.5, 2.0 })
+        {
+            var v = s;
+            @Row($"{v * 100:0}%", async () => { shaderStrength = await JS.InvokeAsync<double>("nesInterop.setRfStrength", v); }, check: Math.Abs(shaderStrength - v) < 0.01, close: false)
+        }
+    };
+
+    // ---------------------------------------------------------------- Config
+    private RenderFragment ConfigMenu() => __builder =>
+    {
+        @Sub("Display", "display")
+        @Sub("Sound", "sound")
+        @Sub("Controllers", "controllers")
+        @Sub("Emulation Speed", "speed")
+        @Sub("Emulator Behaviors", "behaviors")
+        @if (Emu.DebugUnlocked)
+        {
+            @Sep()
+            @Row("Debug Tools…", () => JS.InvokeVoidAsync("eval", "(function(){var d=document.getElementById('debug-panel');if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}})()").AsTask(), id: "am-debug-tools")
+        }
+    };
+
+    private bool smooth;
+    private RenderFragment DisplayMenu() => __builder =>
+    {
+        @Row("Scale 50%", () => { Emu.SetScalePublic(0.5); return Done; }, check: Emu.Controller.EmuScale == 0.5, close: false, id: "am-scale-50")
+        @Row("Scale 100%", () => { Emu.SetScalePublic(1); return Done; }, check: Emu.Controller.EmuScale == 1, close: false, id: "am-scale-100")
+        @Row("Smooth picture (no pixel-perfect)", async () => { smooth = await JS.InvokeAsync<bool>("liteMenu.setSmooth", !smooth); }, check: smooth, close: false, id: "am-smooth")
+        @Sep()
+        @Row("Full Screen", () => Emu.ToggleFullscreenPublic(), id: "am-fullscreen")
+    };
+
+    private static readonly string[] NesChannels = { "Pulse 1", "Pulse 2", "Triangle", "Noise", "DMC" };
+    private RenderFragment SoundMenu() => __builder =>
+    {
+        @H("Sound Channels")
+        if (IsNes)
+        {
+            for (int i = 0; i < NesChannels.Length; i++)
+            {
+                var bit = i;
+                bool on = (Emu.NesChannelMask & (1 << bit)) != 0;
+                @Row(NesChannels[bit], () => { Emu.SetNesChannel(bit, !on); return Done; }, check: on, close: false, id: $"am-ch-{bit}")
+            }
+        }
+        else { @Note("Channel mutes are for the NES for now.") }
+        @Note("Sound quality and buffer follow the browser's audio (WebAudio).")
+    };
+
+    private RenderFragment SpeedMenu() => __builder =>
+    {
+        <div class="am-knobs" id="am-speed-knobs"></div>
+        foreach (var (v, name) in new[] { (0.5, "50%"), (0.75, "75%"), (1.0, "Normal (100%)"), (1.5, "150%"), (2.0, "200%"), (4.0, "No limit") })
+        {
+            var mul = v;
+            @Row(name, () => Emu.SetEmulationSpeed(mul), check: Math.Abs(Emu.EmulationSpeed - mul) < 0.01, close: false, id: $"am-speed-{(int)(mul * 100)}")
+        }
+        @Sep()
+        @Row("NTSC-accurate timing", () => { Emu.NtscAccurateFrameRateOn = !Emu.NtscAccurateFrameRateOn; return Done; }, check: Emu.NtscAccurateFrameRateOn, close: false, id: "ntscAccToggle")
+        <div class="am-note">Runs the real NTSC frame (60.0988 fps). Turn it off if the game runs slowly: accurate timing costs about 20% more work per frame.</div>
+        @if (Emu.NtscAccurateNeedsRestart)
+        {
+            @Row("Restart game (applies the timing)", () => Emu.RestartForTimingAsync(), id: "am-timing-restart")
+            @Note("Your in-game save is kept; anything since your last save is not.")
+        }
+    };
+
+    private RenderFragment BehaviorsMenu() => __builder =>
+    {
+        @H("Crash behavior")
+        foreach (var (v, name) in Emu.ImagineUnlocked ? new[] { ("RedScreen", "Red Screen"), ("IgnoreErrors", "Ignore Errors"), ("ImagineFix", "Imagine Fix") } : new[] { ("RedScreen", "Red Screen"), ("IgnoreErrors", "Ignore Errors") })
+        {
+            var val = v;
+            @Row(name, () => { Emu.SetCrashBehavior(val); return Done; }, check: string.Equals(Emu.Corruptor.CrashBehavior, val, StringComparison.OrdinalIgnoreCase), close: false, id: $"am-crash-{val}")
+        }
+        @Sep()
+        @Row("Show FPS and status", () => ShowBadgesChanged.InvokeAsync(!ShowBadges), check: ShowBadges, close: false, id: "am-show-fps")
+        @if (ShowClock)
+        {
+            @Row("Clock core…", () => OnClockPicker.InvokeAsync(), id: "am-clock")
+        }
+    };
+
+    // ---------------------------------------------------------------- Tools & Activities (the other track fills OpenToolModule)
+    private RenderFragment ToolsMenu() => __builder =>
+    {
+        @H("Activities")
+        @ToolRow("Butchering", "ButcheringMode", true)
+        @ToolRow("Corruption Slop", "CorruptionSlop", Emu.RtcUnlocked)
+        @ToolRow("ImagineBug", "ImagineBug", Emu.ImagineUnlocked)
+        @H("Tools")
+        @ToolRow("Glitch Harvester", "GlitchHarvester", Emu.GhUnlocked || Emu.RtcUnlocked)
+        @ToolRow("ROM Manager", "RomManager", true)
+        @ToolRow("Hex Editor", "HexEditor", true)
+    };
+    private RenderFragment ToolRow(string name, string module, bool unlocked) => __builder =>
+    {
+        @Row(unlocked ? name : $"{name} [Locked]", () => OnTool.InvokeAsync(module), disabled: !unlocked, id: $"am-tool-{module}")
+    };
+
+    // ---------------------------------------------------------------- Help
+    private RenderFragment HelpMenu() => __builder =>
+    {
+        <div class="am-note">BrokenNes 2 Lite: the browser build of BrokenNes.</div>
+        @Row("Notices…", () => JS.InvokeVoidAsync("open", "THIRD_PARTY_NOTICES.md", "_blank").AsTask(), id: "am-notices")
+        @Row("Licence…", () => JS.InvokeVoidAsync("open", "LICENSE.txt", "_blank").AsTask())
+    };
+
+    // ---------------------------------------------------------------- Volume (right-hand)
+    private RenderFragment VolumeMenu() => __builder =>
+    {
+        <div class="am-knobs" id="am-volume-knobs"></div>
+        @if (IsNes && string.Equals(Emu.Controller.ApuCoreSel, "MD", StringComparison.OrdinalIgnoreCase))
+        {
+            @H("FM patch (Genesis sound chips)")
+            for (int pi = 0; pi < FmPatchBank.Count; pi++)
+            {
+                var p = pi;
+                @Row(FmPatchBank.Patches[p].Name, () => { NesEmulator.APU_MD.SetPatchEverywhere(p); fmPatch = p; return Done; }, check: fmPatch == p, close: false)
+            }
+        }
+    };
+    private int fmPatch = NesEmulator.APU_MD.DefaultPatch;
+}
