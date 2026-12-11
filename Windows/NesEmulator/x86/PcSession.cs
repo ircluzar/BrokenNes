@@ -41,9 +41,10 @@ public sealed class PcSession : IConsoleSession
         N98Seat? seat = preparedSeat ?? (N98Seat.IsPackage(fileName) ? N98Seat.Prepare(image, fileName) : null);
         if (seat != null) { image = seat.Image; machine = seat.Machine; if (seat.Sound.Length > 0 && PcSound.CardOptions().Any(o => o.id.Equals(seat.Sound, StringComparison.OrdinalIgnoreCase))) apu = seat.Sound; }
         var preset = PcMachinePreset.Find(machine);
-        // X86-02: background (non-blocking) gen2 collections while a PC runs: the JIT's Reflection.Emit garbage made blocking collections the worst frames (A/B: p99 163 -> 124 ms). BROKENNES_X86_GCLAT=0 opts out.
-        if (Environment.GetEnvironmentVariable("BROKENNES_X86_GCLAT") != "0") System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
+        // X86-02: background (non-blocking) gen2 collections while a PC runs: the JIT's Reflection.Emit garbage made blocking collections the worst frames (A/B: p99 163 -> 124 ms). BROKENNES_X86_GCLAT=0 opts out. Not in the browser: WASM throws PlatformNotSupported there (it broke every x86 boot in Lite).
+        if (!OperatingSystem.IsBrowser() && Environment.GetEnvironmentVariable("BROKENNES_X86_GCLAT") != "0") System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
         MachineKey = preset.Key;
+        if (preset.Ppu != null && ppu.Equals("VGA", StringComparison.OrdinalIgnoreCase)) ppu = preset.Ppu;   // the board's own picture chip (dos-xt: CGA)
         if (!preset.IsClassic) model = preset.Cpu;
         if (seat != null && model is { Gen: 6 } && seat.EffectiveP2Cpi != model.Cpi) model = model with { Cpi = seat.EffectiveP2Cpi };   // the game's own P2 cost
         _model = model != null && !model.Legacy ? model : null;
@@ -67,8 +68,9 @@ public sealed class PcSession : IConsoleSession
         {
             string fd = PcDisks.FindFreeDos() ?? throw new FileNotFoundException($"a DOS program needs the FreeDOS boot disk ({PcDisks.FreeDosImageName} in the app's x86/freedos folder, or BROKENNES_FREEDOS); open a disk image instead");
             Program = PcDisks.DosName(fileName);
-            GameId = "exe" + ConsoleSessions.Sha1(image);   // the program's id: the disk made for it (and its save) is the same every time
-            image = PcDisks.ForProgram(File.ReadAllBytes(fd), image, fileName, PcSound.DosEnv(apu));   // the card's SET BLASTER / ULTRASND, fixed at creation (a live swap does not rewrite it)
+            bool pre386 = _model is { Pre386: true };
+            GameId = (pre386 ? "exe86" : "exe") + ConsoleSessions.Sha1(image);   // the program's id: the disk made for it (and its save) is the same every time (8088 / 286: its own disk, the 8086 kernel)
+            image = PcDisks.ForProgram(File.ReadAllBytes(fd), image, fileName, PcSound.DosEnv(apu), pre386);   // the card's SET BLASTER / ULTRASND, fixed at creation (a live swap does not rewrite it)
         }
         else if (DiskRef.Is(image))
         {   // a big hard disk image by name (DiskRef): the file is read on demand, never whole into memory; the same id as its bytes gave
@@ -80,7 +82,7 @@ public sealed class PcSession : IConsoleSession
         if (_fileBase == null && (image.Length < 512 || image.Length % 512 != 0)) throw new InvalidDataException("an x86 disk image is a whole number of 512-byte sectors");
         _original = image; _baseLength = _fileBase?.Length ?? image.LongLength;
         _floppy = _fileBase == null && image.Length <= 2949120 && !(image[510] == 0x55 && image[511] == 0xaa && image[0x1c2] != 0);   // a floppy-sized image without a partition table
-        _m.InstructionsPerSecond = _model?.Ips ?? IpsOf(cpu); _cpuId = cpu;
+        _m.InstructionsPerSecond = ModelIps ?? IpsOf(cpu); _cpuId = cpu;
         _m.Speaker.Enabled = true;
         _m.Opl.Enabled = true;
         if (_fileBase != null) { _m.Hdd[0] = new DiskImage(_fileBase); _exported = null; _diskSaved = false; }
@@ -133,7 +135,7 @@ public sealed class PcSession : IConsoleSession
     public string? Program { get; }
     public ConsoleKind Console => ConsoleKind.Pc;
     public string Title { get; }
-    public string Description => $"x86 PC{(MachineKey != PcMachinePreset.ClassicKey ? $" ({PcMachinePreset.Find(MachineKey).Label})" : "")} | CPU {(_model != null ? $"{_model.Name}" : "I386 (486-class")}{(_model != null ? $" ({_m.InstructionsPerSecond / 1_000_000} M instr/s)" : $", {_m.InstructionsPerSecond / 1_000_000} M instr/s)")} | PPU {PpuId} ({VgaPictures.Describe(PpuId)}) | APU {ApuId} ({PcSound.Describe(ApuId)}) | {(Program != null ? $"{Program} on a FreeDOS 1.4 disk" : _floppy ? "floppy A:" : "hard disk C:")} {_baseLength / 1024:N0} KB{(_m.Stopped != null ? " | STOPPED: " + _m.Stopped : "")}";
+    public string Description => $"x86 PC{(MachineKey != PcMachinePreset.ClassicKey ? $" ({PcMachinePreset.Find(MachineKey).Label})" : "")} | CPU {(_model != null ? $"{_m.Cpu.Model.Name}" : "I386 (486-class")}{(_model != null ? $" ({_m.InstructionsPerSecond / 1_000_000} M instr/s)" : $", {_m.InstructionsPerSecond / 1_000_000} M instr/s)")} | PPU {PpuId} ({VgaPictures.Describe(PpuId)}) | APU {ApuId} ({PcSound.Describe(ApuId)}) | {(Program != null ? $"{Program} on a FreeDOS 1.4 disk" : _floppy ? "floppy A:" : "hard disk C:")} {_baseLength / 1024:N0} KB{(_m.Stopped != null ? " | STOPPED: " + _m.Stopped : "")}";
     public double FramesPerSecond => Pit8254.Freq / Vga.FrameTicks;
     public string GameId { get; }
 
@@ -607,12 +609,26 @@ public sealed class PcSession : IConsoleSession
     /// at DOSBox's pace (20x slower than the stock 60 M instr/s here); the PIT and the sound cards keep real time.</summary>
     private string _cpuId = "I386";
     // the speed is the CPU option's, also after a state load (a state saved at the other speed carries its own number)
+    private long? ModelIps => _model != null ? _m.Cpu.Model.Ips : null;   // the live model: its clock may have moved (SetCpuClock)
+
+    /// <summary>The CPU model as it runs now (its clock included); null on the classic machine.</summary>
+    public CpuModel? CpuModelNow => _model != null ? _m.Cpu.Model : null;
+    /// <summary>The MHz picker: a new clock (Hz) for a model with clock steps (8088 / 8086 / 286), on the running machine; guest time stays continuous
+    /// (PcMachine.SetCpuClock) and the next save state records it. False = this machine's clock is fixed.</summary>
+    public bool SetCpuClock(long hz) => _model?.ClockSteps != null && _m.SetCpuClock(hz);
+    /// <summary>The turbo button (models with one): on = the fast clock, off = the slow one.</summary>
+    public bool Turbo
+    {
+        get => _model != null && _m.Cpu.Model.TurboFastHz != 0 && _m.Cpu.Model.ClockHz == _m.Cpu.Model.TurboFastHz;
+        set { var m = CpuModelNow; if (m != null && m.TurboFastHz != 0) SetCpuClock(value ? m.TurboFastHz : m.TurboSlowHz); }
+    }
+
     public static long IpsOf(string cpu) => cpu.Equals("I386_D074", StringComparison.OrdinalIgnoreCase) ? 3_000_000 : DefaultIps;
 
     public bool TrySwapCore(CoreSlot slot, string id)
     {
         if (!ConsoleSessions.Offers(ConsoleKind.Pc, slot, id)) return false;
-        if (slot == CoreSlot.Cpu) { _m.InstructionsPerSecond = _model?.Ips ?? IpsOf(id); _cpuId = id; }
+        if (slot == CoreSlot.Cpu) { _m.InstructionsPerSecond = ModelIps ?? IpsOf(id); _cpuId = id; }
         if (slot == CoreSlot.Apu) { if (!PcSound.Apply(_m, id)) return false; ApuId = id.ToUpperInvariant(); }
         if (slot == CoreSlot.Ppu)
         {   // a live swap: the new chip starts cold on the card as it is (a CGA swapped in under a VGA mode shows B8000 until the next mode set)
@@ -640,10 +656,16 @@ public sealed class PcSession : IConsoleSession
         WriteSoundOutput(ms);
         _deferLast = (int)ms.Length;
         var file = ConsoleStateFile.Wrap(Console, _stateId ?? GameId, _stateId != null ? "nano98 warm boot" : Title, StateUnits(), new ArraySegment<byte>(ms.GetBuffer(), 0, (int)ms.Length));
-        if (ms.Capacity > 512 << 20) _stateBuf = null;   // (never keep a freak-sized buffer)
+        if (ms.Capacity > KeepStateBuf) _stateBuf = null;   // (a big state's buffer is not kept between saves: RAM round 3)
         return file;
     }
     private MemoryStream? _stateBuf;
+    /// <summary>The largest payload buffer kept for the next save (bytes; X86_STATEBUF_KEEP_MB overrides). The bug ring's lean states (a few
+    /// MB to a few tens) keep theirs, as before; a full Windows 2000 state (~290 MB with its disk diff) was kept after every save and the
+    /// desktop held it for good: now it goes with the save (the next big save makes one at the size the last had, in one piece).</summary>
+    public static int KeepStateBuf = Environment.GetEnvironmentVariable("X86_STATEBUF_KEEP_MB") is { Length: > 0 } kb && int.TryParse(kb, out int k) ? k << 20 : 96 << 20;
+    /// <summary>Bytes of payload buffers held between saves.</summary>
+    public long StateBufBytes => (_stateBuf?.Capacity ?? 0L) + (_deferBuf[0]?.Capacity ?? 0L) + (_deferBuf[1]?.Capacity ?? 0L);
 
     /// <summary>
     /// The bug capture's state, split: the machine's payload is copied now (between frames, under the emulation lock: ~70 ms of Win98 RAM,
@@ -679,26 +701,28 @@ public sealed class PcSession : IConsoleSession
         // state's 600 MB left as much again of large-object garbage, and held 1 GB)
         int flip = System.Threading.Volatile.Read(ref _deferBusy[0]) == 0 ? 0 : 1;
         System.Threading.Volatile.Write(ref _deferBusy[flip], 1);
-        var ms = _deferBuf[flip] ??= new MemoryStream(_deferLast + _deferLast / 16);
+        // (lean and full states keep their own last size: a full one's 290 MB is not made again for the next lean one)
+        int last = lean ? _leanLast : _deferLast;
+        var ms = _deferBuf[flip] ??= new MemoryStream(last + last / 16);
         ms.SetLength(0);
-        if (ms.Capacity < _deferLast) ms.Capacity = _deferLast + _deferLast / 16;
+        if (ms.Capacity < last) ms.Capacity = last + last / 16;
         try { if (lean) _m.SaveStateLean(ms); else _m.SaveState(ms); WriteSoundOutput(ms); }
         catch { System.Threading.Volatile.Write(ref _deferBusy[flip], 0); throw; }
-        _deferLast = (int)ms.Length;
+        if (lean) _leanLast = (int)ms.Length; else _deferLast = (int)ms.Length;
         var units = StateUnits(); string game = GameId, title = Title;
         var seg = new ArraySegment<byte>(ms.GetBuffer(), 0, (int)ms.Length);
         return () =>
         {
             var file = ConsoleStateFile.WrapInto(Console, game, title, units, seg, reuse);
             // (never keep a freak-sized buffer, nor one much bigger than the state: the next is made at the state's size)
-            if (ms.Capacity > 1 << 30 || ms.Capacity > seg.Count + seg.Count / 4) _deferBuf[flip] = null;
+            if (ms.Capacity > KeepStateBuf || ms.Capacity > seg.Count + seg.Count / 4) _deferBuf[flip] = null;
             System.Threading.Volatile.Write(ref _deferBusy[flip], 0);
             return file;
         };
     }
     private readonly MemoryStream?[] _deferBuf = new MemoryStream?[2];
     private readonly int[] _deferBusy = new int[2];
-    private int _deferLast;
+    private int _deferLast, _leanLast;
 
     // FA-ST-3: the sound already drawn but not yet read (the speaker, the AdLib, the card) follows the machine as a trailer: [machine][PCAU section][its length][PCAU].
     // The machine state is unchanged; a state without the trailer (older) loads as before: the drawn samples are dropped and the sound carries on from the present.
@@ -761,7 +785,7 @@ public sealed class PcSession : IConsoleSession
         byte[] payload = ConsoleStateFile.Unwrap(state, Console, _stateId ?? GameId, Title, StateUnits());
         var before = _m.SaveState();
         var (machine, sound) = SplitSoundOutput(payload);
-        try { _m.LoadState(machine); RestoreSoundOutput(sound); _m.SetIps(_model?.Ips ?? IpsOf(_cpuId)); _powered = true; _exported = null; _diskSaved = false; _pad = PadButtons.None; }
+        try { _m.LoadState(machine); RestoreSoundOutput(sound); _m.SetIps(ModelIps ?? IpsOf(_cpuId)); _powered = true; _exported = null; _diskSaved = false; _pad = PadButtons.None; }
         catch (Exception e) when (e is not InvalidDataException) { _m.LoadState(before); throw new InvalidDataException("the x86 state is damaged: " + e.Message); }
     }
 
@@ -771,7 +795,7 @@ public sealed class PcSession : IConsoleSession
         var before = _m.SaveState();
         try
         {
-            _m.LoadState(machine); _m.SetIps(_model?.Ips ?? IpsOf(_cpuId)); _powered = true; _exported = null; _diskSaved = false; _pad = PadButtons.None;
+            _m.LoadState(machine); _m.SetIps(ModelIps ?? IpsOf(_cpuId)); _powered = true; _exported = null; _diskSaved = false; _pad = PadButtons.None;
             // a bare machine state has no sound trailer: the sound carries on from the machine's present, as a desktop state without one
             // does (left at the fresh machine's time 0, the speaker and the AdLib drew every sample of the state's hours of guest time at
             // the next frame: a list grown to 1 GB that never shrank)

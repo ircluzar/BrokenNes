@@ -24,13 +24,13 @@ namespace BrokenNes.Windows.WebApi
             },
             GetConsoleSession = () => GetConsoleSession?.Invoke(),
             ExternalChange = s => ExternalChange?.Invoke(s),
-            ImagineUnlocked = () => IsImagineUnlockedAsync(),
             GetConsoleGh = () => GetConsoleGh?.Invoke(),
             GetFarmInfo = () => GetFarmInfo?.Invoke()!,
             PickStockpilePath = save => PickStockpilePath?.Invoke(save),
             GetStockpileFolder = () => GetStockpileFolder?.Invoke()!,
             GetTrueDomainSizes = () => GetTrueDomainSizes?.Invoke() ?? false,
             SetTrueDomainSizes = on => SetTrueDomainSizes?.Invoke(on),
+            BetweenFrames = work => ConsoleBetweenFrames != null ? ConsoleBetweenFrames(work) : work(),   // the emulation lock: the frame loop is held while a repro runs
         };
 
         /// <summary>Every shared route on ASP.NET with its own path and verb; the body is read by ASP.NET (HttpToolRequest) and the answer

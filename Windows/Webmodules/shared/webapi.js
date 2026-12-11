@@ -118,6 +118,9 @@
 
   function isLite() { return !!getLiteTransport(); }
 
+  // Lite shows these pages in a phone-sized overlay: modules scope their small-screen fixes under html.bn-lite, so the desktop look never changes
+  try { if (getLiteTransport()) document.documentElement.classList.add('bn-lite'); } catch { /* no document */ }
+
   async function executeFetch(url, fetchOptions) {
     const lite = getLiteTransport();
     if (lite) {

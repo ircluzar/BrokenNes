@@ -69,6 +69,14 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         Cpu.RebaseTsc(clk, InstructionsPerSecond, ips);
         _clkEpoch = clk; _pitEpoch = pit; InstructionsPerSecond = ips;
     }
+    /// <summary>The MHz picker / turbo button: the CPU model's new clock (models with clock steps only), then the instruction rate follows
+    /// without a jump in guest time (SetIps).</summary>
+    public bool SetCpuClock(long hz)
+    {
+        if (!Cpu.SetClockHz(hz)) return false;
+        SetIps(Cpu.Model.Ips);
+        return true;
+    }
     /// <summary>Guest time in ns (the GPU timing model's clock, read at batch boundaries only).</summary>
     private long NanosNow => _clkEpoch == 0 && _pitEpoch == 0 ? (long)((Int128)Clock * 1_000_000_000 / InstructionsPerSecond)
         : (long)((Int128)_pitEpoch * 1_000_000_000 / Pit8254.Freq) + (long)((Int128)(Clock - _clkEpoch) * 1_000_000_000 / InstructionsPerSecond);
@@ -126,6 +134,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         config.Validate();
         if (video == PcVideo.RetiredGeForce4Mx) throw new ArgumentException("the GeForce4 MX card was retired (2026-11-28): use the GeForce FX 5200 (win98-p166-fx5200) or the GeForce 256 (win98-p166-geforce)");
         if (video is PcVideo.GeForce256 or PcVideo.GeForceFx5200 && config.Bus != PcBus.Pci430TX) throw new ArgumentException("the GeForce needs the PCI board");
+        if (cpu is { Sx: true } && memBytes > 16 << 20) throw new ArgumentException("the 386SX addresses 16 MB (24 address lines): MemoryMB is at most 16");
         Config = config with { MemoryMB = Math.Max(1, memBytes >> 20) };
         MemKb = memBytes / 1024;
         Cpu = cpu == null || cpu.Legacy ? new I386(config.CpuGen, memBytes, this) : new I386(cpu, memBytes, this);
@@ -153,7 +162,7 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
             if (int.TryParse(Environment.GetEnvironmentVariable("X86_NVTIMING_TABLE"), out int gt) && gt > 0) Nv.GpuTable = gt;
             Nv.Reset();
         }
-        _vramNs = Cpu.Model.Legacy ? 0 : S3 != null || Nv != null ? 150 : Cpu.Model.Gen <= 3 ? 650 : 450;
+        _vramNs = Cpu.Model.Legacy ? 0 : S3 != null || Nv != null ? 150 : Cpu.Model.Gen == 2 ? 1500 : Cpu.Model.Gen <= 3 ? 650 : 450;   // (the AT: a 16-bit ISA card at the 286 board's 8 MHz bus with wait states, TopBench Vid on real ATs)
         Speaker = new PcSpeaker(this);
         Opl = new Opl2(() => PitNow);
         Dma = new Dma8237(this);

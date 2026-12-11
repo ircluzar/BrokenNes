@@ -166,6 +166,9 @@ namespace BrokenNes.Windows
         public string MasterSystemModel { get; set; } = "auto";
         /// <summary>The x86 PC's machine preset (NesEmulator.X86.PcMachinePreset key): "classic" is the console as it always was.</summary>
         public string PcMachine { get; set; } = "classic";
+        /// <summary>The x86 CPU clock in Hz picked in Console > x86 machine > CPU clock (8088 / 8086 / 286 machines; 0 = the preset's own clock).
+        /// Cleared when the machine preset changes.</summary>
+        public long PcCpuClockHz { get; set; }
 
         /// <summary>
         /// The Game Boy look: green (original DMG), grey, pocket, or color (Game Boy pictures run as a GBC)
@@ -264,11 +267,6 @@ namespace BrokenNes.Windows
         /// <summary>WideMess milestone 6: the enhancements chosen for each SNES game on the WideMess console, by the game's image SHA-1 (docs/projects/widemess-spec.md 6.3). Applied when the game starts again.</summary>
         [JsonPropertyName("wideMessEnhancements")]
         public Dictionary<string, WideMessEnhanceChoice> WideMessEnhancements { get; set; } = new();
-
-        /// <summary>BrokenNes 1 behaviour: cores, shaders and tools are locked until the Deck Builder campaign unlocks them.
-        /// Off in BrokenNes 2, where the emulator comes first and everything is available.</summary>
-        [JsonPropertyName("legacyProgressionLocks")]
-        public bool LegacyProgressionLocks { get; set; } = false;
 
         /// <summary>Set once the BrokenNes 1 -> 2 settings migration has run (emulator-first boot).</summary>
         [JsonPropertyName("brokenNes2Migrated")]

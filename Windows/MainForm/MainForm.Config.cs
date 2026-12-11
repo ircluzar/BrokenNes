@@ -185,8 +185,6 @@ namespace BrokenNes.Windows
                         item.Checked = config.ShowConsole;
                     else if (item.Text.Contains("Show Webmodules Menu"))
                         item.Checked = config.ShowWebmodulesMenu;
-                    else if (item.Text.Contains("Show locked items"))
-                        item.Checked = config.ShowLockedItems;
                     else if (item.Text.Contains("webmodule O/P savestate shortcuts"))
                         item.Checked = config.EnableWebmoduleSavestateDebugShortcuts;
                 }

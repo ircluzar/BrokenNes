@@ -126,10 +126,11 @@ namespace BrokenNes
         private bool stateBusy = false;
         private string debugDump = string.Empty;
     private BrokenNes.Models.GameSave? _gameSave; // Loaded game save for DeckBuilder and feature gates
-    public bool SavestatesUnlocked => _gameSave?.SavestatesUnlocked == true;
-    public bool RtcUnlocked => _gameSave?.RtcUnlocked == true;
-    public bool GhUnlocked => _gameSave?.GhUnlocked == true;
-    public bool ImagineUnlocked => _gameSave?.ImagineUnlocked == true;
+    // BrokenNes 2: savestates and the tools are unlocked from the start; the save's BrokenNes 1 flags no longer gate them.
+    public bool SavestatesUnlocked => true;
+    public bool RtcUnlocked => true;
+    public bool GhUnlocked => true;
+    public bool ImagineUnlocked => true;
     public bool DebugUnlocked => _gameSave?.DebugUnlocked == true;
     // Benchmark subsystem is moved to Benchmark.cs partial (fields retained there)
     private bool eventSchedulerOn = false; // still accessed by UI toggles
