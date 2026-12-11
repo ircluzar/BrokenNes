@@ -29,7 +29,7 @@ namespace NesEmulator.Sega
         private readonly HubVoice[] voices = new HubVoice[VoiceTotal];
         private readonly HubReplayer replay;
         private readonly bool[] wasAudible = new bool[VoiceTotal];
-        private readonly short[] drain = new short[4096];
+        [System.NonSerialized] private readonly short[] drain = new short[4096];
         private readonly NesChipOutput output;
         private double nesAcc;
         private int nesDue, sinceSync;

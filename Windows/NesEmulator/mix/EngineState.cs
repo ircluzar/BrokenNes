@@ -177,10 +177,10 @@ public static class EngineState
         lock (fieldCache)
         {
             if (fieldCache.TryGetValue((t, stopAt), out var f)) return f;
-            var list = new List<FieldInfo>();
+            var list = new List<FieldInfo>();   // [NonSerialized] fields are scratch buffers (a drain): their leftover samples are not state (bfuzz IDEM replay, sms NES:MD)
             for (var c = t; c != null && c != stopAt && c != typeof(object); c = c.BaseType)
                 list.AddRange(c.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
-                    .Where(x => !IsSkippedStatic(x.FieldType)).OrderBy(x => x.Name, StringComparer.Ordinal));
+                    .Where(x => !IsSkippedStatic(x.FieldType) && !x.IsNotSerialized).OrderBy(x => x.Name, StringComparer.Ordinal));
             return fieldCache[(t, stopAt)] = list.ToArray();
         }
     }

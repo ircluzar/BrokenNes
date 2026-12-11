@@ -97,7 +97,7 @@ namespace NesEmulator
             return samples;
         }
 
-        private float[] extScratch = Array.Empty<float>();
+        [NonSerialized] private float[] extScratch = Array.Empty<float>();   // scratch: its leftover samples are not state (bfuzz IDEM replay, sms NES-FM:FIXS)
 
         /// <summary>IAPU.ReadSamples with the extra banks mixed in, as GetAudioSamples does. Declared here because this class re-implements IAPU: without it the
         /// interface would map to APU_FIX's version and skip the extra banks. Allocates only when a block is larger than any before it.</summary>

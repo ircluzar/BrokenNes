@@ -19,6 +19,7 @@ public class PpuSharedState
     public ushort v, t;
     public int scanlineCycle, scanline;
     public byte ppuDataBuffer;
+    public int[]? rngState; // PPU_LQ / PPU_ULQ: where their DRAM-skip number stream is (LegacyRandom.Save)
     public int staticFrameCounter; // include to avoid visual jumps when switching cores mid-static effect
     public bool oddFrame; // PPU_FIX: parity for the odd-frame pre-render dot skip (other cores ignore it)
     // PPU_FIX mid-line latches. A savestate is taken wherever RunFrame stopped, usually mid-scanline, so

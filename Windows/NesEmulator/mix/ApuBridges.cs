@@ -480,7 +480,7 @@ namespace NesEmulator.Mix
         private readonly NesEmulator.IAPU back;
         private readonly string backId;
         private long lastClock, nextSync;
-        private readonly short[] scratch = new short[8192];
+        [System.NonSerialized] private readonly short[] scratch = new short[8192];
         private readonly Queue<float> queue = new();
         private readonly Dictionary<int, double> periodCache = new();
         private readonly int[] nesCache = new int[0x18];

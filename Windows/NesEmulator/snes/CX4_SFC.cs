@@ -85,8 +85,12 @@ public sealed partial class CX4_SFC : ISnesCoprocessor
         uint src = (uint)(reg[0x40] | reg[0x41] << 8 | reg[0x42] << 16);
         ushort count = (ushort)(reg[0x43] | reg[0x44] << 8);
         ushort dest = (ushort)(reg[0x45] | reg[0x46] << 8);
-        for (uint i = 0; i < count; i++) write(dest++, busRead(src++));
+        // a transfer whose destination covers $1F47 must not start a nested transfer (fuzzed ROMs recursed into a stack overflow)
+        inTransfer = true;
+        try { for (uint i = 0; i < count; i++) write(dest++, busRead(src++)); }
+        finally { inTransfer = false; }
     }
+    private bool inTransfer;
 
     private void write(uint addr, byte data)
     {
@@ -94,7 +98,7 @@ public sealed partial class CX4_SFC : ISnesCoprocessor
         if (addr < 0x0C00) { ram[addr] = data; return; }
         if (addr < 0x1F00) return;
         reg[addr & 0xFF] = data;
-        if (addr == 0x1F47) { transfer_data(); return; }
+        if (addr == 0x1F47) { if (!inTransfer) transfer_data(); return; }
         if (addr == 0x1F4F)
         {
             Commands++;

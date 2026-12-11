@@ -16,7 +16,7 @@ namespace NesEmulator
         private readonly Bus bus;
         private NesterApu? engine;   // lazy: the base constructor may call Reset before this class's fields exist
         private int mask = 0x1F;
-        private readonly float[] drain = new float[2048];
+        [System.NonSerialized] private readonly float[] drain = new float[2048];
 
         public APU_NSTRJ(Bus bus) : base(bus) { this.bus = bus; }
 

@@ -104,7 +104,7 @@ namespace NesEmulator
         private readonly short[] pcm = new short[512];
         private readonly float[] ring = new float[1 << 16];
         private int ringHead, ringCount;
-        private readonly float[] drainScratch = new float[2048];
+        [System.NonSerialized] private readonly float[] drainScratch = new float[2048];
 
         // what the bridge could not carry over (counted, never silent)
         /// <summary>Syncs the bridge has made (about 960 a second).</summary>

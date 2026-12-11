@@ -11,7 +11,7 @@ public sealed class NesChipOutput
 {
     private readonly IAPU back;
     private readonly ChipRateConverter? resampler;
-    private readonly float[] pull = new float[2048], converted = new float[2048];
+    [NonSerialized] private readonly float[] pull = new float[2048], converted = new float[2048];   // scratch: leftover samples are not state (bfuzz IDEM replay, sms NES-FM:FIXS)
 
     /// <summary>The rate the unit delivers: always the machine's.</summary>
     public int SampleRate { get; }

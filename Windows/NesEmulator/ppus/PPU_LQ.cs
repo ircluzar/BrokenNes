@@ -56,7 +56,7 @@ public class PPU_LQ : IPPU, IPpuFrameClock
     private const int SpritePenaltyPerSprite = 2;      // gentler penalty per sprite.
     private const int MaxSpritesPerScanlineLQ = 6;     // still slightly reduced capability.
     private const double DramRefreshSkipProbability = 0.01; // 1% chance: rarer shimmer.
-    private readonly System.Random rand = new System.Random(0xB10C4E); // deterministic for reproducibility.
+    private readonly LegacyRandom rand = new LegacyRandom(0xB10C4E); // System.Random's stream, saved in the state // deterministic for reproducibility.
     private int currentBgFetchBudget;
     private bool duplicateScanlineFromPrevious; // set when DRAM stall triggers.
 
@@ -524,15 +524,16 @@ public class PPU_LQ : IPPU, IPpuFrameClock
         160,214,228, 160,162,160, 0,0,0, 0,0,0
     };
 
-    public object GetState() => new PpuSharedState { vram=(byte[])vram.Clone(), palette=(byte[])paletteRAM.Clone(), oam=(byte[])oam.Clone(), /* frame omitted */ PPUCTRL=PPUCTRL,PPUMASK=PPUMASK,PPUSTATUS=PPUSTATUS,OAMADDR=OAMADDR,PPUSCROLLX=PPUSCROLLX,PPUSCROLLY=PPUSCROLLY,PPUDATA=PPUDATA,PPUADDR=PPUADDR,fineX=fineX,scrollLatch=scrollLatch,addrLatch=addrLatch,v=v,t=t,scanline=scanline,scanlineCycle=scanlineCycle, ppuDataBuffer=ppuDataBuffer, staticFrameCounter=staticFrameCounter };
+    public object GetState() => new PpuSharedState { vram=(byte[])vram.Clone(), palette=(byte[])paletteRAM.Clone(), oam=(byte[])oam.Clone(), /* frame omitted */ PPUCTRL=PPUCTRL,PPUMASK=PPUMASK,PPUSTATUS=PPUSTATUS,OAMADDR=OAMADDR,PPUSCROLLX=PPUSCROLLX,PPUSCROLLY=PPUSCROLLY,PPUDATA=PPUDATA,PPUADDR=PPUADDR,fineX=fineX,scrollLatch=scrollLatch,addrLatch=addrLatch,v=v,t=t,scanline=scanline,scanlineCycle=scanlineCycle, ppuDataBuffer=ppuDataBuffer, staticFrameCounter=staticFrameCounter, rngState=rand.Save() };
     public void SetState(object state)
     {
         if (state is PpuSharedState s)
         {
-            vram=(byte[])s.vram.Clone(); paletteRAM=(byte[])s.palette.Clone(); oam=(byte[])s.oam.Clone(); if (s.frame != null && s.frame.Length==ScreenWidth*ScreenHeight*4) { EnsureFrameBuffer(); frameBuffer=(byte[])s.frame.Clone(); } PPUCTRL=s.PPUCTRL;PPUMASK=s.PPUMASK;PPUSTATUS=s.PPUSTATUS;OAMADDR=s.OAMADDR;PPUSCROLLX=s.PPUSCROLLX;PPUSCROLLY=s.PPUSCROLLY;PPUDATA=s.PPUDATA;PPUADDR=s.PPUADDR;fineX=s.fineX;scrollLatch=s.scrollLatch;addrLatch=s.addrLatch;v=s.v;t=s.t;scanline=s.scanline;scanlineCycle=s.scanlineCycle;ppuDataBuffer=s.ppuDataBuffer; staticFrameCounter=s.staticFrameCounter; return;
+            vram=(byte[])s.vram.Clone(); paletteRAM=(byte[])s.palette.Clone(); oam=(byte[])s.oam.Clone(); if (s.frame != null && s.frame.Length==ScreenWidth*ScreenHeight*4) { EnsureFrameBuffer(); frameBuffer=(byte[])s.frame.Clone(); } PPUCTRL=s.PPUCTRL;PPUMASK=s.PPUMASK;PPUSTATUS=s.PPUSTATUS;OAMADDR=s.OAMADDR;PPUSCROLLX=s.PPUSCROLLX;PPUSCROLLY=s.PPUSCROLLY;PPUDATA=s.PPUDATA;PPUADDR=s.PPUADDR;fineX=s.fineX;scrollLatch=s.scrollLatch;addrLatch=s.addrLatch;v=s.v;t=s.t;scanline=s.scanline;scanlineCycle=s.scanlineCycle;ppuDataBuffer=s.ppuDataBuffer; staticFrameCounter=s.staticFrameCounter; rand.Load(s.rngState); return;
         }
         if (state is System.Text.Json.JsonElement je)
         {
+            if (je.TryGetProperty("rngState", out var pRng) && pRng.ValueKind==System.Text.Json.JsonValueKind.Array) { var rs=new int[pRng.GetArrayLength()]; int ri=0; foreach(var el in pRng.EnumerateArray()) rs[ri++]=el.GetInt32(); rand.Load(rs); }
             if (je.TryGetProperty("vram", out var pVram)) { if (pVram.ValueKind==System.Text.Json.JsonValueKind.Array) { int i=0; foreach(var el in pVram.EnumerateArray()){ if(i>=vram.Length) break; vram[i++]=(byte)el.GetInt32(); } } else if (pVram.ValueKind==System.Text.Json.JsonValueKind.String) { try { var b=pVram.GetBytesFromBase64(); Array.Copy(b,vram,Math.Min(b.Length, vram.Length)); } catch {} } }
             if (je.TryGetProperty("palette", out var pPal)) { if (pPal.ValueKind==System.Text.Json.JsonValueKind.Array) { int i=0; foreach(var el in pPal.EnumerateArray()){ if(i>=paletteRAM.Length) break; paletteRAM[i++]=(byte)el.GetInt32(); } } else if (pPal.ValueKind==System.Text.Json.JsonValueKind.String) { try { var b=pPal.GetBytesFromBase64(); Array.Copy(b,paletteRAM,Math.Min(b.Length, paletteRAM.Length)); } catch {} } }
             if (je.TryGetProperty("oam", out var pOam)) { if (pOam.ValueKind==System.Text.Json.JsonValueKind.Array) { int i=0; foreach(var el in pOam.EnumerateArray()){ if(i>=oam.Length) break; oam[i++]=(byte)el.GetInt32(); } } else if (pOam.ValueKind==System.Text.Json.JsonValueKind.String) { try { var b=pOam.GetBytesFromBase64(); Array.Copy(b,oam,Math.Min(b.Length, oam.Length)); } catch {} } }

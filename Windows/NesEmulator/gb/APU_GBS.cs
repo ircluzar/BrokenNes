@@ -21,7 +21,7 @@ public sealed class APU_GBS : IGbApu, IApuExtChannels
     private readonly APU_GB?[] ext = new APU_GB?[MaxBanks + 1];
     private readonly APU_GB[] live = new APU_GB[MaxBanks];
     private int liveCount, extBanks = 1;
-    private short[] scratch = Array.Empty<short>();
+    [System.NonSerialized] private short[] scratch = Array.Empty<short>();   // scratch, not state
 
     public APU_GBS(GbModel model) { this.model = model; main = new APU_GB(model); }
 

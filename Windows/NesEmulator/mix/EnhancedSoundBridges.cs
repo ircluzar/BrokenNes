@@ -26,7 +26,7 @@ namespace NesEmulator.Mix
         private readonly long syncEvery;
         private readonly HubVoice[] voices = new HubVoice[MdSoundUnit.VoiceCount];
         private readonly bool[] wasAudible = new bool[MdSoundUnit.VoiceCount];
-        private readonly short[] drain = new short[4096];
+        [System.NonSerialized] private readonly short[] drain = new short[4096];
         private long nextSync;
 
         public string Route { get; }
@@ -221,7 +221,7 @@ namespace NesEmulator.Mix
         private readonly APU_GB front;
         private readonly IEnhancedSoundChip chip;
         private readonly HubVoice[] voices = new HubVoice[4];
-        private readonly short[] scratch = new short[4096];
+        [System.NonSerialized] private readonly short[] scratch = new short[4096];
         private long tCycles; private int sinceSync;
 
         public string Route { get; }
@@ -337,7 +337,7 @@ namespace NesEmulator.Mix
         private readonly SnesVoiceReader reader;
         private readonly IEnhancedSoundChip chip;
         private readonly HubVoice[] voices = new HubVoice[8];
-        private readonly short[] scratch = new short[8192];
+        [System.NonSerialized] private readonly short[] scratch = new short[8192];
         private long lastClock, nextSync;
 
         public string Route { get; }
