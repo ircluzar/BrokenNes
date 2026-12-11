@@ -494,6 +494,7 @@ public sealed class PcSession : IConsoleSession
     public bool SavesMismatch { get; private set; }
 
     private bool _seatPicture; private int _seatBlank;
+    private readonly PicCopy.Receiver _picture = new();
     private void CopyFrame()
     {
         var v = _m.Vga;
@@ -501,9 +502,10 @@ public sealed class PcSession : IConsoleSession
         if (_frame.Length < n) _frame = new uint[n];
         // a nano98 seat shows black for its first frames and until the guest's first graphics mode (the nano98 boot screen): the power-on /
         // POST frames (a white first picture while the video BIOS initializes, BIOS text) are not part of the seat's look
-        if (Seat != null && (_seatBlank > 0 ? _seatBlank-- > 0 : !_seatPicture && (v.Gr[6] & 1) == 0)) { Array.Fill(_frame, 0xff000000u, 0, n); _w = w; _h = h; return; }
+        if (Seat != null && (_seatBlank > 0 ? _seatBlank-- > 0 : !_seatPicture && (v.Gr[6] & 1) == 0)) { _picture.Forget(); Array.Fill(_frame, 0xff000000u, 0, n); _w = w; _h = h; return; }
         if (Seat != null) _seatPicture = true;
-        for (int i = 0; i < n; i++) _frame[i] = 0xff000000u | (uint)v.Frame[i];
+        if (PicCopy.Fast) _picture.Copy(_m, _frame, w, h);
+        else for (int i = 0; i < n; i++) _frame[i] = 0xff000000u | (uint)v.Frame[i];
         _w = w; _h = h;
     }
 
@@ -706,7 +708,7 @@ public sealed class PcSession : IConsoleSession
         var ms = _deferBuf[flip] ??= new MemoryStream(last + last / 16);
         ms.SetLength(0);
         if (ms.Capacity < last) ms.Capacity = last + last / 16;
-        try { if (lean) _m.SaveStateLean(ms); else _m.SaveState(ms); WriteSoundOutput(ms); }
+        try { if (lean) _m.SaveStateLean(ms); else _m.SaveStateRing(ms); WriteSoundOutput(ms); }
         catch { System.Threading.Volatile.Write(ref _deferBusy[flip], 0); throw; }
         if (lean) _leanLast = (int)ms.Length; else _deferLast = (int)ms.Length;
         var units = StateUnits(); string game = GameId, title = Title;

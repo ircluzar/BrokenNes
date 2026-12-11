@@ -562,7 +562,8 @@ internal static class X86BootCli
                 Console.WriteLine($"latency: try {t} {(idle ? "screen idle before" : "screen was changing")}: first change after {ln} frame(s)");
             }
         }
-        if (NesEmulator.X86.PcProbe.On) ProbeMark(m, true);
+        if (NesEmulator.X86.PcProbe.On || NesEmulator.X86.PcProbe.On2D) ProbeMark(m, true);
+        if (_swHash != null) Console.WriteLine($"sessionhash {_swH:X16}");
         if (m.Card is Dosbox072SoundBlaster sbm) Console.WriteLine("sbmixer: " + sbm.MixerSummary());
         if (PcMachine.AllocProbe) Console.WriteLine($"allocprobe: devices {m.AllocDevices / 1048576} MB, cpu {m.AllocCpu / 1048576} MB, render {m.AllocRender / 1048576} MB, total thread {GC.GetAllocatedBytesForCurrentThread() / 1048576} MB");
         if (_allocs != null) lock (_allocs.ByType) foreach (var kv in _allocs.ByType.OrderByDescending(x => x.Value).Take(15)) Console.WriteLine($"  alloc {kv.Value / 1048576,6} MB {kv.Key}");
@@ -573,7 +574,7 @@ internal static class X86BootCli
         if (m.Nv is { GpuTiming: true }) Console.WriteLine(m.Nv.GpuTimingStats());
         if (args.Contains("--jitstat")) Console.WriteLine($"jit: compiled {m.Cpu.JitCompiled} reused {m.Cpu.JitReused} variant-hits {m.Cpu.JitVariantHits} runs {m.Cpu.JitRuns} invalid {m.Cpu.JitInvalid} cycle {m.Cpu.Cycle} compiled-instrs {m.Cpu.JitInstrsTotal} ({100.0 * m.Cpu.JitInstrsTotal / Math.Max(1, m.Cpu.Cycle):F1}%) (set X86_JITSTAT for the per-block counts)");
         if (args.Contains("--jitstat")) Console.WriteLine($"jit: declined at entry {m.Cpu.JitDeclines} (unusable segment at the time: {string.Join(" ", m.Cpu.JitDeclineSeg)}); why: {string.Join(" ", Enumerable.Range(0, 64).Where(i => m.Cpu.DeclineWhy[i] > 0).Select(i => $"{i}={m.Cpu.DeclineWhy[i]}"))}");
-        if (args.Contains("--jitstat")) { Console.WriteLine(m.Cpu.JitPipeStat()); Console.WriteLine(NesEmulator.X86.I386.JitIlKindStat()); } foreach (var l in NesEmulator.X86.I386.JitOptReport()) Console.WriteLine(l);
+        if (args.Contains("--jitstat")) { Console.WriteLine(m.Cpu.JitPipeStat()); Console.WriteLine(m.Cpu.AheadStat()); Console.WriteLine(NesEmulator.X86.I386.JitIlKindStat()); } foreach (var l in NesEmulator.X86.I386.JitOptReport()) Console.WriteLine(l);
         if (args.Contains("--jitstat")) foreach (var l in m.Cpu.JitTop(int.TryParse(Environment.GetEnvironmentVariable("X86_JITTOP"), out int jtn) ? jtn : 25)) Console.WriteLine("  blk " + l);
         if (PcMachine.TimeProbe) Console.WriteLine($"timeprobe: cpu batches (main thread allocated {GC.GetAllocatedBytesForCurrentThread() >> 20} MB, all {GC.GetTotalAllocatedBytes() >> 20} MB) {m.TicksCpu * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms (Exec1 {m.Cpu.TicksExec1 * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms), between batches {m.TicksDevices * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms, batches {m.Batches}");
         if (PcMachine.TimeProbe) Console.WriteLine($"timeprobe: out-of-line instructions {m.Cpu.OolCalls}, {m.Cpu.TicksOol * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms inside them");
@@ -737,18 +738,50 @@ internal static class X86BootCli
 
     /// <summary>X86_PRODPROBE (PcProbe.cs): the window lines, taken between frames.</summary>
     private static int _probeK;
+    /// <summary>X86_SESSIONWORK=1: what the desktop's session does on the emulation thread after each frame (PcSession.RunFrame + ReadSamples), inside the timed span;
+    /// with X86_2DPROBE=1 timed part by part.</summary>
+    private static readonly bool SessionWork = Environment.GetEnvironmentVariable("X86_SESSIONWORK") == "1";
+    private static readonly NesEmulator.X86.PicCopy.Receiver _swPic = new(); private static int[] _swBack = Array.Empty<int>(); private static ulong _swH = 14695981039346656037UL; private static readonly string? _swHash = Environment.GetEnvironmentVariable("X86_SESSIONHASH");   // (=1: hashes every copied picture, printed at the end; not for timing)
+    private static bool _swOn; private static uint[] _swFrame = Array.Empty<uint>(); private static readonly short[] _swAudio = new short[8192]; private static readonly long[] _swT = new long[5], _swT0 = new long[5]; private static int _swK0;
+    private static void SessionFrame(PcMachine m)
+    {
+        if (!_swOn) { _swOn = true; m.Speaker.Enabled = true; m.Opl.Enabled = true; m.Speaker.Restart(); m.Opl.Restart(); m.Card?.Restart(); }
+        long a = Stopwatch.GetTimestamp(); m.Speaker.CatchUp();
+        long b = Stopwatch.GetTimestamp(); _swT[0] += b - a; m.Opl.CatchUp();
+        a = Stopwatch.GetTimestamp(); _swT[1] += a - b; m.Card?.Advance();
+        var v = m.Vga; int n = v.Width * v.Height; if (_swFrame.Length < n) _swFrame = new uint[n];
+        b = Stopwatch.GetTimestamp(); _swT[2] += b - a;
+        if (NesEmulator.X86.PicCopy.Fast) _swPic.Copy(m, _swFrame, v.Width, v.Height);
+        else for (int i = 0; i < n; i++) _swFrame[i] = 0xff000000u | (uint)v.Frame[i];
+        if (_swBack.Length < n) _swBack = new int[n];   // MainForm.Consoles: the session's picture to the window's back buffer
+        if (NesEmulator.X86.PicCopy.Fast) System.Runtime.InteropServices.MemoryMarshal.Cast<uint, int>(_swFrame.AsSpan(0, n)).CopyTo(_swBack);
+        else { var src = _swFrame; var dst = _swBack; for (int i = 0; i < n; i++) dst[i] = (int)src[i]; }
+        if (_swHash != null) for (int i = 0; i < n; i++) { _swH ^= (uint)_swBack[i]; _swH *= 1099511628211UL; }
+        a = Stopwatch.GetTimestamp(); _swT[3] += a - b;
+        int c; while ((c = m.Speaker.Read(_swAudio)) > 0) { m.Opl.MixInto(_swAudio, c); m.Card?.MixInto(_swAudio, c); m.Ata?.Secondary.MixCdAudio(_swAudio, c); }
+        _swT[4] += Stopwatch.GetTimestamp() - a;
+    }
+    private static void SessionReport(int k)
+    {
+        if (!SessionWork || k == _swK0) return;
+        double P(int i) => (_swT[i] - _swT0[i]) * 1000.0 / Stopwatch.Frequency / (k - _swK0);
+        Console.WriteLine(FormattableString.Invariant($"sessionwork frames {_swK0}-{k}: per frame ms: speaker {P(0):F4}, AdLib {P(1):F4}, card {P(2):F4}, frame copy {P(3):F4}, samples {P(4):F4}"));
+        _swK0 = k; Array.Copy(_swT, _swT0, 5);
+    }
     private static void ProbeMark(PcMachine m, bool last)
     {
         var nv = m.Nv;
         var l = NesEmulator.X86.PcProbe.Mark(_probeK, nv?.PushWords ?? 0, nv?.Methods ?? 0, nv?.RankineTris ?? 0, nv?.RasterPublished ?? 0, m.Cpu.Cycle, last);
         if (l != null) Console.WriteLine(l + (nv != null ? $"; so far: synchronous tris {nv.RasterSyncTris}, pixels (folded at joins) {nv.RankinePixels}" : ""));
+        if (NesEmulator.X86.PcProbe.Mark2D(_probeK, m.S3?.LfbWrites ?? 0, last) is { } l2) { Console.WriteLine(l2); SessionReport(_probeK); }
         if (!last) _probeK++;
     }
     private static bool Frame(PcMachine m)
     {
-        if (NesEmulator.X86.PcProbe.On) ProbeMark(m, false);
+        if (NesEmulator.X86.PcProbe.On || NesEmulator.X86.PcProbe.On2D) ProbeMark(m, false);
         _frameSw.Restart();
         bool r = m.RunFrame();
+        if (SessionWork) SessionFrame(m);
         if (BrokenNes.CogRig.CogPlant.Active) BrokenNes.CogRig.CogPlant.Burn();   // cogrig planted work (RIG-TIMING C4): only with COGRIG_PLANT=1 and COGRIG_PLANT_ITERS=N, inside the frame's timed span; off = one static readonly test
         System.Threading.Interlocked.Increment(ref _framesRun);
         if (_partner != null && m != _partner) _partner.RunFrame();

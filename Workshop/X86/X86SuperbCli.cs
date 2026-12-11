@@ -8,7 +8,7 @@ using NesEmulator.X86;
 namespace BrokenNes.Workshop.X86;
 
 /// <summary>
-/// <c>--x86superb [--seeds N] [--first S] [--batches B]</c>: the exactness fuzz of the cross-page superblocks (X86_SUPERB, ticket X86-JIT M1).
+/// <c>--x86superb [--seeds N] [--first S] [--batches B] [--arms TEXT]</c>: the exactness fuzz of the cross-page superblocks (X86_SUPERB, ticket X86-JIT M1).
 /// Each seed builds a random 32-bit paged guest: ~24 functions on ~14 code pages that CALL, jump and RET across pages (nested calls, RET n,
 /// tail jumps, cross-page Jcc, returns to a changed address), with loops, memory operands that split over pages, and CMP + Jcc folds. Guest services (INT) unmap and
 /// write-protect data, stack and code pages (the page-fault handler maps them again and retries), swap a code page for a twin with other constants,
@@ -16,7 +16,7 @@ namespace BrokenNes.Workshop.X86;
 /// Two cores run it in lockstep, one compiled (compile threshold 4, synchronous), one interpreting only; the batch length is random (1 step
 /// to 1024) with random interrupts, and after EVERY batch the whole saved state (registers, flags, lazy flags, segments, CR2, exception,
 /// clock, all of memory) must be equal. The run is made in child processes: superblocks on (sync), on (background compiler, random install),
-/// off. Exit 0 = all equal and the superblocks were really used.
+/// off; and the hot lists of X86_AHEAD across save states. Exit 0 = all equal and the superblocks were really used.
 /// </summary>
 internal static class X86SuperbCli
 {
@@ -55,6 +55,7 @@ internal static class X86SuperbCli
         string? Opt(string n) { int i = Array.IndexOf(args, n); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
         int seeds = int.Parse(Opt("--seeds") ?? "60"), first = int.Parse(Opt("--first") ?? "0"), batches = int.Parse(Opt("--batches") ?? "3000");
         if (Array.IndexOf(args, "--child") >= 0) return Child(first, seeds, batches);
+        string ah = Path.Combine(Path.GetTempPath(), "bn-x86ahead-" + Guid.NewGuid().ToString("N")[..8]);
         var arms = new (string name, (string, string)[] env)[]
         {
             ("superb at once, sync", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
@@ -62,21 +63,27 @@ internal static class X86SuperbCli
             ("superb tier-up, async", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "1"), ("X86_SUPERBUSY", "0"), ("X86_SUPERHOT", "1"), ("X86_SUPERPEND", "4"), ("X86_JITDELAY", "3"), ("X86_JITHOT", "4") }),
             ("superb sync max400, cut to 9 KB of IL", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "2"), ("X86_SUPERBMAX", "400"), ("X86_JITILMAX", "9000") }),
             ("off", new[] { ("X86_SUPERB", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
+            // the hot lists beside save states (X86_AHEAD, I386.Ahead.cs): every quarter of the run goes on in a fresh core, from the state and its list
+            ("ahead superb sync", new[] { ("X86_SUPERB", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4"), ("X86_AHEAD", ah) }),
+            ("ahead superb async", new[] { ("X86_SUPERB", "1"), ("X86_JITDELAY", "3"), ("X86_JITHOT", "4"), ("X86_AHEAD", ah) }),
+            ("ahead wait", new[] { ("X86_SUPERB", "0"), ("X86_JITHOT", "4"), ("X86_AHEADWAIT", "50"), ("X86_AHEAD", ah) }),
         };
         int bad = 0;
-        foreach (var (name, env) in arms)
+        string only = Opt("--arms") ?? "";   // (only the arms whose name holds this text)
+        foreach (var (name, env) in arms.Where(x => x.name.Contains(only)))
         {
             string exe = Environment.ProcessPath!;
             var psi = new ProcessStartInfo(exe) { RedirectStandardOutput = true, UseShellExecute = false };
             if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) psi.ArgumentList.Add(typeof(X86SuperbCli).Assembly.Location);
             foreach (var a in new[] { "--x86superb", "--child", "--seeds", seeds.ToString(), "--first", first.ToString(), "--batches", batches.ToString() }) psi.ArgumentList.Add(a);
-            foreach (var k in new[] { "X86_NOJIT", "X86_JITSYNC", "X86_JITDELAY", "X86_SUPERBMAX", "X86_SUPERTIER", "X86_SUPERHOT", "X86_SUPERPEND", "X86_JITILMAX", "X86_SUPERBUSY" }) psi.Environment.Remove(k);
+            foreach (var k in new[] { "X86_NOJIT", "X86_JITSYNC", "X86_JITDELAY", "X86_SUPERBMAX", "X86_AHEAD", "X86_AHEADWAIT", "X86_AHEADRO", "X86_SUPERTIER", "X86_SUPERHOT", "X86_SUPERPEND", "X86_JITILMAX", "X86_SUPERBUSY" }) psi.Environment.Remove(k);
             foreach (var (k, v) in env) psi.Environment[k] = v;
             using var p = Process.Start(psi)!;
             string o = p.StandardOutput.ReadToEnd(); p.WaitForExit();
             foreach (var l in o.Split('\n')) if (l.Contains("DIFF") || l.StartsWith("superbfuzz:")) Console.WriteLine($"[{name}] {l.Trim()}");
             if (p.ExitCode != 0) bad++;
         }
+        if (Directory.Exists(ah)) { foreach (var f in Directory.GetFiles(ah, "*.xah")) File.Delete(f); Directory.Delete(ah); }
         Console.WriteLine(bad == 0 ? "x86superb: OK" : $"x86superb: {bad} ARM(S) FAILED");
         return bad == 0 ? 0 : 1;
     }
@@ -95,7 +102,20 @@ internal static class X86SuperbCli
         Console.WriteLine($"superbfuzz: seeds {first}..{first + seeds - 1} batches {batches} each, bad {bad}; clock {instr}, regions compiled {compiled}, superblocks {regions} (pages {pages}, calls {calls}, return edges {rets}), invalidated {inval}; guest events: page faults {svc[0]}, unmaps {svc[1]}, twin swaps {svc[2]}, write-protects {svc[3]}, patches {svc[4]}, irqs {svc[5]}, #GP {svc[6]}, CS-limit rounds {limRounds}");
         bool on = Environment.GetEnvironmentVariable("X86_SUPERB") == "1";
         if (on && (regions == 0 || calls == 0 || rets == 0)) { Console.WriteLine("superbfuzz: DIFF no superblock was made"); bad++; }
+        if (Ahead) { Console.WriteLine($"superbfuzz: hot lists: {AhStat.loads} loads, {AhStat.posted} regions compiled ahead, {AhStat.late} at a later visit, {AhStat.waiting} without their bytes at the load"); if (AhStat.posted == 0) { Console.WriteLine("superbfuzz: DIFF no region was compiled ahead"); bad++; } }
         return bad == 0 ? 0 : 1;
+    }
+    private static readonly bool Ahead = Environment.GetEnvironmentVariable("X86_AHEAD") is { Length: > 0 };
+    private static (long loads, long posted, long late, long waiting) AhStat;
+    /// <summary>The same machine in a new core, from its saved state (both cores: a load drops the TLB).</summary>
+    private static I386 Reload(I386 from, byte[] buf, int len, bool interp)
+    {
+        var c = new I386(CpuModel.PentiumMmx, Mem, new Bus()); if (interp) c.InterpretOnly();
+        using (var r = new BinaryReader(new MemoryStream(buf, 0, len))) c.LoadState(r);
+        if (interp) return c;
+        from.AheadSaved(); I386.AheadFlush(); c.AheadLoaded();
+        AhStat.loads++; AhStat.posted += c.AhPosted; AhStat.waiting += c.AhNotYet; AhStat.late += from.AhLate;
+        return c;
     }
 
     private static (bool ok, I386 cpu) Case(int seed, int batches)
@@ -122,6 +142,7 @@ internal static class X86SuperbCli
                 return (false, a);
             }
             if (ea != null || a.Halt) { Console.WriteLine($"DIFF seed {seed} batch {n}: the guest stopped ({ea ?? "halt"}) ip {a.Ip:X8}"); return (false, a); }
+            if (Ahead && n % (batches / 4) == batches / 4 - 1 && n + 1 < batches) { a = Reload(a, sa, la, false); b = Reload(b, sb, lb, true); }
         }
         return (true, a);
     }

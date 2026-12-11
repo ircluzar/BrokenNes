@@ -132,6 +132,12 @@ public sealed partial class I386
         if (crossed == 0) return null;
         JitOrder(found);
         found.Sort((x, y) => x.pa.CompareTo(y.pa));
+        return SuperLink(found, dOf, calls);
+    }
+
+    /// <summary>The second half of it, from the instructions by address, their pages' D and the followed CALLs: where each CALL goes and each RET may return.</summary>
+    private SuperInfo SuperLink(List<(uint pa, DEntry e)> found, Dictionary<uint, uint> dOf, List<(uint pa, uint to, uint ret)> calls)
+    {
         int n = found.Count;
         var si = new SuperInfo { D = new uint[n], CallTo = new int[n], RetTo = new int[n][] };
         var rets = new List<int>?[n];

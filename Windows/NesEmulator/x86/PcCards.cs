@@ -220,7 +220,8 @@ public sealed class DosboxMixer : IPcSoundOutput
             }
             if (te > now) break;
             _now = te;
-            RunTick();
+            if (PcProbe.On2D) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); RunTick(); PcProbe.MixTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; PcProbe.MixRuns++; }
+            else RunTick();
         }
         _now = now;
     }
