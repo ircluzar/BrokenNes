@@ -76,12 +76,26 @@ internal static class GbRunCli
                 lastRegion = r; lastPc = pc;
             };
         }
-        StreamWriter? soundLog = null;
+        StreamWriter? soundLog = null, ioLog = null;
         if (Opt("sound-log", "") is { Length: > 0 } slPath)
         {
             soundLog = new StreamWriter(slPath) { NewLine = "\n" };
             soundLog.WriteLine("# frame|addr|value  CPU writes to $FF10-$FF3F (Workshop --gbrun --sound-log)");
             board.Cpu.DebugInterpose(new SoundLogBus(board.Cpu, (a, v) => soundLog.WriteLine($"{board.FrameCount}|${a:X4}|${v:X2}")));
+        }
+        // --io-log file [--io-addrs FF40:FF4B,FFFF] [--io-frames a-b]: CPU writes to those addresses + interrupt entries, "frame ly dot pc addr=val"
+        if (Opt("io-log", "") is { Length: > 0 } ioPath)
+        {
+            var io = new StreamWriter(ioPath) { NewLine = "\n" };
+            var ranges = Opt("io-addrs", "FF40:FF4B,FF0F,FFFF").Split(',').Select(r => r.Split(':')).Select(r => (Convert.ToInt32(r[0], 16), Convert.ToInt32(r[^1], 16))).ToArray();
+            var fr = Opt("io-frames", "0-999999").Split('-'); int f0 = int.Parse(fr[0]), f1 = int.Parse(fr[1]);
+            bool On() => board.FrameCount >= f0 && board.FrameCount <= f1;
+            board.Cpu.DebugInterpose(new SoundLogBus(board.Cpu, (a, v) => { if (On() && ranges.Any(r => a >= r.Item1 && a <= r.Item2)) io.WriteLine($"{board.FrameCount} ly={board.Ppu.LY} dot={board.Ppu.Dot} pc={board.Cpu.PC:X4} W {a:X4}={v:X2}"); }, true));
+            ushort prev = 0;
+            var oldHook = board.InstructionHook;
+            board.InstructionHook = pc => { oldHook?.Invoke(pc); if (On() && pc is 0x40 or 0x48 or 0x50 or 0x58 or 0x60 && prev != pc - 1) io.WriteLine($"{board.FrameCount} ly={board.Ppu.LY} dot={board.Ppu.Dot} INT {pc:X4} from {prev:X4} SP={board.Cpu.SP:X4}"); prev = pc; };
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => io.Flush();
+            ioLog = io;
         }
         var samples = new List<short>();
         var buf = new short[16384];
@@ -97,7 +111,7 @@ internal static class GbRunCli
             if (shots.Contains(f + 1)) GbTestCli.SaveFrame(board, Path.Combine(outDir, $"{tag}_f{f + 1}.png"));
             if (board.Cpu.Locked) { Console.WriteLine($"CPU LOCKED at frame {f + 1}, PC=${board.Cpu.PC:X4}"); break; }
         }
-        soundLog?.Dispose();
+        soundLog?.Dispose(); ioLog?.Dispose();
         foreach (var t in trace) Console.WriteLine(t);
         if (wav != "") MixLabWav.Write(wav, samples.ToArray(), board.Apu.SampleRate);
         string savOut = Opt("sav-out", sav);
@@ -135,11 +149,11 @@ internal static class GbRunCli
 }
 
 /// <summary>--sound-log: forwards every access to the CPU's real bus and reports the writes to $FF10-$FF3F.</summary>
-internal sealed class SoundLogBus(CPU_GB cpu, Action<ushort, byte> onWrite) : IGbCpuBus
+internal sealed class SoundLogBus(CPU_GB cpu, Action<ushort, byte> onWrite, bool all = false) : IGbCpuBus
 {
     private IGbCpuBus Real => cpu.DebugRealBus;
     public byte Read(ushort address) => Real.Read(address);
-    public void Write(ushort address, byte value) { if (address is >= 0xFF10 and <= 0xFF3F) onWrite(address, value); Real.Write(address, value); }
+    public void Write(ushort address, byte value) { if (all || address is >= 0xFF10 and <= 0xFF3F) onWrite(address, value); Real.Write(address, value); }
     public void Idle() => Real.Idle();
     public byte PendingInterrupts => Real.PendingInterrupts;
     public void AcknowledgeInterrupt(int bit) => Real.AcknowledgeInterrupt(bit);
