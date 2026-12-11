@@ -24,7 +24,7 @@ public sealed partial class I386
     private static readonly int SuperMax = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERBMAX"), out int sm) ? Math.Clamp(sm, 8, 400) : 128;
     /// <summary>Superblock statistics: regions built as superblocks, the pages / followed calls / return edges in them.</summary>
     public long SuperRegions, SuperPages, SuperCalls, SuperRets;
-    public string SuperStat() => $"superb: regions {SuperRegions} of {JitPosted} pages {SuperPages} calls {SuperCalls} ret-edges {SuperRets} max-il {SuperMaxIl}" + (SuperTier ? $" asks {SuperAsks} none {SuperNone} dropped {SuperDropped}" : "");
+    public string SuperStat() => $"superb: regions {SuperRegions} of {JitPosted} pages {SuperPages} calls {SuperCalls} ret-edges {SuperRets} max-il {SuperMaxIl} cut {JitShrunk}" + (SuperTier ? $" asks {SuperAsks} none {SuperNone} dropped {SuperDropped}" : "");
     public static int SuperMaxIl;
 
     /// <summary>Tests: this core never runs compiled code (the reference of a lockstep run in one process).</summary>

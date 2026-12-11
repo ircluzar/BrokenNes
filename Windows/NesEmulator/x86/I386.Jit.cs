@@ -813,10 +813,10 @@ public sealed partial class I386
         if (up) JitWorker.PostLow(Work); else JitWorker.Post(this, start, Work);
     }
 
-    /// <summary>The .NET JIT gives up its optimiser for a method over one of its limits (measured with X86_JITOPT, see I386.JitOpt.cs; the one that bites
-    /// is LIMITNAME). X86_JITILMAX: the IL bytes a region may have (0 = any); one over it loses the
-    /// instructions found last until it fits.</summary>
-    private static readonly int JitIlMax = int.TryParse(Environment.GetEnvironmentVariable("X86_JITILMAX"), out int jim) ? jim : 0;
+    /// <summary>The .NET JIT gives up its optimiser for a method over one of its limits. The one that bites here is 2000 basic blocks (X86_JITOPT, I386.JitOpt.cs,
+    /// AoE + StarCraft 2026-12-11: every method up to 37.7 KB of IL was optimised, every one from 37.9 KB on was not: twice the native bytes per guest instruction).
+    /// X86_JITILMAX: the IL bytes a region may have (0 = any); one over it loses the instructions found last until it fits.</summary>
+    private static readonly int JitIlMax = int.TryParse(Environment.GetEnvironmentVariable("X86_JITILMAX"), out int jim) ? jim : 36000;
     public static long JitShrunk;
     private JitFn EmitFit(JitCode code, uint[] order, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, int[]? xc, SuperInfo? sup)
     {
