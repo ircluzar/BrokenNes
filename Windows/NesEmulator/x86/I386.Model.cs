@@ -214,7 +214,7 @@ public sealed partial class I386
     private readonly bool _old, _is8086, _is286;   // 8086 / 8088 / 286 (x86old lane): interpreter only, OldOp for the opcodes they lack or alias
     private readonly bool[] _pfx;                  // the prefix table: the pre-386 chips have no FS / GS / operand / address size prefixes
     private readonly byte[]? _oldOp;               // non-zero = the opcode goes to OldOp (null on every 386+ model)
-    private readonly bool _isNec, _sx, _interp;    // NEC V20 / V30; 386SX; the core never compiles (pre-386, 386SX)
+    private readonly bool _isNec, _sx; private bool _interp;    // NEC V20 / V30; 386SX; the core never compiles (pre-386, 386SX)
     private readonly uint _amask = 0xffffffff;     // physical address mask (386SX: 24 address lines, wraps at 16 MB)
     private readonly int _sxDw16;                  // 386SX: one extra bus cycle (2 clocks) per dword access, in instruction units x 65536
     private int _sxFrac;                           // 386SX: the fraction of those not charged yet (saved with the model state)

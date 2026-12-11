@@ -93,7 +93,7 @@ public sealed partial class I386
     public long JitPosted, JitDropped, JitRecompiles, JitKeepClears, JitInstrCompiled;
     public static long JitEmitTicks;
     private readonly HashSet<ulong> _jitSeenKeys = new();
-    public string JitPipeStat() => $"jitpipe: posted {JitPosted} installed {JitCompiled} dropped {JitDropped} recompiles(same key) {JitRecompiles} keep-clears {JitKeepClears} unseen-cut {JitUnseenCut} instrs-compiled {JitInstrCompiled} worker-compile {JitEmitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms ({JitEmitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, JitPosted):F2} ms/region; IL build {JitBuildTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms, IL {JitIlBytes / Math.Max(1, JitPosted)} bytes/region)" + (JcOn ? " | " + JcStat() : "");
+    public string JitPipeStat() => $"jitpipe: posted {JitPosted} installed {JitCompiled} dropped {JitDropped} recompiles(same key) {JitRecompiles} keep-clears {JitKeepClears} unseen-cut {JitUnseenCut} instrs-compiled {JitInstrCompiled} worker-compile {JitEmitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms ({JitEmitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, JitPosted):F2} ms/region; IL build {JitBuildTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms, IL {JitIlBytes / Math.Max(1, JitPosted)} bytes/region)" + (JcOn ? " | " + JcStat() : "") + (SuperB ? " | " + SuperStat() : "");
 
     // statistics (Workshop --x86boot --jitstat)
     public int JitCompiled { get; private set; }
@@ -462,7 +462,7 @@ public sealed partial class I386
         Cycle = cyc; _steps = st; NextIp = ip;
         uint opa = 0xffffffff;
         if (JitStats && _jitCur != null) _jitCur.NOol++;
-        if (JitStats && _jitCur != null) { uint pa = (_jitCur.Start & ~0xfffu) | ((SegBase[SEG_CS] + ip) & 0xfff); if (pa + 2 < MemSize) { _oolOps[Mem[pa] << 8 | Mem[pa + 1]]++; JitOolAt(pa); opa = pa; } }   // (the region never leaves its 4 KB page)
+        if (JitStats && _jitCur != null) { uint pa = ((uint)_ifLaddr ^ _ifXaddr) & ~0xfffu | ((SegBase[SEG_CS] + ip) & 0xfff); if (pa + 2 < MemSize) { _oolOps[Mem[pa] << 8 | Mem[pa + 1]]++; JitOolAt(pa); opa = pa; } }   // (the cached fetch page is the instruction's own)
         if (!PcMachine.TimeProbe) return Step1(false);
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         int r = Step1(false);
@@ -611,7 +611,7 @@ public sealed partial class I386
         FMask = Fld("_ccMask"), FFlags = Fld("Flags"), FR = Fld("R"), FMem = Fld("Mem"), FSpm = Fld("_spm"),
         FTlbL = Fld("_tlbLpgno"), FTlbX = Fld("_tlbXaddr"), FTlbT = Fld("_tlbTag"), FCpl = Fld("Cpl"), FCodeMark = Fld("_codeMark"), FDeclWhy = Fld("_declWhy"), FJitCur = Fld("_jitCur"),
         FSegKey = typeof(JitCode).GetField("SegKey")!,
-        FSegGen = Fld("SegGen"), FJsGen = Fld("_jsGen"), FJsMode = Fld("_jsMode"), FCr0 = Fld("Cr0");
+        FIfL = Fld("_ifLaddr"), FIfX = Fld("_ifXaddr"), FSegGen = Fld("SegGen"), FJsGen = Fld("_jsGen"), FJsMode = Fld("_jsMode"), FCr0 = Fld("Cr0");
 
     private static MethodInfo M(string name) => typeof(I386).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
         ?? throw new MissingMethodException(nameof(I386), name);
@@ -620,7 +620,7 @@ public sealed partial class I386
         var d = new Dictionary<string, MethodInfo>();
         foreach (var n in new[] { "JRam", "JSegKey", "JGetCF", "JSegLoad", "JSSame", "JSSameLive", "JSpecFail", "JSOk", "JSRd", "JSBase", "JSSpan", "JSLo", "JSegOk", "JSegRdOk", "JSegBase", "JSegLim", "JSegLo", "JSegSpan", "JCond", "JAlu", "JIncDec", "JNextIp", "JPrep", "JGrp2", "JGrp3", "JImul2", "JGrp5", "JLeave", "JMovSeg", "JSegSel", "JRepStr", "JFpu", "JFxMem", "JFxReg", "JFpuNmRefund", "JMmxNmRefund", "JMmx", "JCodeSame", "JCall", "JRet",
                      "JExitOk", "JExitLink", "JExitFail", "JLimitFault", "JCycle", "JSteps", "JIp", "JRdSlow", "JWrSlow", "JInterp", "JStill", "JSpm",
-                     "JXlat", "JFlagOp", "JStk", "JPa", "JRdLin", "JWrLin", "JPhys", "JSpinRam", "CodeWrite" })
+                     "JXlat", "JFlagOp", "JStk", "JPa", "JRdLin", "JWrLin", "JPhys", "JSpinRam", "CodeWrite", "JCross" })
             d[n] = M(n);
         return d;
     });
@@ -704,7 +704,13 @@ public sealed partial class I386
         var fall = _jcFall; fall.Clear();
         todo.Enqueue(start);
         bool anyCompiled = false;
-        while (todo.Count > 0 && found.Count < JitMaxInstr)
+        SuperInfo? sup = null;
+        if (SuperB && pg && !_c16 && !UsePend && !JcOn)
+        {   // X86_SUPERB (I386.Super.cs): the region through its calls and across pages; nothing followed = the plain walk below
+            sup = SuperGather(start, pg, found, ref anyCompiled);
+            if (sup == null) { found.Clear(); seen.Clear(); fall.Clear(); anyCompiled = false; }
+        }
+        while (sup == null && todo.Count > 0 && found.Count < JitMaxInstr)
         {
             uint pa = todo.Dequeue();
             if (!seen.Add(pa)) continue;
@@ -757,7 +763,7 @@ public sealed partial class I386
         int[]? xc = jc?.Extra;
         if (!JitAsync)
         {
-            try { code.Fn = jc?.Hit ?? Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc); code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }   // (entry -1: only compiles it, the .NET JIT, and declines)
+            try { code.Fn = jc?.Hit ?? Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc, sup: sup); code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }   // (entry -1: only compiles it, the .NET JIT, and declines)
             catch (Exception) { en.Failed = true; return; }
             JitInstall(code, key);
             return;
@@ -782,7 +788,7 @@ public sealed partial class I386
         {
             if (JitDelay > 0) { int ms; lock (_jitDelayRng) ms = _jitDelayRng.Next(4); if (ms > 0) System.Threading.Thread.Sleep(ms); }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { code.Fn = jc?.Hit ?? Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc); System.Threading.Interlocked.Add(ref JitBuildTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0); code.Fn(this, -1); if (JitDelay > 0) for (int r = 0; r < 2000; r++) code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }
+            try { code.Fn = jc?.Hit ?? Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc, sup: sup); System.Threading.Interlocked.Add(ref JitBuildTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0); code.Fn(this, -1); if (JitDelay > 0) for (int r = 0; r < 2000; r++) code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }
             catch (Exception ex) { code.Fn = null!; if (JitStats) Console.Error.WriteLine($"jit: {start:X8} failed: {ex.GetType().Name} {ex.Message} at {ex.StackTrace?.Replace(Environment.NewLine, " | ")}"); }
             System.Threading.Interlocked.Add(ref JitEmitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             _jitDone.Enqueue((code, key));
@@ -920,7 +926,7 @@ public sealed partial class I386
     }
 
     private JitFn Emit(uint start, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec,
-        int[]? extraCost = null, System.Reflection.Emit.ModuleBuilder? into = null, string? intoName = null, bool intoOpt = false)
+        int[]? extraCost = null, System.Reflection.Emit.ModuleBuilder? into = null, string? intoName = null, bool intoOpt = false, SuperInfo? sup = null)
     {   // (extraCost: JitExtraCost per instruction, taken on the CPU's thread; into: emit a static method into that module instead, X86_JITCACHE, I386.JitCache.cs)
         var mm = JitMethods.Value;
         DynamicMethod? dm = null; System.Reflection.Emit.TypeBuilder? tb = null;
@@ -970,6 +976,8 @@ public sealed partial class I386
         var pax = il.DeclareLocal(typeof(uint));   // paging on: the physical address of `la` (FFFFFFFF: split over two pages)
         var lpn = il.DeclareLocal(typeof(uint));
         var te = il.DeclareLocal(typeof(nuint));
+        var smc = sup != null ? il.DeclareLocal(typeof(int)) : null;   // superblock: a store hit a marked code line (see I386.Super.cs)
+        uint curD = 0u - start;   // the Ip offset of the instruction being compiled = its physical address + curD
         var tlbL = il.DeclareLocal(typeof(uint).MakeByRefType()); var tlbX = il.DeclareLocal(typeof(uint).MakeByRefType());
         var permR = il.DeclareLocal(typeof(nuint));   // the _tlbTag half for this CPL
         var tlbR = il.DeclareLocal(typeof(uint).MakeByRefType()); var tlbW = il.DeclareLocal(typeof(uint).MakeByRefType());   // ref _tlbTag[permR] (reads), [permR + TlbSize] (writes)
@@ -984,7 +992,7 @@ public sealed partial class I386
         void Ld0() => il.Emit(OpCodes.Ldarg_0);
         void I4(int v) => il.Emit(OpCodes.Ldc_I4, v);
         void U4(uint v) => il.Emit(OpCodes.Ldc_I4, unchecked((int)v));
-        void IpAt(uint pa) { il.Emit(OpCodes.Ldloc, ip0); U4(pa - start); il.Emit(OpCodes.Add); }   // the Ip of address pa (wraps like the CPU's)
+        void IpAt(uint pa) { il.Emit(OpCodes.Ldloc, ip0); U4(pa + curD); il.Emit(OpCodes.Add); }   // the Ip of address pa (wraps like the CPU's)
         void Bool(bool b) => il.Emit(b ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
         // pending clock / step counts (X86_PEND: on; off by default, measured slower): the instruction clock and the step budget are counted at compile time along the
         // fall-through path and added to the locals only where they are read (exits, out-of-line calls) or where paths join (a jump to an
@@ -1066,11 +1074,11 @@ public sealed partial class I386
                 Ld(cmref); Ld(phys); I4(bits / 8 - 1); Op(OpCodes.Add); I4(6); Op(OpCodes.Shr_Un); Op(OpCodes.Conv_U); Op(OpCodes.Add); Op(OpCodes.Ldind_U1);
                 il.Emit(OpCodes.Brfalse, done);
                 il.MarkLabel(code);
-                Ld0(); Ld(phys); I4(bits / 8); Call("CodeWrite");
+                Ld0(); Ld(phys); I4(bits / 8); Call("CodeWrite"); if (smc != null) { I4(1); Stl(smc); }
                 il.Emit(OpCodes.Br, done);
             }
             else il.Emit(OpCodes.Brfalse, done);
-            Ld0(); Ld(phys); I4(bits / 8); Call("CodeWrite");
+            Ld0(); Ld(phys); I4(bits / 8); Call("CodeWrite"); if (smc != null) { I4(1); Stl(smc); }
             il.Emit(OpCodes.Br, done);
             il.MarkLabel(slow);
             Ld0(); I4(bits); Ld(addr); Ld(val); Call(pg ? "JWrLin" : "JWrSlow");
@@ -1275,15 +1283,47 @@ public sealed partial class I386
         for (int k = 0; k < n; k++)
         {   // entered at instruction k (Exec1 checked the step budget)
             il.MarkLabel(pre[k]);
-            Ld0(); Call("JIp"); U4(pas[k] - start); il.Emit(OpCodes.Sub); il.Emit(OpCodes.Stloc, ip0);
+            Ld0(); Call("JIp"); U4(pas[k] + (sup != null ? sup.D[k] : curD)); il.Emit(OpCodes.Sub); il.Emit(OpCodes.Stloc, ip0);
             Adj(P[k], Q[k]);
             il.Emit(OpCodes.Br, body[k]);
         }
 
         // after instruction k (st already counted down): go on at Ip `next` (on the stack-free action), inside the region when it is the
         // region's address `target` and the step budget allows, else leave with Ip = instruction k, NextIp = next
+        void IpOf(int j) { Ld(ip0); U4(pas[j] + sup!.D[j]); Op(OpCodes.Add); }
+        // superblock: the fetch moves on to instruction j's page as Peek8 would on a TLB hit (else: leave, nothing changed)
+        void Cross(int j, Label leave)
+        {
+            Ld0(); I4(SEG_CS); Call("JSegLim"); Op(OpCodes.Conv_U8); IpOf(j); Op(OpCodes.Conv_U8); I4(16); Op(OpCodes.Conv_U8); Op(OpCodes.Add); il.Emit(OpCodes.Blt_Un, leave);
+            Ld0(); I4(SEG_CS); Call("JSegBase"); IpOf(j); Op(OpCodes.Add); Stl(la);
+            Ld(la); I4(12); Op(OpCodes.Shr_Un); Stl(lpn);
+            Ld(lpn); if (TlbHash) { Ld(lpn); I4(9); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); Ld(lpn); I4(18); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); } I4(TlbSize - 1); Op(OpCodes.And); Op(OpCodes.Conv_U); Stl(te);
+            var hit = il.DefineLabel();
+            Ld(tlbR); Ld(te); I4(4); Op(OpCodes.Mul); Op(OpCodes.Add); Op(OpCodes.Ldind_U4); Ld(lpn); il.Emit(OpCodes.Beq, hit);
+            Ld0(); Ld(la); Call("JCross"); il.Emit(OpCodes.Brfalse, leave);
+            il.MarkLabel(hit);
+            Ld(tlbX); Ld(te); I4(4); Op(OpCodes.Mul); Op(OpCodes.Add); Op(OpCodes.Ldind_U4); Stl(lpn);
+            Ld(lpn); Ld(la); Op(OpCodes.Xor); U4(pas[j]); il.Emit(OpCodes.Bne_Un, leave);
+            StF(FIfL, () => { Ld(la); U4(~4095u); Op(OpCodes.And); Op(OpCodes.Conv_U8); }); StF(FIfX, () => Ld(lpn));
+        }
+        // superblock: on to instruction j (the budget allows another, its page is or becomes the fetch page), else leave
+        void GoTo(int k, int j, Label leave)
+        {
+            Ld(st); Op(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ble, leave);
+            if (pas[j] >> 12 != pas[k] >> 12) Cross(j, leave);
+            il.Emit(OpCodes.Br, body[j]);
+        }
         void Continue(int k, Action next, uint? target, bool fallsInto)
         {
+            if (sup != null && !fallsInto && target is uint far && (far >> 12) != (pas[k] >> 12) && sup.At.TryGetValue(far + curD, out int jf))
+            {   // a jump to another page of the superblock
+                var no = il.DefineLabel();
+                next(); IpOf(jf); il.Emit(OpCodes.Bne_Un, no);
+                GoTo(k, jf, no);
+                il.MarkLabel(no);
+                LeaveAfter(k, next);
+                return;
+            }
             var leave = il.DefineLabel();
             il.Emit(OpCodes.Ldloc, st); il.Emit(OpCodes.Ldc_I4, ps); il.Emit(OpCodes.Ble, leave);
             // inside the region only on the same 4 KB page: the interpreter fetches the first instruction on another page the slow way,
@@ -1313,7 +1353,7 @@ public sealed partial class I386
         {
             if (NoSharedExit || UsePend) { Ld0(); IpAt(pas[k]); IpAt(nx); LdCyc(); LdSt(); Call("JExitLink"); il.Emit(OpCodes.Ret); return; }
             if (xOff == null) { xOff = il.DeclareLocal(typeof(uint)); xNext = il.DeclareLocal(typeof(uint)); sharedLeave = il.DefineLabel(); }
-            U4(pas[k] - start); Stl(xOff); U4(nx - start); Stl(xNext!); il.Emit(OpCodes.Br, sharedLeave);
+            U4(pas[k] + curD); Stl(xOff); U4(nx + curD); Stl(xNext!); il.Emit(OpCodes.Br, sharedLeave);
         }
         void LeaveAfterDec(int k, Action next) { var (c0, s0) = (pc, ps); StDec(); LeaveAfter(k, next); pc = c0; ps = s0; }   // (an exit path: the pending counts of the path that goes on stay)
         void LeaveAfter(int k, Action next)
@@ -1329,7 +1369,7 @@ public sealed partial class I386
             if (IsSpec(seg)) { Ld(off); if (spec!.Lo[seg] != 0) { U4(spec.Lo[seg]); Op(OpCodes.Sub); } U4(unchecked(spec.Span[seg] - (uint)(size - 1))); }
             else { Ld(off); Ld(slo[seg]!); Op(OpCodes.Sub); Ld(sl[seg]!); U4((uint)(size - 1)); Op(OpCodes.Sub); }
             il.Emit(OpCodes.Ble_Un, okL);
-            U4(pas[k] - start); Stl(lfOff); I4(seg); Stl(lfSeg); Adj(0, 0); il.Emit(OpCodes.Br, limFail);
+            U4(pas[k] + curD); Stl(lfOff); I4(seg); Stl(lfSeg); Adj(0, 0); il.Emit(OpCodes.Br, limFail);
             il.MarkLabel(okL);
         }
         void ExitFail(int k)
@@ -1369,6 +1409,7 @@ public sealed partial class I386
             bool mem = DcHasModrm(e.Kind) && e.Mod != 3;
             il.MarkLabel(body[k]);
             pc = P[k]; ps = Q[k];
+            if (sup != null) curD = sup.D[k];
             if (e.Kind == DK_INTERP)
             {   // out of line, through the interpreter's own loop body (it counts the instruction clock itself)
                 if (SegLazy && anyLazy) { I4(1); Stl(ran); }   // (something ran: a later unusable segment must leave, not decline)
@@ -1461,6 +1502,21 @@ public sealed partial class I386
             void SmcCheck(LocalBuilder addr, int size)
             {
                 var fine = il.DefineLabel();
+                if (sup != null)
+                {   // superblock: a marked line was hit (a helper's store: always, a split store: always) -> compare the region's bytes
+                    if (ReferenceEquals(addr, pax))
+                    {
+                        var cmp = il.DefineLabel();
+                        Ld(pax); I4(-1); il.Emit(OpCodes.Beq, cmp);
+                        Ld(smc!); il.Emit(OpCodes.Brfalse, fine);
+                        il.MarkLabel(cmp);
+                    }
+                    I4(0); Stl(smc!);
+                    Ld0(); Call("JCodeSame"); il.Emit(OpCodes.Brtrue, fine);
+                    LeaveAfterDec(k, () => IpAt(pe));
+                    il.MarkLabel(fine);
+                    return;
+                }
                 if (pg)
                 {   // the physical address (a split store, FFFFFFFF: leave, it may have touched the code)
                     if (!ReferenceEquals(addr, pax)) { Ld0(); Ld(addr); I4(size); Call("JPhys"); Stl(pax); }
@@ -1737,6 +1793,14 @@ public sealed partial class I386
                     StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
                     StMem(pb, la, t);
                     StDec();
+                    if (sup != null && sup.CallTo[k] >= 0)
+                    {   // followed: on at the target (a push onto code, or split over two pages: leave)
+                        var no = il.DefineLabel();
+                        Ld(pax); I4(-1); il.Emit(OpCodes.Beq, no);
+                        Ld(smc!); il.Emit(OpCodes.Brtrue, no);
+                        GoTo(k, sup.CallTo[k], no);
+                        il.MarkLabel(no);
+                    }
                     LeaveAfter(k, () => { Ld(t); U4(e.Imm); Op(OpCodes.Add); if (c16) { I4(0xffff); Op(OpCodes.And); } });
                     ends = true;
                     break;
@@ -1759,6 +1823,16 @@ public sealed partial class I386
                     }
                     StReg(32, 4, () => { Ld(A); I4(pb / 8 + (int)e.Imm); Op(OpCodes.Add); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
                     StDec();
+                    if (sup != null)
+                        foreach (int j in sup.RetTo[k])
+                        {   // back to a CALL of this region
+                            var next = il.DefineLabel(); var no = il.DefineLabel();
+                            Ld(V); IpOf(j); il.Emit(OpCodes.Bne_Un, next);
+                            GoTo(k, j, no);
+                            il.MarkLabel(no);
+                            LeaveAfter(k, () => Ld(V));
+                            il.MarkLabel(next);
+                        }
                     LeaveAfter(k, () => Ld(V));
                     ends = true;
                     break;
@@ -2002,6 +2076,7 @@ public sealed partial class I386
         }
         if (n > 0) { System.Threading.Interlocked.Add(ref JitIlKind[62], il.ILOffset - ilK0); System.Threading.Interlocked.Increment(ref JitIlKindN[62]); }
         System.Threading.Interlocked.Add(ref JitIlBytes, il.ILOffset);
+        if (sup != null && il.ILOffset > SuperMaxIl) SuperMaxIl = il.ILOffset;
         if (into != null) { tb!.CreateType(); return null!; }
         if (tb != null) return (JitFn)tb.CreateType()!.GetMethod("x86blk")!.CreateDelegate(typeof(JitFn));
         return (JitFn)dm!.CreateDelegate(typeof(JitFn));
