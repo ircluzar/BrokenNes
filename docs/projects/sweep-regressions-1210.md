@@ -14,6 +14,14 @@ Root-cause trail (debug build with conflict logging, Workshop --console-run, 300
   raised there. Next step: lock-step Mesen (installed) on batman.gb around the first failing frame and compare the
   line the $FF46 write happens on and the STAT/LYC state ($FF45 is reprogrammed by the handler at $0E0D/$0D94).
 - Do NOT narrow the conflict model to fix this: it is backed by gambatte oamdma tests (+145 gbtests).
+- FIXED (lane batman, 2026-12-10): the real divergence was the CPU's EI. The timer handler ($0050 -> $2FF8) ends EI;EI.
+  Our EI always armed a delayed enable, so the second EI's enable survived the VBlank dispatch taken right after it: the
+  VBlank handler ran with IME on, the pending LYC STAT (LYC=144) nested at $0040, the handler chain pushed the VBlank's
+  OAM DMA to line 145 dot 396, and the next LYC STAT (LYC=146) landed inside the DMA. Fix: EI does nothing when IME is
+  already on or an EI is already pending (SameBoy ime_toggle). Proof: frame 41 in `--gbrun --io-log` (new switch);
+  batman probe hashes = pre-f97425b76 build 95fa43b6c (b96e4fa1/51c21c02/665ce92f/1a0112dc/735a3cc1);
+  gbtests full sweep 0 verdict changes vs main (C:/BrokenNes-work/wt/gbt_main, gbt_fix); golden 222 pass 0 fail
+  (C:/BrokenNes-work/wt/gold_batman.log). Not cross-checked in Mesen lock-step (root cause found from our own trace).
 
 ## (a) GBC LEGO Racers - c66fadac2, (c) SNES Captain Commando, (d) GBC Rayman / Puzzle Master
 Not started in this session. Bisect results in bisect_lego/rayman/puzzle.log (rayman good-hash cfb10454, puzzle 8b032dc4,
