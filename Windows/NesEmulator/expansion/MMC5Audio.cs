@@ -95,6 +95,24 @@ namespace NesEmulator
                 if (Enable && !LenCntDisable && length > 0) length--;
             }
 
+            /// <summary>NES-LAZY t002 (MMC5DEBT): exactly <paramref name="n"/> calls of <see cref="Clock"/> in closed form. The caller guarantees that no
+            /// envelope / length clock (ClockFrame) and no register write falls inside the n cycles, so length, ecount, V, D and T are constant.</summary>
+            public void ClockMany(int n)
+            {
+                if (n <= clock) { clock -= n; return; }    // the counter does not pass below 0: no reload
+                n -= clock + 1;                            // the first reload
+                int period = T * 2 + 2;
+                int events = 1 + n / period;
+                clock = T * 2 + 1 - n % period;
+                sequence = (sequence - events % 8) & 7;    // sequence is 0..7 between calls; -1..-7 wraps the way "+= 8" does
+                int safeD = Math.Max(0, Math.Min(3, D));
+                int sequenceval = sequencelookup[safeD, sequence];
+                int newvol = 0;
+                if (sequenceval > 0 && length > 0)
+                    newvol = ConstantVolume ? V : ecount;
+                Output = newvol;
+            }
+
             public void Clock()
             {
                 clock--;
@@ -122,6 +140,8 @@ namespace NesEmulator
         private const int FrameReload = 7458; // approx
         private int frame;
         private bool PCMRead;
+        /// <summary>True while PRG reads at $8000-$BFFF feed the PCM channel (NESLAZY_PRGPAGES keeps PRG on the slow path then).</summary>
+        public bool PcmReadMode => PCMRead;
         private bool PCMEnableIRQ;
         private bool PCMIRQTriggered;
         private byte PCMVal; // current latched value
@@ -231,6 +251,28 @@ namespace NesEmulator
                     PCMVal = PCMNextVal;
                 }
             }
+        }
+
+        /// <summary>NES-LAZY t002 (MMC5DEBT): the same as <see cref="Step"/>(n), in lumps between frame-counter clocks (cycle for cycle identical
+        /// state after it; the bus's shadow twin and --mmc5fuzz prove it). Within a lump the pulses' reload events are counted, not run.</summary>
+        public void StepLump(int n)
+        {
+            if (n <= 0) return;
+#if NES_TWIN
+            if (TwinPlantFrame != 0) { Step(n); return; }
+#endif
+            while (n > 0)
+            {
+                int toFrame = FrameReload - frame;          // the cycle on which frame reaches FrameReload is the toFrame-th from now
+                if (toFrame <= 0) { Step(n); return; }      // never on today's paths (frame stays below FrameReload): the per-cycle body
+                int seg = n < toFrame ? n : toFrame;
+                _pulse[0].ClockMany(seg);
+                _pulse[1].ClockMany(seg);
+                frame += seg;
+                if (frame == FrameReload) { frame = 0; _pulse[0].ClockFrame(); _pulse[1].ClockFrame(); }   // after the pulses' clock of that same cycle, as in Step
+                n -= seg;
+            }
+            PCMVal = PCMNextVal;                            // Step latches on its first cycle; nothing changes PCMNextVal inside a lump
         }
 
         // Approximate mixed output as float in [-1,1] range.

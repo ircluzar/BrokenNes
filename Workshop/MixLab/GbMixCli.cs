@@ -170,7 +170,7 @@ internal static class GbMixCli
         var gb = new BOARD_GB(GbCartridge.Load(GbRunCli.LoadRom(rom)), Model(opt("model", "dmg")),
             audio == "2a03" ? m => new GbApuOnNes(m, bus.ActiveAPU) : null);
         var cart = new GbOnNesCart(bus.cartridge, gb) { ExpansionAudio = audio != "2a03" };
-        bus.cartridge.mapper = cart;
+        bus.cartridge.mapper = cart; bus.RefreshPrgPages();   // NESLAZY_PRGPAGES: drop pages of the old mapper
 
         var pcm = new List<short>(); var held = new bool[8];
         var sw = System.Diagnostics.Stopwatch.StartNew();

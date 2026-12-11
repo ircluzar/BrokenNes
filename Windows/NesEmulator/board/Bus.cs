@@ -132,14 +132,18 @@ public class Bus : IBus
 		/// <summary>More planted divergences (MODEL.md section 5's own and the skeptic's): every read sees the PPU N dots later (PreDotsRead + N);
 		/// PRG reads do not refresh the open-bus latch; PPU register writes land N dots early; the MMC5's sound is never stepped. 0 = none.</summary>
 		public int TwinPlantPreRead, TwinPlantOpenBus, TwinPlantPpuWriteDots, TwinPlantMmc5Skip;
+		/// <summary>Planted bug for NES-LAZY t004 (<c>--plant apuhorizon:N</c>, with <c>--switches APUDEBT</c>): the APU debt may run N cycles past its horizon,
+		/// so a frame event or a DMC fetch runs up to N cycles late (the forced-sync check is off under it, so the streams must find it). 0 = off.</summary>
+		public int TwinPlantApuHorizon;
+		private int twinRealHorizon;
 		private ushort twinWriteAddress;
 		/// <summary>How many times a planted divergence changed what this machine did (0 on a machine with no plant: the plant's hardware was never used).</summary>
 		public long TwinFired;
 		/// <summary>What the savestate does not hold and a lazy core could get wrong: the MMC5's sound channels and the PPU's unserialised latches.
 		/// The twin folds it into its S stream beside the savestate (a core with debt must be level before it answers).</summary>
-		public string TwinExtraState() => "mmc5audio{" + (mmc5Audio?.TwinState() ?? "") + "} ppu{" + ((ppu as PPU_FIX)?.TwinExtraState() ?? "") + "}";
+		public string TwinExtraState() { Mmc5Level(); return "mmc5audio{" + (mmc5Audio?.TwinState() ?? "") + "} ppu{" + ((ppu as PPU_FIX)?.TwinExtraState() ?? "") + "}"; }
 		/// <summary>The MMC5 sound's planted divergence (its frame counter reloads N cycles late). Test only.</summary>
-		public int TwinPlantMmc5Frame { set { if (mmc5Audio != null) mmc5Audio.TwinPlantFrame = value; } }
+		public int TwinPlantMmc5Frame { set { Mmc5Level(); if (mmc5Audio != null) mmc5Audio.TwinPlantFrame = value; } }
 		/// <summary>Planted bug for <c>--mmc5fuzz</c>'s drain operation: the MMC5 level mixed into the samples <see cref="GetAudioSamples"/> returns is the one of
 		/// the drain before. Nothing else shows it (not $5015, not <see cref="GetExpansionAudioSample"/>, not the state).</summary>
 		public int TwinPlantMmc5Mix; private float twinLastMix;
@@ -214,7 +218,7 @@ public class Bus : IBus
 		/// on its plain batched path). Resolved per frame rather than cached on core-switch since
 		/// the APU core can be swapped from many places, including savestate loads.
 		/// </summary>
-		public IDmcDmaSchedulable? GetDmcSchedulable() => activeApu as IDmcDmaSchedulable;
+		public IDmcDmaSchedulable? GetDmcSchedulable() { SyncApu(); return activeApu as IDmcDmaSchedulable; }
 
 		public void BeginPreciseWindow() { preciseWindow = true; preciseAccessCycles = 0; preciseStallCycles = 0; }
 
@@ -295,7 +299,10 @@ public class Bus : IBus
 		/// being stepped for (0-based); int.MaxValue in precise mode outside the window (the instruction's tail);
 		/// -1 when not in precise stepping at all.</summary>
 		public int PreciseInterruptPhase => preciseWindow ? preciseAccessCycles : (PreciseSteppingActive ? int.MaxValue : -1);
-		public bool PreciseSteppingActive;
+		/// <summary>Set by NES.RunFrame per frame (and its idle and event paths). Setting it also re-decides NES-LAZY t004 (APUDEBT), which runs only
+		/// under precise stepping.</summary>
+		public bool PreciseSteppingActive { get => preciseSteppingActive; set { preciseSteppingActive = value; if (Lazy.ApuDebt) RefreshLazyApu(); } }
+		private bool preciseSteppingActive;
 		/// <summary>Dots already run ahead for the next access (a write landing past its cycle leaves this negative
 		/// across an instruction boundary) - part of the machine's timing, so savestated.</summary>
 		public int PreciseCarryDots { get => preciseCarryDots; set => preciseCarryDots = value; }
@@ -447,6 +454,11 @@ public class Bus : IBus
 		// Count a PPU/APU batch flush
 		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 		public void CountBatchFlush() { instr.BatchFlushes++; }
+		/// <summary>NES-LAZY t001 (<c>NESLAZY_LOOP</c>): true when <c>FlushBatch(0)</c> with no pending stall does nothing but the PPU_FIX
+		/// held-MMC3 release test, the counter and <c>NotePpuProgress</c>: PPU_FIX (Step(0) = that test only), the exact APU_FIX (Step(0)
+		/// returns at once; its subclasses hide Step), no CPU-clocked mapper (ClockMapper(0) re-drives the IRQ line). MMC5Audio.Step(0) is an
+		/// empty loop. Read once per RunFrame: none of these change inside a frame.</summary>
+		internal bool ZeroFlushIsTrivial => ppu is PPU_FIX && cpu is CPU_FIX && activeApu != null && activeApu.GetType() == typeof(APU_FIX) && clockedMapper == null;
 		// Core dictionaries
 		private readonly System.Collections.Generic.Dictionary<string, ICPU> _cpuCores; // eager for now
 		// Lazy APU & PPU: cache types and create instances on demand to avoid early large buffer allocations
@@ -494,6 +506,8 @@ public class Bus : IBus
 
 	/// <summary>The NES-LAZY switches of this machine (all off unless NESLAZY names some): see <see cref="NesLazySwitches"/>.</summary>
 	public readonly NesLazySwitches Lazy = NesLazySwitches.ForNewBus();
+	/// <summary>NES-LAZY t005: moves on every CPU write to cartridge space ($4020+) and every state load, so PPU_FIX rebuilds its CHR / nametable page table.</summary>
+	public int ChrMapSeq;
 
 	public Bus(Cartridge cartridge)
 	{
@@ -531,6 +545,38 @@ public class Bus : IBus
 		TryInitializeCores();
 		// Initialize MMC5 audio with IRQ callback into CPU
 		mmc5Audio = new MMC5Audio((irq) => { if (irq) cpu?.RequestIRQ(true); });
+		if (Lazy.PrgPages) RefreshPrgPages();
+	}
+
+	// === NESLAZY_PRGPAGES (NES-LAZY ticket t003, docs: C:/BrokenNes-work/cog/NES-LAZY/MODEL.md) ===
+	// PRG ROM reads at $8000-$FFFF served by the page table (pages[0x80..0xFF] point into cartridge.prgROM) instead of
+	// ReadSlow -> Cartridge.CPURead -> IMapper.CPURead. Only for mapper types whose PRG read is a pure function of
+	// (bank registers, address) with no side effect and no open bus at $8000+: exactly Mapper0, 1, 2, 3, 4, 7 and 30 without
+	// flash (subclasses such as Mapper64/118/119/47 do not qualify: exact type). The pages are rebuilt after every
+	// write to $8000-$FFFF (bank registers) and $5000-$5015 (the MMC5 audio PCM read mode, which watches PRG reads), on state
+	// load, and when Butchering mode or the debugger tap comes or goes; while either is attached, or the MMC5 PCM read mode
+	// is on, every PRG page stays on the slow path. The page record a twin sees is the same as the slow path's (see Read).
+	/// <summary>Rebuilds the PRG ROM pages (NESLAZY_PRGPAGES; a no-op layout of slow-path pages when the mapper does not qualify). Public for hosts that swap the mapper.</summary>
+	public void RefreshPrgPages()
+	{
+		var m = cartridge?.mapper;
+		byte[]? rom = cartridge?.prgROM;
+		bool ok = Lazy.PrgPages && m != null && rom != null && rom.Length > 0 && butcher == null && debugTap == null
+			&& (mmc5Audio == null || !mmc5Audio.PcmReadMode) && PrgPagesExactMapper(m);
+		for (int c = 0x80; c < 0x100; c += 0x20)   // 8 KB chunks: every qualifying mapper banks in units of 8 KB or more
+		{
+			ushort a = (ushort)(c << 8);
+			if (ok && m!.TryCpuToPrgIndex(a, out int i0) && m.TryCpuToPrgIndex((ushort)(a + 0x1FFF), out int i1) && i1 == i0 + 0x1FFF && i0 >= 0 && i1 < rom!.Length)
+				for (int p = 0; p < 0x20; p++) { pages[c + p].data = rom; pages[c + p].offset = i0 + p * 0x100; pages[c + p].writable = false; }
+			else
+				for (int p = 0; p < 0x20; p++) pages[c + p] = default;
+		}
+	}
+	private static bool PrgPagesExactMapper(IMapper m)
+	{
+		var t = m.GetType();
+		return t == typeof(Mapper0) || t == typeof(Mapper2) || t == typeof(Mapper3) || t == typeof(Mapper7)
+			|| t == typeof(Mapper1) || t == typeof(Mapper4) || (t == typeof(Mapper30) && !((Mapper30)m).UsesFlash);
 	}
 
 	/// <summary>
@@ -570,6 +616,7 @@ public class Bus : IBus
 
 	public void SetCpuCore(CpuCore core)
 	{
+		DropLazyApu();
 		// capture current state for possible transfer
 		var prevState = activeCpu != null ? activeCpu.GetState() : new object();
 		bool ignoreInvalid = activeCpu?.IgnoreInvalidOpcodes ?? false;
@@ -604,6 +651,7 @@ public class Bus : IBus
 	// Generic setters by suffix id (e.g. "FMC", "FIX", "NGTV") allowing new cores without editing enums
 	public bool SetCpuCoreById(string id)
 	{
+		DropLazyApu();
 		if (string.IsNullOrWhiteSpace(id)) return false;
 		if (!_cpuCores.TryGetValue(id, out var newCpu)) return false;
 		if (ReferenceEquals(newCpu, activeCpu)) { cpu = activeCpu; return true; }
@@ -630,6 +678,7 @@ public class Bus : IBus
 	}
 	public bool SetApuCoreById(string id)
 	{
+		DropLazyApu();
 		if (string.IsNullOrWhiteSpace(id)) return false;
 		var newApu = GetOrCreateApu(id);
 		if (newApu == null) return false;
@@ -722,6 +771,7 @@ public class Bus : IBus
 
 	public void SetApuCore(ApuCore core)
 	{
+		DropLazyApu();
 		var previousApu = activeApu;
 		switch(core)
 		{
@@ -751,7 +801,7 @@ public class Bus : IBus
 		return ApuCore.Modern;
 	}
 
-	public IAPU ActiveAPU => activeApu;
+	public IAPU ActiveAPU { get { SyncApu(); return activeApu; } }
 
 		// --- APU Hard Reset Support ---
 		// When switching games rapidly, leftover ring buffer audio or latched register values
@@ -759,6 +809,7 @@ public class Bus : IBus
 		// Recreate cores and clear latches so the new cartridge starts from a pristine state.
 		public void HardResetAPUs()
 		{
+		DropLazyApu();
 		   var prev = GetActiveApuCore();
 		   // Silence MIDI/SF2 voices and drop queued audio on the active core before recreating
 		   try { activeApu?.Reset(); } catch {}
@@ -833,7 +884,7 @@ public class Bus : IBus
 		if (address == 0x4016) return input.Read4016(lastBusValue);
 		if (address == 0x4017) return input2.Read4016(lastBusValue);
 		// APU registers (e.g., 0x4015 status) remain handled here
-		if (address <= 0x4017 && address >= 0x4000) return activeApu.ReadAPURegister(address);
+		if (address <= 0x4017 && address >= 0x4000) { SyncApu(); return activeApu.ReadAPURegister(address); }
 	// Mapper expansion registers (e.g., MMC5 $5000-$5FFF)
 	if (address >= 0x5000 && address < 0x6000)
 	{
@@ -842,11 +893,13 @@ public class Bus : IBus
 		// Merge in MMC5 audio status/IRQ where applicable
 		if (address == 0x5015)
 		{
+			Mmc5Level();
 			byte exp = mmc5Audio != null ? mmc5Audio.Read5015() : (byte)0;
 			val |= (byte)(exp & 0x03);
 		}
 		else if (address == 0x5010)
 		{
+			Mmc5Level();
 			byte exp = mmc5Audio != null ? mmc5Audio.Read5010() : (byte)0;
 			val |= (byte)(exp & 0x80);
 		}
@@ -857,7 +910,7 @@ public class Bus : IBus
 			if (cartridge.IsCpuReadOpenBus(address)) return lastBusValue;
 			byte v = address >= 0x8000 && Butcher?.CpuPins != null ? Butcher.CpuPrgRead(address, cartridge.CPURead) : cartridge.CPURead(address);
 			// Trigger MMC5 PCM only on PRG ROM range $8000-$BFFF
-			if (address >= 0x8000 && address <= 0xBFFF) mmc5Audio?.ReadROMTrigger(v);
+			if (address >= 0x8000 && address <= 0xBFFF && mmc5Audio != null && mmc5Audio.PcmReadMode) { Mmc5Level(); mmc5Audio.ReadROMTrigger(v); }
 			return v;
 		}
 		// Open bus: no device drove the data bus for this address, so it holds whatever byte
@@ -885,6 +938,7 @@ public class Bus : IBus
 			page.data[page.offset + (address & 0xFF)] = value; return; // RAM fast path (mirrors handled)
 		}
 		WriteSlow(address, value);
+		if (Lazy.PrgPages && (address >= 0x8000 || (address >= 0x5000 && address <= 0x5015))) RefreshPrgPages();   // bank registers / MMC5 PCM read mode
 	}
 
 	private void WriteSlow(ushort address, byte value)
@@ -955,9 +1009,10 @@ public class Bus : IBus
 				value = v2;
 			}
 			if (Butcher is { SoundActive: true } bs) value = bs.FilterApuWrite(address, value);
-			activeApu.WriteAPURegister(address, value); return;
+			SyncApu(); activeApu.WriteAPURegister(address, value); return;
 		}
 	// $4020-$4FFF reaches only boards that decode registers there (ILowRegisterMapper: NINA-03/06, Sachen).
+	if (address >= 0x4020) ChrMapSeq++;
 	if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegisterMapper) cartridge.CPUWrite(address, value); return; }
 	// Mapper expansion registers (e.g., MMC5 $5000-$5FFF)
 	if (address >= 0x5000 && address < 0x6000)
@@ -965,7 +1020,7 @@ public class Bus : IBus
 		cartridge.CPUWrite(address, value);
 		// Mirror writes to MMC5 audio range ($5000-$5015)
 		if (address <= 0x5015 && Butcher is { SoundActive: true } bx) value = bx.FilterMmc5Write(address, value);   // Butchering mode: the cart's sound chip too
-		if (address <= 0x5015) mmc5Audio?.WriteExp(address, value);
+		if (address <= 0x5015) { Mmc5Level(); mmc5Audio?.WriteExp(address, value); }
 		if (address <= 0x5015 && activeApu is IApuExpansionAudio expApu) expApu.WriteExpansionAudio(address, value);
 		return;
 	}
@@ -999,9 +1054,10 @@ public class Bus : IBus
 	// If source page is internal RAM (0x0000-0x1FFF mirrors) perform a single BlockCopy instead of 256 bus.Read calls.
 	// For now only RAM pages fast path; future: detect linear PRG ROM banks for immediate copy.
 	/// <summary>Butchering mode (corruption/Butcher.cs). Null when off: one null test on the slow paths it filters.</summary>
-	public Butcher? Butcher;
+	public Butcher? Butcher { get => butcher; set { butcher = value; if (Lazy.PrgPages) RefreshPrgPages(); } }   // NESLAZY_PRGPAGES: Butchering mode's CPU pins need the slow path
+	private Butcher? butcher;
 	/// <summary>Butchering mode's own APU writes (a channel drop-out, a stutter replay): straight to the chip, not filtered.</summary>
-	public void ButcherApuWrite(ushort address, byte value) => activeApu.WriteAPURegister(address, value);
+	public void ButcherApuWrite(ushort address, byte value) { SyncApu(); activeApu.WriteAPURegister(address, value); }
 
 	public void FastOamDma(byte page, byte[] destOam, ref byte oamAddr)
 	{
@@ -1216,7 +1272,8 @@ public class Bus : IBus
 	// Null unless the debugger has a read or write watch set. ReadSlow and WriteSlow test it first; the RAM fast path never sees it, so a
 	// watch on RAM masks the RAM pages (DebugMaskRam) and RAM accesses then come through the slow path too. Everything the machine does is
 	// unchanged with the tap on: the same values land in the same places on the same cycles (the debugger's checks prove it frame by frame).
-	public IBusDebugTap? DebugTap;
+	public IBusDebugTap? DebugTap { get => debugTap; set { debugTap = value; if (Lazy.PrgPages) RefreshPrgPages(); } }   // NESLAZY_PRGPAGES: a watch sees PRG reads only on the slow path
+	private IBusDebugTap? debugTap;
 	private bool debugTapBusy;   // re-entry guard: the tapped path calls the original one
 
 	/// <summary>Sends RAM accesses ($0000-$1FFF) through the slow path (where <see cref="DebugTap"/> sees them), or back to the page table.</summary>
@@ -1280,17 +1337,85 @@ public class Bus : IBus
 	public byte PeekRam(int index) => (index >=0 && index < ram.Length) ? ram[index] : (byte)0;
 	public void PokeRam(int index, byte value) { if (index>=0 && index < ram.Length) ram[index]=value; }
 
+	// === NES-LAZY t004: APU cycle debt (NESLAZY_APUDEBT; model C:/BrokenNes-work/cog/NES-LAZY/MODEL.md, H-A1) ===
+	// With the switch on, CPU_FIX + exactly APU_FIX + precise stepping + no Butchering mode, StepAPU owes the APU its cycles instead of
+	// running them, up to a horizon (APU_FIX.LazyHorizon: the next frame-sequencer event or DMC fetch, cap 256). The cycle that reaches the
+	// horizon runs the whole debt in the same StepAPU call an eager bus would have run that cycle in, so the IRQ line, the DMC fetch's bus
+	// read and its halt request happen at the same moment and in the same order against the PPU, the MMC5 sound and a CPU-clocked mapper.
+	// Everything else that looks at the APU syncs first: $4000-$4017 reads and writes (not the pads), the audio drain, ActiveAPU (state save
+	// and load, probes, the debugger), core switches. A sync from outside StepAPU never runs a horizon iteration (checked in twin builds).
+	private APU_FIX? lazyApu;   // non-null = the debt is on
+	private int apuDebt;        // APU cycles owed (ApuClock already counts them)
+	private int apuHorizon = -1; // the debt may grow up to this many cycles; -1 = recompute at the next StepAPU (after anything touched the APU)
+	private const int ApuDebtCap = 256;
+	/// <summary>APU cycles owed right now (0 unless NESLAZY_APUDEBT is on).</summary>
+	public int ApuDebtCycles => apuDebt;
+	/// <summary>Diagnostics: forced syncs (from outside StepAPU) and the APU cycles they ran.</summary>
+	public long ApuDebtForcedSyncs, ApuDebtForcedCycles;
+	private void RefreshLazyApu()
+	{
+		var want = Lazy.ApuDebt && preciseSteppingActive && activeApu != null && activeApu.GetType() == typeof(APU_FIX)
+			&& activeCpu != null && activeCpu.GetType() == typeof(CPU_FIX) && Butcher == null ? (APU_FIX)activeApu : null;
+		if (ReferenceEquals(want, lazyApu)) return;
+		SyncApu(); lazyApu = want; apuHorizon = -1;
+	}
+	/// <summary>Runs the owed APU cycles now (a no-op unless NESLAZY_APUDEBT is on), and makes the next StepAPU recompute its horizon,
+	/// since the caller may be about to change the APU.</summary>
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+	public void SyncApu()
+	{
+		if (lazyApu == null) return;
+		apuHorizon = -1;
+		if (apuDebt != 0) SyncApuSlow();
+	}
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+	private void SyncApuSlow()
+	{
+		int d = apuDebt; apuDebt = 0;
+#if NES_TWIN || DEBUG
+		// MODEL.md: a forced sync must never cross a DMC fetch (its bus read would land at a register access, not on its cycle) or a frame event
+		int h = lazyApu!.LazyHorizon();
+#if NES_TWIN
+		if (TwinPlantApuHorizon == 0)
+#endif
+		if (d > h) throw new System.InvalidOperationException($"NESLAZY_APUDEBT: a forced sync of {d} APU cycles crosses the horizon at {h}");
+#endif
+		ApuDebtForcedSyncs++; ApuDebtForcedCycles += d;
+		lazyApu!.Step(d);
+	}
+	/// <summary>Drops the debt mode (after running the debt) before a core switch; the next frame re-decides it.</summary>
+	private void DropLazyApu() { SyncApu(); lazyApu = null; apuHorizon = -1; }
+
 	public void StepAPU(int cpuCycles)
 	{
 		int apuCycles = cpuCycles;
 		if (activeCpu is IApuCycleScaler scaler)
 			apuCycles = scaler.ScaleApuCycles(cpuCycles);
-		activeApu.Step(apuCycles);
+		var lz = lazyApu;
+		if (lz == null) activeApu.Step(apuCycles);
+		else
+		{
+			int d = apuDebt + apuCycles;
+			if (d > apuHorizon)
+			{
+				apuDebt = 0;
+#if NES_TWIN
+				if (TwinPlantApuHorizon != 0 && apuHorizon >= 0 && d - apuCycles > twinRealHorizon) TwinFired++;   // the plant let the horizon iteration slip into an earlier call
+#endif
+				lz.Step(d);
+				int h = lz.LazyHorizon();
+				apuHorizon = h < ApuDebtCap ? h : ApuDebtCap;
+#if NES_TWIN
+				twinRealHorizon = apuHorizon; apuHorizon += TwinPlantApuHorizon;
+#endif
+			}
+			else apuDebt = d;
+		}
 		ApuClock += apuCycles;
 #if NES_TWIN
-		if (TwinPlantMmc5Skip != 0) TwinFired++; else mmc5Audio?.Step(apuCycles);   // the planted bug: the MMC5's sound never runs (0 unless the twin's self-test set it)
+		if (TwinPlantMmc5Skip != 0) TwinFired++; else if (Lazy.Mmc5Debt) Mmc5Owe(apuCycles); else mmc5Audio?.Step(apuCycles);   // the planted bug: the MMC5's sound never runs (0 unless the twin's self-test set it)
 #else
-		mmc5Audio?.Step(apuCycles);
+		if (Lazy.Mmc5Debt) Mmc5Owe(apuCycles); else mmc5Audio?.Step(apuCycles);
 #endif
 		instr.ApuSteps += apuCycles;
 		if (clockedMapper != null) ClockMapper(cpuCycles);
@@ -1308,8 +1433,23 @@ public class Bus : IBus
 		else if (clockedMapperIrq) cpu?.RequestIRQ(false);
 		clockedMapperIrq = line;
 	}
+	// NES-LAZY t002 (MMC5DEBT, off by default): the MMC5 sound owes its APU cycles and runs them in one lump (MMC5Audio.StepLump) at the
+	// first moment anything can see it: a $5000-$5015 write, a $5010 / $5015 read, a PRG read in PCM read mode, the sample drain, the
+	// expansion sample, the twin's state. The savestate holds none of the chip, so a save or load needs no levelling. Capped so the
+	// owed count never overflows in a run that never drains.
+	private int mmc5Owed;
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+	private void Mmc5Owe(int apuCycles) { mmc5Owed += apuCycles; if (mmc5Owed > 1 << 20) Mmc5Level(); }
+	private void Mmc5Level()
+	{
+		if (mmc5Owed == 0) return;
+		int n = mmc5Owed; mmc5Owed = 0;
+		mmc5Audio?.StepLump(n);
+	}
 	public float[] GetAudioSamples(int max=0)
 	{
+		SyncApu();
+		Mmc5Level();
 		var samples = activeApu.GetAudioSamples(max);
 		if (samples.Length == 0 || mmc5Audio == null || activeApu is IApuExpansionAudio) return samples;
 		float add = mmc5Audio.GetCurrentSample();
@@ -1321,11 +1461,11 @@ public class Bus : IBus
 		for (int i = 0; i < samples.Length; i++) samples[i] += add;
 		return samples;
 	}
-	public int GetQueuedSamples() => activeApu.GetQueuedSampleCount();
+	public int GetQueuedSamples() { SyncApu(); return activeApu.GetQueuedSampleCount(); }
 	public int GetAudioSampleRate() => activeApu.GetSampleRate();
 
 	// Optional: expose expansion audio current sample for other mixers
-	public float GetExpansionAudioSample() => activeApu is IApuExpansionAudio ? 0f : mmc5Audio?.GetCurrentSample() ?? 0f;
+	public float GetExpansionAudioSample() { Mmc5Level(); return activeApu is IApuExpansionAudio ? 0f : mmc5Audio?.GetCurrentSample() ?? 0f; }
 
 	// --- QuickNes helpers ---
 	public void UseQuickNesAPU() => SetApuCore(ApuCore.QuickNes);

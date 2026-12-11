@@ -468,6 +468,41 @@ namespace NesEmulator
             return dmc_timer + (bits - 1) * dmc_timerPeriod;
         }
 
+        /// <summary>
+        /// NES-LAZY t004 (NESLAZY_APUDEBT, Bus.StepAPU): a lower bound on the index (0-based) of the first <see cref="Step(int)"/> iteration
+        /// that reaches outside the APU: a frame-sequencer event (it may raise the frame IRQ), a DMC fetch (a bus read, the CPU halt request
+        /// and the DMC IRQ). Iterations before it change nothing but the APU's own fields, its sample ring and the twin's A / U records, so
+        /// the bus may owe them and run them later in one lump: it must run iteration H inside the same StepAPU call an eager bus would.
+        /// Pure: reads state, mutates nothing. May be low (an early flush is always exact); must never be high.
+        /// </summary>
+        internal int LazyHorizon()
+        {
+#if NES_TWIN
+            if (twinIrqDue) return 0;   // the planted late flag lands on the next iteration
+#endif
+            int h = nextFrameEventCycle - frameCycle;   // iteration k sees frameCycle + k; the event fires on the first k where that reaches nextFrameEventCycle
+            if (h < 0) h = 0;
+            if (dmc_sampleLengthRemaining != 0)   // only TryDmcFetch fetches, and it returns at once when no byte remains; nothing but a register write refills the count
+            {
+                int t = dmc_timer - 1; if (t < 0) t = 0;   // the iteration on which the bit timer fires (ClockDMC: --dmc_timer <= 0)
+                int f;
+                if (!dmc_sampleBufferFilled)
+                {
+                    // empty buffer: the trailing TryDmcFetch fetches on iteration 0, or on dmcStartDelay - 1 after a $4015 start; the timer firing
+                    // with its last bit can fetch earlier than the delay (CyclesUntilDmcFetch does not see that case, so it is not used here)
+                    f = dmcStartDelay > 0 ? Math.Min(dmcStartDelay - 1, t) : 0;
+                }
+                else
+                {
+                    // full buffer: it empties when the shift register runs dry, then the same iteration fetches
+                    int bits = dmc_bitsRemaining > 0 ? dmc_bitsRemaining : 1;
+                    long ff = t + (long)(bits - 1) * dmc_timerPeriod; f = ff > int.MaxValue ? int.MaxValue : (int)ff;
+                }
+                if (f < h) h = f;
+            }
+            return h;
+        }
+
         private void RestartDMC(){ dmc_sampleAddress = 0xC000 + (dmc_addrReg << 6); dmc_sampleLengthRemaining = (dmc_lenReg << 4) + 1; }
 
         private void QuarterFrameTick()
