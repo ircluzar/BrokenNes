@@ -44,7 +44,7 @@ C:\BrokenNes-tools\x86\tests\topbench, see SOURCES.md there): the CPI and the RE
   rate comes with the state); a fixed-clock model still refuses one.
 - Desktop: Console > x86 machine > CPU clock (the steps, checked = current) and Turbo (slow / fast). A change applies to the running PC at once (no
   restart) and is kept in the config (`PcCpuClockHz`, cleared when the preset changes); the next start of that machine uses it.
-- Lite: nothing yet (Lite has no x86 machine menu at all; the session API above is what it needs). See docs/projects/lite-align-plan.md, x86 items.
+- Lite: Console > x86 machine (DOS machines; Windows machines greyed, desktop only), CPU clock and Turbo, plus a TURBO key on the PC touch pad. Stored as Lite prefs pcMachine / pcCpuClock; a clock change is queued and applied by the frame loop before the next frame (Emulator.LiteMenu.cs). lite-align-plan.md X2. Proof 2026-12-10 (Release publish, 1280 / 390 px): dos-at boots the TOPBENCH disk, score 24 at 12 MHz, 17 after CPU clock 8 MHz + reset (= the desktop table); live status 1,568 K instr/s at 8 MHz, 2,352 K with Turbo (menu and touch key). Also fixed: SustainedLowLatency GC threw PlatformNotSupported in WASM, so no x86 machine booted in Lite before.
 
 ### Booting FreeDOS on them
 The FreeDOS 1.4 Lite image's KERNEL.SYS is the 386 build; on the 8088 / 286 it stops with "To use FreeDOS on this processor please obtain a

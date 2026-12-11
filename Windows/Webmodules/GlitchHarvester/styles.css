@@ -1119,3 +1119,20 @@ body {
 .gh-detail { font-size: 0.78rem; color: #cfd3dc; margin: 0.3rem 0 0.6rem 0; white-space: pre-wrap; }
 .gh-detail:empty { display: none; }
 .gh-item-desc { font-size: 0.74rem; color: #aab; margin-top: 0.15rem; }
+
+/* ---- BrokenNes Lite overlay at phone width (html.bn-lite is set by shared/webapi.js only inside Lite; desktop never matches) ---- */
+@media (max-width: 640px) {
+  /* the toast slides up from the bottom inside the screen instead of in from off the right edge */
+  html.bn-lite .gh-toast {
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    max-width: none;
+    transform: translateY(calc(100% + 1.5rem));
+  }
+  html.bn-lite .gh-toast.show { transform: translateY(0); }
+  /* the RTC column stacks: the domain list keeps its own height instead of sharing a squeezed flex column */
+  html.bn-lite .gh-domains { flex: none; overflow: visible; }
+  html.bn-lite .gh-domains .gh-list-container { flex: none; }
+  html.bn-lite #domainList { flex: none; max-height: 40vh; min-height: 6rem; }
+}
