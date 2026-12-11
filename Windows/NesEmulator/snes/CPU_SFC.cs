@@ -58,7 +58,10 @@ public sealed partial class CPU_SFC
     private uint ea;
     private bool eaWrap;
 
-    public CPU_SFC(ISnesBus bus) { this.bus = bus; board = DirectBus ? bus as BOARD_SFC : null; }
+    // Power-on S = $01FF (as on bsnes and Mesen): Reset keeps S's low byte, so a game that never sets S runs its stack from $01FF
+    // down. With S starting at 0 the stack began at $0100 and grew into page 0, over the game's direct-page variables: Captain
+    // Commando (no TXS before its SPC upload) crashed into RAM at frame 143 (froze before 6a2ea9b77, a blank screen after).
+    public CPU_SFC(ISnesBus bus) { this.bus = bus; board = DirectBus ? bus as BOARD_SFC : null; S = 0x01FF; }
 
     // =====================================================================================
     //  Control
