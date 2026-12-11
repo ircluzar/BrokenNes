@@ -1,0 +1,87 @@
+# x86 old CPUs: 8088 / 8086 / 286, the MHz picker and the turbo button (lane x86old, 2026-12-10)
+
+User, 2026-12-10: "does x86 have what is needed to reconfigure the cpu so that we can have old games at realtime?" then
+"yes, include the x86 8088/286 lane too". Old DOS games time themselves by the CPU (delay loops, no PIT); they need the
+real chip at its real clock.
+
+## What exists now
+
+| Model | Id (Parse) | Gen | Clock steps (MHz) | Turbo | CPI | Machine preset |
+|---|---|---|---|---|---|---|
+| Intel 8088 | `8088`, `XT`, `PC` | 1 | 4.77, 7.16, 8, 9.54, 10 | 4.77 / 8 | 12.8 | `dos-xt`: 1 MB board (DOS 640 KB), BIOS disks, CGA picture (PCEM_CGA) |
+| Intel 8086 | `8086` | 1 | same | 4.77 / 8 | 9.5 | (`--cpu 8086` on `dos-xt`) |
+| Intel 80286 | `286`, `80286`, `AT` | 2 | 6, 8, 10, 12, 16, 20 | 8 / 12 | 5.1 | `dos-at`: 1 MB, BIOS disks, VGA |
+
+`Parse` takes a clock too: `8088@4.77`, `8088@8`, `286@6`. The models are not in `CpuModel.Ids` (the per-model 386+ suites stay as they were);
+`--x86cpu` runs their own checks (see Proof).
+
+### Instruction set (I386.Model.cs `OldOp`, `ModelAllows0F`; I386.Exec.cs)
+- Both: no operand / address size prefixes, no FS / GS (64-67 are not prefixes), no 386 0F opcodes, the core never compiles their code (interpreter only: the JIT is off for them).
+- 8088 / 8086 (no #UD at all): 0F = POP CS; 60-6F = Jcc 70-7F; C0 / C1 = RET imm / RET; C8 / C9 = RETF imm / RETF; F1 = a LOCK alias (a one-byte no-op);
+  D8-DF without an 8087 = ESC (ModR/M decoded, nothing runs); MOV Sreg uses a 2-bit field (8E /1 loads CS); FF /7 = PUSH; D0-D3 /6 = SETMO / SETMOC;
+  PUSH SP pushes the new SP; shift / rotate counts are not masked (SHL AX, CL with CL = 33 gives 0: the classic 8086-vs-186 test);
+  PUSHF and the interrupt frame carry FLAGS bits 12-15 as 1; #DE pushes the address of the next instruction.
+- 286: the 186 / 286 one-byte opcodes (PUSHA / POPA, BOUND, PUSH imm, IMUL imm, INS / OUTS, shift imm, ENTER / LEAVE); 0F 00-03 and 06 (SLDT .. LMSW,
+  LAR, LSL, CLTS); #UD on everything else (64-67, the rest of 0F). Real mode: FLAGS bits 12-15 stay 0 (POPF cannot set them); SMSW = FFF0h | MSW;
+  SGDT / SIDT store FFh above the 24-bit base (286-vs-386 detection).
+- 286 protected mode: entered with LMSW as on the chip, then IOPL / NT become writable. It runs on the 386 core's protected mode with the 386-only
+  opcodes gated. Not modelled: the 286's own descriptor checks (the 386 core accepts 386 descriptor types and ignores the 286 rule that the
+  descriptor's top word is 0), LOADALL (0F 05, #UD here), and leaving protected mode needs a reset (a triple fault / KBC reset, as on a real AT:
+  the machine reset puts FlagsMask back).
+
+### Timing
+Clocks per average instruction (CPI) plus the class tables (I386.Model.cs `OldOpCosts`, `OldRepClocks`, `MemCost`) with the 8086 / 286 columns of
+Intel's iAPX 86/88 and 80286 manuals (the 8088 adds 4 clocks per word over its 8-bit bus). Starting points: Intel's 0.33 MIPS for the 8086 at 5 MHz,
+~0.21 instructions per clock for the 286. Then calibrated against TOPBENCH 0.40c's DATABASE.INI (real-PC timings, local copy in
+C:\BrokenNes-tools\x86\tests\topbench, see SOURCES.md there): the CPI and the REP rows were set so the sub-timings match the IBM PC 5150 and the
+286 ATs (results below). The shift-by-CL cost is 4 clocks per bit on the 8086, 1 on the 286. The AT's video memory wait is 1500 ns
+(a 16-bit ISA card at 8 MHz with wait states); the XT keeps the 650 ns of the 386 board.
+
+### MHz picker and turbo
+- `CpuModel.ClockSteps`, `TurboSlowHz`, `TurboFastHz`; `I386.SetClockHz`, `PcMachine.SetCpuClock(hz)` (the clock, then `SetIps`: guest time, PIT and
+  TSC continue without a jump), `PcSession.SetCpuClock`, `PcSession.Turbo`, `PcSession.CpuModelNow`.
+- Save states already record the model id and clock; a clock-step model now loads a state of another clock at the state's clock (the instruction
+  rate comes with the state); a fixed-clock model still refuses one.
+- Desktop: Console > x86 machine > CPU clock (the steps, checked = current) and Turbo (slow / fast). A change applies to the running PC at once (no
+  restart) and is kept in the config (`PcCpuClockHz`, cleared when the preset changes); the next start of that machine uses it.
+- Lite: nothing yet (Lite has no x86 machine menu at all; the session API above is what it needs). See docs/projects/lite-align-plan.md, x86 items.
+
+### Booting FreeDOS on them
+The FreeDOS 1.4 Lite image's KERNEL.SYS is the 386 build; on the 8088 / 286 it stops with "To use FreeDOS on this processor please obtain a
+compatible build" (its own CPU check sees a pre-386: correct). The same image carries KERNL86.SYS in \PACKAGES\BASE\KERNEL.ZIP:
+`tools/x86-tests/oldbench.sh` puts it on the disk as KERNEL.SYS. FreeCOM 0.86 runs on both. The app's own DOS-program disks
+(`PcDisks.ForProgram(..., pre386)`, from `PcSession` on dos-xt / dos-at) put KERNL86.SYS on as KERNEL.SYS (no download); their game id is `exe86<sha1>`, so a
+pre-386 disk and save never mix with the 386 one. Proof: `--x86cpu --dos HELLO.COM --machine dos-xt|dos-at` (port E9h "HELLO86 END": dos-xt 744 frames, dos-at 224).
+
+## Proof (2026-12-10)
+
+SingleStepTests 8088 (AMD D8088 captures, 3,007,000 tests, local): `--x86sst ...\sst8088 --cpu 8088` legacy core 84.39 %, `--model 8088` 94.18 %.
+Left: POP SS / MOV SS / STI interrupt shadow (the harness runs one step), the undefined flags DIV / IDIV push in their #DE frame, word accesses at offset
+FFFFh (the 8086 wraps inside the segment, the 386 core faults), FF /6 memory pushes at the segment end.
+
+CPU detection: V8Power VINFO /P (FreeDOS 1.4's own package): dos-xt 8088 and 8086 = "8086/8088", dos-at = "80286", dos-386 = "80386",
+dos-486 = "80486". The FreeDOS 386 kernel refuses both old CPUs.
+
+TOPBENCH 0.40c (lower = faster; real machines from its DATABASE.INI):
+
+| Run | Score | Memory | Eff. addr. | Opcode | 3DGame | Real machine |
+|---|---|---|---|---|---|---|
+| 8088 4.77 | 4 | 3786 | 2091 | 1775 | 1922 | IBM PC 5150: 4, 3771, 1930, 1744, 1846 |
+| 8088 8 | 7 | 2259 | 1248 | 1059 | 1147 | Epson Apex turbo 8088-8: 6, 2246, 1190, 1073, 1135 |
+| 8086 8 | 9 | 1863 | 926 | 854 | 947 | IBM PS/2 25 8086-8: 9, 1889, 976, 740, 839; AT&amp;T 6300: 8, 2143, 1115, 838, 925 |
+| 286 6 | 14 | 1241 | 664 | 535 | 514 | IBM PC/AT 6 MHz: 11, 1245, 705, 542, 526 |
+| 286 8 | 17 | 930 | 497 | 401 | 386 | IBM PC/AT 8 MHz: 13, 923, 514, 397, 388 |
+| 286 12 | 24 | 620 | 331 | 267 | 257 | Compaq Deskpro 286-12: 22, 623, 346, 268, 264; AT&amp;T 6286: 25 |
+
+The AT scores sit a few points high because the score weights the video test and our VGA is faster than the IBM AT's EGA / CGA on the 8-bit bus.
+Dhrystone 2.1 (DHRY16, Open Watcom -ox): 8088 4.77 472/s (0.27 DMIPS), 8086 8 1018/s, 286 6 1556/s, 286 8 2077/s, 286 12 3112/s (1.77 DMIPS).
+
+Existing models bit-exact: same state hash on main and this branch for a FreeDOS + TOPBENCH + Dhrystone run of 2500 frames on classic, dos-386,
+dos-486, win98-p166, win98-p2, win98-p3-866 (JIT on). win2k-p3-866 differs, but main against itself differs too (two runs of the main build: two hashes), so that run is not deterministic today; `--x86cpu` (cpuvec, gating, the new pre-386 checks) and `--x86test` pass.
+
+## Open
+- Loading a state saved at another clock moves the running clock but not `PcCpuClockHz`: the next cold start uses the clock picked in the menu.
+- 8086 segment wrap at offset FFFFh; the XT's lack of an A20 gate is not enforced (the AT board's KBC is there).
+- No 8087 / 287 (ESC is a no-op on the XT, the 286 behaves as the 386 without a 387).
+- NEC V20 / V30 (186 opcodes on an XT, 8080 mode) would be a cheap next model; 386SX (the plan's dos-386sx) too.
+- Lite UI (see above).
