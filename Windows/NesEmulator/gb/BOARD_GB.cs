@@ -130,7 +130,7 @@ public sealed class BOARD_GB : IGbCpuBus
         // $FF46 before any OAM DMA: $FF on a monochrome Game Boy, $00 on a Color (wilbertpol misc/boot_hwio-C).
         dmaRunning = false; dmaPos = DmaIdle; dmaStartPos = 0; dmaReg = Model == GbModel.Cgb ? (byte)0x00 : (byte)0xFF; dmaHeld = false; dmaHalted = 0; dmaAwake = 2;
         hdmaActive = false; hdmaRequest = false; hdmaDelay = 0; irqLateNow = 0; hdmaBlocks = 0; hdmaSrc = 0; hdmaDst = 0;
-        key1 = 0; DoubleSpeed = false; Ppu.DoubleSpeedClock = false; preTicked = false; halfPhase = false;
+        key1 = 0; DoubleSpeed = false; Ppu.DoubleSpeedClock = false; preTicked = false; halfPhase = false; Ppu.DsLcdOnGrid = false;
         CycleCount = 0; clockAccumulator = 0;
         SerialOut.Clear();
         // Where the picture chip is at the hand-over. A monochrome Game Boy's boot ROM jumps to the cartridge 60 dots before
@@ -287,7 +287,7 @@ public sealed class BOARD_GB : IGbCpuBus
     {
         if (!halfPhase) return;
         if (!(a >= 0x8000 && a < 0xA000 || a >= 0xFE00 && a < 0xFEA0 || a >= 0xFF40 && a <= 0xFF4F || a >= 0xFF68 && a <= 0xFF6B)) return;
-        if (a == 0xFF40 && !Ppu.LcdOn && (v & 0x80) != 0) { halfPhase = false; return; }
+        if (a == 0xFF40 && !Ppu.LcdOn && (v & 0x80) != 0) { halfPhase = false; Ppu.DsLcdOnGrid = true; return; }
         Ppu.Tick(1);   // the picture chip only: the sound unit keeps its own schedule
         preTicked = true;
     }
@@ -311,8 +311,8 @@ public sealed class BOARD_GB : IGbCpuBus
             int total = (halfPhase ? 1 : 0) + (DoubleSpeed ? HalfDotsToSingle : HalfDotsToDouble) - (preTicked ? 2 : 0);
             preTicked = false;
             int x = total >> 1;
-            halfPhase = (total & 1) != 0;
-                if (x > 0) Ppu.Tick(x);
+            halfPhase = (total & 1) != 0; Ppu.DsLcdOnGrid = false;
+            if (x > 0) Ppu.Tick(x);
             int ax = x + (wasPre ? 1 : 0);   // the sound unit was not pre-ticked
             if (ax > 0) Apu.Tick(ax);
             DoubleSpeed = !DoubleSpeed; Ppu.DoubleSpeedClock = DoubleSpeed;
@@ -727,7 +727,7 @@ public sealed class BOARD_GB : IGbCpuBus
     // are refused. Versions 1-3 load.
     // 9 (cog-gb-hdma, t014): + the HBlank DMA start delay (dots) and the Color's held-back late interrupts.
     // 10 (cog-gb-halfdot, t016): + preTicked (a mid-dot write at double speed already ran the next M-cycle's first dot).
-    // 11 (sweep 12-10, lego): + halfPhase (an LCD switched on in double speed puts the CPU back on the dot grid).
+    // 11 (sweep 12-10, lego): + halfPhase (an LCD switched on in double speed puts the CPU back on the dot grid) + PPU DsLcdOnGrid.
     private const int StateVersion = 11;
 
     public byte[] SaveState()
@@ -749,7 +749,7 @@ public sealed class BOARD_GB : IGbCpuBus
             w.Write(Ppu.OamHigh);
             Ppu.SaveScanState(w);
             w.Write(dmaHeld); w.Write(dmaHalted); w.Write(dmaAwake);
-            w.Write(hdmaDelay); w.Write(irqLateNow); w.Write(preTicked); w.Write(halfPhase);
+            w.Write(hdmaDelay); w.Write(irqLateNow); w.Write(preTicked); w.Write(halfPhase); w.Write(Ppu.DsLcdOnGrid);
         }
         return ms.ToArray();
     }
@@ -793,5 +793,6 @@ public sealed class BOARD_GB : IGbCpuBus
         if (version >= 9) { hdmaDelay = r.ReadInt32(); irqLateNow = r.ReadByte(); } else { hdmaDelay = 0; irqLateNow = 0; }
         if (version >= 10) preTicked = r.ReadBoolean();   // older states: saved between instructions with no mid-dot write pending
         halfPhase = version >= 11 ? r.ReadBoolean() : DoubleSpeed;   // older states: the t016 rule (phase = double speed)
+        Ppu.DsLcdOnGrid = version >= 11 && r.ReadBoolean();
     }
 }

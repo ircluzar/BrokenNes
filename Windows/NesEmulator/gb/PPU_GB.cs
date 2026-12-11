@@ -172,6 +172,17 @@ public sealed class PPU_GB
     /// <summary>The CPU runs at CGB double speed (2 dots per M-cycle). Set by the board on reset, speed switch and state load,
     /// so not saved here. Used instead of the dot count of the last Tick, which a CPU clock factor other than 1 rescales.</summary>
     public bool DoubleSpeedClock;
+    /// <summary>The LCD was switched on in double speed, so the picture chip's dot grid starts on the CPU clock edge (the board's
+    /// halfPhase is off). The mode 3 / mode 0 edges then sit at other dots of the line than with an LCD switched on in single
+    /// speed (the t016 calibration): from line 1 on, drawing starts 2 dots earlier, the HBlank interrupt source rises 2 dots after
+    /// the last pixel (the same dot as before) and STAT reads mode 0 one dot earlier. The first line keeps its own timing.
+    /// Saved by the board (state version 11); a speed switch clears it.
+    /// Proof (sweep regression 12-10, lane lego): GBC LEGO Racers, gambatte enable_display *_ds_2 (5 gained) together with
+    /// scx_during_m3_ds_2/6/7, scy_during_m3 spx08_ds_3 / spx09_ds_2, bgtilemap spx08/09 _ds, age stat-mode-sprites-ds and
+    /// speedchange m2int_m3stat_lcdoffds_2 kept: the grid (draw 0/-1/-2, interrupt +0..+3, mode 0 +0..+3) has only this point
+    /// with no loss.</summary>
+    public bool DsLcdOnGrid;
+    private int DrawShiftNow => DsLcdOnGrid ? -2 : 0;
     public void Tick(int dots)
     {
         TickObserver?.Invoke();
@@ -192,7 +203,7 @@ public sealed class PPU_GB
                     if (pendCount != 0) ResolveDue();
                     StepDraw();
                     dot++;
-                    if (!drawing) { phase = PhHblankIrq; nextEvent = dot; break; }
+                    if (!drawing) { phase = PhHblankIrq; nextEvent = dot + (DsLcdOnGrid && !firstLine ? 2 : 0); break; }
                 }
                 if (drawing) return;
             }
@@ -237,7 +248,7 @@ public sealed class PPU_GB
                 else if (ly == Height) visMode = 1;
                 lyCmpVis = ly;
                 if (ly == 153) { lyReadsZero = true; phase = PhL153Dot6; nextEvent = 6; }
-                else if (ly < Height) { phase = PhDraw; nextEvent = DrawStart; }
+                else if (ly < Height) { phase = PhDraw; nextEvent = DrawStart + DrawShiftNow; }
                 else { phase = PhPreLine; nextEvent = 452; }
                 UpdateLyc(); UpdateStatLine();
                 break;
@@ -264,7 +275,7 @@ public sealed class PPU_GB
                 break;
             case PhHblankIrq:         // drawing just finished
                 src0 = true; UpdateStatLine();
-                phase = PhHblank; nextEvent = dot + 3;
+                phase = PhHblank; nextEvent = dot + (DsLcdOnGrid && !firstLine ? 2 : 3);
                 break;
             case PhHblank:
                 visMode = 0;
