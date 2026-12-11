@@ -83,15 +83,16 @@ internal static class X86SuperbCli
 
     private static int Child(int first, int seeds, int batches)
     {
-        int bad = 0; long regions = 0, calls = 0, rets = 0, pages = 0, compiled = 0, inval = 0, instr = 0; var svc = new long[8];
+        int bad = 0; long limRounds = 0, regions = 0, calls = 0, rets = 0, pages = 0, compiled = 0, inval = 0, instr = 0; var svc = new long[8];
         for (int s = first; s < first + seeds; s++)
         {
             var (ok, cpu) = Case(s, batches);
             if (!ok) bad++;
             regions += cpu.SuperRegions; calls += cpu.SuperCalls; rets += cpu.SuperRets; pages += cpu.SuperPages; compiled += cpu.JitCompiled; inval += cpu.JitInvalid; instr += cpu.Cycle;
             for (int i = 0; i < 8; i++) svc[i] += BitConverter.ToUInt32(cpu.Mem, (int)Vars + 4 * i);
+            limRounds += BitConverter.ToUInt32(cpu.Mem, (int)Vars + 0x64);
         }
-        Console.WriteLine($"superbfuzz: seeds {first}..{first + seeds - 1} batches {batches} each, bad {bad}; clock {instr}, regions compiled {compiled}, superblocks {regions} (pages {pages}, calls {calls}, return edges {rets}), invalidated {inval}; guest events: page faults {svc[0]}, unmaps {svc[1]}, twin swaps {svc[2]}, write-protects {svc[3]}, patches {svc[4]}, irqs {svc[5]}, #GP {svc[6]}");
+        Console.WriteLine($"superbfuzz: seeds {first}..{first + seeds - 1} batches {batches} each, bad {bad}; clock {instr}, regions compiled {compiled}, superblocks {regions} (pages {pages}, calls {calls}, return edges {rets}), invalidated {inval}; guest events: page faults {svc[0]}, unmaps {svc[1]}, twin swaps {svc[2]}, write-protects {svc[3]}, patches {svc[4]}, irqs {svc[5]}, #GP {svc[6]}, CS-limit rounds {limRounds}");
         bool on = Environment.GetEnvironmentVariable("X86_SUPERB") == "1";
         if (on && (regions == 0 || calls == 0 || rets == 0)) { Console.WriteLine("superbfuzz: DIFF no superblock was made"); bad++; }
         return bad == 0 ? 0 : 1;
@@ -321,10 +322,14 @@ internal static class X86SuperbCli
             u.Db(0xBE).D32(Data); CallOp(u, j);
             if (rng.Next(quiet ? 12 : 4) == 0) u.Db(0xCD, 0x80 + rng.Next(4));
         }
-        if (limit) for (int k = 0; k < 4; k++) u.Call(limA);
         if (limit)
-        {   // the limited CS and the flat one in turns (what is past the limit compiles under the flat one): inc [n]; test byte [n],8; jz +7; jmp 08:l0; jmp 30:l0
-            u.Db(0xFF, 0x05).D32(Vars + 0x64).Db(0xF6, 0x05).D32(Vars + 0x64).Db(0x08, 0x74, 0x07, 0xEA).D32(l0).Db(0x08, 0x00, 0xEA).D32(l0).Db(0x30, 0x00);
+        {   // not in round 0; round 1 under the flat CS (A's region is compiled with B in it), round 2 under the limited CS, and so on
+            u.Db(0xF6, 0x05).D32(Vars + 0x64).Db(0x03, 0x74, 20);
+            for (int k = 0; k < 4; k++) u.Call(limA);
+        }
+        if (limit)
+        {   // the limited CS and the flat one in turns (what is past the limit compiles under the flat one): inc [n]; test byte [n],1; jz +7; jmp 08:l0; jmp 30:l0
+            u.Db(0xFF, 0x05).D32(Vars + 0x64).Db(0xF6, 0x05).D32(Vars + 0x64).Db(0x01, 0x74, 0x07, 0xEA).D32(l0).Db(0x08, 0x00, 0xEA).D32(l0).Db(0x30, 0x00);
         }
         else u.Jmp(l0);
         u.Put(m);
