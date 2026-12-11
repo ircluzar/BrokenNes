@@ -32,7 +32,7 @@ public sealed partial class I386
     private static readonly bool AhReadOnly = Environment.GetEnvironmentVariable("X86_AHEADRO") == "1";
     private static readonly int AhLearn = int.TryParse(Environment.GetEnvironmentVariable("X86_AHEADLEARN"), out int al) ? Math.Max(1, al) : 1 << 18;
     private static readonly bool AhLog = Environment.GetEnvironmentVariable("X86_AHEADLOG") == "1";
-    private const int AhMagic = 0x31484158, AhKeepFiles = 256, AhHalfLife = 1 << 18;   // "XAH1"
+    private const int AhMagic = 0x32484158, AhKeepFiles = 256, AhHalfLife = 1 << 18;   // "XAH2"
     private static string? AheadDir()
     {
         string? v = Environment.GetEnvironmentVariable("X86_AHEAD");
@@ -45,16 +45,22 @@ public sealed partial class I386
     {
         public uint Start; public uint[] Pas = Array.Empty<uint>(); public bool[] Live = Array.Empty<bool>();
         public bool C16, Pg; public ulong Hash; public SegSpec? Spec; public double Heat;
+        public uint[]? D;   // a cross-page superblock (I386.Super.cs): SuperInfo.D; its calls and returns are found again from the instructions
     }
+
+    private sealed class AhTask { public volatile bool Cancel; }
+    private readonly Dictionary<ulong, AhTask> _ahQueued = new();   // the list's regions posted since the load, by key (the CPU's thread)
+    /// <summary>The CPU asks for this region itself now: the list's copy is not compiled too (unless it just was).</summary>
+    private void AhTake(ulong key) { if (_ahQueued.Remove(key, out var t)) { t.Cancel = true; AhTaken++; } }
 
     private double _ahWeight = 1; private long _ahBatches;
     private ulong _ahKey; private long _ahLearnAt = -1;
     private Dictionary<uint, List<AhRec>>? _ahWaiting;   // by start address: their bytes were not in memory at the load
     private List<AhRec>? _ahList;                        // the list of the state loaded last
-    public int AhListed, AhPosted, AhAlready, AhNotYet, AhLate, AhLearned;
+    public int AhListed, AhPosted, AhAlready, AhNotYet, AhLate, AhLearned, AhTaken;
     private double _ahLoadMs; private int _ahPostedByCpu;
     private static readonly object AhFiles = new();
-    public string AheadStat() => !AhOn ? "ahead: off" : $"ahead: listed {AhListed} posted at load {AhPosted} (compiled already {AhAlready}) bytes not there {AhNotYet}, posted at a later visit {AhLate} | load {_ahLoadMs:F1} ms, regions the CPU thread compiled {_ahPostedByCpu} | lists written with {AhLearned} regions";
+    public string AheadStat() => !AhOn ? "ahead: off" : $"ahead: listed {AhListed} posted at load {AhPosted} (compiled already {AhAlready}) bytes not there {AhNotYet}, posted at a later visit {AhLate}, asked for by the CPU first {AhTaken} | load {_ahLoadMs:F1} ms, regions the CPU thread compiled {_ahPostedByCpu} | lists written with {AhLearned} regions";
 
     /// <summary>One sample per batch.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -70,8 +76,8 @@ public sealed partial class I386
     }
     private IEnumerable<JitCode> AhCodes() => _jitCodes.Values.SelectMany(v => v).Where(c => c?.Ah != null && !c.SpecFail);
 
-    private static AhRec AhRecord(uint[] pas, DEntry[] ins, bool c16, bool pg, SegSpec? spec, JitCode code) =>
-        new() { Start = code.Start, Pas = pas, Live = Array.ConvertAll(ins, e => e.Live), C16 = c16, Pg = pg, Spec = spec, Hash = AhHash(code.Bytes) };
+    private static AhRec AhRecord(uint[] pas, DEntry[] ins, bool c16, bool pg, SegSpec? spec, JitCode code, SuperInfo? sup) =>
+        new() { Start = code.Start, Pas = pas, Live = Array.ConvertAll(ins, e => e.Live), C16 = c16, Pg = pg, Spec = spec, Hash = AhHash(code.Bytes), D = sup?.D };
     private static ulong AhHash(ReadOnlySpan<byte> b)
     {
         ulong h = 14695981039346656037UL;
@@ -86,7 +92,7 @@ public sealed partial class I386
         ulong h = 14695981039346656037UL;
         void Add(ulong v) { h = (h ^ v) * 0x9E3779B97F4A7C15UL; h ^= h >> 29; }
         foreach (uint r in R) Add(r);
-        Add(Ip); Add(Flags); Add(Cr0); Add(Cr3); Add((ulong)Cycle); Add(MemSize);
+        Add(Ip); Add(Flags); Add(Cr0); Add(Cr3); Add((ulong)Cycle); Add(MemSize); Add(SuperB ? 1u : 0u);   // (lists of the two region shapes stay apart)
         var m = MemoryMarshal.Cast<byte, ulong>(Mem.AsSpan(0, (int)MemSize));
         for (int i = 0; i < m.Length; i += 64) Add(m[i]);
         return h;
@@ -100,7 +106,7 @@ public sealed partial class I386
     {
         if (!AhOn) return;
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        _ahKey = AhStateKey(); _ahWaiting = null; _ahWeight = 1; _ahBatches = 0; _ahLearnAt = AhReadOnly ? -1 : AhLearn;
+        _ahKey = AhStateKey(); _ahWaiting = null; _ahQueued.Clear(); _ahWeight = 1; _ahBatches = 0; _ahLearnAt = AhReadOnly ? -1 : AhLearn;
         foreach (var c in AhCodes()) c.Ah!.Heat = 0;
         _ahList = AhRead(_ahKey);
         AhListed = _ahList?.Count ?? 0;
@@ -161,7 +167,8 @@ public sealed partial class I386
     private int AhPost1(AhRec r)
     {
         var pas = r.Pas; uint start = r.Start;
-        foreach (uint p in pas) if (p + 32 >= MemSize || p >> 12 != start >> 12 || (p & 0xfff) >= 4096 - 16 || !IsRam(p)) return -1;
+        if (r.D != null && (!SuperB || !r.Pg || r.C16 || UsePend || JcOn)) return -1;
+        foreach (uint p in pas) if (p + 32 >= MemSize || r.D == null && p >> 12 != start >> 12 || (p & 0xfff) >= 4096 - 16 || !IsRam(p)) return -1;
         var ins = new DEntry[pas.Length]; bool any = false;
         var ranges = new List<(uint a, uint b)>();
         for (int k = 0; k < pas.Length; k++)
@@ -187,33 +194,43 @@ public sealed partial class I386
         ulong key = start | (c16 ? 1UL << 32 : 0) | (pg ? 1UL << 33 : 0);
         if (JitFindVariant(key) is { } have) { JitRegister(have); return 2; }
         var spec = NoSegSpec || NoSegLoad || _segSpecOff.Contains(key) ? null : r.Spec;
+        SuperInfo? sup = null;
+        if (r.D != null)
+        {   // (every direct CALL whose target is in the region is followed: the guards at run time are the same as ever)
+            var found = new List<(uint pa, DEntry e)>(pas.Length); var dOf = new Dictionary<uint, uint>(); var calls = new List<(uint, uint, uint)>(); var at = new HashSet<uint>();
+            for (int k = 0; k < pas.Length; k++) { found.Add((pas[k], ins[k])); dOf[pas[k] >> 12] = r.D[k]; at.Add(pas[k] + r.D[k]); }
+            for (int k = 0; k < pas.Length; k++)
+            {
+                uint end = pas[k] + ins[k].Len + r.D[k];
+                if (ins[k].Kind == DK_CALL && !ins[k].O16 && at.Contains(end + ins[k].Imm)) calls.Add((pas[k], end + ins[k].Imm, end));
+            }
+            sup = SuperLink(found, dOf, calls);
+        }
         var code = new JitCode
         {
             Start = start, Count = pas.Length, C16 = c16, Pg = pg, Bytes = bytes, Addrs = pas,
             RunAt = ranges.Select(x => (int)x.a).ToArray(), RunLen = ranges.Select(x => (int)(x.b - x.a)).ToArray(),
-            Ah = new AhRec { Pas = pas, Start = start, Live = r.Live, C16 = c16, Pg = pg, Hash = r.Hash, Spec = spec },
+            Ah = new AhRec { Pas = pas, Start = start, Live = r.Live, C16 = c16, Pg = pg, Hash = r.Hash, Spec = spec, D = r.D },
         };
         JitStamp(code);
         uint lo = ranges[0].a, hi = ranges[^1].b;
         if (!JitAsync)
         {
-            try { code.Fn = Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec); code.Fn(this, -1); } catch (Exception) { return -1; }
+            try { code.Fn = Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, sup: sup); code.Fn(this, -1); } catch (Exception) { return -1; }
             JitInstall(code, key);
             return 1;
         }
-        foreach (uint pa in pas)
-        {   // (they wait for it as JitCompile's do; an address with code keeps it)
-            int ji = JitIndex(pa);
-            ref var e = ref _je[ji];
-            if (e.Used && e.Start == pa && e.C16 == c16 && e.Pg == pg && _jcd[ji] != null) continue;
-            e.Used = true; e.Start = pa; e.C16 = c16; e.Pg = pg; _jcd[ji] = null; e.K = 0; e.Visits = 0; e.Failed = false; e.Pending = true;
-        }
+        // (its addresses do not wait for it: they go on counting, so code that gets hot before its turn here is asked for as always, in front of
+        // the list; JitCompile then takes this one out of the queue)
+        var task = new AhTask();
+        _ahQueued[key] = task;
         _jitPending++; JitHotUpdate(); JitPosted++; JitInstrCompiled += pas.Length; _jitSeenKeys.Add(key);
         JitWorker.Post(this, start, () =>
         {
+            if (task.Cancel) { code.Addrs = Array.Empty<uint>(); _jitDone.Enqueue((code, key)); return; }   // (no code, no addresses: JitDrain only counts it off)
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { code.Fn = Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec); code.Fn(this, -1); }
-            catch (Exception ex) { code.Fn = null!; if (JitStats) Console.Error.WriteLine($"ahead: {start:X8} failed: {ex.GetType().Name} {ex.Message}"); }
+            try { code.Fn = Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, sup: sup); code.Fn(this, -1); }
+            catch (Exception ex) { code.Fn = null!; code.Addrs = Array.Empty<uint>(); if (JitStats) Console.Error.WriteLine($"ahead: {start:X8} failed: {ex.GetType().Name} {ex.Message}"); }
             Interlocked.Add(ref JitEmitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             _jitDone.Enqueue((code, key));
         });
@@ -243,8 +260,14 @@ public sealed partial class I386
             w.Write(AhMagic); w.Write(hot.Count);
             foreach (var (r, h) in hot)
             {
-                w.Write(r.Start); w.Write((ushort)r.Pas.Length); w.Write((byte)((r.C16 ? 1 : 0) | (r.Pg ? 2 : 0) | (r.Spec != null ? 4 : 0)));
+                w.Write(r.Start); w.Write((ushort)r.Pas.Length); w.Write((byte)((r.C16 ? 1 : 0) | (r.Pg ? 2 : 0) | (r.Spec != null ? 4 : 0) | (r.D != null ? 8 : 0)));
                 w.Write(r.Hash); w.Write((float)h);
+                if (r.D != null)
+                {   // a superblock's pages: the physical page and its D, from its first instruction on
+                    int pgs = 1; for (int k = 1; k < r.Pas.Length; k++) if (r.Pas[k] >> 12 != r.Pas[k - 1] >> 12) pgs++;
+                    w.Write((byte)pgs);
+                    for (int k = 0; k < r.Pas.Length; k++) if (k == 0 || r.Pas[k] >> 12 != r.Pas[k - 1] >> 12) { w.Write((ushort)k); w.Write(r.Pas[k] >> 12); w.Write(r.D[k]); }
+                }
                 for (int k = 0; k < r.Pas.Length; k++) w.Write((ushort)((r.Pas[k] & 0xfff) | (r.Live[k] ? 0x8000u : 0)));
                 if (r.Spec is { } s) { w.Write((byte)s.Mask); w.Write(s.Spm); for (int i = 0; i < 6; i++) if ((s.Mask >> i & 1) != 0) { w.Write(s.Base[i]); w.Write(s.Span[i]); w.Write(s.Lo[i]); } }
             }
@@ -283,10 +306,20 @@ public sealed partial class I386
                 uint start = r.ReadUInt32(); int c = r.ReadUInt16(); int fl = r.ReadByte();
                 if (c == 0) return null;
                 var a = new AhRec { Start = start, C16 = (fl & 1) != 0, Pg = (fl & 2) != 0, Hash = r.ReadUInt64(), Heat = r.ReadSingle(), Pas = new uint[c], Live = new bool[c] };
+                (int k, uint pg, uint d)[]? pgt = null; int at = 0;
+                if ((fl & 8) != 0)
+                {
+                    pgt = new (int, uint, uint)[r.ReadByte()];
+                    for (int j = 0; j < pgt.Length; j++) pgt[j] = (r.ReadUInt16(), r.ReadUInt32(), r.ReadUInt32());
+                    if (pgt.Length == 0 || pgt[0].k != 0) return null;
+                    a.D = new uint[c];
+                }
                 bool inside = false;
                 for (int k = 0; k < c; k++)
                 {
-                    uint v = r.ReadUInt16(); a.Pas[k] = (start & ~0xfffu) | (v & 0xfff); a.Live[k] = (v & 0x8000) != 0;
+                    uint v = r.ReadUInt16(), page = start >> 12;
+                    if (pgt != null) { if (at + 1 < pgt.Length && pgt[at + 1].k == k) at++; page = pgt[at].pg; a.D![k] = pgt[at].d; }
+                    a.Pas[k] = page << 12 | (v & 0xfff); a.Live[k] = (v & 0x8000) != 0;
                     if (k > 0 && a.Pas[k] <= a.Pas[k - 1]) return null;
                     inside |= a.Pas[k] == start;
                 }

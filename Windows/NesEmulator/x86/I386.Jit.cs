@@ -701,6 +701,7 @@ public sealed partial class I386
             JitRegister(old);
             return;
         }
+        if (AhOn) AhTake(key);
         var found = _jcFound; found.Clear(); var seen = _jcSeen; seen.Clear();
         var todo = _jcTodo; todo.Clear();
         var fall = _jcFall; fall.Clear();
@@ -759,7 +760,7 @@ public sealed partial class I386
         bool c16 = _c16, ioMem = _ioMem;
         uint memSize = MemSize;
         var spec = JitSegSpec(key, ins);
-        if (AhOn) code.Ah = AhRecord(pas, ins, c16, pg, spec, code);
+        if (AhOn) code.Ah = AhRecord(pas, ins, c16, pg, spec, code, sup);
         // X86_JITCACHE (I386.JitCache.cs): the same region compiled before (this run or an earlier one, same bytes, same assumptions) -> its code
         JcReq? jc = JcOn ? JcRequest(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec) : null;
         if (jc != null && jc.Ready != null) { code.Fn = jc.Ready; JcHitsReady++; JitInstall(code, key); return; }
