@@ -281,13 +281,18 @@ public sealed class BOARD_GB : IGbCpuBus
     // (t016) the phase was DoubleSpeed itself, so an LCD switched on in double speed started one dot late and every later
     // read saw it one dot behind: GBC LEGO Racers' logo loop never saw its LY (sweep regression 12-10, c66fadac2), and the
     // gambatte enable_display *_ds_2 ROMs failed. The t016 m3 ROMs need PPU_GB.DsLcdOnGrid on top.
+    // It may be true in SINGLE speed, on purpose: after a double-speed LCD switch-on (phase 0) the 3 half-dots back to single
+    // speed leave the running picture chip half a dot off a CPU that only counts whole dots. Reads then floor and writes ceil
+    // exactly as at double speed, until the next LCD switch-on or speed switch. With the LCD off the phase means nothing.
     private bool halfPhase;   // the CPU clock is half a dot off the picture chip's dot grid (state, version 11)
     private bool preTicked;   // the chips already ran the first dot of the next M-cycle for a mid-dot write (state, version 10)
     private void HalfDotWrite(ushort a, byte v)
     {
+        // An LCD switch-on starts the picture chip's dot grid on this CPU clock edge at either speed and from either phase. The
+        // calibrated double-speed edges belong to a double-speed switch-on only.
+        if (a == 0xFF40 && (v & 0x80) != 0 && !Ppu.LcdOn) { halfPhase = false; Ppu.DsLcdOnGrid = DoubleSpeed; return; }
         if (!halfPhase) return;
         if (!(a >= 0x8000 && a < 0xA000 || a >= 0xFE00 && a < 0xFEA0 || a >= 0xFF40 && a <= 0xFF4F || a >= 0xFF68 && a <= 0xFF6B)) return;
-        if (a == 0xFF40 && !Ppu.LcdOn && (v & 0x80) != 0) { halfPhase = false; Ppu.DsLcdOnGrid = true; return; }
         Ppu.Tick(1);   // the picture chip only: the sound unit keeps its own schedule
         preTicked = true;
     }
