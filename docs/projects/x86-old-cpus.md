@@ -203,3 +203,15 @@ TOPBENCH on 386+ (dos-386, dos-486; "CPU speed..." forever): cause found, NOT fi
 - So on our machines nothing re-enables interrupts there; on real PCs something does (unknown: a BIOS / DOS INT 21h path that returns with IF = 1,
   or a chipset that answers on 22h). Not fixed: anything touching ports 22h / 23h or INT 21h returns would reach the Win98 machines.
   Next step: run it under MS-DOS instead of FreeDOS (FreeDOS's INT 21h 25h / 35h fast path at 06C0:01A6 returns by IRET with the caller's IF = 0).
+- Lane x86hot (2026-12-11), the full path, single-stepped on dos-386 (main 8ec7e9c2, `--bp` / `--traceat --tracering` on x86queue_run/t_dos-386.img):
+  1. 3053:367A INT 15h AX=C910h (PS/2 "CPU type") returns CF=1, so 3053:3829 (the port 22h probe) runs: CLI, IN AX,22h = FFFFh, exit 378E (STC; RET), IF = 0.
+  2. 3053:39B7: SMSW (PE = 0), INT 21h 350Dh / 250Dh / 3506h / 2506h, then RDMSR (0F 32): #UD on the 386 / 486; its handler 39EF is
+     ADD SP,4; POPF, which pops the FLAGS of the fault (IF = 0 still). No STI, no POPF / IRET with IF = 1 anywhere after.
+  3. 3053:314D ("CPU speed") far-calls 347E:0514, the tick sync: HLT, then a loop on BIOS 40:3F (floppy motor) and 40:6C; with IF = 0 the first HLT never ends.
+     The same routine ran earlier with IF = 1 (its two HLTs wake on IRQ 0 as they should), so the timer, PIC and HLT model are fine.
+  - Only INT 10h AH=03 (our BIOS stub, IRET) is called between the probe and the HLT. On a real PC the only candidate left is a BIOS / DOS
+    handler that returns with IF = 1 (RETF 2 after STI); not checked on real hardware or MS-DOS (none here).
+  - Under a V86 monitor it would get past the HLT (JemmEx 5.85 from the FreeDOS 1.4 package: its HLT emulation does STI; HLT in ring 0 even
+    with the client's IF = 0; MS EMM386 freezes, per Jemm's own comment), but TOPBENCH refuses to run in V86 mode ("The system appears to be in
+    protected mode ... boot clean"), tried: DEVICE=\JEMMEX.EXE NOEMS on dos-386.
+  - So no emulator change: making HLT wake with IF = 0, or IRET leave IF set, would be a cheat visible to every guest. Left open.
