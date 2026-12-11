@@ -76,7 +76,7 @@ The AT scores sit a few points high because the score weights the video test and
 Dhrystone 2.1 (DHRY16, Open Watcom -ox): 8088 4.77 472/s (0.27 DMIPS), 8086 8 1018/s, 286 6 1556/s, 286 8 2077/s, 286 12 3112/s (1.77 DMIPS).
 
 Existing models bit-exact: same state hash on main and this branch for a FreeDOS + TOPBENCH + Dhrystone run of 2500 frames on classic, dos-386,
-dos-486, win98-p166, win98-p2, win98-p3-866, win2k-p3-866 (JIT on); `--x86cpu` (cpuvec, gating, the new pre-386 checks) and `--x86test` pass.
+dos-486, win98-p166, win98-p2, win98-p3-866 (JIT on). win2k-p3-866 differs, but main against itself differs too (two runs of the main build: two hashes), so that run is not deterministic today; `--x86cpu` (cpuvec, gating, the new pre-386 checks) and `--x86test` pass.
 
 ## Open
 - The app's DOS disk builder should put KERNL86.SYS on disks for dos-xt / dos-at.
