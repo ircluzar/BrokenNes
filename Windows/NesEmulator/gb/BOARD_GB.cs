@@ -307,13 +307,15 @@ public sealed class BOARD_GB : IGbCpuBus
         stopDivReset = false;
         if (sw)
         {
-            bool wasPre = preTicked;
             int total = (halfPhase ? 1 : 0) + (DoubleSpeed ? HalfDotsToSingle : HalfDotsToDouble) - (preTicked ? 2 : 0);
             preTicked = false;
             int x = total >> 1;
             halfPhase = (total & 1) != 0; Ppu.DsLcdOnGrid = false;
             if (x > 0) Ppu.Tick(x);
-            int ax = x + (wasPre ? 1 : 0);   // the sound unit was not pre-ticked
+            // The sound unit is never pre-ticked and an LCD switch-on does not move it, so its own phase is still exactly
+            // DoubleSpeed: 3 dots in, 2 back (the 5-dot round trip of t016). Taking it from the picture chip's halfPhase made
+            // that 4 dots after a double-speed LCD-on (golden hb-gbc-zelda-dx and hc-gbc-shantae audio).
+            int ax = ((DoubleSpeed ? 1 : 0) + (DoubleSpeed ? HalfDotsToSingle : HalfDotsToDouble)) >> 1;
             if (ax > 0) Apu.Tick(ax);
             DoubleSpeed = !DoubleSpeed; Ppu.DoubleSpeedClock = DoubleSpeed;
             key1 = 0;
