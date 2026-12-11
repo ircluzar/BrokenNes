@@ -24,7 +24,6 @@ namespace BrokenNes.Windows.WebApi
             },
             GetConsoleSession = () => GetConsoleSession?.Invoke(),
             ExternalChange = s => ExternalChange?.Invoke(s),
-            ImagineUnlocked = () => IsImagineUnlockedAsync(),
             GetConsoleGh = () => GetConsoleGh?.Invoke(),
             GetFarmInfo = () => GetFarmInfo?.Invoke()!,
             PickStockpilePath = save => PickStockpilePath?.Invoke(save),

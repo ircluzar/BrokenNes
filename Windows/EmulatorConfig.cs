@@ -268,11 +268,6 @@ namespace BrokenNes.Windows
         [JsonPropertyName("wideMessEnhancements")]
         public Dictionary<string, WideMessEnhanceChoice> WideMessEnhancements { get; set; } = new();
 
-        /// <summary>BrokenNes 1 behaviour: cores, shaders and tools are locked until the Deck Builder campaign unlocks them.
-        /// Off in BrokenNes 2, where the emulator comes first and everything is available.</summary>
-        [JsonPropertyName("legacyProgressionLocks")]
-        public bool LegacyProgressionLocks { get; set; } = false;
-
         /// <summary>Set once the BrokenNes 1 -> 2 settings migration has run (emulator-first boot).</summary>
         [JsonPropertyName("brokenNes2Migrated")]
         public bool BrokenNes2Migrated { get; set; } = true;

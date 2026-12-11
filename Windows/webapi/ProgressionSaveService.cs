@@ -192,14 +192,14 @@ namespace BrokenNes.Windows.WebApi
             return save;
         }
 
-        public bool IsBackgroundUnlocked(GameSave save, string backgroundId)
-            => save.UnlockedBackgrounds.Any(value => value.Equals(backgroundId, StringComparison.OrdinalIgnoreCase));
+        // BrokenNes 2: everything is unlocked from the start. The BrokenNes 1 campaign still records its
+        // unlocks in the save (UnlockedBackgrounds/UnlockedNullProviders/UnlockedWebmodules), but they no
+        // longer gate anything.
+        public bool IsBackgroundUnlocked(GameSave save, string backgroundId) => true;
 
-        public bool IsNullProviderUnlocked(GameSave save, string nullProviderId)
-            => save.UnlockedNullProviders.Any(value => value.Equals(nullProviderId, StringComparison.OrdinalIgnoreCase));
+        public bool IsNullProviderUnlocked(GameSave save, string nullProviderId) => true;
 
-        public bool IsWebmoduleUnlocked(GameSave save, string moduleId)
-            => save.UnlockedWebmodules.Any(value => value.Equals(moduleId, StringComparison.OrdinalIgnoreCase));
+        public bool IsWebmoduleUnlocked(GameSave save, string moduleId) => true;
 
         private GameSave CreateDefaultSave()
         {

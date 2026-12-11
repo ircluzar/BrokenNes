@@ -223,16 +223,8 @@ namespace BrokenNes.Windows
             legacy.DropDownItems.Add(new ToolStripSeparator());
             var bootHome = new ToolStripMenuItem("Start on the BrokenNes 1 home screen") { CheckOnClick = true };
             bootHome.Click += (s, e) => Helpers.ConfigHelper.Update(config, c => c.BootToEmulator = !bootHome.Checked);
-            var locks = new ToolStripMenuItem("BrokenNes 1 unlock locks (cores, shaders, tools)") { CheckOnClick = true };
-            locks.Click += (s, e) =>
-            {
-                Helpers.ConfigHelper.Update(config, c => c.LegacyProgressionLocks = locks.Checked);
-                RefreshProgressionUi();
-                UpdateCoresMenus();
-            };
             legacy.DropDownItems.Add(bootHome);
-            legacy.DropDownItems.Add(locks);
-            legacy.DropDownOpening += (s, e) => { bootHome.Checked = !config.BootToEmulator; locks.Checked = config.LegacyProgressionLocks; };
+            legacy.DropDownOpening += (s, e) => { bootHome.Checked = !config.BootToEmulator; };
             return legacy;
         }
 
