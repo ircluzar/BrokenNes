@@ -71,8 +71,26 @@
       },
       onPress: (id) => { if (id === 'stop') stopAndExit(); },
     });
+    fitFaceplate();
     start();
   });
+
+  // Lite at phone width: the plate is wider than the screen, so it is scaled down to fit (anchored bottom-right, as placed).
+  // Only inside Lite (html.bn-lite, set by shared/webapi.js): the desktop overlay keeps the plate at its real size.
+  function fitFaceplate() {
+    if (!document.documentElement.classList.contains('bn-lite')) return;
+    const host = document.getElementById('faceplate');
+    const fit = () => {
+      host.style.transform = '';
+      const w = host.offsetWidth, h = host.offsetHeight;
+      if (!w || !h) return;
+      const k = Math.min(1, (window.innerWidth - 20) / w, (window.innerHeight - 20) / h);
+      host.style.transformOrigin = 'bottom right';
+      host.style.transform = k < 1 ? `scale(${k})` : '';
+    };
+    fit();
+    window.addEventListener('resize', fit);
+  }
 
   function setStatus(t) { panel?.setText('status', t); }
   function setCount() { panel?.setText('count', `${blastCount} blasts · ${cycleCount} cyc`); }
