@@ -193,6 +193,7 @@ if ($runPc -and $Skip -notcontains 'x86') {
     if (Test-Path $fd) { foreach ($cpu in 'I386', 'I386_D074') { $runs["x86session-$cpu"] = @('--x86session', $fd, '--frames', '600', '--cpu', $cpu) } }
     if (Test-Path $fd) { $runs['x86bugrt'] = @('--x86bugrt', $fd) }   # the bug capture's x86 round trip: keys recorded, replayed in sync, off course without them
     $runs['bugringmem'] = @('--bugringmem')   # the bug capture ring's memory budget: big states (a PC with a big disk diff) stay inside it, still 30 s
+    $runs['diskhash'] = @('--diskhashtest')   # a big disk image's cached hashes: a changed or replaced image is hashed again and refused
     if (Test-Path $fd) { $runs['x86bugrt-jitdelay'] = @('--x86bugrt', $fd) }   # the same with X86_JITDELAY=8: compiled code takes over at random moments, async JIT must stay exact
     $procs = foreach ($k in $runs.Keys) { if ($k -eq 'x86bugrt-jitdelay') { $env:X86_JITDELAY = '8' }; $p = Start-Process -FilePath $exe -ArgumentList $runs[$k] -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $xd "$k.txt") -RedirectStandardError (Join-Path $xd "$k.err.txt"); $null = $p.Handle; Remove-Item Env:X86_JITDELAY -ErrorAction SilentlyContinue; [pscustomobject]@{ k = $k; p = $p } }
     $procs.p | Wait-Process
