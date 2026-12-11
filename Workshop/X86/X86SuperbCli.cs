@@ -58,8 +58,8 @@ internal static class X86SuperbCli
         var arms = new (string name, (string, string)[] env)[]
         {
             ("superb at once, sync", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
-            ("superb tier-up, sync", new[] { ("X86_SUPERB", "1"), ("X86_SUPERHOT", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
-            ("superb tier-up, async", new[] { ("X86_SUPERB", "1"), ("X86_SUPERHOT", "1"), ("X86_SUPERPEND", "4"), ("X86_JITDELAY", "3"), ("X86_JITHOT", "4") }),
+            ("superb tier-up, sync", new[] { ("X86_SUPERB", "1"), ("X86_SUPERBUSY", "0"), ("X86_SUPERHOT", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
+            ("superb tier-up, async", new[] { ("X86_SUPERB", "1"), ("X86_SUPERBUSY", "0"), ("X86_SUPERHOT", "1"), ("X86_SUPERPEND", "4"), ("X86_JITDELAY", "3"), ("X86_JITHOT", "4") }),
             ("superb sync max400, cut to 9 KB of IL", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "2"), ("X86_SUPERBMAX", "400"), ("X86_JITILMAX", "9000") }),
             ("off", new[] { ("X86_SUPERB", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
         };
@@ -70,7 +70,7 @@ internal static class X86SuperbCli
             var psi = new ProcessStartInfo(exe) { RedirectStandardOutput = true, UseShellExecute = false };
             if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) psi.ArgumentList.Add(typeof(X86SuperbCli).Assembly.Location);
             foreach (var a in new[] { "--x86superb", "--child", "--seeds", seeds.ToString(), "--first", first.ToString(), "--batches", batches.ToString() }) psi.ArgumentList.Add(a);
-            foreach (var k in new[] { "X86_NOJIT", "X86_JITSYNC", "X86_JITDELAY", "X86_SUPERBMAX", "X86_SUPERTIER", "X86_SUPERHOT", "X86_SUPERPEND", "X86_JITILMAX" }) psi.Environment.Remove(k);
+            foreach (var k in new[] { "X86_NOJIT", "X86_JITSYNC", "X86_JITDELAY", "X86_SUPERBMAX", "X86_SUPERTIER", "X86_SUPERHOT", "X86_SUPERPEND", "X86_JITILMAX", "X86_SUPERBUSY" }) psi.Environment.Remove(k);
             foreach (var (k, v) in env) psi.Environment[k] = v;
             using var p = Process.Start(psi)!;
             string o = p.StandardOutput.ReadToEnd(); p.WaitForExit();
