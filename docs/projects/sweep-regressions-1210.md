@@ -65,10 +65,14 @@ Root-cause trail (debug build with conflict logging, Workshop --console-run, 300
 - The sound: LCD-on fix off = both goldens pass (golden_lcdon_off.log). Write times of the sound / LCDC registers since the LCD
   switch-on, against Gambatte (BizHawk's libgambatte.dll, no firmware) and Mesen 2.1.1:
   Zelda DX, 588 writes with the same order in Gambatte: the branch is a constant 1 M-cycle (0.5 us) late on 577 and exact on 11;
-  main is off by that 1 only on 432 and wanders (-151 .. +267 seen) on 145; nowhere is main closer. Mesen does not decide here (77 / 61).
+  main is off by that 1 only on 432 and wanders (-265 .. +305) on 145; nowhere is main closer. Mesen does not decide here (77 / 61).
   Shantae, place within the frame: most common error branch 0 / main +1 M-cycle against both (exact: Gambatte 368 vs 214 of 1127,
   Mesen 324 vs 218 of 1107). Both our builds reach the title music one frame before both references: an older difference.
   Recorded sound: every Zelda onset sits at the same distance from Mesen's within 7 ms; main and branch differ by at most 3 ms.
+  Pictures (no input, 1500 frames; the golden cases only compare the last one): Zelda's intro differs between main and branch in
+  1059 frames (up to 539 pixels). Of 63 sampled, the branch equals Gambatte's picture of the same frame, all pixels, in all 63
+  and main in none. Shantae: 28 frames, top line only, no side closer.
+  Tools, logs: C:/BrokenNes-work/wt/lego.out (clk, gam, wrec, cmpg.py, modframe.py, piccmp.py, audio_compare.log, piccmp.log).
 - Recommendation: re-record both hashes and land. Waits for the user's yes.
 
 ## (a) GBC LEGO Racers - c66fadac2, (c) SNES Captain Commando, (d) GBC Rayman / Puzzle Master
