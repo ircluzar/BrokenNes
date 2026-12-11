@@ -280,7 +280,7 @@ public sealed class BOARD_GB : IGbCpuBus
     // picture chip's dot grid on the CPU clock edge, which puts the CPU back on the grid (no pre-tick, phase 0). Before
     // (t016) the phase was DoubleSpeed itself, so an LCD switched on in double speed started one dot late and every later
     // read saw it one dot behind: GBC LEGO Racers' logo loop never saw its LY (sweep regression 12-10, c66fadac2), and the
-    // gambatte enable_display *_ds_2 ROMs failed. Writes keep their place relative to the line, so the t016 m3 ROMs hold.
+    // gambatte enable_display *_ds_2 ROMs failed. The t016 m3 ROMs need PPU_GB.DsLcdOnGrid on top.
     private bool halfPhase;   // the CPU clock is half a dot off the picture chip's dot grid (state, version 11)
     private bool preTicked;   // the chips already ran the first dot of the next M-cycle for a mid-dot write (state, version 10)
     private void HalfDotWrite(ushort a, byte v)

@@ -179,8 +179,11 @@ public sealed class PPU_GB
     /// Saved by the board (state version 11); a speed switch clears it.
     /// Proof (sweep regression 12-10, lane lego): GBC LEGO Racers, gambatte enable_display *_ds_2 (5 gained) together with
     /// scx_during_m3_ds_2/6/7, scy_during_m3 spx08_ds_3 / spx09_ds_2, bgtilemap spx08/09 _ds, age stat-mode-sprites-ds and
-    /// speedchange m2int_m3stat_lcdoffds_2 kept: the grid (draw 0/-1/-2, interrupt +0..+3, mode 0 +0..+3) has only this point
-    /// with no loss.</summary>
+    /// speedchange m2int_m3stat_lcdoffds_2 kept.
+    /// CALIBRATED, not derived: the three offsets were picked on those same ROMs, from about 35 variants. With draw -2 and the
+    /// first line unshifted, interrupt +0..+3 x mode 0 +0..+3 was tried in full: (+2, +1) loses nothing and gains 5, (+3, +1)
+    /// loses nothing and gains 3, the other 14 lose cases. Draw -1 and -3 were not searched with those offsets. It stands in
+    /// for a real half-dot picture clock with per-register write commit points, which is still not built.</summary>
     public bool DsLcdOnGrid;
     private int DrawShiftNow => DsLcdOnGrid ? -2 : 0;
     public void Tick(int dots)
