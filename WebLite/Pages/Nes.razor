@@ -803,6 +803,7 @@
             case "GlitchHarvester":
             case "CorruptionSlop":
             case "ButcheringMode":
+            case "HexEditor":
                 await EnsureToolHostAsync();
                 await JS.InvokeVoidAsync("brokenNesLiteTools.open", name); return;
             case "ImagineBug":

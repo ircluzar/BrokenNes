@@ -235,6 +235,13 @@
 
     try { await api.rtc.setAutoCorrupt(false); } catch (error) { console.warn('[CorruptionSlop] Failed to disable auto-corrupt on stop:', error); }
     await sleep(50);
+    // a Stop in the middle of an intermission leaves the story page in: put the game back before its state
+    if (originalRomPath) {
+      try {
+        const current = await captureCurrentRomPath();
+        if (current && current !== originalRomPath) await api.emulator.loadRom(originalRomPath);
+      } catch (error) { console.warn('[CorruptionSlop] Failed to reload the game on stop:', error); }
+    }
     if (baseStateId) {
       try { await api.gh.loadBase(baseStateId); } catch (error) { console.warn('[CorruptionSlop] Failed to reload base state on stop:', error); }
     }
