@@ -1077,7 +1077,7 @@ window.nesInterop = {
         const step = async (ts) => {
             // Abort if loop stopped or a newer loop superseded this one
             if (!this._loopActive || token !== this._loopToken) return;
-            const targetMs = 1000 / (this._targetFps || 60);
+            const targetMs = 1000 / ((this._targetFps || 60) * (this._speedMul || 1));   // _speedMul: Config > Emulation Speed (lib/liteMenu.js)
             const now = ts || performance.now();
             const dt = this._lastRafTs ? (now - this._lastRafTs) : targetMs;
             this._lastRafTs = now;

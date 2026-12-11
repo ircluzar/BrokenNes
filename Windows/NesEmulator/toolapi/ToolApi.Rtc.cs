@@ -1,17 +1,20 @@
 using System;
+using BrokenNes;
+using NesEmulator;
+using NesEmulator.Systems;
+using BrokenNes.Windows.WebApi;
 using System.Linq;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
+using System.Threading.Tasks;
 using NesEmulator;
 
-namespace BrokenNes.Windows.WebApi
+namespace NesEmulator.ToolApi
 {
-    public partial class WebApiServer
+    public sealed partial class ToolApi
     {
         /// <summary>
         /// Register Real-Time Corruptor (RTC) API endpoints
         /// </summary>
-        private void RegisterRtcEndpoints(WebApplication app)
+        private void RegisterRtcEndpoints(ToolRouter app)
         {
             // Placeholder endpoints for RTC - these would connect to a Corruptor instance
             // For now, they return minimal responses to satisfy the API contract
@@ -22,12 +25,12 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
                 {
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         domains = corruptor.MemoryDomains.Select(d => new
@@ -41,31 +44,31 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
             // POST /api/rtc/domains/selection - Set memory domain selection
-            app.MapPost("/api/rtc/domains/selection", async (HttpContext context) =>
+            app.MapPost("/api/rtc/domains/selection", async (ToolContext context) =>
             {
                 try
                 {
                     var corruptor = _getCorruptor();
                     if (corruptor == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                        return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                     }
 
                     var form = await context.Request.ReadFromJsonAsync<DomainSelectionRequest>();
                     if (form == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     // Update domain selection
                     corruptor.DomainsChanged(form.SelectedDomains ?? Array.Empty<string>());
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         selectedDomains = form.SelectedDomains
@@ -73,7 +76,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -81,7 +84,7 @@ namespace BrokenNes.Windows.WebApi
             app.MapGet("/api/rtc/intensity", () =>
             {
                 var corruptor = _getCorruptor();
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     intensity = corruptor?.CorruptIntensity ?? 1
@@ -89,25 +92,25 @@ namespace BrokenNes.Windows.WebApi
             });
 
             // POST /api/rtc/intensity - Set corruption intensity
-            app.MapPost("/api/rtc/intensity", async (HttpContext context) =>
+            app.MapPost("/api/rtc/intensity", async (ToolContext context) =>
             {
                 try
                 {
                     var corruptor = _getCorruptor();
                     if (corruptor == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                        return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                     }
 
                     var form = await context.Request.ReadFromJsonAsync<IntensityRequest>();
                     if (form == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     var intensity = Math.Clamp(form.Intensity, 1, 65535);
                     corruptor.CorruptIntensity = intensity;
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         intensity = intensity
@@ -115,7 +118,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -123,7 +126,7 @@ namespace BrokenNes.Windows.WebApi
             app.MapGet("/api/rtc/blast-type", () =>
             {
                 var corruptor = _getCorruptor();
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     blastType = corruptor?.BlastType ?? "RANDOM"
@@ -131,37 +134,37 @@ namespace BrokenNes.Windows.WebApi
             });
 
             // POST /api/rtc/blast-type - Set blast type
-            app.MapPost("/api/rtc/blast-type", async (HttpContext context) =>
+            app.MapPost("/api/rtc/blast-type", async (ToolContext context) =>
             {
                 try
                 {
                     var corruptor = _getCorruptor();
                     if (corruptor == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                        return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                     }
 
                     var form = await context.Request.ReadFromJsonAsync<BlastTypeRequest>();
                     if (form == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     var validTypes = new[] { "RANDOM", "TILT", "RANDOMTILT", "NOP", "BITFLIP", "IMAGINE_NEXT", "IMAGINE_RANDOM" };
                     if (!validTypes.Contains(form.BlastType?.ToUpperInvariant()))
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid blast type" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid blast type" });
                     }
 
                     var requestedBlastType = form.BlastType?.ToUpperInvariant() ?? "RANDOM";
                     var imagineBlastType = requestedBlastType == "IMAGINE_NEXT" || requestedBlastType == "IMAGINE_RANDOM";
                     if (imagineBlastType && !await IsImagineUnlockedAsync())
                     {
-                        return Results.BadRequest(new { success = false, error = "ImagineBug is locked" });
+                        return ToolResults.BadRequest(new { success = false, error = "ImagineBug is locked" });
                     }
 
                     corruptor.BlastType = requestedBlastType;
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         blastType = corruptor.BlastType
@@ -169,7 +172,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -180,13 +183,13 @@ namespace BrokenNes.Windows.WebApi
                 var consoleGh = ConsoleGhHost();
                 if (nes == null && consoleGh == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator not initialized" });
                 }
 
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
@@ -195,7 +198,7 @@ namespace BrokenNes.Windows.WebApi
                         || string.Equals(corruptor.BlastType, "IMAGINE_RANDOM", StringComparison.OrdinalIgnoreCase);
                     if (imagineBlastType && !await IsImagineUnlockedAsync())
                     {
-                        return Results.BadRequest(new { success = false, error = "ImagineBug is locked" });
+                        return ToolResults.BadRequest(new { success = false, error = "ImagineBug is locked" });
                     }
 
                     if (consoleGh != null)
@@ -204,11 +207,11 @@ namespace BrokenNes.Windows.WebApi
                         var report = corruptor.GlitchHarvester.LiveBlast(consoleGh);
                         ExternalChange?.Invoke("the game was corrupted through the HTTP API");
                         corruptor.LastBlastInfo = $"{corruptor.BlastType}: {report.Describe()}";
-                        return Results.Ok(new { success = true, message = corruptor.LastBlastInfo, writesApplied = report.Applied, changed = report.Changed, problems = report.Problems });
+                        return ToolResults.Ok(new { success = true, message = corruptor.LastBlastInfo, writesApplied = report.Applied, changed = report.Changed, problems = report.Problems });
                     }
                     corruptor.Blast(nes!);
                     ExternalChange?.Invoke("the game was corrupted through the HTTP API");
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = corruptor.LastBlastInfo,
@@ -217,7 +220,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -225,7 +228,7 @@ namespace BrokenNes.Windows.WebApi
             app.MapGet("/api/rtc/auto-corrupt", () =>
             {
                 var corruptor = _getCorruptor();
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     autoCorrupt = corruptor?.AutoCorrupt ?? false
@@ -233,31 +236,31 @@ namespace BrokenNes.Windows.WebApi
             });
 
             // POST /api/rtc/auto-corrupt - Toggle auto-corrupt
-            app.MapPost("/api/rtc/auto-corrupt", async (HttpContext context) =>
+            app.MapPost("/api/rtc/auto-corrupt", async (ToolContext context) =>
             {
                 try
                 {
                     var corruptor = _getCorruptor();
                     if (corruptor == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                        return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                     }
 
                     var form = await context.Request.ReadFromJsonAsync<AutoCorruptRequest>();
                     if (form == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     var imagineBlastType = string.Equals(corruptor.BlastType, "IMAGINE_NEXT", StringComparison.OrdinalIgnoreCase)
                         || string.Equals(corruptor.BlastType, "IMAGINE_RANDOM", StringComparison.OrdinalIgnoreCase);
                     if (form.Enabled && imagineBlastType && !await IsImagineUnlockedAsync())
                     {
-                        return Results.BadRequest(new { success = false, error = "ImagineBug is locked" });
+                        return ToolResults.BadRequest(new { success = false, error = "ImagineBug is locked" });
                     }
 
                     corruptor.AutoCorrupt = form.Enabled;
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         autoCorrupt = corruptor.AutoCorrupt
@@ -265,7 +268,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -275,13 +278,13 @@ namespace BrokenNes.Windows.WebApi
                 var corruptor = _getCorruptor();
                 if (corruptor == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                 }
 
                 try
                 {
                     corruptor.LetItRip();
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = corruptor.LastBlastInfo,
@@ -295,7 +298,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -305,12 +308,12 @@ namespace BrokenNes.Windows.WebApi
                 var nes = _getNes();
                 if (nes == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator not initialized" });
                 }
 
                 var corruptor = _getCorruptor();
                 var crashed = nes.IsCrashed();
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     crashBehavior = corruptor?.CrashBehavior ?? "IgnoreErrors",
@@ -319,40 +322,39 @@ namespace BrokenNes.Windows.WebApi
             });
 
             // POST /api/rtc/crash-behavior - Set crash handling mode
-            app.MapPost("/api/rtc/crash-behavior", async (HttpContext context) =>
+            app.MapPost("/api/rtc/crash-behavior", async (ToolContext context) =>
             {
                 try
                 {
                     var corruptor = _getCorruptor();
                     if (corruptor == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
+                        return ToolResults.BadRequest(new { success = false, error = "Corruptor not initialized" });
                     }
 
                     var nes = _getNes();
                     if (nes == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Emulator not initialized" });
+                        return ToolResults.BadRequest(new { success = false, error = "Emulator not initialized" });
                     }
 
                     var form = await context.Request.ReadFromJsonAsync<CrashBehaviorRequest>();
                     if (form == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     var behavior = form.Behavior ?? "IgnoreErrors";
                     if (string.Equals(behavior, "ImagineFix", StringComparison.OrdinalIgnoreCase) && !await IsImagineUnlockedAsync())
                     {
-                        return Results.BadRequest(new { success = false, error = "ImagineBug is locked" });
+                        return ToolResults.BadRequest(new { success = false, error = "ImagineBug is locked" });
                     }
                     
                     // Use the callback to properly save config if available
                     if (_setCrashBehavior != null)
                     {
                         // it rebuilds the config menus: on the UI thread
-                        if (_uiControl != null && _uiControl.InvokeRequired) _uiControl.Invoke(() => _setCrashBehavior(behavior));
-                        else _setCrashBehavior(behavior);
+                        _setCrashBehavior(behavior);   // the desktop host runs it on the UI thread
                     }
                     else
                     {
@@ -374,7 +376,7 @@ namespace BrokenNes.Windows.WebApi
                         }
                     }
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         crashBehavior = corruptor.CrashBehavior
@@ -382,7 +384,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
@@ -390,7 +392,7 @@ namespace BrokenNes.Windows.WebApi
             app.MapGet("/api/rtc/stubborn-mode", () =>
             {
                 var corruptor = _getCorruptor();
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     stubbornMode = corruptor?.StubbornMode ?? false
@@ -398,19 +400,19 @@ namespace BrokenNes.Windows.WebApi
             });
 
             // POST /api/rtc/stubborn-mode - Set stubborn mode
-            app.MapPost("/api/rtc/stubborn-mode", async (HttpContext context) =>
+            app.MapPost("/api/rtc/stubborn-mode", async (ToolContext context) =>
             {
                 try
                 {
                     var form = await context.Request.ReadFromJsonAsync<StubbornModeRequest>();
                     if (form == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     if (form.Enabled && !await IsImagineUnlockedAsync())
                     {
-                        return Results.BadRequest(new { success = false, error = "ImagineBug is locked" });
+                        return ToolResults.BadRequest(new { success = false, error = "ImagineBug is locked" });
                     }
 
                     var nes = _getNes();
@@ -425,7 +427,7 @@ namespace BrokenNes.Windows.WebApi
                         nes.SetStubbornFixEnabled(form.Enabled);
                     }
 
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         stubbornMode = form.Enabled
@@ -433,14 +435,14 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
 
             // GET /api/rtc/last-blast - Get info about last corruption operation
             app.MapGet("/api/rtc/last-blast", () =>
             {
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     lastBlast = new
@@ -460,14 +462,14 @@ namespace BrokenNes.Windows.WebApi
                 var nes = _getNes();
                 if (nes == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator not initialized" });
                 }
 
                 // OAM is 256 bytes (64 sprites * 4 bytes each)
                 // For now, return empty array as placeholder
                 var oamData = new byte[256];
                 
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     size = 256,
@@ -482,10 +484,10 @@ namespace BrokenNes.Windows.WebApi
                 var nes = _getNes();
                 if (nes == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator not initialized" });
                 }
 
-                return Results.Ok(new
+                return ToolResults.Ok(new
                 {
                     success = true,
                     channels = new
@@ -500,12 +502,12 @@ namespace BrokenNes.Windows.WebApi
             });
 
             // POST /api/cpu/registers - Set CPU registers
-            app.MapPost("/api/cpu/registers", async (HttpContext context) =>
+            app.MapPost("/api/cpu/registers", async (ToolContext context) =>
             {
                 var nes = _getNes();
                 if (nes == null)
                 {
-                    return Results.BadRequest(new { success = false, error = "Emulator not initialized" });
+                    return ToolResults.BadRequest(new { success = false, error = "Emulator not initialized" });
                 }
 
                 try
@@ -513,13 +515,13 @@ namespace BrokenNes.Windows.WebApi
                     var form = await context.Request.ReadFromJsonAsync<SetRegistersRequest>();
                     if (form == null)
                     {
-                        return Results.BadRequest(new { success = false, error = "Invalid request" });
+                        return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
                     }
 
                     // Note: This is a placeholder. The actual NES class doesn't have SetCpuRegisters yet
                     // You would need to implement this in the NES class or use SetCpuState with a crafted state object
                     
-                    return Results.Ok(new
+                    return ToolResults.Ok(new
                     {
                         success = true,
                         message = "Registers updated (placeholder)",
@@ -528,7 +530,7 @@ namespace BrokenNes.Windows.WebApi
                 }
                 catch (Exception ex)
                 {
-                    return Results.BadRequest(new { success = false, error = ex.Message });
+                    return ToolResults.BadRequest(new { success = false, error = ex.Message });
                 }
             });
         }

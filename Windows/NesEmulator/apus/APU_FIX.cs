@@ -317,7 +317,11 @@ namespace NesEmulator
                 if(pulse1_lengthCounter>0) result |= 0x01; if(pulse2_lengthCounter>0) result |= 0x02; if(triangle_lengthCounter>0) result |= 0x04; if(noise_lengthCounter>0) result |= 0x08; if(dmc_sampleLengthRemaining>0) result |= 0x10;
                 // Bit 5 is genuinely open bus even on this one readable register - only 4/6/7 are driven.
                 result |= (byte)(bus.GetOpenBus() & 0x20);
-                if(frameIRQFlag) result |= 0x40; if(dmc_irqFlag) result |= 0x80; frameIRQFlag = false; return result;
+                if(frameIRQFlag) result |= 0x40; if(dmc_irqFlag) result |= 0x80;
+                // The read acknowledges the frame IRQ, so the APU's share of the IRQ line falls with it (a stale level
+                // re-entered the handler forever: NES Jurassic Park blank since 6a4aae134 stopped $4015 writes clearing it).
+                if(frameIRQFlag){ frameIRQFlag = false; UpdateIrqLine(); }
+                return result;
             }
             // Every other APU register ($4000-$4013, $4016/$4017 write-only from this side) is
             // write-only from the CPU's perspective - reading it returns whatever the CPU's open

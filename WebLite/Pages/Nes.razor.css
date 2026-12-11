@@ -1248,3 +1248,8 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
 #touch-controller ::deep .x86-kbd .x86-key.pressed, #touch-controller ::deep .x86-kbd .x86-key.latched { background:var(--nes-accent); border-color:var(--nes-accent); color:#041019; }
 /* The fullscreen button on a touch screen: a finger-sized target (it was 28 x 20). */
 @media (pointer: coarse){ .overlay-actions .ov-btn { min-width:44px; min-height:36px; font-size:.8rem; } }
+
+/* the Tools launcher that replaced the old RTC / Glitch Harvester / Slop panels */
+.tools-panel { padding: 8px; }
+.tools-panel-title { font-weight: 600; margin-bottom: 6px; }
+.tools-panel-buttons { display: flex; flex-wrap: wrap; gap: 6px; }

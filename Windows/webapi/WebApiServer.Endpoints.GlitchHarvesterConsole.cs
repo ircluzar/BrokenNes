@@ -9,6 +9,8 @@ using NesEmulator.Corruption;
 namespace BrokenNes.Windows.WebApi
 {
     /// <summary>
+    /// The Glitch Harvester routes themselves moved to shared code (NesEmulator/toolapi/ToolApi.GlitchHarvesterConsole.cs, mapped by
+    /// WebApiServer.ToolApi.cs); the main form's hooks and the console memory routes stay here.
     /// Glitch Harvester on console games (SNES, Game Boy, Master System, Game Gear, Genesis) and the stockpile file: what the farm can store, the stockpile saved to and opened from a file, the running game's memories.
     /// The existing /api/gh/* and /api/rtc/blast routes reach the same engine and take the console path when a console game runs.
     /// </summary>
@@ -30,99 +32,8 @@ namespace BrokenNes.Windows.WebApi
         /// <summary>Runs work between frames of the running console game (set by the main form).</summary>
         public Func<Func<object>, object>? ConsoleBetweenFrames { get; set; }
 
-        private IConsoleGhHost? ConsoleGhHost() => GetConsoleGh?.Invoke() is { Farm: not null } h ? h : null;
-
-        private static bool AllowOtherGame(HttpContext context) => context.Request.Query["allowOtherGame"] is { Count: > 0 } q && (q[0] == "1" || string.Equals(q[0], "true", StringComparison.OrdinalIgnoreCase));
-
-        private static string SummaryOf(HarvestEntry e)
-        {
-            if (e.Writes.Count == 0) return "no writes";
-            var groups = e.Writes.GroupBy(w => w.Domain).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Take(6).Select(g => $"{g.Key} x{g.Count()}");
-            return $"{e.Writes.Count} write{(e.Writes.Count == 1 ? "" : "s")}: " + string.Join(", ", groups);
-        }
-
-        private static string AnchorKindOf(HarvestEntry e) => e.Anchor != null ? e.Anchor.Kind.ToString().ToLowerInvariant() : e.State.Length > 0 ? "state" : "none";
-
         private void RegisterGlitchHarvesterConsoleEndpoints(WebApplication app)
         {
-            // GET /api/gh/status - what the farm can do now (console, how a position is stored, the recording) and the state of the stockpile file
-            app.MapGet("/api/gh/status", () =>
-            {
-                var corruptor = _getCorruptor();
-                if (corruptor == null) return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
-                var gh = corruptor.GlitchHarvester;
-                return Results.Ok(new
-                {
-                    success = true,
-                    farm = GetFarmInfo?.Invoke(),
-                    stockpile = new { path = gh.StockpilePath, name = gh.StockpileName, dirty = gh.StockpileDirty, count = gh.Stockpile.Count, folder = GetStockpileFolder?.Invoke() },
-                    trueDomainSizes = GetTrueDomainSizes?.Invoke() ?? false,
-                });
-            });
-
-            // GET /api/gh/stockpile/files - the stockpile files in the default folder
-            app.MapGet("/api/gh/stockpile/files", () =>
-            {
-                string folder = GetStockpileFolder?.Invoke() ?? "";
-                try
-                {
-                    var files = Directory.Exists(folder)
-                        ? new DirectoryInfo(folder).EnumerateFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc).Take(200)
-                            .Select(f => new { name = f.Name, path = f.FullName, bytes = f.Length, modified = f.LastWriteTimeUtc }).ToList()
-                        : null;
-                    return Results.Ok(new { success = true, folder, files = files ?? (object)Array.Empty<object>() });
-                }
-                catch (Exception ex) { return Results.BadRequest(new { success = false, error = ex.Message }); }
-            });
-
-            // POST /api/gh/stockpile/save - save the stockpile to a file ({ path? }: no path asks the player with a Save dialog)
-            app.MapPost("/api/gh/stockpile/save", async (HttpContext context) =>
-            {
-                var corruptor = _getCorruptor();
-                if (corruptor == null) return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
-                try
-                {
-                    var form = await ReadOptionalAsync<StockpileFileRequest>(context);
-                    var gh = corruptor.GlitchHarvester;
-                    string? path = form?.Path;
-                    if (string.IsNullOrWhiteSpace(path)) path = PickStockpilePath?.Invoke(true);
-                    if (string.IsNullOrWhiteSpace(path)) return Results.Ok(new { success = false, cancelled = true, message = "no file chosen; nothing was saved" });
-                    if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) path += Stockpile.FileSuffix;
-                    if (!string.IsNullOrWhiteSpace(form?.Name)) gh.StockpileName = form!.Name!.Trim();
-                    gh.SaveStockpileFile(path);
-                    return Results.Ok(new { success = true, path, count = gh.Stockpile.Count, bytes = new FileInfo(path).Length, message = $"saved {gh.Stockpile.Count} entr{(gh.Stockpile.Count == 1 ? "y" : "ies")} to {Path.GetFileName(path)}" });
-                }
-                catch (Exception ex) { return Results.BadRequest(new { success = false, error = "could not save the stockpile: " + ex.Message }); }
-            });
-
-            // POST /api/gh/stockpile/open - open a stockpile file ({ path?, replace? }: no path asks the player; replace defaults to true)
-            app.MapPost("/api/gh/stockpile/open", async (HttpContext context) =>
-            {
-                var corruptor = _getCorruptor();
-                if (corruptor == null) return Results.BadRequest(new { success = false, error = "Corruptor not initialized" });
-                try
-                {
-                    var form = await ReadOptionalAsync<StockpileFileRequest>(context);
-                    var gh = corruptor.GlitchHarvester;
-                    string? path = form?.Path;
-                    if (string.IsNullOrWhiteSpace(path)) path = PickStockpilePath?.Invoke(false);
-                    if (string.IsNullOrWhiteSpace(path)) return Results.Ok(new { success = false, cancelled = true, message = "no file chosen" });
-                    var result = gh.OpenStockpileFile(path, replace: form?.Replace ?? true);
-                    return Results.Ok(new { success = true, path, imported = result.Added, legacy = result.Legacy, refusals = result.Refusals, warnings = result.Warnings, message = $"opened {Path.GetFileName(path)}: {result.Summary}" });
-                }
-                catch (Exception ex) { return Results.BadRequest(new { success = false, error = ex.Message }); }
-            });
-
-            // GET/POST /api/rtc/true-domain-sizes - the NES's RTC memory domains at their true sizes (default off: the probed sizes the corruptor has always used)
-            app.MapGet("/api/rtc/true-domain-sizes", () => Results.Ok(new { success = true, enabled = GetTrueDomainSizes?.Invoke() ?? false }));
-            app.MapPost("/api/rtc/true-domain-sizes", async (HttpContext context) =>
-            {
-                var form = await ReadOptionalAsync<LoadOnOperationRequest>(context);
-                if (form == null || SetTrueDomainSizes == null) return Results.BadRequest(new { success = false, error = "Invalid request" });
-                SetTrueDomainSizes(form.Enabled);
-                return Results.Ok(new { success = true, enabled = GetTrueDomainSizes?.Invoke() ?? false });
-            });
-
             // GET /api/console/domains - the running console game's memories (true sizes)
             app.MapGet("/api/console/domains", () =>
             {
@@ -166,13 +77,6 @@ namespace BrokenNes.Windows.WebApi
             try { return context.Request.ContentLength is 0 ? null : await context.Request.ReadFromJsonAsync<T>(); }
             catch { return null; }
         }
-    }
-
-    internal class StockpileFileRequest
-    {
-        public string? Path { get; set; }
-        public string? Name { get; set; }
-        public bool? Replace { get; set; }
     }
 
     internal class ConsolePokeRequest
