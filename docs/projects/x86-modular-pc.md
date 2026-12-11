@@ -90,8 +90,9 @@ Disk identity (2026-12-11): a state names its disks by a hash of the whole image
 IMAGE.p256 beside an image over 64 MB keeps the hashes made of it (p256 or "-", `sha1:`, `id:` = volume, file id and NTFS change time, `sha256:`).
 The SHA-256 counts only while `id:` is the file's own stamp: any write moves the change time, also with the last-write time put back. An `id:` of the same file with
 another change time voids the whole sidecar (p256 and SHA-1 too); a sidecar copied beside a copied image keeps its p256 and SHA-1 on size + time +
-samples, as before. Images inside the asset library get no sidecar from the app. Measured on the i7-8700 dev PC, AoE st_a23 (C: 1 GB + D: 2 GB, SHA-256 names): state load
-7.3-12.9 s before (every time), 4.9 s the first time (both disks hashed side by side), 0.12-0.18 s after. Test: Workshop `--diskhashtest` (in UAT/battery.ps1).
+samples, as before. The hashes of an image inside the asset library are kept in %LOCALAPPDATA%\BrokenNes\diskhash instead (the library is never written). Measured on the i7-8700 dev PC, AoE st_a23 (C: 1 GB + D: 2 GB, SHA-256 names): state load
+7.3-12.9 s before (every time), 4.9 s the first time (both disks hashed side by side), 0.12-0.18 s after. (A state that
+matched no disk could also end in "was closed and is read again", from a disk whose machine had ended, instead of the refusal: fixed.) Test: Workshop `--diskhashtest` (in UAT/battery.ps1).
 
 ## 5. Speed plan
 

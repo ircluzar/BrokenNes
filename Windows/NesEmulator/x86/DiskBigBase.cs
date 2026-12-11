@@ -342,15 +342,26 @@ public sealed class DiskBigBase : IDisposable
             if (mine && _legacy == null && l[i].StartsWith("sha256:", StringComparison.Ordinal) && l[i].Length == 71) _legacy = l[i];
         }
     }
+    /// <summary>Where this image's hashes are kept: IMAGE.p256 beside it; for an image in the asset library, which is read-only to the app (its
+    /// own sidecars are its copy tool's), a file in the user's local application data named by the image's path. Null: nowhere.</summary>
+    public string? SidecarPath
+    {
+        get
+        {
+            if (FilePath == null || !X86Library.IsInLibrary(FilePath)) return FilePath == null ? null : FilePath + ".p256";
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return local.Length == 0 ? null : Path.Combine(local, "BrokenNes", "diskhash", Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(FilePath.ToUpperInvariant())))[..16] + ".p256");
+        }
+    }
     private void ReadSidecar()
     {
         if (Length < 4 << 20 || Environment.GetEnvironmentVariable("X86_NOHASHCACHE") == "1") return;
         try
         {
-            string side = FilePath + ".p256";
-            string? sample = null;
-            if (ValidSidecar(side, ref sample) is not { } l) return;
-            TakeSidecar(l);
+            string side = FilePath + ".p256"; string? sample = null; bool any = false;
+            foreach (var p in new[] { side, SidecarPath }.Distinct())
+                if (p != null && ValidSidecar(p, ref sample) is { } l) { TakeSidecar(l); any = true; side = p; }
+            if (!any) return;
             if (Environment.GetEnvironmentVariable("X86_HASHCACHE_LOG") == "1") Console.WriteLine($"diskimage: base hash from {side}{(_legacy != null ? " (sha256 too)" : "")}");
         }
         catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -360,8 +371,9 @@ public sealed class DiskBigBase : IDisposable
         if (_file == null || Length < 4 << 20 || Environment.GetEnvironmentVariable("X86_NOHASHCACHE") == "1") return;
         try
         {
-            if (X86Library.IsInLibrary(FilePath!)) return;   // (the asset library is read-only: its sidecars are written by its own copy tool)
-            string side = FilePath + ".p256", tmp = $"{side}.tmp{Environment.ProcessId}-{System.Threading.Interlocked.Increment(ref _sideNo)}";
+            if (SidecarPath is not { } side) return;
+            if (X86Library.IsInLibrary(FilePath!)) Directory.CreateDirectory(Path.GetDirectoryName(side)!);
+            string tmp = $"{side}.tmp{Environment.ProcessId}-{System.Threading.Interlocked.Increment(ref _sideNo)}";
             lock (_sideLock)
             {
                 string? sample = null;
@@ -394,7 +406,7 @@ public sealed class DiskBigBase : IDisposable
         }
         foreach (var c in candidates) if (c != null && c.Length == length && c.HashLike(hash) == hash) return c;
         List<DiskBigBase> alive = new();
-        lock (_lock) foreach (var w in _known) if (w.TryGetTarget(out var a) && a.Length == length) alive.Add(a);
+        lock (_lock) foreach (var w in _known) if (w.TryGetTarget(out var a) && a.Length == length && a._file is not { IsClosed: true }) alive.Add(a);   // (not one whose machine ended and file is closed: reading it would be an error instead of the refusal)
         foreach (var a in alive) if (a.HashLike(hash) == hash) return a;
         var r = Resolver?.Invoke(hash, length);
         return r != null && r.Length == length && r.HashLike(hash) == hash ? r : null;

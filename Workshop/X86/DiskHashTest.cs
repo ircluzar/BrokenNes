@@ -90,6 +90,19 @@ internal static class DiskHashTest
                 bool r2 = b2.LegacyHash == "sha256:" + Convert.ToHexString(SHA256.HashData(small));
                 Check("two disks", r1 && r2 && DiskBigBase.FullPasses - p0 == 2, $"{DiskBigBase.FullPasses - p0} whole reads");
             }
+            // an image in the asset library: nothing is written there, its hashes are kept in the user's local application data
+            string lib = Path.Combine(dir, "lib"), li = Path.Combine(lib, "e.img"); Directory.CreateDirectory(lib); File.Copy(cp, li);
+            string? libWas = Environment.GetEnvironmentVariable("BROKENNES_LIBRARY"); Environment.SetEnvironmentVariable("BROKENNES_LIBRARY", lib); string? own = null;
+            try
+            {
+                using (var b = DiskBigBase.OpenFile(li)) own = b.SidecarPath;
+                Expect("an image in the library, the first time", li, sha, true, 1);
+                Expect("an image in the library, the second time", li, sha, true, 0);
+                Check("nothing written in the library", Directory.GetFiles(lib).Length == 1 && File.Exists(own), own ?? "-");
+                using (var f = new FileStream(li, FileMode.Open, FileAccess.Write)) { f.Position = Deep; f.WriteByte((byte)~bytes[Deep]); }
+                Expect("an image in the library, changed", li, sha, false, 1);
+            }
+            finally { Environment.SetEnvironmentVariable("BROKENNES_LIBRARY", libWas); if (own != null && !own.StartsWith(li, StringComparison.OrdinalIgnoreCase)) File.Delete(own); }
             Check("no temporary files left", Directory.GetFiles(dir, "*.tmp*").Length == 0, "none");
         }
         finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
