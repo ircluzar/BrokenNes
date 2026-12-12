@@ -210,7 +210,8 @@ namespace BrokenNes
                     CurrentRomName = RomFileName;
                     LastLoadedRomSize = data.Length;
                     setStatus($"ROM '{RomFileName}' loaded from upload.");
-                    ErrorMessage = "";
+                    ErrorMessage = nes.UnsupportedMapperMessage ?? "";
+                    if (ErrorMessage != "") setStatus(ErrorMessage);
                     onRomLoaded?.Invoke(data);
                     if (onRomLoadedAsync != null) await onRomLoadedAsync();
                     // UI: Collapse ROM Manager and expand Corruptor panel if not test.nes
@@ -234,7 +235,8 @@ namespace BrokenNes
                     CurrentRomName = RomFileName;
                     LastLoadedRomSize = romData.Length;
                     setStatus($"ROM '{RomFileName}' loaded successfully!");
-                    ErrorMessage = "";
+                    ErrorMessage = nes.UnsupportedMapperMessage ?? "";
+                    if (ErrorMessage != "") setStatus(ErrorMessage);
                     onRomLoaded?.Invoke(romData);
                     if (onRomLoadedAsync != null) await onRomLoadedAsync();
                     if (wasRunning) await startEmulation();
@@ -381,8 +383,8 @@ namespace BrokenNes
                 await ensureAudioContext();
                 logInfo("Starting emulation");
                 IsRunning = true;
-                ErrorMessage = "";
-                setStatus("Emulation running...");
+                ErrorMessage = nes?.UnsupportedMapperMessage ?? "";
+                setStatus(ErrorMessage != "" ? ErrorMessage : "Emulation running...");
                 await startEmulationLoop();
                 stateHasChanged();
             }
