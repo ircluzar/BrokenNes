@@ -591,7 +591,7 @@ body {
 }
 
 .gh-slider::-webkit-slider-thumb:hover {
-  background: #00ffff;
+  background: var(--bn-accent-hover);
   transform: scale(1.2);
 }
 

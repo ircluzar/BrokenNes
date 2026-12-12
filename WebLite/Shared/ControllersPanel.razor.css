@@ -2,7 +2,7 @@
 .ctl-sheet ::deep .opt-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 44px; }
 .ctl-sheet ::deep .small-note { color: var(--bn-dim); font-size: .75rem; min-height: 0; }
 .ctl-sheet ::deep .player-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .75rem; }
-.ctl-sheet ::deep .player-card { background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.15); border-radius: 8px; padding: .5rem .75rem; }
+.ctl-sheet ::deep .player-card { background: rgba(0,0,0,.25); border: 1px solid var(--bn-line); border-radius: 8px; padding: .5rem .75rem; }
 .ctl-sheet ::deep h4 { font-size: .9rem; margin: .25rem 0; }
 .ctl-sheet ::deep .kbd-grid { display: flex; flex-direction: column; gap: .3rem; }
 .ctl-sheet ::deep .kbd-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }

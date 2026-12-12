@@ -245,9 +245,9 @@ body {
 }
 
 .chip.no {
-  background: #ff0000;
+  background: var(--bn-bad);
   color: var(--bn-text);
-  border-color: #ff0000;
+  border-color: var(--bn-bad);
 }
 
 .chip.unknown {
@@ -329,14 +329,14 @@ body {
 }
 
 .rom-action-btn.danger {
-  background: #ff0000;
+  background: var(--bn-bad);
   color: var(--bn-text);
 }
 
 .rom-action-btn.danger:hover,
 .rom-action-btn.danger:focus {
   background: #fff;
-  color: #ff0000;
+  color: var(--bn-bad);
   transform: scale(1.05);
 }
 

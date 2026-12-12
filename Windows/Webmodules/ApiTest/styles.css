@@ -192,7 +192,7 @@ code {
 }
 
 .result-box.error {
-  border-color: #ff0000;
+  border-color: var(--bn-bad);
   background: rgba(255, 0, 0, 0.05);
   color: #ff6666;
 }

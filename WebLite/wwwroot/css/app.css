@@ -1,4 +1,4 @@
-/* Google-hosted fonts are linked in index.html (Press Start 2P, Orbitron). */
+/* Fonts: shared ui.css (system font; Press Start 2P only for titles). */
 
 /* Root variables for NES color palette */
 :root {
@@ -1279,11 +1279,11 @@ code {
   }
 }
 /* ---- tool overlay (lib/liteTools.js): a desktop webmodule beside the game (right panel on wide screens, bottom sheet on phones) */
-.tool-overlay { position: fixed; z-index: 2000; display: flex; flex-direction: column; background: #101014; box-shadow: 0 0 24px rgba(0,0,0,.6);
+.tool-overlay { position: fixed; z-index: 2000; display: flex; flex-direction: column; background: var(--bn-bg); box-shadow: 0 0 24px rgba(0,0,0,.6);
   top: 0; right: 0; bottom: 0; width: min(560px, 46vw); border-left: 1px solid var(--bn-line); }
-.tool-overlay-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; background: #1b1b22; color: #ddd; font-size: 14px; }
-.tool-overlay-close { background: none; border: 1px solid #555; color: #ddd; border-radius: 4px; min-width: 36px; min-height: 32px; }
-.tool-overlay-frame { flex: 1; border: 0; width: 100%; background: #101014; }
+.tool-overlay-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; background: var(--bn-panel); color: var(--bn-text); font-size: 14px; }
+.tool-overlay-close { background: none; border: 1px solid var(--bn-line); color: var(--bn-text); border-radius: 4px; min-width: 36px; min-height: 32px; }
+.tool-overlay-frame { flex: 1; border: 0; width: 100%; background: var(--bn-bg); }
 @media (max-width: 899px) {
   .tool-overlay { top: auto; left: 0; width: auto; height: 58vh; border-left: 0; border-top: 1px solid var(--bn-line); }
 }
