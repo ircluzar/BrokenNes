@@ -411,17 +411,24 @@ public sealed class GbCartridge
     {
         private bool ramg; private int romBank = 1, sel; private byte latchWrite = 0xFF;
         public readonly GbRtc? Clock;
-        public Mbc3(GbCartridge c, bool rtc) : base(c) { if (rtc) Clock = new GbRtc(); }
+        // MBC30 (Pokemon Crystal JP, mbc3-tester): ROM > 2 MB takes 8 ROM bank bits, RAM > 32 KB takes 8 RAM banks.
+        private readonly int romBits;
+        private int ramSelMax => Cart.Ram.Length > 0x8000 ? 7 : 3;   // Ram is set after the mapper is built
+        public Mbc3(GbCartridge c, bool rtc) : base(c)
+        {
+            if (rtc) Clock = new GbRtc();
+            romBits = c.Rom.Length > 0x200000 ? 0xFF : 0x7F;
+        }
         public override byte ReadRom(ushort a) => a < 0x4000 ? RomAt(0, a) : RomAt(romBank, a);
         public override int DebugRomIndex(ushort a) => RomIndex(a < 0x4000 ? 0 : romBank, a);
-        public override int DebugRamIndex(ushort a) => ramg && sel <= 3 ? RamIndex(sel, a) : -1;
+        public override int DebugRamIndex(ushort a) => ramg && sel <= ramSelMax ? RamIndex(sel, a) : -1;
         public override bool DebugRamGateOpen => ramg;
         public override void WriteRom(ushort a, byte v)
         {
             switch (a >> 13)
             {
                 case 0: ramg = (v & 0x0F) == 0x0A; break;
-                case 1: romBank = v & 0x7F; if (romBank == 0) romBank = 1; break;
+                case 1: romBank = v & romBits; if (romBank == 0) romBank = 1; break;
                 case 2: sel = v & 0x0F; break;
                 default:
                     if (latchWrite == 0 && v == 1) Clock?.Latch();
@@ -431,13 +438,13 @@ public sealed class GbCartridge
         public override byte ReadRam(ushort a)
         {
             if (!ramg) return 0xFF;
-            if (sel <= 3) return RamAt(sel, a);
+            if (sel <= ramSelMax) return RamAt(sel, a);
             return Clock != null && sel >= 8 && sel <= 0x0C ? Clock.Read(sel) : (byte)0xFF;
         }
         public override void WriteRam(ushort a, byte v)
         {
             if (!ramg) return;
-            if (sel <= 3) RamSet(sel, a, v);
+            if (sel <= ramSelMax) RamSet(sel, a, v);
             else if (Clock != null && sel >= 8 && sel <= 0x0C) Clock.Write(sel, v);
         }
         public override void SaveState(BinaryWriter w) { w.Write(ramg); w.Write(romBank); w.Write(sel); w.Write(latchWrite); Clock?.SaveState(w); }
@@ -508,7 +515,8 @@ public sealed class GbRtc
 
     public byte Read(int reg) => reg switch
     {
-        8 => (byte)(latched[0] | 0xC0), 9 => (byte)(latched[1] | 0xC0), 10 => (byte)(latched[2] | 0xE0), 11 => latched[3], _ => (byte)(latched[4] | 0x3E),
+        // unused bits read 0 (rtc3test 'valid bits'; SameBoy / gambatte agree)
+        8 => (byte)(latched[0] & 0x3F), 9 => (byte)(latched[1] & 0x3F), 10 => (byte)(latched[2] & 0x1F), 11 => latched[3], _ => (byte)(latched[4] & 0xC1),
     };
 
     public void Write(int reg, byte v)
@@ -543,7 +551,8 @@ public sealed class GbRtc
         int dl = BitConverter.ToInt32(b, offset + 12) & 0xFF, dh = BitConverter.ToInt32(b, offset + 16);
         d = dl | (dh & 1) << 8; halt = (dh & 0x40) != 0; carry = (dh & 0x80) != 0;
         for (int i = 0; i < 5; i++) latched[i] = (byte)BitConverter.ToInt32(b, offset + 20 + i * 4);
-        long saved = b.Length >= offset + 48 ? BitConverter.ToInt64(b, offset + 40) : unixNow;
+        // 48-byte trailer: 64-bit time (BGB, VBA-M new); 44-byte: 32-bit time (VBA-M old, mGBA reads both).
+        long saved = b.Length >= offset + 48 ? BitConverter.ToInt64(b, offset + 40) : b.Length >= offset + 44 ? BitConverter.ToUInt32(b, offset + 40) : unixNow;
         if (unixNow > saved) AdvanceSeconds(Math.Min(unixNow - saved, 60L * 60 * 24 * 512));
     }
 }
