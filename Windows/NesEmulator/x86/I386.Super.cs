@@ -1,6 +1,6 @@
 // Intel 80386 / 80486 core: cross-page superblocks for the block compiler (our own addition, not in tiny386; ticket X86-JIT M1).
 //
-// X86_SUPERB=1 (opt-in until a certified A/B; uncertified i3 x10 2026-12-11: warm AoE -3.8%, StarCraft -7.3%, cold and boot neutral, C:/BrokenNes-work/cog/X86-JIT/MODEL.md 8b): a compiled region (I386.Jit.cs) also goes on through direct CALLs into their target, through near jumps onto another
+// X86_SUPERB (default ON since 2026-12-12 at the user's word, X86_SUPERB=0 turns it off; certification A/B still owed; uncertified i3 x10 2026-12-11: warm AoE -3.8%, StarCraft -7.3%, cold and boot neutral, C:/BrokenNes-work/cog/X86-JIT/MODEL.md 8b): a compiled region (I386.Jit.cs) also goes on through direct CALLs into their target, through near jumps onto another
 // page, and through the RETs that return to a CALL of the same region. The CALL still pushes, the RET still pops (and its address is compared
 // with the region's return sites), every instruction still has its own budget test, clock and faults: only the trip out of the compiled code,
 // through Exec1's fetch, and into the next block is left out. 32-bit code with paging on only.
@@ -19,7 +19,7 @@ namespace NesEmulator.X86;
 
 public sealed partial class I386
 {
-    private static readonly bool SuperB = Environment.GetEnvironmentVariable("X86_SUPERB") == "1";
+    private static readonly bool SuperB = Environment.GetEnvironmentVariable("X86_SUPERB") != "0";
     /// <summary>X86_SUPERBMAX: the most instructions in a region that follows calls.</summary>
     private static readonly int SuperMax = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERBMAX"), out int sm) ? Math.Clamp(sm, 8, 400) : 128;
     /// <summary>Superblock statistics: regions built as superblocks, the pages / followed calls / return edges in them.</summary>
