@@ -11,11 +11,11 @@
 }
 
 /* Boot overlay (shown before user clicks BOOT to unlock AudioContext) */
-.boot-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.78); backdrop-filter:blur(2px); display:flex; align-items:center; justify-content:center; z-index:12000; }
-.boot-btn { font-size:1rem; font-weight:800; letter-spacing:2px; padding:.9rem 2.2rem; border-radius:18px; border:3px solid var(--bn-accent); background:#13202c; color:var(--bn-text); cursor:pointer; text-transform:uppercase; position:relative; box-shadow:0 0 0 0 rgba(79,163,255,0); transition:.18s background,.18s box-shadow,.18s transform,.18s color; }
-.boot-btn:hover, .boot-btn:focus-visible { background:var(--bn-accent); color:#04131e; box-shadow:0 0 0 6px rgba(79,163,255,.35),0 0 28px -4px var(--bn-accent); }
+.boot-overlay { position:fixed; inset:0; background:rgba(1,4,9,.6); display:flex; align-items:center; justify-content:center; z-index:12000; }
+.boot-btn { font-size:1rem; font-weight:600; padding:.8rem 2rem; border-radius:var(--bn-r-card); border:1px solid var(--bn-line); background:var(--bn-panel); color:var(--bn-text); cursor:pointer; box-shadow:0 12px 40px rgba(0,0,0,.45); transition:.15s background,.15s border-color,.15s color; }
+.boot-btn:hover, .boot-btn:focus-visible { background:var(--bn-accent); border-color:var(--bn-accent); color:var(--bn-accent-text); }
 .boot-btn:active { transform:translateY(2px); }
-.boot-btn-large { font-size:clamp(1.8rem,6vw,3.2rem); padding:1.4rem 3.4rem; letter-spacing:3px; }
+.boot-btn-large { font-size:clamp(1.3rem,4vw,2rem); padding:1.2rem 3rem; }
 @media (max-width:520px){ .boot-btn-large { width:80%; font-size:clamp(1.6rem,8vw,2.4rem); padding:1.15rem 2.2rem; } }
 
 .nes-page-header .page-title { font-size:clamp(1.5rem,5vw,2.25rem); letter-spacing:1px; font-weight:600; }
@@ -1119,11 +1119,11 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
    The gradient, border and max-width are copied from .screen-shell so the strip reads as the
    same slab of hardware sitting above the screen; the 3px left spine is the only thing that
    marks it out as a call to action. */
-.vrun-cta { width:100%; max-width:720px; box-sizing:border-box; margin:0 0 0.75rem; display:flex; align-items:center; gap:clamp(.6rem,2vw,1.25rem); padding:clamp(.7rem,2.5vw,1rem) clamp(.8rem,3vw,1.15rem); background:linear-gradient(145deg,#111822,#0b0f15); border:1px solid #1f2730; border-left:3px solid var(--bn-accent); border-radius:14px; box-shadow:0 4px 12px -2px rgba(0,0,0,.4),0 2px 4px -1px rgba(0,0,0,.3); }
+.vrun-cta { width:100%; max-width:720px; box-sizing:border-box; margin:0 0 0.75rem; display:flex; align-items:center; gap:clamp(.6rem,2vw,1.25rem); padding:clamp(.7rem,2.5vw,1rem) clamp(.8rem,3vw,1.15rem); background:var(--bn-panel); border:1px solid var(--bn-line); border-radius:var(--bn-r-card); }
 .vrun-cta-copy { flex:1 1 auto; min-width:0; }
-.vrun-cta-kicker { font-size:.5rem; line-height:1; letter-spacing:1px; text-transform:uppercase; font-weight:600; color:#8fa3b8; margin-bottom:.3rem; }
+.vrun-cta-kicker { font-size:.5rem; line-height:1; letter-spacing:1px; text-transform:uppercase; font-weight:600; color:var(--bn-dim); margin-bottom:.3rem; }
 .vrun-cta-title { font-size:clamp(.85rem,2.6vw,1.05rem); font-weight:700; letter-spacing:.3px; color:var(--bn-text); }
-.vrun-cta-sub { margin-top:.25rem; font-size:.7rem; line-height:1.35; color:#b8c4cf; }
+.vrun-cta-sub { margin-top:.25rem; font-size:.7rem; line-height:1.35; color:var(--bn-dim); }
 /* .vrun-cta .boot-btn beats bare .boot-btn on specificity under isolation, so these land. */
 .vrun-cta .boot-btn { flex:0 0 auto; white-space:nowrap; }
 .vrun-cta .boot-btn:disabled { opacity:.55; cursor:progress; }

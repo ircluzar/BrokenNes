@@ -1210,7 +1210,7 @@ code {
 }
 
 /* ===== Global animated pixel background host (persist across pages) ===== */
-.pixel-bg-host{position:fixed;inset:0;z-index:0;pointer-events:none;}
+.pixel-bg-host{display:none !important;} /* old pixel tile background retired by the one-style restyle */
 .pixel-bg-host .hp-tile{position:absolute;will-change:opacity, left;}
 
 

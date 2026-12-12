@@ -404,14 +404,14 @@ body {
 }
 
 .gh-btn-warning {
-  background: var(--yellow);
-  border-color: var(--yellow);
-  color: #000;
+  background: var(--bn-accent);
+  border-color: var(--bn-accent);
+  color: var(--bn-accent-text);
 }
 
 .gh-btn-warning:hover:not(:disabled) {
-  background: var(--bn-warn);
-  border-color: var(--bn-warn);
+  background: var(--bn-accent-hover);
+  border-color: var(--bn-accent-hover);
 }
 
 .gh-btn-danger {
