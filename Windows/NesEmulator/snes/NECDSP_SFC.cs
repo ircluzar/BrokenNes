@@ -28,6 +28,8 @@ public sealed partial class NECDSP_SFC : ISnesCoprocessor
         LoRom1MB,
         /// <summary>LoROM 2MB+: $60-6F/$E0-EF, DR $0000-$3FFF, SR $4000-$7FFF.</summary>
         LoRom2MB,
+        /// <summary>DSP-2 board (Dungeon Master): $20-3F/$A0-BF, DR $8000-$BFFF, SR $C000-$FFFF.</summary>
+        LoRomDsp2,
     }
 
     public string Name { get; }
@@ -89,6 +91,7 @@ public sealed partial class NECDSP_SFC : ISnesCoprocessor
         {
             case Mapping.HiRom: return (bank & 0x60) == 0 && offset >= 0x6000 && offset < 0x8000;
             case Mapping.LoRom1MB: return (bank & 0x70) == 0x30 && offset >= 0x8000;
+            case Mapping.LoRomDsp2: return (bank & 0x60) == 0x20 && offset >= 0x8000;
             default: return (bank & 0x70) == 0x60 && offset < 0x8000;
         }
     }
