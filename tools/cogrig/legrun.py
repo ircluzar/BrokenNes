@@ -1,7 +1,7 @@
 """Run one leg: spawn the runner, parse its COGRIG line, account the CPU of its process tree, enforce the timeout.
 
 Runner contract (README section "Runner contract"): one command line per leg, exactly one stdout line
-  COGRIG v1 key=<preset> ms=<float> clock=cpu|wall units=<int> hash=<hex> work=<int> [cpu_ms=] [wall_ms=] [plant_ms=] [warm_ms=] [head_ms=] [gc=a/b/c] [fgn_cpu=] [fgn_span_s=]
+  COGRIG v1 key=<preset> ms=<float> clock=cpu|wall units=<int> hash=<hex> work=<int> [cpu_ms=] [wall_ms=] [plant_ms=] [warm_ms=] [head_ms=] [gc=a/b/c] [fgn_cpu=] [fgn_span_s=] [load_ms=] [load_s=]
 and exit code 0. head_ms is the time of the first COGRIG_HEAD_UNITS units of the timed window (the warm-up leak check).
 fgn_cpu (rule cogrig-hl3): a runner whose leg has a load phase may measure the foreign CPU itself over the span that
 matters (warm-up + timed window) and report it in logical CPUs. That value is then the leg's foreign_cpu (source
@@ -11,7 +11,7 @@ import datetime, os, shlex, subprocess, sys, time
 import audit
 import idle
 
-FLOATS = ("ms", "cpu_ms", "wall_ms", "plant_ms", "warm_ms", "head_ms", "fgn_cpu", "fgn_span_s")
+FLOATS = ("ms", "cpu_ms", "wall_ms", "plant_ms", "warm_ms", "head_ms", "fgn_cpu", "fgn_span_s", "load_ms", "load_s")
 INTS = ("units", "work")
 
 
@@ -143,7 +143,7 @@ def run_leg(session, arm, preset, out_dir, timeout_s, probe, quad=None, pos=None
     if d["key"] != preset:
         rec.update(rc=-2, error="runner answered key=%s for preset %s" % (d["key"], preset))
         return rec
-    for k in ("ms", "clock", "units", "hash", "work", "cpu_ms", "wall_ms", "plant_ms", "warm_ms", "head_ms", "gc"):
+    for k in ("ms", "clock", "units", "hash", "work", "cpu_ms", "wall_ms", "plant_ms", "warm_ms", "head_ms", "gc", "load_ms", "load_s"):
         if k in d:
             rec[k] = d[k]
     if rec["foreign_cpu"] is not None:

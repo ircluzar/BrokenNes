@@ -10,12 +10,16 @@ head_ms = the ms of the first COGRIG_HEAD_UNITS frames of the window (the pilot'
 plant_ms = the ms the planted work burned inside the window's frames: only when the build links CogPlant and the
 arm sets COGRIG_PLANT=1 COGRIG_PLANT_ITERS=N (the framelog then has a 7th column; see plant/CogPlant.cs);
 fgn_cpu = CPU of everything except the Workshop process, in logical CPUs, over the FRAMES SPAN of the leg (the warm-up
-frames and the timed window, plus FGN_LEAD_S before them), with fgn_span_s = that span in seconds. Reason: a leg
+frames and the timed window, starting when the state load has finished), with fgn_span_s = that span in seconds. Reason: a leg
 first reads its disks and state (about 3.9 GB for sc98), and that makes the kernel work for it: measured on QUARTZ,
 5.5 to 6 CPU-seconds of the System process and of interrupt time in the first 20 s of a 50 s leg, which is 0.12 to
 0.14 logical CPU over the whole leg and nothing in the frames span (0.03). Over the whole leg the rule's limit of
 0.08 would mark every leg dirty for work the leg itself causes; over the frames span it does what it is for.
-The span is found from the process's exit time and the framelog's own frame times (see frames_span).
+The span is found from the process's exit time and the framelog's own frame times (see frames_span); it never starts
+before the moment the Workshop's "x86boot: loadstate" line reached run.log (the load has finished then), so a cold
+cell (warm 0) no longer counts the leg's own disk/state reading (kernel work, a virus scanner reading the image).
+load_ms = the Workshop's own read + load ms of the state (its loadstate line); load_s = seconds from the process start
+to that line (the leg's whole start-up: information only, it matters for compile-ahead's X86_AHEADWAIT).
 
 Presets:
   --table fleet        x86_presets_fleet.json beside this file: sc98 and aoe as they are on a fleet PC
@@ -74,19 +78,20 @@ def reroot(s, states, work):
     return s
 
 
-FGN_LEAD_S = 1.0        # the span starts this long before the first warm-up frame (errs towards the load phase)
 FGN_TAIL_S = 0.3        # and ends this long before the process exit (the report lines and the exit itself)
 
 
-def frames_span(samples, t_exit, frames_s):
+def frames_span(samples, t_exit, frames_s, t_loaded=None):
     """samples = [(t, system busy CPU-seconds, Workshop CPU-seconds)], ascending t, the last one taken at the exit.
     -> (foreign CPU in logical CPUs over the frames span, span seconds), or (None, None) when it cannot be told.
-    The span is [t_exit - FGN_TAIL_S - frames_s - FGN_LEAD_S, t_exit - FGN_TAIL_S]; values between two samples are
-    interpolated."""
+    The span is [max(t_exit - FGN_TAIL_S - frames_s, t_loaded), t_exit - FGN_TAIL_S] (t_loaded = when the state load
+    was seen finished, None = unknown); values between two samples are interpolated."""
     if len(samples) < 3 or frames_s <= 0:
         return None, None
     t1 = t_exit - FGN_TAIL_S
-    t0 = t1 - frames_s - FGN_LEAD_S
+    t0 = t1 - frames_s
+    if t_loaded is not None and t_loaded > t0:
+        t0 = t_loaded
     if t0 < samples[0][0] or t1 > samples[-1][0] or t1 <= t0:
         return None, None
 
@@ -141,10 +146,19 @@ def main():
         sys.path.insert(0, os.path.dirname(HERE))
         import idle
     samples = []
+    rlog = os.path.join(a.out, "run.log")
+    t_loaded = None
     t = time.perf_counter()
-    with open(os.path.join(a.out, "run.log"), "w", encoding="utf-8") as fh:
+    with open(rlog, "w", encoding="utf-8") as fh:
         p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env)
         while True:
+            if t_loaded is None and "--loadstate" in cmd:
+                try:
+                    with open(rlog, encoding="utf-8", errors="replace") as rf:
+                        if "x86boot: loadstate " in rf.read():
+                            t_loaded = time.perf_counter()
+                except OSError:
+                    pass
             if idle:
                 c = idle.process_cpu(int(p._handle))
                 samples.append((time.perf_counter(), idle.system_times()[0], c or 0.0))
@@ -163,6 +177,16 @@ def main():
     if rc != 0 or not os.path.exists(flog):
         sys.stderr.write("x86 runner: Workshop rc %s, framelog %s (see %s)\n" % (rc, os.path.exists(flog), a.out))
         return rc or 1
+    load_ms = None
+    with open(rlog, encoding="utf-8", errors="replace") as rf:
+        for line in rf:
+            if line.startswith("x86boot: loadstate "):     # x86boot: loadstate N MB: read X ms + load Y ms
+                w = line.split()
+                try:
+                    load_ms = float(w[w.index("read") + 1]) + float(w[w.index("load", 3) + 1])
+                except (ValueError, IndexError):
+                    pass
+                break
     ms = warm_ms = head_ms = plant_ms = 0.0
     work = n = planted = 0
     h = hashlib.sha256()
@@ -197,12 +221,13 @@ def main():
     if planted not in (0, n):
         sys.stderr.write("x86 runner: %d of %d frames of the window carry a plant column\n" % (planted, n))
         return 1
-    fgn, span = frames_span(samples, t_exit, (warm_ms + ms) / 1000.0)
-    print("COGRIG v1 key=%s ms=%.4f clock=wall units=%d hash=%s work=%d wall_ms=%.1f warm_ms=%.3f%s%s%s%s%s" % (
+    fgn, span = frames_span(samples, t_exit, (warm_ms + ms) / 1000.0, t_loaded)
+    print("COGRIG v1 key=%s ms=%.4f clock=wall units=%d hash=%s work=%d wall_ms=%.1f warm_ms=%.3f%s%s%s%s%s%s" % (
         a.preset, ms, n, h.hexdigest()[:32], work, wall, warm_ms,
         "" if cpu is None else " cpu_ms=%.1f" % cpu, "" if not gc else " gc=%s" % gc,
         "" if not 0 < head_n < timed else " head_ms=%.4f" % head_ms, "" if not planted else " plant_ms=%.4f" % plant_ms,
-        "" if fgn is None else " fgn_cpu=%.5f fgn_span_s=%.2f" % (fgn, span)))
+        "" if fgn is None else " fgn_cpu=%.5f fgn_span_s=%.2f" % (fgn, span),
+        ("" if load_ms is None else " load_ms=%.1f" % load_ms) + ("" if t_loaded is None else " load_s=%.2f" % (t_loaded - t))))
     return 0
 
 

@@ -870,11 +870,13 @@ def part_unit(rep, log):
             and tb["sc98"]["state"].endswith("st_sbingame2.bin") and tb["aoe"]["state"].endswith("st_a23.bin"), sorted(tb))
         # ---- rule cogrig-hl3: foreign CPU over the runner's frames span; exactness needs legs of both arms
         smp = [(float(t), 1.0 * t + (2.0 if t >= 4 else 0.5 * t), 0.9 * t) for t in range(0, 21)]     # 2 s of foreign work in the first 4 s
-        fg, sp = xr.frames_span(smp, 20.0, 10.0)                 # span [8.7, 19.7]: busy 1.0/s, own 0.9/s
-        fg2, sp2 = xr.frames_span(smp, 20.0, 18.0)               # span [0.7, 19.7]: takes in most of the early burst
-        rec("x86 runner: foreign CPU over the frames span (the load phase's own kernel work is outside it)",
-            abs(fg - 0.1) < 1e-9 and abs(sp - 11.0) < 1e-9 and fg2 > 0.18 and xr.frames_span(smp[:2], 20.0, 10.0) == (None, None)
-            and xr.frames_span(smp, 20.0, 25.0) == (None, None), "span %.3f %.1f s; with the load phase %.3f" % (fg, sp, fg2))
+        fg, sp = xr.frames_span(smp, 20.0, 10.0)                 # span [9.7, 19.7]: busy 1.0/s, own 0.9/s
+        fg2, sp2 = xr.frames_span(smp, 20.0, 18.0)               # span [1.7, 19.7]: takes in most of the early burst
+        fg3, sp3 = xr.frames_span(smp, 20.0, 18.0, 4.0)          # the load was seen finished at 4.0: span [4.0, 19.7], burst outside
+        rec("x86 runner: foreign CPU over the frames span, never before the state load finished (the load's own kernel work is outside it)",
+            abs(fg - 0.1) < 1e-9 and abs(sp - 10.0) < 1e-9 and fg2 > 0.15 and abs(fg3 - 0.1) < 1e-9 and abs(sp3 - 15.7) < 1e-9
+            and xr.frames_span(smp[:2], 20.0, 10.0) == (None, None)
+            and xr.frames_span(smp, 20.0, 25.0) == (None, None), "span %.3f %.1f s; with the load phase %.3f; after load %.3f %.1f s" % (fg, sp, fg2, fg3, sp3))
 
         def idl(legs):
             return E.identity([{"preset": "p", "legs": [{"rc": 0, "arm": a, "hash": h, "work": 1, "units": 1} for a, h in legs]}])

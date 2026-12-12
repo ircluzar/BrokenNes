@@ -236,7 +236,10 @@ cannot get such a reference ends as not idle; three in a row end the session as 
 **Scope of the foreign CPU (hl3).** By default it is everything outside the leg's process tree over the whole leg
 (job object). A runner may report `fgn_cpu=` measured over the span that matters, and that value is then judged
 (`foreign_src` `runner_span`; the whole-leg value stays in the record as `foreign_cpu_leg`). `runners/x86.py` does:
-its span is the warm-up frames plus the timed window, with 1 s before them. Reason, measured on QUARTZ
+its span is the warm-up frames plus the timed window, and it never starts before the Workshop's `x86boot: loadstate`
+line reached `run.log` (the state load has finished; until 2026-12-12 the span began 1 s before the first frame, which
+on a cold cell, warm 0, took in the load's own disk work and marked x86-cold@OPAL rig_dirty). The load is reported
+apart: `load_ms=` (Workshop's read + load) and `load_s=` (process start to the loadstate line). Reason, measured on QUARTZ
 (`C:/BrokenNes-work/cog/RIG-TIMING/diag/legdiag.py`, one sc98 leg, every process's CPU sampled each second): the
 leg's first 20 s read 3.9 GB of disks and state, and the kernel works 5.5 to 6 CPU-seconds for it (System process
 4.3 s, interrupt time 1.6 s, Defender 0.3 s). Over the whole 50 s leg that is 0.12 to 0.14 logical CPU, above the
