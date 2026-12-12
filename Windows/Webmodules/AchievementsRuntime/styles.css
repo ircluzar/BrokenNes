@@ -5,9 +5,9 @@
   --nes-panel: rgba(0, 0, 0, 0.92);
   --nes-border: #fff;
   --nes-accent: var(--bn-accent);
-  --nes-highlight: #ffd166;
-  --nes-muted: #9ca3af;
-  --nes-success: #93ffae;
+  --nes-highlight: var(--bn-warn);
+  --nes-muted: var(--bn-dim);
+  --nes-success: var(--bn-ok);
 }
 
 /* Both html and body must be transparent for WebView2 passthrough */
@@ -134,7 +134,7 @@ body {
 /* Achievement description row */
 .achievement-description {
   font-size: 0.46rem;
-  color: #d1d5db;
+  color: var(--bn-dim);
   line-height: 1.35;
   padding-left: 22px;
   white-space: normal;
@@ -212,7 +212,7 @@ body {
 }
 
 .achievements-list-summary {
-  color: #d1d5db;
+  color: var(--bn-dim);
   font-size: 0.47rem;
   margin-bottom: 0.6rem;
   text-transform: uppercase;
@@ -229,7 +229,7 @@ body {
 }
 
 .achievements-list-empty {
-  color: #9ca3af;
+  color: var(--bn-dim);
   font-size: 0.5rem;
 }
 
@@ -248,7 +248,7 @@ body {
   gap: 0.75rem;
   margin-bottom: 0.45rem;
   padding: 0.2rem 0.1rem;
-  border-bottom: 2px solid rgba(255, 255, 255, 0.22);
+  border-bottom: 2px solid var(--bn-line);
 }
 
 .achievements-list-group-title {
@@ -259,7 +259,7 @@ body {
 }
 
 .achievements-list-group-progress {
-  color: #d1d5db;
+  color: var(--bn-dim);
   font-size: 0.42rem;
   letter-spacing: 0.08em;
 }
@@ -431,5 +431,5 @@ body {
   text-align: center;
   padding: 1rem;
   font-size: 0.5rem;
-  color: #9ca3af;
+  color: var(--bn-dim);
 }

@@ -18,7 +18,8 @@
   }
 }
 /* Base: wins over old sheets (pixel font body, black backgrounds, text-shadows). */
-html body { background: var(--bn-bg); color: var(--bn-text); font: 15px/1.45 var(--bn-font); }
+:where(body) { background: var(--bn-bg); }  /* zero specificity: pages that are transparent overlays stay transparent */
+html body { color: var(--bn-text); font: 15px/1.45 var(--bn-font); }
 body h1, body .bn-title { font-family: var(--bn-pixel); font-size: 22px; line-height: 1.4; color: var(--bn-accent); text-shadow: none; }
 body h2, body h3, body h4, body h5, body h6 { font-family: var(--bn-font); color: var(--bn-text); text-shadow: none; font-weight: 600; }
 body h2 { font-size: 18px; } body h3 { font-size: 16px; } body h4, body h5, body h6 { font-size: 14px; }

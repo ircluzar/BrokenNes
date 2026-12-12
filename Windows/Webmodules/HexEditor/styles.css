@@ -1,19 +1,19 @@
 /* Hex Editor Web Module Styles */
 
 :root {
-  --bg-primary: #1a1a1a;
-  --bg-secondary: #2d2d30;
-  --bg-tertiary: #3c3c3c;
-  --bg-hover: #454545;
-  --text-primary: #ffffff;
-  --text-secondary: #cccccc;
-  --text-muted: #888888;
-  --border-color: #555555;
-  --cyan: #00d4ff;
-  --green: #00ff88;
-  --yellow: #ffcc00;
-  --red: #ff4444;
-  --blue: #4488ff;
+  --bg-primary: var(--bn-panel);
+  --bg-secondary: var(--bn-panel);
+  --bg-tertiary: var(--bn-line);
+  --bg-hover: var(--bn-line);
+  --text-primary: var(--bn-text);
+  --text-secondary: var(--bn-dim);
+  --text-muted: var(--bn-dim);
+  --border-color: var(--bn-line);
+  --cyan: var(--bn-accent);
+  --green: var(--bn-ok);
+  --yellow: var(--bn-warn);
+  --red: var(--bn-bad);
+  --blue: var(--bn-accent);
 }
 
 * {
@@ -56,7 +56,7 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: rgba(26, 26, 26, 0.72);
+  background: var(--bn-panel);
   backdrop-filter: blur(3px);
   border: 1px solid rgba(0, 212, 255, 0.15);
   box-shadow: 0 0 30px rgba(0, 212, 255, 0.08);
@@ -67,7 +67,7 @@ body {
   flex-direction: column;
   gap: 0.75rem;
   padding: 0.9rem 1rem 0.75rem;
-  background: rgba(45, 45, 48, 0.7);
+  background: var(--bn-panel);
   border-bottom: 2px solid var(--border-color);
 }
 
@@ -120,7 +120,7 @@ body {
 .hex-select {
   width: 100%;
   padding: 0.4rem 0.5rem;
-  background: rgba(60, 60, 60, 0.8);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 4px;
   color: var(--text-primary);
@@ -136,7 +136,7 @@ body {
 
 .hex-btn {
   padding: 0.45rem 0.75rem;
-  background: rgba(60, 60, 60, 0.85);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 4px;
   color: var(--text-primary);
@@ -147,7 +147,7 @@ body {
 }
 
 .hex-btn:hover:not(:disabled) {
-  background: rgba(69, 69, 69, 0.85);
+  background: var(--bn-panel);
   border-color: var(--cyan);
   transform: translateY(-1px);
 }
@@ -178,7 +178,7 @@ body {
 
 .hex-grid {
   height: 100%;
-  background: rgba(26, 26, 26, 0.65);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 6px;
   overflow: hidden;
@@ -196,7 +196,7 @@ body {
   font-size: 0.75rem;
   color: var(--text-secondary);
   border-top: 1px solid var(--border-color);
-  background: rgba(45, 45, 48, 0.6);
+  background: var(--bn-panel);
 }
 
 .hex-status-hints {
@@ -211,13 +211,13 @@ body {
 }
 
 .tabulator .tabulator-header {
-  background: rgba(45, 45, 48, 0.75);
+  background: var(--bn-panel);
   border-bottom: 1px solid var(--border-color);
 }
 
 .tabulator .tabulator-header .tabulator-col {
   background: transparent;
-  border-right: 1px solid rgba(255, 255, 255, 0.05);
+  border-right: 1px solid var(--bn-line);
   color: var(--cyan);
   font-size: 0.55rem;
   text-transform: uppercase;
@@ -233,12 +233,12 @@ body {
 }
 
 .tabulator .tabulator-row {
-  background: rgba(26, 26, 26, 0.55);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: var(--bn-panel);
+  border-bottom: 1px solid var(--bn-line);
 }
 
 .tabulator .tabulator-row:nth-child(even) {
-  background: rgba(30, 30, 30, 0.6);
+  background: var(--bn-panel);
 }
 
 .tabulator .tabulator-row.tabulator-selected {
@@ -269,12 +269,12 @@ body {
 }
 
 .tabulator .tabulator-row .tabulator-cell.tabulator-frozen {
-  background: rgba(45, 45, 48, 0.75);
+  background: var(--bn-panel);
   color: var(--yellow);
 }
 
 .tabulator .tabulator-footer {
-  background: rgba(45, 45, 48, 0.65);
+  background: var(--bn-panel);
   border-top: 1px solid var(--border-color);
 }
 

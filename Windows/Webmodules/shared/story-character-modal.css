@@ -55,7 +55,7 @@
 .story-character-card:hover,
 .story-character-card:focus-visible {
   transform: translateY(-3px);
-  background: rgba(40, 12, 6, 0.94);
+  background: var(--bn-panel);
   border-color: #ff8a55;
   outline: none;
 }

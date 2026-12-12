@@ -182,13 +182,13 @@ body {
 .rom-td.not-present:hover,
 .rom-td.not-present:focus {
   background: rgba(255, 204, 0, 0.12);
-  outline-color: #ffcc00;
+  outline-color: var(--bn-warn);
 }
 
 .rom-td.installed:hover,
 .rom-td.installed:focus {
   background: rgba(0, 255, 128, 0.12);
-  outline-color: #4dff88;
+  outline-color: var(--bn-ok);
 }
 
 .rom-title {
@@ -210,15 +210,15 @@ body {
 }
 
 .rom-availability {
-  color: #ffcc00;
+  color: var(--bn-warn);
 }
 
 .rom-td.installed .rom-availability {
-  color: #4dff88;
+  color: var(--bn-ok);
 }
 
 .rom-star-count {
-  color: #ffcc00;
+  color: var(--bn-warn);
 }
 
 .rom-td.installed .rom-star-count {
@@ -239,9 +239,9 @@ body {
 }
 
 .chip.ok {
-  background: #00ff00;
+  background: var(--bn-ok);
   color: #000;
-  border-color: #00ff00;
+  border-color: var(--bn-ok);
 }
 
 .chip.no {
@@ -251,9 +251,9 @@ body {
 }
 
 .chip.unknown {
-  background: #ffcc00;
+  background: var(--bn-warn);
   color: #000;
-  border-color: #ffcc00;
+  border-color: var(--bn-warn);
 }
 
 .rom-empty {
@@ -348,7 +348,7 @@ body {
 }
 
 .rom-status-masqueraded {
-  color: #4dff88;
+  color: var(--bn-ok);
 }
 
 .rom-status-standard {

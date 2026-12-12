@@ -146,7 +146,7 @@ body {
 .deck-note {
   font-size: 0.65rem;
   margin: 0 0 1.5rem;
-  color: #c0c0c0;
+  color: var(--bn-dim);
 }
 
 /* Common footer styles */

@@ -47,7 +47,7 @@
   font-size: clamp(0.9rem, 1.6vw, 1.15rem);
   letter-spacing: 2px;
   text-transform: uppercase;
-  color: #c0c0c0;
+  color: var(--bn-dim);
   margin-bottom: 2.2rem;
   opacity: 1;
 }
@@ -130,7 +130,7 @@
   line-height: 1.55;
   letter-spacing: 1px;
   margin-bottom: 1.4rem;
-  color: #c0c0c0;
+  color: var(--bn-dim);
 }
 
 .health-warning-modal .hw-ok-btn {
@@ -176,7 +176,7 @@
 
 .ew-back-btn {
   border-color: #888;
-  color: #bbb;
+  color: var(--bn-dim);
 }
 
 .ew-back-btn:hover,
@@ -521,7 +521,7 @@
   font-size: 0.62rem;
   line-height: 1.4;
   margin: 0.4rem 0;
-  color: #c0c0c0;
+  color: var(--bn-dim);
 }
 
 .about-text.small {
@@ -579,7 +579,7 @@
 }
 
 .title-footer a {
-  color: #c0c0c0;
+  color: var(--bn-dim);
   text-decoration: none;
   transition: color 0.1s steps(2, end);
 }

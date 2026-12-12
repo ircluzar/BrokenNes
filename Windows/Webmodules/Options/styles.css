@@ -103,7 +103,7 @@ body {
 }
 
 .options-controller-ports .controller-port-btn:focus-visible {
-  outline-color: #ffd166;
+  outline-color: var(--bn-warn);
 }
 
 @media (max-width: 620px) {
@@ -304,7 +304,7 @@ body {
 .credits-modal {
   width: min(700px, 100%);
   padding: 1.2rem 1.1rem;
-  border: 3px solid #ffd166;
+  border: 3px solid var(--bn-warn);
   outline: none;
   background:
     radial-gradient(circle at top, rgba(255, 209, 102, 0.14), transparent 38%),
@@ -314,7 +314,7 @@ body {
 }
 
 .credits-kicker {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.52rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -329,7 +329,7 @@ body {
 
 .credits-copy {
   margin-top: 0.8rem;
-  color: #fff7df;
+  color: var(--bn-dim);
   font-size: 0.58rem;
   line-height: 1.75;
 }
@@ -348,7 +348,7 @@ body {
 
 .credits-btn {
   width: 100%;
-  border: 2px solid #ffd166;
+  border: 2px solid var(--bn-warn);
   background: var(--bn-bg);
   color: var(--bn-text);
   font-family: var(--bn-font);

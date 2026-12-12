@@ -7,7 +7,7 @@
 body {
   font-family: var(--bn-font);
   background: var(--bn-bg);
-  color: #00ff00;
+  color: var(--bn-ok);
   padding: 20px;
   line-height: 1.6;
   font-size: 10px;
@@ -22,7 +22,7 @@ header {
   text-align: center;
   margin-bottom: 40px;
   padding: 20px;
-  border: 2px solid #00ff00;
+  border: 2px solid var(--bn-ok);
   background: rgba(0, 255, 0, 0.05);
 }
 
@@ -34,28 +34,28 @@ h1 {
 
 .subtitle {
   font-size: 8px;
-  color: #00cc00;
+  color: var(--bn-ok);
   margin-top: 10px;
 }
 
 code {
-  background: #001100;
+  background: var(--bn-bg);
   padding: 2px 6px;
   border-radius: 3px;
-  color: #00ff00;
+  color: var(--bn-ok);
 }
 
 .test-section {
   margin-bottom: 30px;
   padding: 15px;
-  border: 2px solid #00ff00;
+  border: 2px solid var(--bn-ok);
   background: rgba(0, 255, 0, 0.03);
 }
 
 .test-section h2 {
   font-size: 12px;
   margin-bottom: 15px;
-  color: #00ff00;
+  color: var(--bn-ok);
 }
 
 .input-group {
@@ -66,30 +66,30 @@ code {
   display: block;
   margin-bottom: 5px;
   font-size: 9px;
-  color: #00cc00;
+  color: var(--bn-ok);
 }
 
 .input-field {
   width: 100%;
   padding: 8px;
-  background: #001100;
-  border: 2px solid #00ff00;
-  color: #00ff00;
+  background: var(--bn-bg);
+  border: 2px solid var(--bn-ok);
+  color: var(--bn-ok);
   font-family: var(--bn-font);
   font-size: 9px;
   outline: none;
 }
 
 .input-field:focus {
-  border-color: #00ff00;
+  border-color: var(--bn-ok);
   box-shadow: 0 0 10px rgba(0, 255, 0, 0.3);
 }
 
 .test-btn {
   padding: 10px 20px;
   background: #003300;
-  border: 2px solid #00ff00;
-  color: #00ff00;
+  border: 2px solid var(--bn-ok);
+  color: var(--bn-ok);
   font-family: var(--bn-font);
   font-size: 9px;
   cursor: pointer;
@@ -114,14 +114,14 @@ code {
 
 .run-all-section {
   background: rgba(0, 255, 0, 0.08);
-  border: 3px solid #00ff00;
+  border: 3px solid var(--bn-ok);
 }
 
 .progress-container {
   margin-top: 20px;
   padding: 15px;
-  background: #001100;
-  border: 2px solid #00ff00;
+  background: var(--bn-bg);
+  border: 2px solid var(--bn-ok);
   border-radius: 3px;
 }
 
@@ -134,7 +134,7 @@ code {
 }
 
 .stat-pass {
-  color: #00ff00;
+  color: var(--bn-ok);
 }
 
 .stat-fail {
@@ -149,8 +149,8 @@ code {
 .progress-bar-container {
   width: 100%;
   height: 20px;
-  background: #001100;
-  border: 2px solid #00ff00;
+  background: var(--bn-bg);
+  border: 2px solid var(--bn-ok);
   border-radius: 3px;
   overflow: hidden;
   margin-bottom: 10px;
@@ -158,7 +158,7 @@ code {
 
 .progress-bar {
   height: 100%;
-  background: linear-gradient(90deg, #00ff00, #00cc00);
+  background: linear-gradient(90deg, var(--bn-ok), var(--bn-ok));
   width: 0%;
   transition: width 0.3s ease;
   box-shadow: 0 0 10px rgba(0, 255, 0, 0.5);
@@ -166,7 +166,7 @@ code {
 
 .progress-status {
   font-size: 8px;
-  color: #00cc00;
+  color: var(--bn-ok);
   text-align: center;
   margin-top: 5px;
 }
@@ -174,8 +174,8 @@ code {
 .result-box {
   margin-top: 15px;
   padding: 15px;
-  background: #001100;
-  border: 2px solid #00ff00;
+  background: var(--bn-bg);
+  border: 2px solid var(--bn-ok);
   font-family: 'Courier New', monospace;
   font-size: 9px;
   white-space: pre-wrap;
@@ -183,11 +183,11 @@ code {
   min-height: 80px;
   max-height: 400px;
   overflow-y: auto;
-  color: #00ff00;
+  color: var(--bn-ok);
 }
 
 .result-box.success {
-  border-color: #00ff00;
+  border-color: var(--bn-ok);
   background: rgba(0, 255, 0, 0.05);
 }
 
@@ -205,18 +205,18 @@ footer {
   text-align: center;
   margin-top: 40px;
   padding-top: 20px;
-  border-top: 2px solid #00ff00;
+  border-top: 2px solid var(--bn-ok);
   font-size: 9px;
 }
 
 footer a {
-  color: #00ff00;
+  color: var(--bn-ok);
   text-decoration: none;
   transition: all 0.2s;
 }
 
 footer a:hover {
-  color: #00ff00;
+  color: var(--bn-ok);
   text-shadow: none;
 }
 
@@ -226,16 +226,16 @@ footer a:hover {
 }
 
 .result-box::-webkit-scrollbar-track {
-  background: #001100;
+  background: var(--bn-bg);
 }
 
 .result-box::-webkit-scrollbar-thumb {
-  background: #00ff00;
+  background: var(--bn-ok);
   border-radius: 4px;
 }
 
 .result-box::-webkit-scrollbar-thumb:hover {
-  background: #00cc00;
+  background: var(--bn-ok);
 }
 
 /* Responsive */

@@ -5,7 +5,7 @@
   --secondary-color: #6c757d;
   --danger-color: #e74c3c;
   --success-color: var(--bn-ok);
-  --bg-dark: #1a1a1a;
+  --bg-dark: var(--bn-panel);
   --bg-panel: #2a2a2a;
   --bg-item: var(--bn-line);
   --text-light: #e0e0e0;
@@ -20,7 +20,7 @@
 body {
   margin: 0;
   padding: 20px;
-  background: linear-gradient(135deg, #1a1a1a 0%, #2d2d2d 100%);
+  background: linear-gradient(135deg, var(--bn-panel) 0%, #2d2d2d 100%);
   min-height: 100vh;
   color: var(--text-light);
 }

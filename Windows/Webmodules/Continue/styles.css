@@ -8,7 +8,7 @@
   --start-btn-bg:
     radial-gradient(circle at 50% 18%, rgba(255, 234, 168, 0.28), transparent 36%),
     linear-gradient(180deg, rgba(255, 90, 38, 0.35), rgba(0, 0, 0, 0.18) 32%, rgba(0, 0, 0, 0.72)),
-    linear-gradient(135deg, #221000, #050505 68%);
+    linear-gradient(135deg, #221000, var(--bn-panel) 68%);
   font-family: inherit;
   font-weight: 400;
   -webkit-appearance: none;
@@ -37,7 +37,7 @@
 }
 
 .start-btn .start-btn-frame {
-  border: 2px solid rgba(255, 255, 255, 0.82);
+  border: 2px solid var(--bn-line);
   margin: 8px;
   pointer-events: none;
   z-index: 0;
@@ -109,7 +109,7 @@
 .start-btn.unlocked:focus {
   background: var(--bn-bg);
   color: var(--bn-text);
-  outline-color: #ffd166;
+  outline-color: var(--bn-warn);
 }
 
 .start-btn.unlocked:hover .start-btn-overlay,
@@ -120,14 +120,14 @@
 
 .start-btn.locked {
   border-color: #555;
-  color: #9ca3af;
+  color: var(--bn-dim);
   cursor: default;
 }
 
 .start-btn.locked:hover,
 .start-btn.locked:focus {
   background: var(--bn-bg);
-  color: #9ca3af;
+  color: var(--bn-dim);
   outline: none;
 }
 
@@ -136,7 +136,7 @@
 }
 
 .start-btn.locked .start-btn-title {
-  color: #d1d5db;
+  color: var(--bn-dim);
 }
 
 .reset-btn {
@@ -158,7 +158,7 @@
   background:
     radial-gradient(circle at 50% 16%, rgba(255, 213, 128, 0.18), transparent 34%),
     linear-gradient(180deg, rgba(255, 90, 38, 0.26), rgba(0, 0, 0, 0.2) 35%, rgba(0, 0, 0, 0.86)),
-    linear-gradient(135deg, #1b0f0c, #050505 72%);
+    linear-gradient(135deg, #1b0f0c, var(--bn-panel) 72%);
   box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.16), 0 16px 28px rgba(0, 0, 0, 0.28);
   isolation: isolate;
 }
@@ -170,7 +170,7 @@
 }
 
 .reset-btn .reset-btn-frame {
-  border: 2px solid rgba(255, 255, 255, 0.76);
+  border: 2px solid var(--bn-line);
   margin: 8px;
   pointer-events: none;
 }
@@ -211,11 +211,11 @@
 
 .reset-btn.unlocked:hover,
 .reset-btn.unlocked:focus {
-  outline-color: #ffd166;
+  outline-color: var(--bn-warn);
   background:
     radial-gradient(circle at 50% 16%, rgba(255, 213, 128, 0.24), transparent 34%),
     linear-gradient(180deg, rgba(255, 90, 38, 0.34), rgba(0, 0, 0, 0.16) 35%, rgba(0, 0, 0, 0.82)),
-    linear-gradient(135deg, #24120d, #050505 72%);
+    linear-gradient(135deg, #24120d, var(--bn-panel) 72%);
 }
 
 .reset-btn.locked {
@@ -232,7 +232,7 @@
 }
 
 .reset-btn.locked .reset-btn-title {
-  color: #d1d5db;
+  color: var(--bn-dim);
 }
 
 @media (max-width: 720px) {
@@ -289,7 +289,7 @@
 }
 
 .arrival-kicker {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.55rem;
   margin-bottom: 0.8rem;
   letter-spacing: 0.08em;
@@ -323,7 +323,7 @@
 
 .arrival-label {
   display: block;
-  color: #ffd3c4;
+  color: var(--bn-dim);
   font-size: 0.5rem;
   margin-bottom: 0.45rem;
 }
@@ -336,7 +336,7 @@
 
 .arrival-reveal {
   min-height: 2.4rem;
-  color: #93ffae;
+  color: var(--bn-ok);
   font-size: 0.62rem;
   line-height: 1.6;
   margin-top: 1rem;
@@ -413,7 +413,7 @@
 }
 
 .continue-controller-ports .controller-port-btn:focus-visible {
-  outline-color: #ffd166;
+  outline-color: var(--bn-warn);
 }
 
 .continue-root .hdr-main {
@@ -468,7 +468,7 @@
 
 .continue-root .lvl-status .status-chip.not-cleared {
   background: #374151;
-  border-color: #9ca3af;
+  border-color: var(--bn-dim);
   color: var(--bn-text);
 }
 
@@ -548,7 +548,7 @@
 }
 
 .core-slot.locked .slot-title {
-  color: #ffd3c4;
+  color: var(--bn-dim);
 }
 
 .core-slot .slot-body {
@@ -573,8 +573,8 @@
   min-width: 100px;
   min-height: 80px;
   background: var(--bn-panel);
-  color: #9ca3af;
-  border: 2px dashed #9ca3af;
+  color: var(--bn-dim);
+  border: 2px dashed var(--bn-dim);
   font-family: var(--bn-font);
   font-size: 0.6rem;
   padding: 0.5rem;
@@ -583,8 +583,8 @@
 
 .core-slot .slot-empty:hover {
   background: #202020;
-  color: #cbd5e1;
-  border-color: #cbd5e1;
+  color: var(--bn-dim);
+  border-color: var(--bn-dim);
 }
 
 .core-slot .card-wrap {
@@ -615,7 +615,7 @@
   align-items: center;
   justify-content: center;
   min-height: 160px;
-  color: #9ca3af;
+  color: var(--bn-dim);
   font-size: 0.7rem;
 }
 
@@ -792,7 +792,7 @@
   overflow: hidden;
   font-size: 0.7rem;
   line-height: 1.1;
-  color: #93ffae;
+  color: var(--bn-ok);
 }
 
 .rom-table .c-title {
@@ -812,7 +812,7 @@
 
 .rom-stars {
   font-weight: 700;
-  color: #ffe082;
+  color: var(--bn-warn);
 }
 
 /* Game Info */
@@ -830,7 +830,7 @@
 
 .game-box .game-note {
   margin-top: 0.8rem;
-  border: 2px solid #ffd166;
+  border: 2px solid var(--bn-warn);
   background:
     linear-gradient(180deg, rgba(255, 209, 102, 0.22), rgba(255, 90, 38, 0.08)),
     #120b00;
@@ -868,11 +868,11 @@
 }
 
 .game-row .value.status-works {
-  color: #93ffae;
+  color: var(--bn-ok);
 }
 
 .game-row .value.status-jank {
-  color: #ffe082;
+  color: var(--bn-warn);
 }
 
 .game-row .value.status-broken {
@@ -909,7 +909,7 @@
 }
 
 .ach-group {
-  border: 2px solid rgba(255, 255, 255, 0.16);
+  border: 2px solid var(--bn-line);
   background: rgba(255, 255, 255, 0.03);
   padding: 0.6rem;
 }
@@ -1071,7 +1071,7 @@
 }
 
 .picker-empty {
-  color: #9ca3af;
+  color: var(--bn-dim);
   font-size: 0.58rem;
   line-height: 1.6;
   text-align: center;
@@ -1096,7 +1096,7 @@
 .picker-core-item:focus-visible,
 .picker-core-item.active {
   background: rgba(255, 90, 38, 0.18);
-  border-color: #ffd166;
+  border-color: var(--bn-warn);
   transform: translateY(-1px);
 }
 
@@ -1113,7 +1113,7 @@
 }
 
 .picker-core-name {
-  color: #cbd5e1;
+  color: var(--bn-dim);
   font-size: 0.48rem;
   line-height: 1.35;
   min-height: 1.4em;
@@ -1126,7 +1126,7 @@
 
 .rating-tier-0,
 .rating-tier-1 {
-  color: #9ca3af;
+  color: var(--bn-dim);
 }
 
 .rating-tier-2 {
@@ -1158,18 +1158,18 @@
 }
 
 .picker-preview-head {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  border-bottom: 1px solid var(--bn-line);
   padding-bottom: 0.45rem;
 }
 
 .picker-preview-title {
-  color: #ffd166;
+  color: var(--bn-warn);
   font-size: 0.6rem;
 }
 
 .picker-preview-subtitle {
   margin-top: 0.28rem;
-  color: #cbd5e1;
+  color: var(--bn-dim);
   font-size: 0.5rem;
   line-height: 1.45;
 }
@@ -1272,7 +1272,7 @@
 
 .card-preview-subtitle {
   margin-top: 0.3rem;
-  color: #cbd5e1;
+  color: var(--bn-dim);
   font-size: 0.58rem;
 }
 
@@ -1329,15 +1329,15 @@
   flex-direction: column;
   gap: 0.75rem;
   padding: 1rem;
-  border: 2px solid rgba(255, 255, 255, 0.82);
+  border: 2px solid var(--bn-line);
   background:
     linear-gradient(180deg, rgba(255, 90, 38, 0.14), rgba(0, 0, 0, 0.86) 30%, rgba(0, 0, 0, 0.96)),
-    #050505;
+    var(--bn-panel);
   color: var(--bn-text);
 }
 
 .card-preview-generic-domain {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.5rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1396,7 +1396,7 @@
 }
 
 .unlock-kicker {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.52rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1410,7 +1410,7 @@
 }
 
 .unlock-copy {
-  color: #ffd3c4;
+  color: var(--bn-dim);
   font-size: 0.58rem;
   line-height: 1.6;
   text-align: right;
@@ -1424,9 +1424,9 @@
 }
 
 .unlock-notice {
-  border: 2px solid #ffd166;
+  border: 2px solid var(--bn-warn);
   background: rgba(255, 209, 102, 0.1);
-  color: #fff7df;
+  color: var(--bn-dim);
   padding: 0.4rem 0.55rem;
   font-size: 0.52rem;
   line-height: 1.45;
@@ -1451,10 +1451,10 @@
 
 .unlock-card-shell {
   position: relative;
-  border: 2px solid rgba(255, 255, 255, 0.88);
+  border: 2px solid var(--bn-line);
   background:
     linear-gradient(180deg, rgba(255, 90, 38, 0.12), rgba(0, 0, 0, 0.7) 22%, rgba(0, 0, 0, 0.92)),
-    #050505;
+    var(--bn-panel);
   padding: 0.75rem 0.75rem 0.85rem;
   box-shadow: 0 14px 28px rgba(0, 0, 0, 0.36);
 }
@@ -1463,7 +1463,7 @@
   content: '';
   position: absolute;
   inset: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--bn-line);
   pointer-events: none;
 }
 
@@ -1481,7 +1481,7 @@
 }
 
 .unlock-card-domain {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.48rem;
   letter-spacing: 0.08em;
 }
@@ -1526,7 +1526,7 @@
 }
 
 .unlock-card-fallback-domain {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.48rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1539,7 +1539,7 @@
 
 .unlock-card-subtitle {
   margin-top: 0.55rem;
-  color: #ffd3c4;
+  color: var(--bn-dim);
   font-size: 0.5rem;
   line-height: 1.55;
 }
@@ -1558,7 +1558,7 @@
 .unlock-card-equip {
   width: 100%;
   border: 2px solid var(--bn-accent);
-  background: #050505;
+  background: var(--bn-panel);
   color: var(--bn-text);
   font-family: var(--bn-font);
   font-size: 0.58rem;
@@ -1576,7 +1576,7 @@
 }
 
 .unlock-card.equipped .unlock-card-equip {
-  border-color: #93ffae;
+  border-color: var(--bn-ok);
   background: rgba(16, 185, 129, 0.16);
   color: #d4ffe0;
 }
@@ -1584,14 +1584,14 @@
 .unlock-card-equip:disabled,
 .unlock-card.passive .unlock-card-equip {
   border-color: #666;
-  color: #9ca3af;
+  color: var(--bn-dim);
   cursor: default;
   background: #080808;
 }
 
 .unlock-empty {
-  border: 2px dashed #ffd166;
-  color: #fff7df;
+  border: 2px dashed var(--bn-warn);
+  color: var(--bn-dim);
   padding: 0.95rem;
   font-size: 0.62rem;
   line-height: 1.6;
@@ -1624,9 +1624,9 @@
 }
 
 .unlock-equip-all {
-  border-color: #ffd166;
-  outline-color: #ffd166;
-  color: #fff7df;
+  border-color: var(--bn-warn);
+  outline-color: var(--bn-warn);
+  color: var(--bn-dim);
 }
 
 .unlock-return {
@@ -1670,18 +1670,18 @@
 
 .all-achievements-modal {
   width: min(560px, 100%);
-  border: 3px solid #ffd166;
+  border: 3px solid var(--bn-warn);
   outline: none;
   background:
     radial-gradient(circle at top, rgba(255, 209, 102, 0.18), transparent 42%),
-    #050505;
+    var(--bn-panel);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
   padding: 1.15rem 1.05rem;
   animation: unlock-modal-pop 220ms ease-out;
 }
 
 .all-achievements-kicker {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.52rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1696,7 +1696,7 @@
 
 .all-achievements-copy {
   margin-top: 0.75rem;
-  color: #fff7df;
+  color: var(--bn-dim);
   font-size: 0.58rem;
   line-height: 1.7;
 }
@@ -1704,7 +1704,7 @@
 .all-achievements-action {
   margin-top: 1rem;
   width: 100%;
-  border: 2px solid #ffd166;
+  border: 2px solid var(--bn-warn);
   background: var(--bn-bg);
   color: var(--bn-text);
   font-family: var(--bn-font);
@@ -1745,7 +1745,7 @@
 
 .campaign-complete-modal,
 .credits-modal {
-  border: 3px solid #ffd166;
+  border: 3px solid var(--bn-warn);
   outline: none;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
   animation: unlock-modal-pop 220ms ease-out;
@@ -1757,7 +1757,7 @@
   background:
     radial-gradient(circle at top, rgba(255, 209, 102, 0.18), transparent 42%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0.01)),
-    #050505;
+    var(--bn-panel);
 }
 
 .credits-modal {
@@ -1771,7 +1771,7 @@
 
 .campaign-complete-kicker,
 .credits-kicker {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.52rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1788,7 +1788,7 @@
 .campaign-complete-copy,
 .credits-copy {
   margin-top: 0.8rem;
-  color: #fff7df;
+  color: var(--bn-dim);
   font-size: 0.58rem;
   line-height: 1.75;
 }
@@ -1807,7 +1807,7 @@
 .credits-action {
   margin-top: 1rem;
   width: 100%;
-  border: 2px solid #ffd166;
+  border: 2px solid var(--bn-warn);
   background: var(--bn-bg);
   color: var(--bn-text);
   font-family: var(--bn-font);
@@ -1839,19 +1839,19 @@
 
 .important-note-modal {
   width: min(720px, 100%);
-  border: 3px solid #ffd166;
+  border: 3px solid var(--bn-warn);
   outline: none;
   background:
     radial-gradient(circle at top, rgba(255, 209, 102, 0.18), transparent 44%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0.01)),
-    #050505;
+    var(--bn-panel);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
   padding: 1.2rem 1.1rem;
   animation: unlock-modal-pop 220ms ease-out;
 }
 
 .important-note-kicker {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.52rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1866,7 +1866,7 @@
 
 .important-note-copy {
   margin-top: 0.8rem;
-  color: #fff7df;
+  color: var(--bn-dim);
   font-size: 0.58rem;
   line-height: 1.75;
 }
@@ -1882,7 +1882,7 @@
 .important-note-action {
   margin-top: 1rem;
   width: 100%;
-  border: 2px solid #ffd166;
+  border: 2px solid var(--bn-warn);
   background: var(--bn-bg);
   color: var(--bn-text);
   font-family: var(--bn-font);
