@@ -1,36 +1,46 @@
 /* Homebrew Library cards. Lite's page is dark-only; these follow its palette (the desktop page follows the system theme). */
 .hb-tools { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-bottom:.5rem; }
 .hb-search { max-width:240px; flex:1 1 160px; }
-.hb-status { color:#f0c674; margin-bottom:.5rem; }
+.hb-status { color:var(--bn-warn); margin-bottom:.5rem; }
 .hb-shelf { margin-top:.9rem; }
-.hb-shelf-title { font-size:1rem; font-weight:600; margin:0 0 .5rem; padding-bottom:.3rem; border-bottom:1px solid #2f3b48; color:#e6edf3; }
-.hb-count { font-size:.75rem; font-weight:400; color:#8b98a5; margin-left:.35rem; }
-.hb-cards { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:.75rem; }
-.hb-card { display:flex; flex-direction:column; background:#18212b; border:1px solid #2f3b48; border-radius:10px; overflow:hidden; }
-.hb-card:focus-within, .hb-card:hover { border-color:#ff7a45; }
-.hb-card.hb-current { border-color:#3fb950; box-shadow:0 0 0 1px #3fb950 inset; }
-.hb-shot { position:relative; aspect-ratio:4 / 3; background:#000; }
+.hb-shelf-title { font-size:1rem; font-weight:600; margin:0 0 .5rem; padding-bottom:.3rem; border-bottom:1px solid var(--bn-line); color:var(--bn-text); }
+.hb-count { font-size:.75rem; font-weight:400; color:var(--bn-dim); margin-left:.35rem; }
+.hb-cards { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:.75rem; }
+.hb-card { display:flex; flex-direction:column; background:var(--bn-panel); border:1px solid var(--bn-line); border-radius:10px; overflow:hidden; }
+.hb-card:focus-within, .hb-card:hover { border-color:var(--bn-accent-hover); }
+.hb-card.hb-current { border-color:var(--bn-ok); box-shadow:0 0 0 1px var(--bn-ok) inset; }
+.hb-shot { position:relative; aspect-ratio:4 / 3; background:var(--bn-bg); }
 .hb-shot img { width:100%; height:100%; object-fit:contain; image-rendering:pixelated; display:block; }
 .hb-shot img.hb-alt { position:absolute; inset:0; opacity:0; transition:opacity .25s; }
 .hb-card:hover .hb-shot img.hb-alt, .hb-card:focus-within .hb-shot img.hb-alt { opacity:1; }
-.hb-noshot { display:grid; place-items:center; height:100%; color:#8b98a5; font-size:.8rem; padding:.5rem; text-align:center; }
+.hb-noshot { display:grid; place-items:center; height:100%; color:var(--bn-dim); font-size:.8rem; padding:.5rem; text-align:center; }
 .hb-body { padding:.55rem .65rem .7rem; display:flex; flex-direction:column; gap:.3rem; flex:1; }
 .hb-badges { display:flex; flex-wrap:wrap; gap:.25rem; }
 .hb-badge { font-size:.68rem; padding:.05rem .45rem; border-radius:999px; border:1px solid #3a4756; color:#aab6c2; }
-.hb-badge-console { background:#ff5a26; border-color:#ff5a26; color:#fff; }
-.hb-badge-warn { color:#e3b341; border-color:#e3b341; }
+.hb-badge-console { background:var(--bn-accent); border-color:var(--bn-accent); color:var(--bn-text); }
+.hb-badge-warn { color:var(--bn-warn); border-color:var(--bn-warn); }
 .hb-card-title { font-size:.95rem; margin:0; color:#f0f4f8; }
 .hb-desc { font-size:.78rem; color:#9fb0c0; margin:0; flex:1; }
 .hb-play { margin-top:.25rem; font-weight:600; }
-.hb-desktop-only { color:#8b98a5; font-style:italic; margin-top:.25rem; }
-.hb-my-list { list-style:none; margin:0; padding:.25rem; display:grid; gap:.3rem; max-height:260px; overflow:auto; border:1px dashed #2f3b48; border-radius:8px; }
-.hb-my-list.drag-over { border-color:#ff7a45; background:#1f2a36; }
+.hb-desktop-only { color:var(--bn-dim); font-style:italic; margin-top:.25rem; }
+.hb-my-list { list-style:none; margin:0; padding:.25rem; display:grid; gap:.3rem; max-height:260px; overflow:auto; border:1px dashed var(--bn-line); border-radius:8px; }
+.hb-my-list.drag-over { border-color:var(--bn-accent-hover); background:#1f2a36; }
 .hb-my-row { display:flex; gap:.35rem; align-items:center; }
-.hb-my-open { flex:1; min-width:0; display:flex; justify-content:space-between; gap:.5rem; text-align:left; background:#18212b; border:1px solid #2f3b48; color:#e6edf3; }
-.hb-my-open:hover { background:#253344; color:#fff; }
-.hb-my-row.hb-current .hb-my-open { border-color:#3fb950; }
+.hb-my-open { flex:1; min-width:0; display:flex; justify-content:space-between; gap:.5rem; text-align:left; background:var(--bn-panel); border:1px solid var(--bn-line); color:var(--bn-text); }
+.hb-my-open:hover { background:#253344; color:var(--bn-text); }
+.hb-my-row.hb-current .hb-my-open { border-color:var(--bn-ok); }
 .hb-my-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.hb-my-size { color:#8b98a5; flex:none; }
+.hb-my-size { color:var(--bn-dim); flex:none; }
 .hb-empty { padding:.4rem; }
 :focus-visible { outline:3px solid #ffb38f; outline-offset:2px; }
 @media (max-width:480px) { .hb-cards { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.5rem; } .hb-desc { display:none; } .hb-card-title { font-size:.85rem; } }
+
+/* schema 2: series -> games -> platform buttons */
+.hb-series-open { all:unset; display:flex; flex-direction:column; flex:1; cursor:pointer; }
+.hb-series-open:focus-visible { outline:3px solid var(--bn-focus); outline-offset:-3px; }
+.hb-plats { display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.25rem; }
+.hb-plat { flex:1 1 auto; min-width:70px; font-weight:600; line-height:1.15; }
+.hb-plat:disabled { opacity:.55; }
+.hb-plat-note { display:block; font-size:.62rem; font-weight:400; opacity:.85; }
+.hb-crumb { padding:.05rem .5rem; margin-right:.25rem; }
+@media (max-width:480px) { .hb-plat { min-width:0; font-size:.72rem; padding:.2rem .3rem; } }

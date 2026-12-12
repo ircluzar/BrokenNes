@@ -8,17 +8,16 @@
     radial-gradient(circle at top, rgba(255, 104, 45, 0.16), transparent 48%),
     linear-gradient(180deg, rgba(20, 6, 2, 0.95), rgba(0, 0, 0, 0.98));
   color: #f1efe8;
-  border: 4px solid #ffffff;
-  outline: 4px solid #ff5a26;
-  outline-offset: -8px;
-  border-radius: 0;
+  border: 1px solid var(--bn-line);
+  outline: none;
+  border-radius: var(--bn-r-ctl);
   padding: clamp(0.9rem, 2vw, 1.5rem);
   box-shadow: none;
 }
 
 .story-character-title {
   margin: 0 0 0.55rem;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: clamp(1rem, 2.4vw, 1.45rem);
   line-height: 1.4;
   color: #ff6c33;
@@ -26,7 +25,7 @@
 
 .story-character-copy {
   margin: 0 0 0.85rem;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: clamp(0.52rem, 0.95vw, 0.66rem);
   line-height: 1.6;
   color: #d0cbc0;
@@ -45,18 +44,18 @@
   gap: 0.55rem;
   width: 100%;
   padding: 0.7rem 0.55rem;
-  border: 3px solid #ffffff;
+  border: 1px solid var(--bn-line);
   background: rgba(0, 0, 0, 0.78);
-  color: #ffffff;
+  color: var(--bn-text);
   cursor: pointer;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   transition: transform 0.06s steps(2, end), background 0.06s steps(2, end), border-color 0.06s steps(2, end);
 }
 
 .story-character-card:hover,
 .story-character-card:focus-visible {
   transform: translateY(-3px);
-  background: rgba(40, 12, 6, 0.94);
+  background: var(--bn-panel);
   border-color: #ff8a55;
   outline: none;
 }
@@ -72,7 +71,7 @@
   width: min(100%, 112px);
   aspect-ratio: 1;
   padding: 0.35rem;
-  border: 3px solid #ffffff;
+  border: 1px solid var(--bn-line);
   color: #fff5ea;
   font-size: clamp(1.5rem, 3vw, 2.2rem);
   line-height: 1;

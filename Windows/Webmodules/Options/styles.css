@@ -20,10 +20,10 @@ body {
 .opt-row select,
 .opt-row button,
 .opt-row input[type=range] {
-  background: #000;
-  color: #fff;
-  border: 2px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 2px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   padding: 0.25rem 0.4rem;
   cursor: pointer;
@@ -31,7 +31,7 @@ body {
 
 .opt-row button:hover,
 .opt-row button:focus {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -43,7 +43,7 @@ body {
 
 .opt-link-text {
   font-size: 0.6rem;
-  color: #888;
+  color: var(--bn-dim);
   font-style: italic;
 }
 
@@ -83,7 +83,7 @@ body {
 
 .feature-unlocks-summary::after {
   content: '+';
-  color: #ff5a26;
+  color: var(--bn-accent);
 }
 
 .feature-unlocks[open] .feature-unlocks-summary::after {
@@ -103,7 +103,7 @@ body {
 }
 
 .options-controller-ports .controller-port-btn:focus-visible {
-  outline-color: #ffd166;
+  outline-color: var(--bn-warn);
 }
 
 @media (max-width: 620px) {
@@ -155,10 +155,10 @@ body {
 .opt-row select,
 .opt-row button,
 .opt-row input[type=range] {
-  background: #000;
-  color: #fff;
-  border: 2px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 2px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   padding: 0.25rem 0.4rem;
   cursor: pointer;
@@ -166,7 +166,7 @@ body {
 
 .opt-row button:hover,
 .opt-row button:focus {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -183,7 +183,7 @@ body {
 
 .opt-link-text {
   font-size: 0.6rem;
-  color: #888;
+  color: var(--bn-dim);
   font-style: italic;
 }
 
@@ -195,15 +195,15 @@ body {
 .opt-link {
   display: inline-block;
   padding: 0.7rem 1.4rem;
-  border: 3px solid #ff5a26;
-  color: #fff;
+  border: 3px solid var(--bn-accent);
+  color: var(--bn-text);
   text-decoration: none;
   font-size: 0.7rem;
 }
 
 .opt-link:hover,
 .opt-link:focus {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -243,28 +243,27 @@ body {
 }
 
 .opt-modal {
-  background: #000;
-  border: 4px solid #ffffff;
-  outline: 4px solid #ff5a26;
-  outline-offset: -8px;
+  background: var(--bn-bg);
+  border: 1px solid var(--bn-line);
+  outline: none;
   padding: 1rem 1.25rem;
   width: clamp(280px, 80vw, 560px);
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
 }
 
 .opt-modal-header h4 {
   margin: 0 0 0.75rem;
   font-size: 1rem;
-  color: #ff5a26;
+  color: var(--bn-accent);
   letter-spacing: 1px;
 }
 
 .opt-modal-body {
   font-size: 0.7rem;
   line-height: 1.5;
-  color: #e0e0e0;
+  color: var(--bn-text);
 }
 
 .opt-modal-actions {
@@ -274,10 +273,10 @@ body {
 }
 
 .opt-modal-btn {
-  background: #000;
-  color: #fff;
-  border: 3px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 3px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   padding: 0.55rem 1rem;
   cursor: pointer;
@@ -285,7 +284,7 @@ body {
 
 .opt-modal-btn:hover,
 .opt-modal-btn:focus {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -305,9 +304,8 @@ body {
 .credits-modal {
   width: min(700px, 100%);
   padding: 1.2rem 1.1rem;
-  border: 3px solid #ffd166;
-  outline: 3px solid #ff5a26;
-  outline-offset: -8px;
+  border: 3px solid var(--bn-warn);
+  outline: none;
   background:
     radial-gradient(circle at top, rgba(255, 209, 102, 0.14), transparent 38%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.01)),
@@ -316,7 +314,7 @@ body {
 }
 
 .credits-kicker {
-  color: #ffd37b;
+  color: var(--bn-warn);
   font-size: 0.52rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -325,13 +323,13 @@ body {
 
 .credits-modal h3 {
   margin: 0;
-  color: #fff;
+  color: var(--bn-text);
   font-size: 0.92rem;
 }
 
 .credits-copy {
   margin-top: 0.8rem;
-  color: #fff7df;
+  color: var(--bn-dim);
   font-size: 0.58rem;
   line-height: 1.75;
 }
@@ -350,10 +348,10 @@ body {
 
 .credits-btn {
   width: 100%;
-  border: 2px solid #ffd166;
-  background: #000;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  border: 2px solid var(--bn-warn);
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.58rem;
   line-height: 1.5;
   padding: 0.7rem 0.6rem;

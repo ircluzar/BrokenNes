@@ -14,6 +14,8 @@
     <Content Include="$(HomebrewDir)library.json;$(HomebrewDir)**\*.png" Link="wwwroot\homebrew\%(RecursiveDir)%(Filename)%(Extension)" />
     <Content Include="$(HomebrewStore)\supervrun-snes\supervrun.sfc" Link="wwwroot\homebrew\supervrun-snes\supervrun.sfc" Condition="Exists('$(HomebrewStore)\supervrun-snes\supervrun.sfc')" />
     <Content Include="$(HomebrewStore)\vrun-vaults-gb\vrun_voc.gbc" Link="wwwroot\homebrew\vrun-vaults-gb\vrun_voc.gbc" Condition="Exists('$(HomebrewStore)\vrun-vaults-gb\vrun_voc.gbc')" />
+    <Content Include="$(HomebrewStore)\vrun-nested\vrun_nested.sfc" Link="wwwroot\homebrew\vrun-nested\vrun_nested.sfc" Condition="Exists('$(HomebrewStore)\vrun-nested\vrun_nested.sfc')" />
+    <Content Include="$(HomebrewStore)\vrun-ctw-sms\vrun_ctw_sms.sms" Link="wwwroot\homebrew\vrun-ctw-sms\vrun_ctw_sms.sms" Condition="Exists('$(HomebrewStore)\vrun-ctw-sms\vrun_ctw_sms.sms')" />
     <Content Include="$(HomebrewStore)\vrun-vaults-gg\vrun_voc_gg.gg" Link="wwwroot\homebrew\vrun-vaults-gg\vrun_voc_gg.gg" Condition="Exists('$(HomebrewStore)\vrun-vaults-gg\vrun_voc_gg.gg')" />
     <Content Include="$(HomebrewStore)\supervrun-md\supervrun_md.bin" Link="wwwroot\homebrew\supervrun-md\supervrun_md.bin" Condition="Exists('$(HomebrewStore)\supervrun-md\supervrun_md.bin')" />
   </ItemGroup>

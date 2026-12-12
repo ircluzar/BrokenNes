@@ -9,7 +9,7 @@
 @inject IJSRuntime JS
 
 <nav class="am-bar" id="app-menu" aria-label="Application menu">
-    <button type="button" class="am-burger" id="am-burger" aria-label="Menu" aria-expanded="@drawer" @onclick="ToggleDrawer">&#9776;</button>
+    <button type="button" class="am-burger" id="am-burger" aria-label="Menu" aria-expanded="@(drawer ? "true" : "false")" @onclick="ToggleDrawer">&#9776;</button>
     <span class="am-now">@NowLabel</span>
     @if (drawer)
     {

@@ -31,7 +31,7 @@ main {
         white-space: nowrap;
         margin-left: 1.5rem;
         text-decoration: none;
-        font-family: 'Orbitron', monospace;
+        font-family: var(--bn-font);
         color: var(--nes-success);
         font-weight: bold;
         text-transform: uppercase;
@@ -41,7 +41,7 @@ main {
 
     .top-row ::deep a:hover, .top-row ::deep .btn-link:hover {
         color: var(--nes-secondary);
-        text-shadow: 0 0 5px var(--nes-glow);
+        text-shadow: none;
         text-decoration: none;
     }
 

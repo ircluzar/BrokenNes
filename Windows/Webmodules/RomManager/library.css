@@ -1,13 +1,8 @@
-/* Homebrew Library (desktop webmodule). Theme follows the system light / dark setting. */
+/* Homebrew Library (desktop webmodule). Tokens come from ../shared/ui.css (system light / dark). */
 :root {
-  --hb-bg: #0d1117; --hb-panel: #161b22; --hb-card: #1c2330; --hb-line: #30363d;
-  --hb-text: #e6edf3; --hb-dim: #9aa6b2; --hb-accent: #ff5a26; --hb-accent-text: #fff;
-  --hb-focus: #ffb38f; --hb-ok: #3fb950; --hb-warn: #d29922;
-  color-scheme: dark;
-}
-@media (prefers-color-scheme: light) {
-  :root { --hb-bg: #f6f8fa; --hb-panel: #ffffff; --hb-card: #ffffff; --hb-line: #d0d7de;
-    --hb-text: #1f2328; --hb-dim: #59636e; --hb-accent: #d4410f; --hb-focus: #0969da; --hb-ok: #1a7f37; --hb-warn: #9a6700; color-scheme: light; }
+  --hb-bg: var(--bn-bg); --hb-panel: var(--bn-panel); --hb-card: var(--bn-card); --hb-line: var(--bn-line);
+  --hb-text: var(--bn-text); --hb-dim: var(--bn-dim); --hb-accent: var(--bn-accent); --hb-accent-text: var(--bn-accent-text);
+  --hb-focus: var(--bn-focus); --hb-ok: var(--bn-ok); --hb-warn: var(--bn-warn);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--hb-bg); color: var(--hb-text); font: 15px/1.45 system-ui, "Segoe UI", sans-serif; }
@@ -58,3 +53,15 @@ body { margin: 0; background: var(--hb-bg); color: var(--hb-text); font: 15px/1.
 #hb-shelves { display: flex; flex-wrap: wrap; gap: 0 24px; align-items: flex-start; }
 #hb-shelves > .hb-shelf { flex: 1 1 260px; min-width: 0; }
 #hb-shelves > .hb-shelf:has(.hb-card + .hb-card) { flex-basis: 540px; }
+
+/* schema 2: series -> games -> platform buttons */
+.hb-series { padding: 0; }
+.hb-series-open { all: unset; display: flex; flex-direction: column; cursor: pointer; flex: 1; }
+.hb-series-open:focus-visible { outline: 3px solid var(--bn-focus); outline-offset: -3px; }
+.hb-series:hover { border-color: var(--bn-accent); }
+.hb-plats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.hb-plat { flex: 1 1 auto; min-width: 84px; padding: 7px 10px; font-size: 13px; }
+.hb-plat:disabled { opacity: .55; }
+.hb-plat-note { display: block; font-size: 10px; font-weight: 400; opacity: .85; }
+.hb-crumb { padding: 2px 8px; font-size: 14px; }
+#hb-shelves > .hb-shelf.hb-wide { flex-basis: 100%; }

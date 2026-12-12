@@ -1,87 +1,259 @@
 {
-  "schema": 1,
+  "schema": 2,
   "updated": "2026-12-12",
-  "note": "The Homebrew Library: the author's own games, shown as cards in Lite and the desktop app. Screenshots live beside this file. Game files are NOT in git (except WebLite/wwwroot/vrun.nes): Homebrew.targets copies them from $(HomebrewStore) (default C:\\BrokenNes-work\\romstore\\homebrew\\<id>) at build time. 'file' is the name under <id>/; 'liteFile' is the URL Lite loads it from.",
+  "note": "The Homebrew Library: the author's own games, shown as series -> game -> platform cards in Lite and the desktop app. Screenshots live beside this file. Game files are NOT in git (except WebLite/wwwroot/vrun.nes): Homebrew.targets copies them from $(HomebrewStore) (default C:\\BrokenNes-work\\romstore\\homebrew\\<id>) at build time. 'file' is the name under <id>/; 'liteFile' is the URL Lite loads it from. Schema 2: series[] -> games[] -> builds[] (one build per platform); a build's 'id' is its folder and the id POST /api/homebrew/play takes. A build with status 'planned' has no file and shows as a greyed 'coming soon' platform. A build's optional 'variant' is shown under its platform button (e.g. 'via Nested').",
   "consoles": [
-    { "key": "nes",     "label": "NES" },
-    { "key": "snes",    "label": "Super NES" },
-    { "key": "gb",      "label": "Game Boy / Color" },
-    { "key": "gg",      "label": "Game Gear" },
-    { "key": "md",      "label": "Genesis / Mega Drive" },
-    { "key": "dos",     "label": "MS-DOS PC" },
-    { "key": "win95",   "label": "Windows 95+" }
+    {
+      "key": "nes",
+      "label": "NES",
+      "short": "NES"
+    },
+    {
+      "key": "snes",
+      "label": "Super NES",
+      "short": "SNES"
+    },
+    {
+      "key": "gb",
+      "label": "Game Boy / Color",
+      "short": "Game Boy"
+    },
+    {
+      "key": "sms",
+      "label": "Master System",
+      "short": "Master System"
+    },
+    {
+      "key": "gg",
+      "label": "Game Gear",
+      "short": "Game Gear"
+    },
+    {
+      "key": "md",
+      "label": "Genesis / Mega Drive",
+      "short": "Genesis"
+    },
+    {
+      "key": "dos",
+      "label": "MS-DOS PC",
+      "short": "DOS"
+    },
+    {
+      "key": "win95",
+      "label": "Windows 95+",
+      "short": "Windows"
+    }
   ],
-  "games": [
+  "series": [
     {
-      "id": "vrun-ctw-nes", "title": "VRUN: Corrupt the World", "console": "nes", "version": "MMC3 6838abc",
-      "file": "vrun.nes", "liteFile": "vrun.nes", "size": 786448,
-      "sha256": "b0f42b643ec45453531551dfee2d6ae26eed4f1498b4bea14b5c1baebd7151be",
-      "title_png": "title.png", "gameplay_png": "gameplay.png",
-      "description": "The Corrupt the World demake for real NES hardware: MMC3 cartridge, title tunnel, saves.",
-      "lite": true, "desktop": "rom", "status": "ready"
-    },
-    {
-      "id": "supervrun-snes", "title": "Super VRUN", "console": "snes", "version": "b3888ea",
-      "file": "supervrun.sfc", "liteFile": "homebrew/supervrun-snes/supervrun.sfc", "size": 2097152,
-      "sha256": "675ec64e6d30eb8dda067703f17796ac00b68a7965551654d2427d44f34b97a8",
-      "title_png": "title.png", "gameplay_png": "gameplay.png",
-      "description": "The native Super NES sequel, written in C and 65816 on PVSnesLib. One or two players.",
-      "lite": true, "desktop": "rom", "status": "ready"
-    },
-    {
-      "id": "vrun-vaults-gb", "title": "VRUN: Vaults of Obsolete Code", "console": "gb", "version": "V6 3d604d9",
-      "file": "vrun_voc.gbc", "liteFile": "homebrew/vrun-vaults-gb/vrun_voc.gbc", "size": 1048576,
-      "sha256": "bfcd2945ecf653a0f6261038ec2f920703d19ac6ec5af8209aac7dbd4ea17b20",
-      "title_png": "title.png", "gameplay_png": "gameplay.png",
-      "description": "A 1:1 Game Boy port of Eternal Degrade's VRUN: pull 18 clovers out of the Pillar. Colour and Super Game Boy aware.",
-      "lite": true, "desktop": "rom", "status": "ready"
-    },
-    {
-      "id": "vrun-vaults-gg", "title": "Vaults", "console": "gg", "version": "1dd33bb",
-      "file": "vrun_voc_gg.gg", "liteFile": "homebrew/vrun-vaults-gg/vrun_voc_gg.gg", "size": 1015808,
-      "sha256": "2c72f2a283e2267e5a8946496c4801154c7f2b28d257dbcc51d0ef480375cd78",
-      "title_png": "title.png", "gameplay_png": "gameplay.png",
-      "description": "Vaults on the Game Gear, sharing its physics with the Game Boy build.",
-      "lite": true, "desktop": "rom", "status": "ready"
-    },
-    {
-      "id": "supervrun-md", "title": "Super VRUN", "console": "md", "version": "1ac416b",
-      "file": "supervrun_md.bin", "liteFile": "homebrew/supervrun-md/supervrun_md.bin", "size": 2097152,
-      "sha256": "01ea957233ab9573f9996f224d696ef0acc286f0ff86dfdcaf32772f05c295a7",
-      "title_png": "title.png", "gameplay_png": "gameplay.png",
-      "description": "Super VRUN on the Genesis, built with SGDK, with a battery save.",
-      "lite": true, "desktop": "rom", "status": "ready"
-    },
-    {
-      "id": "supervrun-dos", "title": "Super VRUN DOS", "console": "dos", "version": "b0d5fce",
-      "file": "supervrun_dos_hdd.img", "size": 33554432, "extra": ["SVRUN.EXE"],
-      "sha256": "773dd0444c262858e7b7e47eb7a682510cd204532f6072f7228f78667f756d33",
-      "title_png": "title.png", "gameplay_png": "gameplay.png",
-      "description": "Super VRUN for MS-DOS with a software SNES picture chip and AdLib music, on a FreeDOS hard disk that boots straight into the game.",
-      "lite": false, "desktop": "disk", "status": "ready"
-    },
-    {
-      "id": "vrun-vaults-dos", "title": "Vaults DOS", "console": "dos", "version": "2c2760c",
-      "file": "vaults_dos_hdd.img", "size": 33554432, "extra": ["VRUNVOC.EXE"],
-      "sha256": "f1d4034a7765ba464a3596677371e9809cb238a9ced3aa35da7e52a3f74c35bc",
-      "title_png": "title.png",
-      "description": "Vaults for MS-DOS: text mode, AdLib and PC speaker.",
-      "lite": false, "desktop": "disk", "status": "wip", "statusNote": "Work in progress: stops after the title screen."
-    },
-    {
-      "id": "supervrun-95", "title": "Super VRUN 95", "console": "win95", "version": "8736731",
-      "file": "SVRUN95.EXE", "size": 1158656,
-      "sha256": "34d377a775301238361c505e9b82f7f8f6eeb086af7615237fd6111f7cfa1b8b",
-      "title_png": "title.png",
-      "description": "The Win32 port of Super VRUN DOS: one exe that runs on Windows 95 through 11.",
-      "lite": false, "desktop": "exe", "status": "ready"
-    },
-    {
-      "id": "vrun-vaults-95", "title": "Vaults 95", "console": "win95", "version": "d138684",
-      "file": "VAULTS95.EXE", "size": 471040,
-      "sha256": "dab211a2cdddfb1f13aebe9b49a7337a0efc0858673fb9c617fb9954eb72beb2",
-      "description": "The Win32 port of Vaults DOS.",
-      "lite": false, "desktop": "exe", "status": "untested", "statusNote": "Not play-tested yet."
+      "id": "vrun",
+      "title": "VRUN",
+      "developer": "Redscientist Labs",
+      "cover": "vrun-ctw-nes/title.png",
+      "description": "The VRUN games, rebuilt for consoles and old PCs.",
+      "games": [
+        {
+          "id": "ctw",
+          "title": "VRUN: Corrupt the World",
+          "cover": "vrun-ctw-nes/title.png",
+          "description": "The Corrupt the World demake: born on the NES, carried to the Master System and, through Project Nested, the Super NES.",
+          "builds": [
+            {
+              "id": "vrun-ctw-nes",
+              "title": "VRUN: Corrupt the World",
+              "console": "nes",
+              "version": "MMC3 6838abc",
+              "file": "vrun.nes",
+              "liteFile": "vrun.nes",
+              "size": 786448,
+              "sha256": "b0f42b643ec45453531551dfee2d6ae26eed4f1498b4bea14b5c1baebd7151be",
+              "title_png": "title.png",
+              "gameplay_png": "gameplay.png",
+              "description": "The Corrupt the World demake for real NES hardware: MMC3 cartridge, title tunnel, saves.",
+              "lite": true,
+              "desktop": "rom",
+              "status": "ready"
+            },
+            {
+              "id": "vrun-ctw-sms",
+              "title": "VRUN: Corrupt the World",
+              "console": "sms",
+              "version": "cedeaa4",
+              "file": "vrun_ctw_sms.sms",
+              "liteFile": "homebrew/vrun-ctw-sms/vrun_ctw_sms.sms",
+              "size": 524288,
+              "sha256": "97da8b0ec436dba2223fbd5bda71fd094d3a42296b29339f76a2ce0a1821b6b8",
+              "title_png": "title.png",
+              "gameplay_png": "gameplay.png",
+              "description": "The Master System port of the NES game, translated to C. Pause starts a game.",
+              "lite": true,
+              "desktop": "rom",
+              "status": "ready"
+            },
+            {
+              "id": "vrun-nested",
+              "title": "Nested VRUN",
+              "console": "snes",
+              "version": "Nested 1656097a enhanced",
+              "file": "vrun_nested.sfc",
+              "liteFile": "homebrew/vrun-nested/vrun_nested.sfc",
+              "size": 4194304,
+              "sha256": "8ad811876043d41aec2118a1ed1d22ff5be50de7e41d8814b4f647784fe3fa41",
+              "title_png": "title.png",
+              "gameplay_png": "gameplay.png",
+              "description": "VRUN: Corrupt the World on the Super NES through Project Nested, with shaded sprites and a custom font.",
+              "lite": true,
+              "desktop": "rom",
+              "status": "ready",
+              "variant": "via Nested"
+            }
+          ]
+        },
+        {
+          "id": "vaults",
+          "title": "VRUN: Vaults of Obsolete Code",
+          "cover": "vrun-vaults-gb/title.png",
+          "description": "A part of Eternal Degrade, the sequel to Corrupt the World, backported to consoles: pull 18 clovers out of the Pillar.",
+          "builds": [
+            {
+              "id": "vrun-vaults-gb",
+              "title": "VRUN: Vaults of Obsolete Code",
+              "console": "gb",
+              "version": "V6 3d604d9",
+              "file": "vrun_voc.gbc",
+              "liteFile": "homebrew/vrun-vaults-gb/vrun_voc.gbc",
+              "size": 1048576,
+              "sha256": "bfcd2945ecf653a0f6261038ec2f920703d19ac6ec5af8209aac7dbd4ea17b20",
+              "title_png": "title.png",
+              "gameplay_png": "gameplay.png",
+              "description": "The Eternal Degrade vaults backported 1:1 to the Game Boy: pull 18 clovers out of the Pillar. Colour and Super Game Boy aware.",
+              "lite": true,
+              "desktop": "rom",
+              "status": "ready"
+            },
+            {
+              "id": "vrun-vaults-gg",
+              "title": "Vaults",
+              "console": "gg",
+              "version": "1dd33bb",
+              "file": "vrun_voc_gg.gg",
+              "liteFile": "homebrew/vrun-vaults-gg/vrun_voc_gg.gg",
+              "size": 1015808,
+              "sha256": "2c72f2a283e2267e5a8946496c4801154c7f2b28d257dbcc51d0ef480375cd78",
+              "title_png": "title.png",
+              "gameplay_png": "gameplay.png",
+              "description": "Vaults on the Game Gear, sharing its physics with the Game Boy build.",
+              "lite": true,
+              "desktop": "rom",
+              "status": "ready"
+            },
+            {
+              "id": "vrun-vaults-dos",
+              "title": "Vaults DOS",
+              "console": "dos",
+              "version": "fd2e584",
+              "file": "vaults_dos_hdd.img",
+              "size": 33554432,
+              "extra": [
+                "VRUNVOC.EXE"
+              ],
+              "sha256": "425a853af57607ae6ec5b2cd425c1f47fe10beea3c9b8ee73257e7fd55fe965c",
+              "title_png": "title.png",
+              "gameplay_png": "gameplay.png",
+              "description": "Vaults for MS-DOS: text mode, AdLib and PC speaker.",
+              "lite": false,
+              "desktop": "disk",
+              "status": "ready"
+            },
+            {
+              "id": "vrun-vaults-95",
+              "title": "Vaults 95",
+              "console": "win95",
+              "version": "d138684",
+              "file": "VAULTS95.EXE",
+              "size": 471040,
+              "sha256": "dab211a2cdddfb1f13aebe9b49a7337a0efc0858673fb9c617fb9954eb72beb2",
+              "description": "The Win32 port of Vaults DOS.",
+              "lite": false,
+              "desktop": "exe",
+              "status": "untested",
+              "statusNote": "Not play-tested yet."
+            }
+          ]
+        },
+        {
+          "id": "supervrun",
+          "title": "Super VRUN",
+          "cover": "supervrun-snes/title.png",
+          "description": "The native Super NES sequel, one or two players, ported to the Genesis, MS-DOS and Windows.",
+          "builds": [
+            {
+              "id": "supervrun-snes",
+              "title": "Super VRUN",
+              "console": "snes",
+              "version": "b3888ea",
+              "file": "supervrun.sfc",
+              "liteFile": "homebrew/supervrun-snes/supervrun.sfc",
+              "size": 2097152,
+              "sha256": "675ec64e6d30eb8dda067703f17796ac00b68a7965551654d2427d44f34b97a8",
+              "title_png": "title.png",
+              "gameplay_png": "gameplay.png",
+              "description": "The native Super NES sequel, written in C and 65816 on PVSnesLib. One or two players.",
+              "lite": true,
+              "desktop": "rom",
+              "status": "ready"
+            },
+            {
+              "id": "supervrun-md",
+              "title": "Super VRUN",
+              "console": "md",
+              "version": "1ac416b",
+              "file": "supervrun_md.bin",
+              "liteFile": "homebrew/supervrun-md/supervrun_md.bin",
+              "size": 2097152,
+              "sha256": "01ea957233ab9573f9996f224d696ef0acc286f0ff86dfdcaf32772f05c295a7",
+              "title_png": "title.png",
+              "gameplay_png": "gameplay.png",
+              "description": "Super VRUN on the Genesis, built with SGDK, with a battery save.",
+              "lite": true,
+              "desktop": "rom",
+              "status": "ready"
+            },
+            {
+              "id": "supervrun-dos",
+              "title": "Super VRUN DOS",
+              "console": "dos",
+              "version": "b0d5fce",
+              "file": "supervrun_dos_hdd.img",
+              "size": 33554432,
+              "extra": [
+                "SVRUN.EXE"
+              ],
+              "sha256": "773dd0444c262858e7b7e47eb7a682510cd204532f6072f7228f78667f756d33",
+              "title_png": "title.png",
+              "gameplay_png": "gameplay.png",
+              "description": "Super VRUN for MS-DOS with a software SNES picture chip and AdLib music, on a FreeDOS hard disk that boots straight into the game.",
+              "lite": false,
+              "desktop": "disk",
+              "status": "ready"
+            },
+            {
+              "id": "supervrun-95",
+              "title": "Super VRUN 95",
+              "console": "win95",
+              "version": "8736731",
+              "file": "SVRUN95.EXE",
+              "size": 1158656,
+              "sha256": "34d377a775301238361c505e9b82f7f8f6eeb086af7615237fd6111f7cfa1b8b",
+              "title_png": "title.png",
+              "description": "The Win32 port of Super VRUN DOS: one exe that runs on Windows 95 through 11.",
+              "lite": false,
+              "desktop": "exe",
+              "status": "ready"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
