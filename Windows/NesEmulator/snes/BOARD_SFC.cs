@@ -588,7 +588,9 @@ public sealed partial class BOARD_SFC : ISnesBus
     {
         if (channels == 0 || dmaRunning) return;
         dmaRunning = true;
+        bool nmiBefore = Cpu.NmiPendingNow;
         try { RunDmaChannels(channels); } finally { dmaRunning = false; }
+        if (!nmiBefore) Cpu.DeferNmiOneInstruction();
     }
 
     private void RunDmaChannels(byte channels)
