@@ -41,6 +41,7 @@ import catalog  # noqa: E402
 MD_VERSION = "-md2"
 SNES_VERSION = "-hr"   # snes: Mesen hi-res/interlace pictures read at their real size + boot-offset title row (release1 2026-12-12)
 GB_VERSION = "-gbpf"   # gb/gbc: reference pictures also compared up to colour relabelling (PFREE, release1 2026-12-12)
+GBC_VERSION = "-pb"    # gb + gbc: Mesen's pictures numbered from after its 13-frame boot as well, not only its input (mesen_t1.lua, release1 gb2)
 START_HOLD = {"md": 40}
 T1_VERSION = "t1-4"   # (md: BrokenNes pictures mapped onto Genplus-gx's colour ladder before comparing, see MD_LADDER) t1-4: NES input latch line241 (was line240 in t1-3: Lunar Pool / Death Race / Classic Concentration poll $4016 near 240:140 and read the next step early; line241 matches Mesen's inputPolled). t1-3: input latched at the same point on both sides + NES picture window fixed
 LATCH = os.environ.get("BNT1_LATCH", "line241")   # "frame" = the t1-2 behaviour (a frame of input skew vs Mesen)
@@ -356,7 +357,7 @@ def t2_movie_steps(path):
 
 
 def t1_version(console):
-    return T1_VERSION + MD_VERSION if console == "md" else T1_VERSION + GB_VERSION if console in ("gb", "gbc") else T1_VERSION + SNES_VERSION if console == "snes" else T1_VERSION
+    return T1_VERSION + MD_VERSION if console == "md" else T1_VERSION + GB_VERSION + GBC_VERSION if console in ("gb", "gbc") else T1_VERSION + SNES_VERSION if console == "snes" else T1_VERSION
 
 
 def generic_script(start, minutes, prefix=None, hold=8):
@@ -646,7 +647,9 @@ def check_nes(rec, minutes, keep_dir):
 # t1-5: Mesen 2.1.1 runs ~13 frames of its own CGB boot before a GBC game starts (no firmware); BrokenNes starts at the game.
 # Without this the deep-run review graded GBC "slower than Mesen" (Woody Woodpecker Racing +5 -> +21): every LCDC write is a
 # constant 13-14 frames later on Mesen, and the input reached Mesen's game 13 frames early.
-MESEN_BOOT = {"gbc": 13}
+# gb too (release1 gb2): Mesen 2.1.1's default model (Auto) plays a DMG cart in Color compatibility mode, with the same ~13-frame boot
+# (Link's Awakening, Donkey Kong Land graded Jank "title close but not the same" at f30-f180, OK with the offset applied)
+MESEN_BOOT = {"gbc": 13, "gb": 13}
 MESEN_CONSOLES = ("snes", "gb", "gbc", "sms", "gg")
 # BrokenNes SMS/GG pads: A=button 1, B=button 2, Start=the Game Gear Start, Select=the SMS Pause; Mesen names them one/two/pause
 MESEN_MAP = {"sms": "a=one,b=two,select=pause,start=", "gg": "a=one,b=two,start=pause,select="}   # Mesen 2.1.1 plays these; md needs another reference (not wired)
