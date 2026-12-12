@@ -22,7 +22,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "C72C4AE474385E68",
-                                     "audioHash":  "D208DB5C02F36D4A",
+                                     "audioHash":  "C48A7B9D522A6E5E",
                                      "framesRun":  600,
                                      "distinctColors":  80,
                                      "result":  "ok"
@@ -45,7 +45,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "CA18F5AE081D0C46",
-                                     "audioHash":  "C40DD3C5F8F8C7F2",
+                                     "audioHash":  "E14593F8460CB409",
                                      "framesRun":  1400,
                                      "distinctColors":  877,
                                      "result":  "ok"
@@ -68,7 +68,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "C1A9FB9D03A9514A",
-                                     "audioHash":  "5DB9DB5396751591",
+                                     "audioHash":  "265DACF05DFB543F",
                                      "framesRun":  2400,
                                      "distinctColors":  1042,
                                      "result":  "ok"
@@ -91,7 +91,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "8FDF786779D3C325",
-                                     "audioHash":  "7E97B3C9232FF516",
+                                     "audioHash":  "64383D9BCA383E64",
                                      "framesRun":  3600,
                                      "distinctColors":  1517,
                                      "result":  "ok"
@@ -116,7 +116,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "C1A9FB9D03A9514A",
-                                     "audioHash":  "5DB9DB5396751591",
+                                     "audioHash":  "265DACF05DFB543F",
                                      "framesRun":  2400,
                                      "distinctColors":  1042,
                                      "result":  "ok"
@@ -139,7 +139,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "C72C4AE474385E68",
-                                     "audioHash":  "3C0A456728190BD6",
+                                     "audioHash":  "C3C5EDB9998F3E3B",
                                      "framesRun":  600,
                                      "distinctColors":  80,
                                      "result":  "ok"
@@ -162,7 +162,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "6AD46E850A7CDACF",
-                                     "audioHash":  "07B9218F7BFD2A13",
+                                     "audioHash":  "2516303ADCF77E80",
                                      "framesRun":  1400,
                                      "distinctColors":  481,
                                      "result":  "ok"
@@ -185,7 +185,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "21ADEA923DA8AAD4",
-                                     "audioHash":  "0010C10D8E5A58D7",
+                                     "audioHash":  "D2C53B788CE2A998",
                                      "framesRun":  2400,
                                      "distinctColors":  639,
                                      "result":  "ok"
@@ -208,7 +208,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "63AA6B62A7D27F07",
-                                     "audioHash":  "03A02ED4DD39D511",
+                                     "audioHash":  "1606474AD4679020",
                                      "framesRun":  3600,
                                      "distinctColors":  742,
                                      "result":  "ok"
@@ -233,7 +233,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "21ADEA923DA8AAD4",
-                                     "audioHash":  "0010C10D8E5A58D7",
+                                     "audioHash":  "D2C53B788CE2A998",
                                      "framesRun":  2400,
                                      "distinctColors":  639,
                                      "result":  "ok"
@@ -241,5 +241,5 @@
                       "romSha256":  "65b03268afac296330e8ff8d60dd0825879e13ed658b37713c034a3bd074f1d7"
                   }
               ],
-    "goldenGeneratedUtc":  "2026-12-05T23:11:23Z"
+    "goldenGeneratedUtc":  "2026-12-12T21:17:09Z"
 }

@@ -1,4 +1,4 @@
-@* The Homebrew Library (replaces the ROM Manager table): shelves of game cards from wwwroot/homebrew/library.json
+@* The Homebrew Library (replaces the ROM Manager table): series cards -> game cards with inline platform buttons from wwwroot/homebrew/library.json
    (Homebrew/library.json in the repo, linked by Homebrew/Homebrew.targets), grouped by console, then "My ROMs": the
    uploaded / cached ROMs from IndexedDB (import, drag-drop onto #rom-table, delete, search as before).
    DOS and Windows 95 games are desktop-only: their cards say so and carry no file. *@
@@ -17,59 +17,51 @@
     <div class="hb-status small" role="status" aria-live="polite">@_status</div>
 }
 
-@if (_games == null)
+@if (_series == null)
 {
     <div class="small text-muted">@(_loadError ?? "Loading the library…")</div>
 }
-else
+else if (!string.IsNullOrWhiteSpace(Emu.RomSearch))
 {
-    @foreach (var shelf in Shelves())
+    var found = SearchGames().ToList();
+    @if (found.Count > 0)
     {
-        <section class="hb-shelf" aria-labelledby="@($"hb-shelf-{shelf.Key}")">
-            <h3 class="hb-shelf-title" id="@($"hb-shelf-{shelf.Key}")">@shelf.Label <span class="hb-count">@shelf.Games.Count</span></h3>
-            <ul class="hb-cards">
-                @foreach (var g in shelf.Games)
-                {
-                    var current = IsCurrent(g);
-                    <li class="hb-card @(current ? "hb-current" : "")" data-game="@g.Id">
-                        <div class="hb-shot">
-                            @if (g.TitlePng != null)
-                            {
-                                <img src="@($"homebrew/{g.Id}/{g.TitlePng}")" alt="@($"{g.Title} title screen")" loading="lazy" />
-                                @if (g.GameplayPng != null)
-                                {
-                                    <img class="hb-alt" src="@($"homebrew/{g.Id}/{g.GameplayPng}")" alt="" loading="lazy" />
-                                }
-                            }
-                            else
-                            {
-                                <div class="hb-noshot">@g.Title</div>
-                            }
-                        </div>
-                        <div class="hb-body">
-                            <div class="hb-badges">
-                                <span class="hb-badge hb-badge-console">@shelf.Label</span>
-                                <span class="hb-badge">@g.Version</span>
-                                @if (g.Status == "wip") { <span class="hb-badge hb-badge-warn">Work in progress</span> }
-                                else if (g.Status == "untested") { <span class="hb-badge hb-badge-warn">Untested</span> }
-                            </div>
-                            <h4 class="hb-card-title">@g.Title</h4>
-                            <p class="hb-desc">@g.Description</p>
-                            @if (g.LiteFile != null)
-                            {
-                                <button type="button" class="btn btn-sm btn-primary hb-play" disabled="@(_loading != null)" @onclick="(()=>PlayAsync(g))"
-                                        aria-label="@($"Play {g.Title} ({shelf.Label})")">@(_loading == g.Id ? "Loading…" : current ? "Playing" : "Play")</button>
-                            }
-                            else
-                            {
-                                <span class="hb-desktop-only small">In the BrokenNes desktop app</span>
-                            }
-                        </div>
-                    </li>
-                }
-            </ul>
+        <section class="hb-shelf" aria-labelledby="hb-shelf-found">
+            <h3 class="hb-shelf-title" id="hb-shelf-found">Games <span class="hb-count">@found.Count</span></h3>
+            <ul class="hb-cards">@foreach (var g in found) { @GameCard(g) }</ul>
         </section>
     }
+}
+else if (_view != null && _series.FirstOrDefault(x => x.Id == _view) is Series open)
+{
+    <section class="hb-shelf" aria-labelledby="hb-shelf-series">
+        <h3 class="hb-shelf-title" id="hb-shelf-series"><button type="button" class="btn btn-sm btn-outline-secondary hb-crumb" @onclick="(()=>_view=null)">Series</button> › @open.Title <span class="hb-count">@open.Games.Count games</span></h3>
+        <ul class="hb-cards">@foreach (var g in open.Games) { @GameCard(g) }</ul>
+    </section>
+}
+else
+{
+    <section class="hb-shelf" aria-labelledby="hb-shelf-series">
+        <h3 class="hb-shelf-title" id="hb-shelf-series">Series <span class="hb-count">@_series.Count</span></h3>
+        <ul class="hb-cards">
+            @foreach (var s in _series)
+            {
+                <li class="hb-card hb-series" data-series="@s.Id">
+                    <button type="button" class="hb-series-open" @onclick="(()=>_view=s.Id)" aria-label="@($"Open the {s.Title} series")">
+                        <div class="hb-shot">
+                            @if (s.Cover != null) { <img src="@($"homebrew/{s.Cover}")" alt="@($"{s.Title}")" loading="lazy" /> } else { <div class="hb-noshot">@s.Title</div> }
+                        </div>
+                        <div class="hb-body">
+                            <div class="hb-badges"><span class="hb-badge">@s.Developer</span></div>
+                            <h4 class="hb-card-title">@s.Title</h4>
+                            <p class="hb-desc">@s.Description</p>
+                            <span class="hb-count">@s.Games.Count games · @s.Games.Sum(g => g.Builds.Count) builds</span>
+                        </div>
+                    </button>
+                </li>
+            }
+        </ul>
+    </section>
 }
 
 <section class="hb-shelf hb-mine" aria-labelledby="hb-shelf-mine">
@@ -97,15 +89,19 @@ else
 @code {
     [Parameter, EditorRequired] public Emulator Emu { get; set; } = default!;
 
-    private sealed record Game(string Id, string Title, string Console, string Version, string? LiteFile, string? TitlePng, string? GameplayPng, string Description, string Status);
-    private sealed record Shelf(string Key, string Label, List<Game> Games);
+    // schema 2: series -> games -> builds (one build per platform); schema 1's flat games[] reads as one series
+    private sealed record Build(string Id, string Title, string Console, string Version, string? LiteFile, string? TitlePng, string? GameplayPng, string Status, bool Planned, string? Variant);
+    private sealed record Game(string Id, string Title, string Description, string? Cover, string? Gameplay, List<Build> Builds);
+    private sealed record Series(string Id, string Title, string Developer, string Description, string? Cover, List<Game> Games);
 
-    private List<Game>? _games;
-    private List<(string Key, string Label)> _consoles = new();
-    private string? _loadError, _loading, _status;
+    private List<Series>? _series;
+    private List<(string Key, string Label, string Short)> _consoles = new();
+    private string? _view, _loadError, _loading, _status;
+
+    private IEnumerable<Build> AllBuilds => _series?.SelectMany(s => s.Games).SelectMany(g => g.Builds) ?? Enumerable.Empty<Build>();
 
     /// <summary>Lite file keys of the library's games (the hero strip and tests use vrun.nes).</summary>
-    public IReadOnlyList<string> LiteKeys => _games?.Where(g => g.LiteFile != null).Select(g => g.LiteFile!).ToList() ?? new List<string>();
+    public IReadOnlyList<string> LiteKeys => AllBuilds.Where(b => b.LiteFile != null).Select(b => b.LiteFile!).ToList();
 
     protected override async Task OnInitializedAsync()
     {
@@ -115,51 +111,102 @@ else
             var json = await Http.GetStringAsync("homebrew/library.json");
             using var doc = JsonDocument.Parse(json);
             string? S(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-            _consoles = doc.RootElement.GetProperty("consoles").EnumerateArray().Select(c => (S(c, "key")!, S(c, "label")!)).ToList();
-            _games = doc.RootElement.GetProperty("games").EnumerateArray().Select(g => new Game(
-                S(g, "id")!, S(g, "title")!, S(g, "console")!, S(g, "version") ?? "",
-                g.TryGetProperty("lite", out var l) && l.ValueKind == JsonValueKind.True ? S(g, "liteFile") : null,
-                S(g, "title_png"), S(g, "gameplay_png"), S(g, "description") ?? "", S(g, "status") ?? "ready")).ToList();
+            _consoles = doc.RootElement.GetProperty("consoles").EnumerateArray().Select(c => (S(c, "key")!, S(c, "label")!, S(c, "short") ?? S(c, "label")!)).ToList();
+            Build B(JsonElement b) => new(S(b, "id")!, S(b, "title") ?? "", S(b, "console")!, S(b, "version") ?? "",
+                b.TryGetProperty("lite", out var l) && l.ValueKind == JsonValueKind.True ? S(b, "liteFile") : null,
+                S(b, "title_png"), S(b, "gameplay_png"), S(b, "status") ?? "ready", S(b, "status") == "planned" || S(b, "file") == null, S(b, "variant"));
+            Game G(JsonElement g, List<Build> builds)
+            {
+                var first = builds.FirstOrDefault(b => b.TitlePng != null);
+                return new(S(g, "id")!, S(g, "title")!, S(g, "description") ?? "", S(g, "cover") ?? (first != null ? $"{first.Id}/{first.TitlePng}" : null),
+                    first?.GameplayPng != null ? $"{first.Id}/{first.GameplayPng}" : null, builds);
+            }
+            if (doc.RootElement.TryGetProperty("series", out var series))
+                _series = series.EnumerateArray().Select(s => new Series(S(s, "id")!, S(s, "title")!, S(s, "developer") ?? "", S(s, "description") ?? "", S(s, "cover"),
+                    s.GetProperty("games").EnumerateArray().Select(g => G(g, g.GetProperty("builds").EnumerateArray().Select(B).ToList())).ToList())).ToList();
+            else
+                _series = new() { new Series("homebrew", "Homebrew", "", "", null, doc.RootElement.GetProperty("games").EnumerateArray().Select(g => G(g, new() { B(g) })).ToList()) };
         }
         catch (Exception ex) { _loadError = "The homebrew library list is missing from this build (" + ex.Message + ")."; }
     }
 
-    private IEnumerable<Shelf> Shelves()
+    private (string Label, string Short) ConsoleOf(string key)
+    {
+        foreach (var c in _consoles) if (c.Key == key) return (c.Label, c.Short);
+        return (key, key);
+    }
+
+    private IEnumerable<Game> SearchGames()
     {
         var q = Emu.RomSearch?.Trim() ?? "";
-        bool M(params string[] s) => q.Length == 0 || s.Any(x => x.Contains(q, StringComparison.OrdinalIgnoreCase));
-        foreach (var (key, label) in _consoles)
-        {
-            var games = _games!.Where(g => g.Console == key && M(g.Title, label, g.Description)).ToList();
-            if (games.Count > 0) yield return new Shelf(key, label, games);
-        }
+        bool M(string? x) => x != null && x.Contains(q, StringComparison.OrdinalIgnoreCase);
+        return _series!.SelectMany(s => s.Games.Where(g => M(g.Title) || M(g.Description) || M(s.Title)
+            || g.Builds.Any(b => M(b.Title) || M(ConsoleOf(b.Console).Label))));
     }
+
+    // a game card: its platform buttons are always inline; one that cannot run in Lite is greyed with the reason
+    private RenderFragment GameCard(Game g) => __builder =>
+    {
+        var single = g.Builds.Count == 1;
+        <li class="hb-card hb-game @(g.Builds.Any(IsCurrent) ? "hb-current" : "")" data-game="@g.Id">
+            <div class="hb-shot">
+                @if (g.Cover != null)
+                {
+                    <img src="@($"homebrew/{g.Cover}")" alt="@($"{g.Title} title screen")" loading="lazy" />
+                    @if (g.Gameplay != null) { <img class="hb-alt" src="@($"homebrew/{g.Gameplay}")" alt="" loading="lazy" /> }
+                }
+                else { <div class="hb-noshot">@g.Title</div> }
+            </div>
+            <div class="hb-body">
+                <div class="hb-badges"><span class="hb-badge">@g.Builds.Count platform@(single ? "" : "s")</span></div>
+                <h4 class="hb-card-title">@g.Title</h4>
+                <p class="hb-desc">@g.Description</p>
+                <div class="hb-plats" role="group" aria-label="@($"Platforms for {g.Title}")">
+                    @foreach (var b in g.Builds)
+                    {
+                        var c = ConsoleOf(b.Console);
+                        var why = b.Planned ? "coming soon" : b.LiteFile == null ? "desktop only" : null;
+                        var cur = IsCurrent(b);
+                        <button type="button" class="btn btn-sm hb-plat @(why == null ? "btn-primary" : "btn-outline-secondary")" data-build="@b.Id"
+                                disabled="@(why != null || _loading != null)" title="@($"{c.Label} · {b.Version}")" @onclick="(()=>PlayAsync(b))"
+                                aria-label="@(why != null ? $"{g.Title} on {c.Label}: {why}" : $"Play {g.Title} on {c.Label}")">
+                            @(_loading == b.Id ? "Loading…" : cur ? $"Playing · {c.Short}" : single && why == null ? $"Play · {c.Short}" : c.Short)
+                            @if (why != null) { <span class="hb-plat-note">@why</span> }
+                            else if (b.Status is "untested" or "wip") { <span class="hb-plat-note">@(b.Status == "wip" ? "WIP" : "untested")</span> }
+                            else if (b.Variant != null) { <span class="hb-plat-note">@b.Variant</span> }
+                        </button>
+                    }
+                </div>
+            </div>
+        </li>
+    };
 
     // the uploaded / cached ROMs (the built-ins are test.nes, the static screen, and the library's own games)
     private IEnumerable<BrokenNes.Models.RomOption> MyRoms() => Emu.FilteredRomOptionsPublic.Where(o => !o.BuiltIn);
 
-    private bool IsCurrent(Game g) => g.LiteFile != null && (string.Equals(Emu.Controller.CurrentRomName, g.LiteFile, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(Emu.Controller.CurrentRomName, System.IO.Path.GetFileName(g.LiteFile), StringComparison.OrdinalIgnoreCase));
+    private bool IsCurrent(Build b) => b.LiteFile != null && (string.Equals(Emu.Controller.CurrentRomName, b.LiteFile, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Emu.Controller.CurrentRomName, System.IO.Path.GetFileName(b.LiteFile), StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>Loads a library game (the console follows the ROM: LoadSelectedRomPublic fetches a non-.nes key and starts that console) and runs it.</summary>
+    /// <summary>Loads a library build by its id (the console follows the ROM: LoadSelectedRomPublic fetches a non-.nes key and starts that console) and runs it.</summary>
     public async Task PlayAsync(string id)
     {
-        var g = _games?.FirstOrDefault(x => x.Id == id);
-        if (g != null) await PlayAsync(g);
+        var b = AllBuilds.FirstOrDefault(x => x.Id == id);
+        if (b != null) await PlayAsync(b);
     }
 
-    private async Task PlayAsync(Game g)
+    private async Task PlayAsync(Build b)
     {
-        if (_loading != null || g.LiteFile == null) return;
-        _loading = g.Id; _status = null; StateHasChanged();
+        if (_loading != null || b.LiteFile == null) return;
+        var name = $"{b.Title} ({ConsoleOf(b.Console).Label})";
+        _loading = b.Id; _status = null; StateHasChanged();
         try
         {
-            Emu.Controller.RomFileName = g.LiteFile;
+            Emu.Controller.RomFileName = b.LiteFile;
             await Emu.LoadSelectedRomPublic();
             await Emu.StartAsync();
-            if (!string.IsNullOrEmpty(Emu.Controller.ErrorMessage)) _status = $"{g.Title}: {Emu.Controller.ErrorMessage}";
+            if (!string.IsNullOrEmpty(Emu.Controller.ErrorMessage)) _status = $"{name}: {Emu.Controller.ErrorMessage}";
         }
-        catch (Exception ex) { _status = $"Could not start {g.Title}: {ex.Message}"; }
+        catch (Exception ex) { _status = $"Could not start {name}: {ex.Message}"; }
         finally { _loading = null; StateHasChanged(); }
     }
 }

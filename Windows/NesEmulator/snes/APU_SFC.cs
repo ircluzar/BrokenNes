@@ -6,8 +6,12 @@ namespace NesEmulator.Snes;
 /// The SNES audio unit - SFC family: SPC700 (<see cref="SMP_SFC"/>) + S-DSP (<see cref="DSP_SFC"/>) +
 /// 64KB ARAM + three timers + the boot loader, behind the board's <see cref="ISnesApu"/> ports.
 ///
-/// Clocking: the unit has its own 24.576 MHz crystal; the SPC700 runs at 1.024 MHz and the DSP
-/// emits one stereo sample every 32 SPC cycles (32 kHz). <see cref="RunTo"/> converts the SNES
+/// Clocking: the unit has its own ceramic resonator, nominally 24.576 MHz, but real consoles run
+/// it fast: ~24.607 MHz, so the SPC700 runs at ~1.02528 MHz and the DSP emits one stereo sample
+/// every 32 SPC cycles (~32.04 kHz) - the rate bsnes and Mesen use (32040 x 32). The nominal
+/// 1.024 MHz made sound-program uploads run against the CPU at the wrong speed: An American Tail:
+/// Fievel Goes West finished its upload a few lines early, enabled its IRQ inside vblank (an
+/// instant NMI) and took a V-IRQ before its handler table was set, crashing into empty RAM. <see cref="RunTo"/> converts the SNES
 /// master clock exactly (integer math, no accumulated drift) and runs whole instructions until
 /// the audio unit has caught up.
 ///
@@ -97,17 +101,20 @@ public partial class APU_SFC : ISnesApu
 
     internal byte PeekCode(ushort a) => a >= 0xFFC0 && iplEnabled ? Ipl[a - 0xFFC0] : Aram[a];
 
+    /// <summary>The SPC700's clock (32040 Hz x 32, see the class notes).</summary>
+    public const long SpcHz = 1_025_280;
+
     /// <summary>Jump the unit's clock to the given SNES master clock without running it (a unit that sat parked while
     /// another one played, being swapped back in: it resumes from where it stopped instead of catching up the gap).</summary>
     public void SyncTo(long masterClock)
     {
-        long target = masterClock * 1_024_000 / 21_477_272;
+        long target = masterClock * SpcHz / 21_477_272;
         if (target > smpCycles) smpCycles = target;
     }
 
     public void RunTo(long masterClock)
     {
-        long target = masterClock * 1_024_000 / 21_477_272;
+        long target = masterClock * SpcHz / 21_477_272;
         if (smpCycles >= target) return;
         long t0 = SnesProfiler.Begin();
         while (smpCycles < target)
