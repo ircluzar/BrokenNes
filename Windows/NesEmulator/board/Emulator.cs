@@ -811,7 +811,7 @@ namespace BrokenNes
                     nesController.ErrorMessage = "NES emulator not initialized"; return; }
                 try { await JS.InvokeVoidAsync("nesInterop.ensureAudioContext"); } catch {}
                 Logger.LogInformation("Starting emulation");
-                nesController.IsRunning = true; nesController.ErrorMessage = SessionActive ? "" : (nes?.UnsupportedMapperMessage ?? ""); Status.Set(nesController.ErrorMessage != "" ? nesController.ErrorMessage : "Emulation running...");
+                nesController.IsRunning = true; nesController.ErrorMessage = SessionActive ? SessionLoadNotice : (nes?.UnsupportedMapperMessage ?? ""); Status.Set(nesController.ErrorMessage != "" ? nesController.ErrorMessage : "Emulation running...");
                 await StartClockAsync();
                 StateHasChanged();
             }
