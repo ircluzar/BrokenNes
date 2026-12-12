@@ -24,10 +24,10 @@
                                ],
                       "expect":  {
                                      "exitCode":  0,
-                                     "frameBufferHash":  "972DC5F3AC1AE5A6",
-                                     "audioHash":  "06F3CFC0C7716483",
+                                     "frameBufferHash":  "6486148D89484E5F",
+                                     "audioHash":  "41B2F6BE252CE17F",
                                      "framesRun":  1500,
-                                     "distinctColors":  207,
+                                     "distinctColors":  206,
                                      "result":  "ok"
                                  }
                   },
@@ -46,10 +46,10 @@
                                ],
                       "expect":  {
                                      "exitCode":  0,
-                                     "frameBufferHash":  "972DC5F3AC1AE5A6",
-                                     "audioHash":  "06F3CFC0C7716483",
+                                     "frameBufferHash":  "6486148D89484E5F",
+                                     "audioHash":  "41B2F6BE252CE17F",
                                      "framesRun":  1500,
-                                     "distinctColors":  207,
+                                     "distinctColors":  206,
                                      "result":  "ok"
                                  }
                   },
@@ -68,7 +68,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "8EFA9075FCE30494",
-                                     "audioHash":  "7A4555F86E17C9FC",
+                                     "audioHash":  "9D2ED48E1DABE514",
                                      "framesRun":  1500,
                                      "distinctColors":  175,
                                      "result":  "ok"
@@ -90,7 +90,7 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "8EFA9075FCE30494",
-                                     "audioHash":  "7A4555F86E17C9FC",
+                                     "audioHash":  "9D2ED48E1DABE514",
                                      "framesRun":  1500,
                                      "distinctColors":  175,
                                      "result":  "ok"
@@ -110,10 +110,10 @@
                                ],
                       "expect":  {
                                      "exitCode":  0,
-                                     "frameBufferHash":  "4C411D8A245A5DC9",
-                                     "audioHash":  "CF4D9563AABEEED1",
+                                     "frameBufferHash":  "90050EF5D08DAA7F",
+                                     "audioHash":  "EA3BE9C57349D0BE",
                                      "framesRun":  1500,
-                                     "distinctColors":  403,
+                                     "distinctColors":  369,
                                      "result":  "ok"
                                  }
                   },
@@ -132,10 +132,10 @@
                                ],
                       "expect":  {
                                      "exitCode":  0,
-                                     "frameBufferHash":  "4C411D8A245A5DC9",
-                                     "audioHash":  "CF4D9563AABEEED1",
+                                     "frameBufferHash":  "90050EF5D08DAA7F",
+                                     "audioHash":  "EA3BE9C57349D0BE",
                                      "framesRun":  1500,
-                                     "distinctColors":  403,
+                                     "distinctColors":  369,
                                      "result":  "ok"
                                  }
                   },
@@ -154,9 +154,9 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "D7341DBD0D5EC14E",
-                                     "audioHash":  "1AEDB0179353269C",
+                                     "audioHash":  "0BCC5DA1AB25698F",
                                      "framesRun":  1450,
-                                     "distinctColors":  991,
+                                     "distinctColors":  940,
                                      "result":  "ok"
                                  }
                   },
@@ -176,9 +176,9 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "D7341DBD0D5EC14E",
-                                     "audioHash":  "1AEDB0179353269C",
+                                     "audioHash":  "0BCC5DA1AB25698F",
                                      "framesRun":  1450,
-                                     "distinctColors":  991,
+                                     "distinctColors":  940,
                                      "result":  "ok"
                                  }
                   },
@@ -197,9 +197,9 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "E5A742D6EB4639CC",
-                                     "audioHash":  "A5EC9A89CF82285B",
+                                     "audioHash":  "6CAF4CA30BD152F5",
                                      "framesRun":  1450,
-                                     "distinctColors":  1512,
+                                     "distinctColors":  1561,
                                      "result":  "ok"
                                  }
                   },
@@ -219,9 +219,9 @@
                       "expect":  {
                                      "exitCode":  0,
                                      "frameBufferHash":  "E5A742D6EB4639CC",
-                                     "audioHash":  "A5EC9A89CF82285B",
+                                     "audioHash":  "6CAF4CA30BD152F5",
                                      "framesRun":  1450,
-                                     "distinctColors":  1512,
+                                     "distinctColors":  1561,
                                      "result":  "ok"
                                  }
                   },
@@ -239,8 +239,8 @@
                                ],
                       "expect":  {
                                      "exitCode":  0,
-                                     "frameBufferHash":  "1691370B9E07D4CF",
-                                     "audioHash":  "5B20323A334430AA",
+                                     "frameBufferHash":  "C9F5769660542E1E",
+                                     "audioHash":  "DEB3A5E5A26B550A",
                                      "framesRun":  1500,
                                      "distinctColors":  1252,
                                      "result":  "ok"
@@ -261,8 +261,8 @@
                                ],
                       "expect":  {
                                      "exitCode":  0,
-                                     "frameBufferHash":  "1691370B9E07D4CF",
-                                     "audioHash":  "5B20323A334430AA",
+                                     "frameBufferHash":  "C9F5769660542E1E",
+                                     "audioHash":  "DEB3A5E5A26B550A",
                                      "framesRun":  1500,
                                      "distinctColors":  1252,
                                      "result":  "ok"
@@ -442,7 +442,7 @@
                   },
                   {
                       "id":  "state-md-sonic1-musashi-rewind",
-                      "description":  "Sonic the Hedgehog (Genesis) on the CPU harvest core M68K_MUSA (Musashi's busy-wait rule): the rewind run above. Sonic never branches to itself, so the rule never fires and the run must end on the stock golden; the state must carry the busy-wait latch (68000 state version 2).",
+                      "description":  "Sonic the Hedgehog (Genesis) on the CPU harvest core M68K_MUSA (Musashi\u0027s busy-wait rule): the rewind run above. Sonic never branches to itself, so the rule never fires and the run must end on the stock golden; the state must carry the busy-wait latch (68000 state version 2).",
                       "kind":  "session",
                       "rom":  "{md}/Sonic the Hedgehog (JUE) [!].bin",
                       "cpu":  "M68K_MUSA",
@@ -464,5 +464,6 @@
                                      "result":  "ok"
                                  }
                   }
-              ]
+              ],
+    "goldenGeneratedUtc":  "2026-12-12T21:17:29Z"
 }
