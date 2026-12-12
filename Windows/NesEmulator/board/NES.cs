@@ -74,7 +74,7 @@ namespace NesEmulator
 		private enum CrashKind { Generic, UnsupportedMapper }
 		public enum CrashBehavior { RedScreen, IgnoreErrors, ImagineFix }
 		private CrashBehavior crashBehavior = CrashBehavior.RedScreen;
-		public void SetCrashBehavior(CrashBehavior behavior) { crashBehavior = behavior; if (behavior == CrashBehavior.IgnoreErrors) { crashed = false; crashInfo = string.Empty; if (bus?.cpu != null) bus.cpu.IgnoreInvalidOpcodes = true; } else if (bus?.cpu != null) { bus.cpu.IgnoreInvalidOpcodes = false; } }
+		public void SetCrashBehavior(CrashBehavior behavior) { crashBehavior = behavior; if (behavior == CrashBehavior.IgnoreErrors && crashKind != CrashKind.UnsupportedMapper) { crashed = false; crashInfo = string.Empty; if (bus?.cpu != null) bus.cpu.IgnoreInvalidOpcodes = true; } else if (bus?.cpu != null) { bus.cpu.IgnoreInvalidOpcodes = false; } }
 
 		// Host callback: when Imagine Fix is enabled and a crash or freeze is detected,
 		// NES will invoke this action with the current PC. The host can run the Imagine
@@ -270,6 +270,8 @@ namespace NesEmulator
 		// --- Public crash state helpers (for UI/debug) ---
 		public bool IsCrashed() => crashed;
 		public string GetCrashInfo() => crashInfo;
+		/// <summary>"Unsupported mapper N (name)." when the last LoadROM refused the cartridge's mapper (the red screen stays: Ignore Errors does not lift it, there is no game to run), else null.</summary>
+		public string? UnsupportedMapperMessage => crashed && crashKind == CrashKind.UnsupportedMapper ? crashInfo.Replace(" is not supported", "").Replace("Mapper ", "Unsupported mapper ") + "." : null;
 		public void ForceCrash(string reason = "Forced crash") {
 			crashed = true; crashInfo = reason; crashKind = CrashKind.Generic; RenderCrashScreen();
 		}
