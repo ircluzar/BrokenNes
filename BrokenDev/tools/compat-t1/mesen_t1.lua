@@ -85,6 +85,10 @@ emu.addEventCallback(function()
     logged = true
     local f = io.open(outDir .. "/start.txt", "w"); f:write("done=" .. done .. " hw=" .. tostring(hwFrame()) .. string.char(10)); f:close()
   end
-  if want[done] then writeShot(outDir .. "/m_" .. done .. ".raw") end
-  if done >= last then emu.stop(0) end
+  -- pictures are numbered from the game's own first frame too (release1 gb2 2026-12-12): before this only the input was shifted, so
+  -- m_f was BrokenNes's f-13 on GBC and t1.py's window (f-12..f+8) never reached the matching picture (Pokemon Gold/Silver title
+  -- "close but not the same", DKC "title differs", and the deep-run review's "GBC slower than Mesen" growth on static screens)
+  local pf = done - boot
+  if pf >= 0 and want[pf] then writeShot(outDir .. "/m_" .. pf .. ".raw") end
+  if pf >= last then emu.stop(0) end
 end, emu.eventType.endFrame)
