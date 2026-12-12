@@ -25,7 +25,7 @@ html, body {
     min-height: 100vh;
     margin: 0;
     padding: 0;
-    overflow-x: hidden; /* Prevent horizontal scroll */
+    overflow-x: clip; /* clip, not hidden: hidden makes these scroll containers and the sticky app menu (AppMenu .am-bar) scrolled away with the page */ /* Prevent horizontal scroll */
     box-sizing: border-box;
 }
 
@@ -357,9 +357,7 @@ canvas {
 }
 
 /* Loading progress */
-.loading-progress {
-    filter: hue-rotate(180deg) saturate(2);
-}
+.loading-progress { filter: none; } /* the old hue-rotate tinted the token panel brown */
 
 /* Simple centered loading layout */
 .loading-center {
@@ -368,7 +366,7 @@ canvas {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--nes-darker-bg, #000);
+    background: var(--bn-bg);
     z-index: 9999;
 }
 
@@ -390,13 +388,14 @@ canvas {
 }
 
 .loader-ring .lp-fill {
-    fill: #000;
-    stroke: #000;
+    fill: var(--bn-panel);
+    stroke: var(--bn-line);
+    stroke-width: 1;
 }
 
 .loading-progress-text {
     font-family: var(--bn-font);
-    color: #b80f1f; /* darker red */
+    color: var(--bn-accent);
     font-size: 3rem;
     text-align: center;
     line-height: 1;
@@ -1155,7 +1154,7 @@ code {
   flex-direction:column; 
   width: 100%;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
     position: relative;
     z-index: 5; /* Keep all app chrome and page content above background layers */
 }
@@ -1200,7 +1199,7 @@ code {
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 .app-footer { 
   text-align:center; 
@@ -1254,7 +1253,7 @@ code {
   }
   
   body, html {
-    overflow-x: hidden !important;
+    overflow-x: clip !important;
   }
   
   /* Fix Bootstrap utility classes that may cause overflow */
