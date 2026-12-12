@@ -45,3 +45,8 @@
 /* L3: the controller-standard plates (controls.css); a phone scales the plate to the sheet */
 .am-knobs { display: flex; justify-content: center; padding: 8px 6px 4px; }
 @media (max-width: 420px) { .am-knobs ::deep .bnc-plate { transform-origin: top center; } }
+/* shared-model items this app can't run: greyed with a tag (never hidden) - "Desktop app" or "Not yet" */
+.am-tag { margin-left: auto; flex: 0 0 auto; font-size: .68rem; padding: 1px 6px; border: 1px solid var(--bn-line); border-radius: 999px; color: var(--bn-dim); white-space: nowrap; }
+.am-row.am-unavail .am-text { color: #5d6b78; }
+.am-top.am-top-unavail { color: var(--bn-dim); }
+@media (min-width: 900px) { .am-tops { overflow-x: auto; scrollbar-width: none; } }

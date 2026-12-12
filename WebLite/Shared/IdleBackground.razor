@@ -1,0 +1,71 @@
+@* The desktop's backgrounds (Config > Backgrounds) behind the game picture: the shared generators in
+   Windows/NesEmulator/backgrounds run here in C#, liteBg.js scales their pixels into #bn-bg. Static ones draw once. *@
+@using NesEmulator.Backgrounds
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<canvas id="bn-bg" class="bn-bg-canvas" aria-hidden="true" data-want="@current"></canvas>
+
+@code {
+    public const string StoreKey = "bn_background";
+    /// <summary>Raised when Config > Backgrounds picks one (AppMenu calls Select).</summary>
+    public static IdleBackground? Instance { get; private set; }
+
+    private string current = BackgroundCatalog.Default;
+    private PixelBackground gen = new StaticGradientPixels();
+    private CancellationTokenSource? cts;
+    private int drawnVersion = -1;
+
+    public string Current => current;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        Instance = this;
+        try { current = await JS.InvokeAsync<string>("liteBg.get", StoreKey, BackgroundCatalog.Default); } catch { }
+        gen = BackgroundCatalog.Create(current);
+        cts = new CancellationTokenSource();
+        _ = Loop(cts.Token);
+    }
+
+    public async Task Select(string name)
+    {
+        current = name;
+        gen = BackgroundCatalog.Create(name);
+        drawnVersion = -1;
+        try { await JS.InvokeAsync<string>("liteBg.set", StoreKey, name); } catch { }
+        StateHasChanged();
+    }
+
+    private async Task Loop(CancellationToken ct)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        double last = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                double now = sw.Elapsed.TotalSeconds;
+                var g = gen;
+                g.Update(now - last);
+                last = now;
+                g.Refresh();
+                if (g.Pixels is { } px && g.Version != drawnVersion)
+                {
+                    drawnVersion = g.Version;
+                    await JS.InvokeAsync<bool>("liteBg.draw", px, g.PixelWidth, g.PixelHeight, g.Opacity);
+                }
+                await Task.Delay(50, ct);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (Exception ex) { Console.WriteLine("[IdleBackground] " + ex.Message); try { await Task.Delay(1000, ct); } catch { break; } }
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        cts?.Cancel();
+        if (Instance == this) Instance = null;
+        return ValueTask.CompletedTask;
+    }
+}

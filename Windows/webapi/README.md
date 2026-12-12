@@ -275,6 +275,7 @@ and into the bug capture (bug.json's `debugPort`, the movie's markers). The port
 
 | Verb | Route | Purpose |
 | --- | --- | --- |
+| GET | `/api/menu` | The menu bar as a tree with each item's shared-model id (Windows/NesEmulator/menu/AppMenuModel.Tree.cs, also rendered by Lite), plus `unmatched` (desktop items the tree lacks) and `missing` (tree items not on the desktop); UAT/entrypoints/menu-model-desktop.ps1 |
 | POST | `/api/ui/close-menus` | Close all open menus |
 | POST | `/api/ui/toggle-fullscreen` | Toggle fullscreen |
 | POST | `/api/ui/hide-menu` | Hide the native menu bar |

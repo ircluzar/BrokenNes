@@ -14,7 +14,9 @@ namespace NesEmulator
 		private Bus? bus;
 		private bool forceStatic = false; // when true, use null provider instead of PPU output
 		private INullProvider? currentNullProvider; // null provider for test ROM/no ROM scenarios
-		private string selectedNullProviderName = "TV Static"; // name of the selected null provider
+		private string selectedNullProviderName = PreferredNullProvider; // name of the selected null provider
+		/// <summary>The null provider a new NES starts with (Lite sets it from its Config > Null Providers choice; the desktop calls SetNullProvider).</summary>
+		public static string PreferredNullProvider { get; set; } = "TV Static";
 		private int staticFrameCounter = 0; // shared frame counter for null providers
 		
 		// --- Atomic savestate snapshot mechanism ---

@@ -10,8 +10,27 @@ namespace BrokenNes.Windows.WebApi
         /// <summary>
         /// Register UI Control API endpoints
         /// </summary>
+        /// <summary>Set by MainForm: the live menu bar against the shared menu model (MenuModelBinder.Dump).</summary>
+        public static Func<object>? MenuDump;
+
         private void RegisterUIEndpoints(WebApplication app)
         {
+            // GET /api/menu - the menu bar as a tree, each item with its shared-model id, plus the drift against the model
+            // (unmatched = desktop items the model lacks, missing = model items the desktop shows neither live nor greyed)
+            app.MapGet("/api/menu", () =>
+            {
+                var dump = MenuDump;
+                if (dump == null) return Results.BadRequest(new { success = false, error = "menu not built yet" });
+                try
+                {
+                    object? r = null;
+                    if (_uiControl != null && _uiControl.InvokeRequired) _uiControl.Invoke(() => { r = dump(); });
+                    else r = dump();
+                    return Results.Ok(r);
+                }
+                catch (Exception ex) { return Results.BadRequest(new { success = false, error = ex.Message }); }
+            });
+
             // POST /api/ui/close-menus - Close all open menus
             app.MapPost("/api/ui/close-menus", () =>
             {

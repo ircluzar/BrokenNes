@@ -95,6 +95,8 @@
             if (kind === 'speed' && lm._speedPanel && document.body.contains(lm._speedPanel.node)) lm._speedPanel.set('speed', Number(value) || 1);
         },
         isNarrow() { return window.matchMedia('(max-width: 899px)').matches; },
+        // the shared menu tree (AppMenuModel) and the ids Lite runs, for the menu check (UAT/lite/test-lite-menubar.mjs)
+        setModel(json, runnable) { try { lm.model = JSON.parse(json); lm.runnable = runnable || []; } catch (e) { console.warn('[liteMenu] model', e); } },
         openDebugViewer(which) { window.open('debug/viewers.html?lite=1' + (which ? '#' + which : ''), '_blank'); },
     };
     window.liteMenu = lm;

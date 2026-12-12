@@ -84,6 +84,7 @@
         </div>
         }
     <div class="screen-shell @(emu!.Controller.EmuScale == 0.5 ? "scale-50" : "scale-100")" id="screen-shell">
+            <IdleBackground />
             @if (!DisplayOnlyMode)
             {
             <div class="overlay-status small">

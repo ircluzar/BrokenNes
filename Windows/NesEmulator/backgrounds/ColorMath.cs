@@ -1,5 +1,6 @@
 using System;
 
+// Shared by the null providers and the background generators (both apps compile it).
 namespace BrokenNes.Windows.Rendering
 {
     internal static class ColorMath

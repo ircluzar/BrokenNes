@@ -465,6 +465,10 @@ namespace BrokenNes.Windows
             if (BuildBrokenDevMenu() is { } brokenDevMenu) menuStrip.Items.Insert(menuStrip.Items.IndexOf(helpMenu), brokenDevMenu);
             
             AddTimeflowMark(menuStrip);   // Timeflow's REC mark (shown only while recording)
+            // the shared menu tree (Lite renders the same one): name every item by its model id, add the model's items the desktop lacks (greyed)
+            RegisterMenuModelHandlers();
+            MenuModelBinder.Bind(menuStrip);
+            WebApi.WebApiServer.MenuDump = () => MenuModelBinder.Dump(menuStrip);
             this.MainMenuStrip = menuStrip;
             this.Controls.Add(menuStrip);
 

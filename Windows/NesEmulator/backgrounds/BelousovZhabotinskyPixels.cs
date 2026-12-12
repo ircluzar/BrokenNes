@@ -1,0 +1,117 @@
+// Shared pixel generator (Windows draws it through Direct2D, Lite through a canvas). Ported from
+// Windows/Rendering/Backgrounds/BelousovZhabotinskyBackground.cs by tools/port_bg.py; edit HERE, both apps pick it up.
+using System;
+using BrokenNes.Windows.Rendering;
+
+namespace NesEmulator.Backgrounds
+{
+    /// <summary>
+    /// Belousov-Zhabotinsky reaction simulation - chemical oscillator creating spiral waves
+    /// </summary>
+    public sealed class BelousovZhabotinskyPixels : PixelBackground
+    {
+        public override int PixelWidth => Width;
+        public override int PixelHeight => Height;
+        public override float Opacity => 0.56f;
+
+        private const int Width = 64;
+        private const int Height = 48;
+        private double time = 0.0;
+        private double timeSinceLastUpdate = 0.0;
+        private const double UpdateInterval = 0.06;
+        
+        private float[,] u, v;
+        
+        public BelousovZhabotinskyPixels()
+        {
+            u = new float[Width, Height];
+            v = new float[Width, Height];
+            
+            var rand = new Random(456);
+            for (int y = 0; y < Height; y++)
+            {
+                for (int x = 0; x < Width; x++)
+                {
+                    u[x, y] = (float)rand.NextDouble() * 0.1f;
+                    v[x, y] = (float)rand.NextDouble() * 0.05f;
+                }
+            }
+        }
+        
+        public override void Update(double deltaTime)
+        {
+            time += deltaTime * 0.16;
+            timeSinceLastUpdate += deltaTime;
+        }
+        
+        
+        
+        protected override void Regenerate()
+        {
+            if (timeSinceLastUpdate < UpdateInterval)
+                return;
+            
+            timeSinceLastUpdate = 0.0;
+            
+            // BZ reaction parameters
+            float Du = 0.082f;
+            float Dv = 0.041f;
+            float k = 0.06f;
+            float dt = 0.8f;
+            
+            var newU = new float[Width, Height];
+            var newV = new float[Width, Height];
+            
+            for (int y = 1; y < Height - 1; y++)
+            {
+                for (int x = 1; x < Width - 1; x++)
+                {
+                    float uVal = u[x, y];
+                    float vVal = v[x, y];
+                    
+                    // Laplacian
+                    float lapU = (u[x - 1, y] + u[x + 1, y] + u[x, y - 1] + u[x, y + 1] - 4.0f * uVal);
+                    float lapV = (v[x - 1, y] + v[x + 1, y] + v[x, y - 1] + v[x, y + 1] - 4.0f * vVal);
+                    
+                    // BZ kinetics
+                    float reaction = uVal * vVal;
+                    newU[x, y] = uVal + (Du * lapU + uVal * (1.0f - uVal) - vVal) * dt;
+                    newV[x, y] = vVal + (Dv * lapV + uVal - vVal * (1.0f + k)) * dt;
+                    
+                    newU[x, y] = Math.Clamp(newU[x, y], 0.0f, 1.0f);
+                    newV[x, y] = Math.Clamp(newV[x, y], 0.0f, 1.0f);
+                }
+            }
+            
+            u = newU;
+            v = newV;
+            
+            var pixelData = new byte[Width * Height * 4];
+            
+            for (int y = 0; y < Height; y++)
+            {
+                for (int x = 0; x < Width; x++)
+                {
+                    float value = u[x, y];
+                    
+                    // Crimson to scarlet
+                    float hue = 350.0f + value * 25.0f;
+                    float saturation = 0.65f + value * 0.25f;
+                    float lightness = 0.2f + value * 0.32f;
+                    
+                    var rgb = ColorMath.HslToRgb(hue, saturation, lightness);
+                    
+                    int offset = (y * Width + x) * 4;
+                    pixelData[offset + 0] = rgb.b;
+                    pixelData[offset + 1] = rgb.g;
+                    pixelData[offset + 2] = rgb.r;
+                    pixelData[offset + 3] = 255;
+                }
+            }
+            
+            Publish(pixelData);
+        }
+        
+        
+    }
+}

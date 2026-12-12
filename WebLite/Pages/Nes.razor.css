@@ -106,7 +106,7 @@
   position:relative; 
   aspect-ratio: var(--screen-aspect, 256/240); 
   width:100%; 
-  background:var(--bn-bg); 
+  background:transparent; /* the Config > Backgrounds canvas shows around a letterboxed picture, as on the desktop */
   display:flex; 
   align-items:center; 
   justify-content:center; 
@@ -1253,3 +1253,6 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
 .tools-panel { padding: 8px; }
 .tools-panel-title { font-weight: 600; margin-bottom: 6px; }
 .tools-panel-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Config > Backgrounds: the desktop's backgrounds drawn behind the picture (Shared/IdleBackground.razor) */
+.screen-shell { position: relative; isolation: isolate; }

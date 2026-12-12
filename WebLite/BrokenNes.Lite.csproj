@@ -193,16 +193,13 @@
     <Compile Include="..\Windows\Models\GameSave.cs"    Link="Models\GameSave.cs" />
     <Compile Include="..\Windows\Models\InputConfig.cs" Link="Models\InputConfig.cs" />
 
-    <!-- nullproviders/: only the 7 that don't `using BrokenNes.Windows.Rendering`. Discovery is
-         reflection-based so the rest are simply absent. At least one concrete provider MUST stay:
-         NullProviderRegistry throws on an empty list and NES.GetFrameBuffer() calls it. -->
-    <Compile Include="$(NesRoot)nullproviders\INullProvider.cs"            Link="NesEmulator\nullproviders\INullProvider.cs" />
-    <Compile Include="$(NesRoot)nullproviders\NullProviderRegistry.cs"     Link="NesEmulator\nullproviders\NullProviderRegistry.cs" />
-    <Compile Include="$(NesRoot)nullproviders\StaticNullProvider.cs"       Link="NesEmulator\nullproviders\StaticNullProvider.cs" />
-    <Compile Include="$(NesRoot)nullproviders\BlackNullProvider.cs"        Link="NesEmulator\nullproviders\BlackNullProvider.cs" />
-    <Compile Include="$(NesRoot)nullproviders\CloudsNullProvider.cs"       Link="NesEmulator\nullproviders\CloudsNullProvider.cs" />
-    <Compile Include="$(NesRoot)nullproviders\FireNullProvider.cs"         Link="NesEmulator\nullproviders\FireNullProvider.cs" />
-    <Compile Include="$(NesRoot)nullproviders\WaterRipplesNullProvider.cs" Link="NesEmulator\nullproviders\WaterRipplesNullProvider.cs" />
+    <!-- nullproviders/: all of them (their colour helper ColorMath moved into backgrounds/, so none needs the desktop's
+         Direct2D code any more). Discovery is reflection-based; LinkerConfig.xml keeps the types. -->
+    <Compile Include="$(NesRoot)nullproviders\*.cs" LinkBase="NesEmulator\nullproviders" />
+    <!-- backgrounds/: the desktop's backgrounds as shared pixel generators (Windows wraps them in Direct2D, Lite draws them in a canvas). -->
+    <Compile Include="$(NesRoot)backgrounds\*.cs" LinkBase="NesEmulator\backgrounds" />
+    <!-- menu/: the shared menu tree (AppMenuModel) both apps' menu bars come from. -->
+    <Compile Include="$(NesRoot)menu\*.cs" LinkBase="NesEmulator\menu" />
   </ItemGroup>
 
   <!-- WideMess milestone 6's game profiles (WideMess/profiles/*.json), built into the app: Emulator.WideMess.cs writes them into the browser's in-memory file system at start-up, where the shared
