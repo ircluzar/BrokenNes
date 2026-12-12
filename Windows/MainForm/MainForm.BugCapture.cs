@@ -207,6 +207,11 @@ namespace BrokenNes.Windows
                 Interlocked.Exchange(ref pcMouseButtons, buttons); Interlocked.Exchange(ref pcMouseDirty, 1);
             };
             server.SetBugCaptureEnabled = on => SetBugCaptureEnabled(on);
+            server.ReportProblem = async note =>
+            {
+                var t = (Task<(string?, string)>)Invoke(new Func<Task<(string?, string)>>(() => BuildProblemReportAsync(note)));
+                return await t;
+            };
             server.CaptureBug = async note =>
             {
                 // on the UI thread like the key (the capture reads the form's state), without the note box

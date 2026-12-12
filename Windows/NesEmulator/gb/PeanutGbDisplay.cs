@@ -108,7 +108,7 @@ internal sealed class PeanutGbDisplay : IGbForeignView
                 pixels[dispX] = (byte)BgPal((t1 & 1) | ((t2 & 1) << 1));
                 t1 >>= 1; t2 >>= 1; px++;
             }
-            windowClear++;
+            windowClear = (windowClear + 1) & 0xFF;   // Peanut-GB's window_clear is a uint8_t: it wraps (an LCD switched off mid-frame skips line 0's reset, so it kept counting past the 32-row map: fuzz IndexOutOfRange, release1 2026-12-12)
         }
 
         if ((lcdc & 0x02) != 0)

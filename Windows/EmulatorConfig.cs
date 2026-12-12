@@ -408,6 +408,10 @@ namespace BrokenNes.Windows
             }
         }
 
+        /// <summary>True once the one-time Z/X -> X/Z default migration has run for this config (see Load).</summary>
+        [JsonPropertyName("p1BindingDefaultsNormalized")]
+        public bool P1BindingDefaultsNormalized { get; set; }
+
         public bool NormalizePlayer1DefaultKeyboardBindings()
         {
             var changed = false;
@@ -542,7 +546,14 @@ namespace BrokenNes.Windows
                     {
                         // Migrate legacy bindings if needed
                         config.MigrateLegacyBindings();
-                        var bindingsChanged = config.NormalizePlayer1DefaultKeyboardBindings();
+                        // The old-default -> new-default key swap runs ONCE per config: a player who later binds A=Z, B=X on purpose keeps it (release 1 ux lane).
+                        var bindingsChanged = false;
+                        if (!config.P1BindingDefaultsNormalized)
+                        {
+                            config.NormalizePlayer1DefaultKeyboardBindings();
+                            config.P1BindingDefaultsNormalized = true;
+                            bindingsChanged = true;
+                        }
                         var coreDefaultsChanged = config.MigrateCoreDefaults();
                         // BrokenNes 1 -> 2: the emulator becomes the start screen (the campaign moves to the Legacy menu).
                         // A config written by BrokenNes 1 has no brokenNes2Migrated field, which reads as false here.
@@ -587,7 +598,7 @@ namespace BrokenNes.Windows
                 Console.WriteLine($"Error loading config: {ex.Message}");
             }
             
-            return new EmulatorConfig { CoreDefaultsVersion = CurrentCoreDefaultsVersion };
+            return new EmulatorConfig { CoreDefaultsVersion = CurrentCoreDefaultsVersion, P1BindingDefaultsNormalized = true };
         }
         
         /// <summary>

@@ -451,6 +451,7 @@ namespace BrokenNes.Windows
             
             var aboutItem = new ToolStripMenuItem("&About", null, About_Click);
             helpMenu.DropDownItems.Add(aboutItem);
+            AddReportProblemMenu(helpMenu);
             
             menuStrip.Items.Add(helpMenu);
 

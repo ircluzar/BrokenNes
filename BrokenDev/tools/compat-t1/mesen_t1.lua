@@ -48,6 +48,12 @@ local function writeShot(path)
   local sz = emu.getScreenSize and emu.getScreenSize() or nil
   local w = sz and sz.width or 256
   local h = sz and sz.height or (#buf // w)
+  -- SNES hi-res / interlace (release1 2026-12-12): the buffer can be 512 wide (x 2 high) while getScreenSize still says 256 x h;
+  -- writing it as 256-wide rows made a picture 2-4x too tall whose centre crop t1.py compared (Doom / Judge Dredd legal screens
+  -- graded Broken). Take the real size from the buffer length.
+  if sz and sz.height and #buf == 4 * w * sz.height then w = 2 * w; h = 2 * sz.height
+  elseif sz and sz.height and #buf == 2 * w * sz.height then w = 2 * w; h = sz.height
+  else h = #buf // w end
   local parts = {}
   for i = 1, w * h, 256 do
     local k = math.min(256, w * h - i + 1)
