@@ -42,6 +42,8 @@ public sealed partial class I386
         public uint[] Pages = Array.Empty<uint>(), Gens = Array.Empty<uint>();   // the 4 KB pages Bytes come from, and their code write generations when last checked
         public uint Epoch = 0xffffffff;   // _memEpoch when last checked (FFFFFFFF: never: compare the bytes)
         public bool SpecFail;
+        public bool Super, Want; public int Heat, Asked;   // X86_SUPERB (I386.Super.cs): a superblock; its ticks, asked for a superblock
+        public uint[]? Waited;   // the addresses that were set to wait for it, when fewer of them made it into the code
         public AhRec? Ah;   // X86_AHEAD (I386.Ahead.cs): what a hot list keeps of it
         public uint SegKey = 0xffffffff;   // the JSegKey its last full segment check passed with (segment generation)   // its segment specialization no longer held at a run: compiled again without it
     }
@@ -156,6 +158,7 @@ public sealed partial class I386
             {
                 if (!code.SpecFail && JitSame(code))
                 {
+                    if (SuperTier && code.Want) { SuperAsk(code, en.K); code = _jcd[ji]!; }   // (X86_JITSYNC: the superblock may be here already)
                     _jitCur = code;
                     if (PcMachine.TimeProbe) return JitRunTimed(code, en.K);
                     if (!JitStats) return code.Fn(this, en.K);
@@ -707,11 +710,11 @@ public sealed partial class I386
         var fall = _jcFall; fall.Clear();
         todo.Enqueue(start);
         bool anyCompiled = false;
-        SuperInfo? sup = null;
-        if (SuperB && pg && !_c16 && !UsePend && !JcOn)
+        SuperInfo? sup = null; bool tried = false;
+        if (SuperB && (!SuperTier || _jitPending < SuperBusy) && pg && !_c16 && !UsePend && !JcOn)
         {   // X86_SUPERB (I386.Super.cs): the region through its calls and across pages; nothing followed = the plain walk below
-            sup = SuperGather(start, pg, found, ref anyCompiled);
-            if (sup == null) { found.Clear(); seen.Clear(); fall.Clear(); anyCompiled = false; }
+            sup = SuperGather(start, Ip, pg, found, ref anyCompiled);
+            if (sup == null) { found.Clear(); seen.Clear(); fall.Clear(); anyCompiled = false; tried = true; }
         }
         while (sup == null && todo.Count > 0 && found.Count < JitMaxInstr)
         {
@@ -732,7 +735,19 @@ public sealed partial class I386
             if (e.Folds) todo.Enqueue(end + 2 + e.FoldRel);
         }
         if (!anyCompiled) { en.Failed = true; return; }
-        found.Sort((x, y) => x.pa.CompareTo(y.pa));
+        if (sup == null) { JitOrder(found); found.Sort((x, y) => x.pa.CompareTo(y.pa)); }
+        JitBuild(start, key, pg, found, sup, false, tried);
+    }
+
+    private readonly List<uint> _jcOrder = new();
+    /// <summary>Keep the order the instructions were found in (the start first): a region too big for the .NET optimiser loses its last ones.</summary>
+    private void JitOrder(List<(uint pa, DEntry e)> found) { _jcOrder.Clear(); foreach (var f in found) _jcOrder.Add(f.pa); }
+
+    /// <summary>The region's bytes, assumptions and code (in the background, or at once with X86_JITSYNC). <paramref name="up"/>: a superblock that
+    /// takes the place of a block that goes on running meanwhile (nothing waits for it).</summary>
+    private void JitBuild(uint start, ulong key, bool pg, List<(uint pa, DEntry e)> found, SuperInfo? sup, bool up, bool tried = false)
+    {
+        ref var en = ref _je[JitIndex(start)];
         var pas = new uint[found.Count]; var ins = new DEntry[found.Count];
         for (int i = 0; i < pas.Length; i++) { pas[i] = found[i].pa; ins[i] = found[i].e; }
         // the byte ranges the code depends on: each instruction, plus the JZ / JNZ a CMP / TEST folds with
@@ -753,8 +768,9 @@ public sealed partial class I386
         {
             Start = start, Count = pas.Length, C16 = _c16, Pg = pg, Bytes = bytes,
             RunAt = ranges.Select(r => (int)r.a).ToArray(), RunLen = ranges.Select(r => (int)(r.b - r.a)).ToArray(),
-            Addrs = pas,
+            Addrs = pas, Super = sup != null, Asked = tried ? 1 : 0,
         };
+        var order = _jcOrder.ToArray();
         JitStamp(code);   // (a store to these bytes from now on moves their pages on: the install compares them then)
         uint lo = ranges[0].a, hi = ranges[^1].b;
         bool c16 = _c16, ioMem = _ioMem;
@@ -767,15 +783,15 @@ public sealed partial class I386
         int[]? xc = jc?.Extra;
         if (!JitAsync)
         {
-            try { code.Fn = jc?.Hit ?? Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc, sup: sup); code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }   // (entry -1: only compiles it, the .NET JIT, and declines)
-            catch (Exception) { en.Failed = true; return; }
+            try { code.Fn = jc?.Hit ?? EmitFit(code, order, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc, sup); code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }   // (entry -1: only compiles it, the .NET JIT, and declines)
+            catch (Exception) { if (!up) en.Failed = true; return; }
             JitInstall(code, key);
             return;
         }
         // in the background: the interpreter runs this code meanwhile (it does exactly what the compiled code will do, so when the
         // compiled code takes over changes nothing but the speed); the result is installed by the CPU's own thread, between batches
         // every address of the region waits for it (else each would get hot and ask for its own region meanwhile)
-        foreach (uint pa in pas)
+        if (!up) foreach (uint pa in pas)
         {
             int ji = JitIndex(pa);
             ref var e = ref _je[ji];
@@ -783,20 +799,45 @@ public sealed partial class I386
             if (e.Start == pa && e.C16 == c16 && e.Pg == pg && _jcd[ji] != null) continue;
             e.Start = pa; e.C16 = c16; e.Pg = pg; _jcd[ji] = null; e.Failed = false; e.Pending = true;
         }
-        en.Pending = true;
+        if (!up) en.Pending = true;
         if (JitWatch != 0 && pas.Contains(JitWatch)) Console.Error.WriteLine($"jw: post region {start:X8} n {pas.Length}");
-        _jitPending++; JitHotUpdate(); JitPosted++; JitInstrCompiled += pas.Length;
-        if (!_jitSeenKeys.Add(key)) JitRecompiles++;
-        if (JitHotQ) en.Visits = 0;
-        JitWorker.Post(this, start, () =>
+        if (up) _superPend++; else { _jitPending++; JitHotUpdate(); }
+        JitPosted++; JitInstrCompiled += pas.Length;
+        if (!_jitSeenKeys.Add(key) && !up) JitRecompiles++;
+        if (JitHotQ && !up) en.Visits = 0;
+        void Work()
         {
             if (JitDelay > 0) { int ms; lock (_jitDelayRng) ms = _jitDelayRng.Next(4); if (ms > 0) System.Threading.Thread.Sleep(ms); }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { code.Fn = jc?.Hit ?? Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc, sup: sup); System.Threading.Interlocked.Add(ref JitBuildTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0); code.Fn(this, -1); if (JitDelay > 0) for (int r = 0; r < 2000; r++) code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }
+            try { code.Fn = jc?.Hit ?? EmitFit(code, order, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc, sup); System.Threading.Interlocked.Add(ref JitBuildTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0); long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); code.Fn(this, -1); if (JitOptOn) JitOptMs(code.Fn, t1); if (JitDelay > 0) for (int r = 0; r < 2000; r++) code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }
             catch (Exception ex) { code.Fn = null!; if (JitStats) Console.Error.WriteLine($"jit: {start:X8} failed: {ex.GetType().Name} {ex.Message} at {ex.StackTrace?.Replace(Environment.NewLine, " | ")}"); }
             System.Threading.Interlocked.Add(ref JitEmitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
-            _jitDone.Enqueue((code, key));
-        });
+            _jitDone.Enqueue((code, key, up));
+        }
+        if (up) JitWorker.PostLow(Work); else JitWorker.Post(this, start, Work);
+    }
+
+    /// <summary>The .NET JIT gives up its optimiser for a method over one of its limits. The one that bites here is 2000 basic blocks (X86_JITOPT, I386.JitOpt.cs,
+    /// AoE + StarCraft 2026-12-11: every method up to 37.7 KB of IL was optimised, every one from 37.9 KB on was not: twice the native bytes per guest instruction).
+    /// X86_JITILMAX: the IL bytes a region may have (0 = any); one over it loses the instructions found last until it fits.</summary>
+    private static readonly int JitIlMax = int.TryParse(Environment.GetEnvironmentVariable("X86_JITILMAX"), out int jim) ? jim : 36000;
+    public static long JitShrunk;
+    private JitFn EmitFit(JitCode code, uint[] order, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, int[]? xc, SuperInfo? sup)
+    {
+        for (;;)
+        {
+            var fn = Emit(code.Start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, out int il, xc, sup: sup);
+            int n = pas.Length;
+            if (JitIlMax == 0 || il <= JitIlMax || n <= 8 || xc != null) return fn;
+            int m = Math.Clamp((int)((long)n * JitIlMax / il * 31 / 32), 8, n - 1);
+            System.Threading.Interlocked.Increment(ref JitShrunk);
+            var keep = new HashSet<uint>(order.AsSpan(0, m).ToArray());
+            var at = Enumerable.Range(0, n).Where(k => keep.Contains(pas[k])).ToArray();
+            if (sup != null) sup = sup.Take(at);
+            code.Waited ??= pas;
+            pas = Array.ConvertAll(at, k => pas[k]); ins = Array.ConvertAll(at, k => ins[k]);
+            code.Addrs = pas; code.Count = pas.Length;
+        }
     }
 
     private void JitInstall(JitCode code, ulong key)
@@ -817,28 +858,28 @@ public sealed partial class I386
         if (JitDelay > 0) { int r; lock (_jitDelayRng) r = _jitDelayRng.Next(JitDelay); if (r != 0) return; }   // X86_JITDELAY: install at a random later batch
         while (_jitDone.TryDequeue(out var d))
         {
-            _jitPending--; JitHotUpdate();
-            var (code, key) = d;
+            var (code, key, up) = d;
+            if (up) _superPend--; else { _jitPending--; JitHotUpdate(); }
             bool ok = code.Fn != null && JitSame(code);
             if (JitWatch != 0 && code.Addrs.Contains(JitWatch)) Console.Error.WriteLine($"jw: drain region {code.Start:X8} ok {ok} fn {code.Fn != null}");
-            foreach (uint pa in code.Addrs)
+            if (!up) foreach (uint pa in code.Waited ?? code.Addrs)
             {   // the addresses that waited for it: interpreted again, counted again from 0 (a failed start: never again)
                 ref var e = ref _je[JitIndex(pa)];
                 if (!e.Used || e.Start != pa || e.C16 != code.C16 || e.Pg != code.Pg || !e.Pending) continue;
                 e.Pending = false; e.Visits = 0;
                 if (code.Fn == null && pa == code.Start) e.Failed = true;
             }
-            if (ok) JitInstall(code, key); else JitDropped++;
+            if (ok) JitInstall(code, key); else { JitDropped++; if (up) SuperDropped++; }
         }
     }
 
     /// <summary>Wait for the background compiler, then install what it made (tests: the same blocks as a synchronous compile).</summary>
     public void JitFlush()
     {
-        while (_jitPending > 0) { System.Threading.Thread.Yield(); JitDrain(); }
+        while (_jitPending + _superPend > 0) { System.Threading.Thread.Yield(); JitDrain(); }
     }
 
-    private readonly System.Collections.Concurrent.ConcurrentQueue<(JitCode, ulong)> _jitDone = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(JitCode, ulong, bool)> _jitDone = new();
     /// <summary>X86_JITDELAY=N (tests): the background compiler sleeps 0-3 ms per block, repeats its trial call 2000 times (it must not touch the
     /// running CPU) and each drain installs only 1 time in N, so compiled
     /// code takes over at random moments (the jit-parity gate's async-vs-NOJIT run: async JIT must be exact whatever the timing).</summary>
@@ -871,7 +912,11 @@ public sealed partial class I386
     {
         // newest first: the block hot right now matters more than one queued while a burst of new code went by
         private static readonly System.Collections.Concurrent.BlockingCollection<Action> Q = new(new System.Collections.Concurrent.ConcurrentStack<Action>());
-        private static readonly List<(I386 cpu, uint start, Action a)> HQ = new();
+        /// <summary>Superblocks (I386.Super.cs): only when no normal region waits (TakeFromAny looks at Q first).</summary>
+        private static readonly System.Collections.Concurrent.BlockingCollection<Action> Low = new(new System.Collections.Concurrent.ConcurrentQueue<Action>());
+        private static readonly System.Collections.Concurrent.BlockingCollection<Action>[] QAll = { Q, Low };
+        public static void PostLow(Action a) { if (JitHotQ) Post(null, 0, a); else Low.Add(a); }
+        private static readonly List<(I386? cpu, uint start, Action a)> HQ = new();
         private static readonly System.Threading.SemaphoreSlim HSem = new(0);
         public static readonly int Threads = int.TryParse(Environment.GetEnvironmentVariable("X86_JITTHREADS"), out int jt) ? Math.Max(1, jt) : Math.Clamp(Math.Min(Environment.ProcessorCount / 2, Environment.ProcessorCount - 2), 1, 6);
         /// <summary>The compilers run below normal priority (a game load's ~1000 regions must not starve the CPU / sound threads);
@@ -881,7 +926,7 @@ public sealed partial class I386
         {
             // half the host threads (at most 6): a game's start asks for ~1000 blocks at once
             for (int i = 0; i < Threads; i++)
-                new System.Threading.Thread(() => { if (JitHotQ) for (;;) TakeHot()(); else foreach (var a in Q.GetConsumingEnumerable()) a(); })
+                new System.Threading.Thread(() => { if (JitHotQ) for (;;) TakeHot()(); else if (SuperTier) for (;;) { System.Collections.Concurrent.BlockingCollection<Action>.TakeFromAny(QAll, out var a); a!(); } else foreach (var a in Q.GetConsumingEnumerable()) a(); })
                 { IsBackground = true, Name = "x86 block compiler", Priority = NormalPrio ? System.Threading.ThreadPriority.Normal : System.Threading.ThreadPriority.BelowNormal }.Start();
         }
         /// <summary>Compile one waiting region on the caller's thread (X86_AHEADWAIT); false = nothing waits.</summary>
@@ -892,12 +937,12 @@ public sealed partial class I386
             lock (HQ)
             {
                 int best = HQ.Count - 1, bh = int.MinValue;
-                for (int i = HQ.Count - 1; i >= 0; i--) { int h = HQ[i].cpu.JitPendingHeat(HQ[i].start); if (h > bh) { bh = h; best = i; } }
+                for (int i = HQ.Count - 1; i >= 0; i--) { int h = HQ[i].cpu is I386 c ? c.JitPendingHeat(HQ[i].start) : -2; if (h > bh) { bh = h; best = i; } }
                 var a = HQ[best].a; HQ.RemoveAt(best);
                 return a;
             }
         }
-        public static void Post(I386 cpu, uint start, Action a)
+        public static void Post(I386? cpu, uint start, Action a)
         {
             if (!JitHotQ) { Q.Add(a); return; }
             lock (HQ) HQ.Add((cpu, start, a));
@@ -926,15 +971,17 @@ public sealed partial class I386
             int ji = JitIndex(pa);
             ref var e = ref _je[ji];
             e.Used = true;
-            if (pa != code.Start && e.Start == pa && e.C16 == code.C16 && e.Pg == code.Pg && _jcd[ji] is JitCode ec && ec.Start == pa) continue;   // keep a region that starts there itself
+            if (pa != code.Start && e.Start == pa && e.C16 == code.C16 && e.Pg == code.Pg && _jcd[ji] is JitCode ec && ec.Start == pa
+                && !(SuperTier && code.Super && !ec.Super)) continue;   // keep a region that starts there itself (not a normal one under a superblock that tiered up: it takes over)
             e.Start = pa; e.C16 = code.C16; e.Pg = code.Pg; e.Failed = false; e.Pending = false; _jcd[ji] = code; e.K = (ushort)k;
         }
     }
 
-    private JitFn Emit(uint start, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec,
+    private JitFn Emit(uint start, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, out int ilBytes,
         int[]? extraCost = null, System.Reflection.Emit.ModuleBuilder? into = null, string? intoName = null, bool intoOpt = false, SuperInfo? sup = null)
     {   // (extraCost: JitExtraCost per instruction, taken on the CPU's thread; into: emit a static method into that module instead, X86_JITCACHE, I386.JitCache.cs)
         var mm = JitMethods.Value;
+        string? optName = null;
         DynamicMethod? dm = null; System.Reflection.Emit.TypeBuilder? tb = null;
         ILGenerator il;
         if (into != null)
@@ -953,7 +1000,8 @@ public sealed partial class I386
         }
         else
         {
-            dm = new DynamicMethod("x86blk", typeof(int), new[] { typeof(I386), typeof(int) }, typeof(I386), true);
+            if (JitOptOn) optName = $"x86blk_{System.Threading.Interlocked.Increment(ref _jitOptN)}";
+            dm = new DynamicMethod(optName ?? "x86blk", typeof(int), new[] { typeof(I386), typeof(int) }, typeof(I386), true);
             il = dm.GetILGenerator();
         }
         var ip0 = il.DeclareLocal(typeof(uint));   // the Ip of the region's start address
@@ -2081,10 +2129,12 @@ public sealed partial class I386
             Ld0(); Ld(ip0); Ld(xOff); Op(OpCodes.Add); Ld(ip0); Ld(xNext!); Op(OpCodes.Add); Ld(cyc); Ld(st); Call("JExitLink"); il.Emit(OpCodes.Ret);
         }
         if (n > 0) { System.Threading.Interlocked.Add(ref JitIlKind[62], il.ILOffset - ilK0); System.Threading.Interlocked.Increment(ref JitIlKindN[62]); }
+        ilBytes = il.ILOffset;
         System.Threading.Interlocked.Add(ref JitIlBytes, il.ILOffset);
         if (sup != null && il.ILOffset > SuperMaxIl) SuperMaxIl = il.ILOffset;
         if (into != null) { tb!.CreateType(); return null!; }
         if (tb != null) return (JitFn)tb.CreateType()!.GetMethod("x86blk")!.CreateDelegate(typeof(JitFn));
+        if (optName != null) JitOptNote(optName, il, start, n, il.DeclareLocal(typeof(int)).LocalIndex, sup != null);
         return (JitFn)dm!.CreateDelegate(typeof(JitFn));
     }
     /// <summary>X86_JITTIER: compile blocks as emitted-type methods (tiered: quick first, optimized when hot) instead of DynamicMethods.</summary>

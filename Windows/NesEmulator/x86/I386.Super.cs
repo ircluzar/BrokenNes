@@ -1,6 +1,6 @@
 // Intel 80386 / 80486 core: cross-page superblocks for the block compiler (our own addition, not in tiny386; ticket X86-JIT M1).
 //
-// X86_SUPERB=1 (opt-in): a compiled region (I386.Jit.cs) also goes on through direct CALLs into their target, through near jumps onto another
+// X86_SUPERB=1 (opt-in until a certified A/B; uncertified i3 x10 2026-12-11: warm AoE -3.8%, StarCraft -7.3%, cold and boot neutral, C:/BrokenNes-work/cog/X86-JIT/MODEL.md 8b): a compiled region (I386.Jit.cs) also goes on through direct CALLs into their target, through near jumps onto another
 // page, and through the RETs that return to a CALL of the same region. The CALL still pushes, the RET still pops (and its address is compared
 // with the region's return sites), every instruction still has its own budget test, clock and faults: only the trip out of the compiled code,
 // through Exec1's fetch, and into the next block is left out. 32-bit code with paging on only.
@@ -24,7 +24,7 @@ public sealed partial class I386
     private static readonly int SuperMax = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERBMAX"), out int sm) ? Math.Clamp(sm, 8, 400) : 128;
     /// <summary>Superblock statistics: regions built as superblocks, the pages / followed calls / return edges in them.</summary>
     public long SuperRegions, SuperPages, SuperCalls, SuperRets;
-    public string SuperStat() => $"superb: regions {SuperRegions} of {JitPosted} pages {SuperPages} calls {SuperCalls} ret-edges {SuperRets} max-il {SuperMaxIl}";
+    public string SuperStat() => $"superb: regions {SuperRegions} of {JitPosted} pages {SuperPages} calls {SuperCalls} ret-edges {SuperRets} max-il {SuperMaxIl} cut {JitShrunk}" + (SuperTier ? $" asks {SuperAsks} none {SuperNone} dropped {SuperDropped}" : "");
     public static int SuperMaxIl;
 
     /// <summary>Tests: this core never runs compiled code (the reference of a lockstep run in one process).</summary>
@@ -37,6 +37,15 @@ public sealed partial class I386
         public int[] CallTo = Array.Empty<int>();     // a followed CALL: the instruction it goes to, else -1
         public int[][] RetTo = Array.Empty<int[]>();  // a RET: the return sites in the region it may go back to
         public Dictionary<uint, int> At = new();      // Ip offset -> instruction
+        /// <summary>The same region with only these instructions (their old indices, in order).</summary>
+        public SuperInfo Take(int[] at)
+        {
+            var to = new Dictionary<int, int>(); for (int i = 0; i < at.Length; i++) to[at[i]] = i;
+            var s = new SuperInfo { D = Array.ConvertAll(at, k => D[k]), CallTo = Array.ConvertAll(at, k => CallTo[k] >= 0 && to.TryGetValue(CallTo[k], out int j) ? j : -1),
+                RetTo = Array.ConvertAll(at, k => RetTo[k].Where(to.ContainsKey).Select(x => to[x]).ToArray()) };
+            foreach (var (ip, k) in At) if (to.TryGetValue(k, out int j)) s.At[ip] = j;
+            return s;
+        }
     }
 
     /// <summary>The physical address of linear address <paramref name="la"/> if the next fetch there would hit the TLB and cache its page
@@ -67,11 +76,11 @@ public sealed partial class I386
         return e.Used && e.Start == pa && !e.Failed && (_jcd[ji] != null || e.Pending || e.Visits >= JitHot / 4);
     }
 
-    /// <summary>The region of <paramref name="start"/> (the CPU is at it: Ip) with its calls and cross-page jumps followed. Fills <paramref name="found"/>
+    /// <summary>The region of <paramref name="start"/> (at offset <paramref name="ip"/> of CS, its page in the TLB) with its calls and cross-page jumps followed. Fills <paramref name="found"/>
     /// as JitCompile's own walk does; null when nothing was followed (a plain region: compiled as always).</summary>
-    private SuperInfo? SuperGather(uint start, bool pg, List<(uint pa, DEntry e)> found, ref bool anyCompiled)
+    private SuperInfo? SuperGather(uint start, uint ip, bool pg, List<(uint pa, DEntry e)> found, ref bool anyCompiled)
     {
-        uint lin0 = SegBase[SEG_CS] + Ip;
+        uint lin0 = SegBase[SEG_CS] + ip;
         var dOf = new Dictionary<uint, uint> { [start >> 12] = 0u - start };   // physical page -> D
         var seen = _jcSeen; var fall = _jcFall;
         var todo = new Queue<uint>(); todo.Enqueue(start);
@@ -121,6 +130,7 @@ public sealed partial class I386
             if (ret >> 12 == from >> 12) todo.Enqueue(ret);
         }
         if (crossed == 0) return null;
+        JitOrder(found);
         found.Sort((x, y) => x.pa.CompareTo(y.pa));
         return SuperLink(found, dOf, calls);
     }
@@ -164,5 +174,44 @@ public sealed partial class I386
         for (int k = 0; k < n; k++) si.RetTo[k] = rets[k]?.ToArray() ?? Array.Empty<int>();
         SuperRegions++; SuperPages += pages.Count;
         return si;
+    }
+
+    // ---- tier-up: a normal block first, the superblock only for what is proven hot, on the background compiler's spare time
+    /// <summary>X86_SUPERTIER=1 (opt-in, the first step of a background optimiser; it did NOT win, DIAMOND 2026-12-11 interleaved x5: AoE warm -0.4% vs off
+    /// where at-once gave -4.0%, cold +3.5% AoE / +3.7% Win98 boot; with X86_SUPERBUSY=4 warm -3.7% / -7.0% but cold +1.3..2.8%): a region is compiled as without X86_SUPERB; the block that runs at the end of a batch gets a tick (a sample in proportion to the
+    /// instructions it runs, nothing is counted at its entry); with X86_SUPERHOT ticks the superblock from its start is compiled, at most
+    /// X86_SUPERPEND at a time and only when no normal region waits. The block keeps running until the superblock takes its place.</summary>
+    private static readonly bool SuperTier = SuperB && Environment.GetEnvironmentVariable("X86_SUPERTIER") == "1";
+    private static readonly int SuperHot = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERHOT"), out int sh) ? Math.Max(1, sh) : 64;
+    /// <summary>X86_SUPERBUSY: a region asked for while fewer regions than this wait for the background compiler is gathered as a superblock at once
+    /// (no normal block first); with the compiler this far behind (a boot, a game's first seconds) it is a normal one, which tiers up later.
+    /// 0: always tier up.</summary>
+    private static readonly int SuperBusy = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERBUSY"), out int sbz) ? Math.Max(0, sbz) : 4;
+    private static readonly int SuperPendMax = int.TryParse(Environment.GetEnvironmentVariable("X86_SUPERPEND"), out int spn) ? Math.Max(1, spn) : 1;
+    private int _superPend;
+    public long SuperAsks, SuperNone, SuperDropped;
+
+    /// <summary>Between two batches: a tick for the block that ran last.</summary>
+    private void SuperSample()
+    {
+        var c = _jitCur;
+        if (c == null || c.Super || c.Want || !c.Pg || c.C16) return;
+        if (++c.Heat >= SuperHot << c.Asked && c.Asked < 4) c.Want = true;
+    }
+
+    /// <summary>The CPU is about to run block <paramref name="code"/> from its instruction <paramref name="k"/> (Ip) and the block has earned a superblock: ask for it.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void SuperAsk(JitCode code, int k)
+    {
+        code.Want = false;
+        if (_superPend >= SuperPendMax) { code.Heat -= 1 + code.Heat / 8; return; }   // (the compiler has one: again a few ticks later, so the hottest comes first)
+        code.Heat = 0; code.Asked++; SuperAsks++;
+        if (!JitSame(code)) return;
+        uint start = code.Start, ip = Ip - (code.Addrs[k] - start);   // (a normal block is on one page)
+        var found = _jcFound; found.Clear(); _jcSeen.Clear(); _jcFall.Clear();
+        bool any = false;
+        var sup = SuperGather(start, ip, code.Pg, found, ref any);
+        if (sup == null || !any) { SuperNone++; return; }
+        JitBuild(start, start | 1UL << 33, code.Pg, found, sup, true);
     }
 }

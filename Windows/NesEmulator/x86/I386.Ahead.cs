@@ -216,7 +216,7 @@ public sealed partial class I386
         uint lo = ranges[0].a, hi = ranges[^1].b;
         if (!JitAsync)
         {
-            try { code.Fn = Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, sup: sup); code.Fn(this, -1); } catch (Exception) { return -1; }
+            try { code.Fn = EmitFit(code, pas, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, null, sup); code.Fn(this, -1); } catch (Exception) { return -1; }
             JitInstall(code, key);
             return 1;
         }
@@ -227,12 +227,12 @@ public sealed partial class I386
         _jitPending++; JitHotUpdate(); JitPosted++; JitInstrCompiled += pas.Length; _jitSeenKeys.Add(key);
         JitWorker.Post(this, start, () =>
         {
-            if (task.Cancel) { code.Addrs = Array.Empty<uint>(); _jitDone.Enqueue((code, key)); return; }   // (no code, no addresses: JitDrain only counts it off)
+            if (task.Cancel) { code.Addrs = Array.Empty<uint>(); _jitDone.Enqueue((code, key, false)); return; }   // (no code, no addresses: JitDrain only counts it off)
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { code.Fn = Emit(start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, sup: sup); code.Fn(this, -1); }
+            try { code.Fn = EmitFit(code, pas, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, null, sup); code.Fn(this, -1); }
             catch (Exception ex) { code.Fn = null!; code.Addrs = Array.Empty<uint>(); if (JitStats) Console.Error.WriteLine($"ahead: {start:X8} failed: {ex.GetType().Name} {ex.Message}"); }
             Interlocked.Add(ref JitEmitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
-            _jitDone.Enqueue((code, key));
+            _jitDone.Enqueue((code, key, false));
         });
         return 1;
     }

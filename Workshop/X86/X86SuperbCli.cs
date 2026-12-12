@@ -58,9 +58,10 @@ internal static class X86SuperbCli
         string ah = Path.Combine(Path.GetTempPath(), "bn-x86ahead-" + Guid.NewGuid().ToString("N")[..8]);
         var arms = new (string name, (string, string)[] env)[]
         {
-            ("superb sync", new[] { ("X86_SUPERB", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
-            ("superb async", new[] { ("X86_SUPERB", "1"), ("X86_JITDELAY", "3"), ("X86_JITHOT", "4") }),
-            ("superb sync max400", new[] { ("X86_SUPERB", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "2"), ("X86_SUPERBMAX", "400") }),
+            ("superb at once, sync", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
+            ("superb tier-up, sync", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "1"), ("X86_SUPERBUSY", "0"), ("X86_SUPERHOT", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
+            ("superb tier-up, async", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "1"), ("X86_SUPERBUSY", "0"), ("X86_SUPERHOT", "1"), ("X86_SUPERPEND", "4"), ("X86_JITDELAY", "3"), ("X86_JITHOT", "4") }),
+            ("superb sync max400, cut to 9 KB of IL", new[] { ("X86_SUPERB", "1"), ("X86_SUPERTIER", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "2"), ("X86_SUPERBMAX", "400"), ("X86_JITILMAX", "9000") }),
             ("off", new[] { ("X86_SUPERB", "0"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4") }),
             // the hot lists beside save states (X86_AHEAD, I386.Ahead.cs): every quarter of the run goes on in a fresh core, from the state and its list
             ("ahead superb sync", new[] { ("X86_SUPERB", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "4"), ("X86_AHEAD", ah) }),
@@ -75,7 +76,7 @@ internal static class X86SuperbCli
             var psi = new ProcessStartInfo(exe) { RedirectStandardOutput = true, UseShellExecute = false };
             if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) psi.ArgumentList.Add(typeof(X86SuperbCli).Assembly.Location);
             foreach (var a in new[] { "--x86superb", "--child", "--seeds", seeds.ToString(), "--first", first.ToString(), "--batches", batches.ToString() }) psi.ArgumentList.Add(a);
-            foreach (var k in new[] { "X86_NOJIT", "X86_JITSYNC", "X86_JITDELAY", "X86_SUPERBMAX", "X86_AHEAD", "X86_AHEADWAIT", "X86_AHEADRO" }) psi.Environment.Remove(k);
+            foreach (var k in new[] { "X86_NOJIT", "X86_JITSYNC", "X86_JITDELAY", "X86_SUPERBMAX", "X86_AHEAD", "X86_AHEADWAIT", "X86_AHEADRO", "X86_SUPERTIER", "X86_SUPERHOT", "X86_SUPERPEND", "X86_JITILMAX", "X86_SUPERBUSY" }) psi.Environment.Remove(k);
             foreach (var (k, v) in env) psi.Environment[k] = v;
             using var p = Process.Start(psi)!;
             string o = p.StandardOutput.ReadToEnd(); p.WaitForExit();
@@ -89,15 +90,16 @@ internal static class X86SuperbCli
 
     private static int Child(int first, int seeds, int batches)
     {
-        int bad = 0; long regions = 0, calls = 0, rets = 0, pages = 0, compiled = 0, inval = 0, instr = 0; var svc = new long[8];
+        int bad = 0; long limRounds = 0, regions = 0, calls = 0, rets = 0, pages = 0, compiled = 0, inval = 0, instr = 0; var svc = new long[8];
         for (int s = first; s < first + seeds; s++)
         {
             var (ok, cpu) = Case(s, batches);
             if (!ok) bad++;
             regions += cpu.SuperRegions; calls += cpu.SuperCalls; rets += cpu.SuperRets; pages += cpu.SuperPages; compiled += cpu.JitCompiled; inval += cpu.JitInvalid; instr += cpu.Cycle;
             for (int i = 0; i < 8; i++) svc[i] += BitConverter.ToUInt32(cpu.Mem, (int)Vars + 4 * i);
+            limRounds += BitConverter.ToUInt32(cpu.Mem, (int)Vars + 0x64);
         }
-        Console.WriteLine($"superbfuzz: seeds {first}..{first + seeds - 1} batches {batches} each, bad {bad}; clock {instr}, regions compiled {compiled}, superblocks {regions} (pages {pages}, calls {calls}, return edges {rets}), invalidated {inval}; guest events: page faults {svc[0]}, unmaps {svc[1]}, twin swaps {svc[2]}, write-protects {svc[3]}, patches {svc[4]}, irqs {svc[5]}, #GP {svc[6]}");
+        Console.WriteLine($"superbfuzz: seeds {first}..{first + seeds - 1} batches {batches} each, bad {bad}; clock {instr}, regions compiled {compiled}, superblocks {regions} (pages {pages}, calls {calls}, return edges {rets}), invalidated {inval}; guest events: page faults {svc[0]}, unmaps {svc[1]}, twin swaps {svc[2]}, write-protects {svc[3]}, patches {svc[4]}, irqs {svc[5]}, #GP {svc[6]}, CS-limit rounds {limRounds}");
         bool on = Environment.GetEnvironmentVariable("X86_SUPERB") == "1";
         if (on && (regions == 0 || calls == 0 || rets == 0)) { Console.WriteLine("superbfuzz: DIFF no superblock was made"); bad++; }
         if (Ahead) { Console.WriteLine($"superbfuzz: hot lists: {AhStat.loads} loads, {AhStat.posted} regions compiled ahead, {AhStat.late} at a later visit, {AhStat.waiting} without their bytes at the load"); if (AhStat.posted == 0) { Console.WriteLine("superbfuzz: DIFF no region was compiled ahead"); bad++; } }
@@ -265,6 +267,12 @@ internal static class X86SuperbCli
             if (f.B.Count > 0x440) throw new InvalidOperationException("function too long");
             bodies.Add((at2[i], f.B.ToArray()));
         }
+        uint limA = 0x400010, limB = 0x400010 + (CodePages - 1) * 0x1000;
+        if (limit)
+        {   // the CS limit for certain: a function on the first page that calls one on the last page (always past the limit), in every round of the loop
+            bodies.Add((limB, new byte[] { 0x42, 0xC3 }));   // inc edx; ret
+            var f = new Asm(limA); f.Call(limB).Db(0x01, 0xD0).Call(limB).Db(0x31, 0xD0, 0xC3); bodies.Add((limA, f.B.ToArray()));   // call; add eax,edx; call; xor eax,edx; ret
+        }
         void CallOp(Asm f, int j)
         {
             for (int p = 0; p < retn[j] / 4; p++) f.Db(0x50 + rng.Next(4));
@@ -336,8 +344,13 @@ internal static class X86SuperbCli
             if (rng.Next(quiet ? 12 : 4) == 0) u.Db(0xCD, 0x80 + rng.Next(4));
         }
         if (limit)
-        {   // the limited CS and the flat one in turns (what is past the limit compiles under the flat one): inc [n]; test byte [n],8; jz +7; jmp 08:l0; jmp 30:l0
-            u.Db(0xFF, 0x05).D32(Vars + 0x64).Db(0xF6, 0x05).D32(Vars + 0x64).Db(0x08, 0x74, 0x07, 0xEA).D32(l0).Db(0x08, 0x00, 0xEA).D32(l0).Db(0x30, 0x00);
+        {   // not in round 0; round 1 under the flat CS (A's region is compiled with B in it), round 2 under the limited CS, and so on
+            u.Db(0xF6, 0x05).D32(Vars + 0x64).Db(0x03, 0x74, 20);
+            for (int k = 0; k < 4; k++) u.Call(limA);
+        }
+        if (limit)
+        {   // the limited CS and the flat one in turns (what is past the limit compiles under the flat one): inc [n]; test byte [n],1; jz +7; jmp 08:l0; jmp 30:l0
+            u.Db(0xFF, 0x05).D32(Vars + 0x64).Db(0xF6, 0x05).D32(Vars + 0x64).Db(0x01, 0x74, 0x07, 0xEA).D32(l0).Db(0x08, 0x00, 0xEA).D32(l0).Db(0x30, 0x00);
         }
         else u.Jmp(l0);
         u.Put(m);
