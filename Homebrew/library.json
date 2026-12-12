@@ -56,7 +56,7 @@
           "id": "ctw",
           "title": "VRUN: Corrupt the World",
           "cover": "vrun-ctw-nes/title.png",
-          "description": "The Corrupt the World demake: born on the NES, carried to the Master System and, through Project Nested, the Super NES.",
+          "description": "A demake of the PC game Corrupt the World, playing a little differently within console limits: born on the NES, carried to the Master System and, through Project Nested, the Super NES.",
           "builds": [
             {
               "id": "vrun-ctw-nes",
@@ -113,7 +113,7 @@
           "id": "vaults",
           "title": "VRUN: Vaults of Obsolete Code",
           "cover": "vrun-vaults-gb/title.png",
-          "description": "A 1:1 port of Eternal Degrade's VRUN: pull 18 clovers out of the Pillar.",
+          "description": "A part of Eternal Degrade, the sequel to Corrupt the World, backported to consoles: pull 18 clovers out of the Pillar.",
           "builds": [
             {
               "id": "vrun-vaults-gb",
@@ -126,7 +126,7 @@
               "sha256": "bfcd2945ecf653a0f6261038ec2f920703d19ac6ec5af8209aac7dbd4ea17b20",
               "title_png": "title.png",
               "gameplay_png": "gameplay.png",
-              "description": "A 1:1 Game Boy port of Eternal Degrade's VRUN: pull 18 clovers out of the Pillar. Colour and Super Game Boy aware.",
+              "description": "The Eternal Degrade vaults backported 1:1 to the Game Boy: pull 18 clovers out of the Pillar. Colour and Super Game Boy aware.",
               "lite": true,
               "desktop": "rom",
               "status": "ready"
@@ -185,7 +185,7 @@
           "id": "supervrun",
           "title": "Super VRUN",
           "cover": "supervrun-snes/title.png",
-          "description": "The native Super NES sequel, one or two players, ported to the Genesis, MS-DOS and Windows.",
+          "description": "A demake of the PC game Corrupt the World that grew into a remake, with things the PC original could not do. One or two players, ported to the Genesis, MS-DOS and Windows.",
           "builds": [
             {
               "id": "supervrun-snes",
@@ -198,7 +198,7 @@
               "sha256": "675ec64e6d30eb8dda067703f17796ac00b68a7965551654d2427d44f34b97a8",
               "title_png": "title.png",
               "gameplay_png": "gameplay.png",
-              "description": "The native Super NES sequel, written in C and 65816 on PVSnesLib. One or two players.",
+              "description": "The Super NES remake of Corrupt the World, written in C and 65816 on PVSnesLib. One or two players.",
               "lite": true,
               "desktop": "rom",
               "status": "ready"

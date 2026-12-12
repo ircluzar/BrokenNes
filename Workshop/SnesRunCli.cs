@@ -33,6 +33,10 @@ internal static class SnesRunCli
         bool keepDisplayVramWrites = false;
         int layerMask = 0x1F;
         int chipTrace = 0;
+        string? sa1Cover = null;
+        int curFrame = 0;
+        var sa1Seen = new Dictionary<uint, int>();
+        var cpuSeen = new Dictionary<uint, int>();
         string? dumpWram = null, gsuDis = null;
         string? gsuWatch = null, regLog = null, dspLog = null;
         bool spcHot = false;
@@ -56,6 +60,7 @@ internal static class SnesRunCli
                     case "--keep-display-vram-writes": keepDisplayVramWrites = true; break;   // diagnosis only
                     case "--layers": layerMask = Convert.ToInt32(args[++i], 16); break;          // hex: 1/2/4/8 = BG1-4, 10 = OBJ
                     case "--line-regs": lineRegs = true; break;                                     // per-line PPU registers, last frame
+                    case "--sa1-cover": sa1Cover = args[++i]; break;                                  // first frame each SA-1 PC runs -> file
                     case "--chip-trace": chipTrace = int.Parse(args[++i]); break;                        // last N Super FX instructions
                     case "--no-dram-refresh": BOARD_SFC.DramRefresh = false; break;                    // A/B timing
                     case "--spc-start-aligned": APU_SFC.EndAligned = false; break;                     // A/B timing
@@ -99,6 +104,7 @@ internal static class SnesRunCli
             var chip = SnesFirmware.CreateCoprocessor(cart, romPath, out string chipNote);
             var board = new BOARD_SFC(cart, SnesApuChoice.Create(apuChoice), chip);
             if (keepDisplayVramWrites) board.Ppu.DropVramWritesDuringDisplay = false;
+            if (sa1Cover != null && chip is SA1_SFC sa1c) sa1c.ExecHook = pc => { if (!sa1Seen.ContainsKey(pc)) sa1Seen[pc] = curFrame; };
             if (chipTrace > 0 && chip is GSU_SFC gsuTrace) gsuTrace.Trace = new long[chipTrace];
             // --reg-log 2100,4200:out.txt -> "vblankCount scanline lineClock addr value" per write,
             // the same columns mesen\regwrites.lua writes, for timing comparisons.
@@ -156,13 +162,14 @@ internal static class SnesRunCli
 
             for (int frame = 1; frame <= frames; frame++)
             {
+                curFrame = frame - 1;
                 if (script.TryGetValue(frame, out var b)) held = b;
                 board.Pads[0] = held;
                 if (spcHot && frame == sampleFrom + 1 && board.Apu is APU_SFC spcApu)
                     spcApu.SmpHook = pc => spcHits[pc] = spcHits.GetValueOrDefault(pc) + 1;
                 board.InstructionHook = frame > sampleFrom
-                    ? cpu => { uint pc = (uint)cpu.PBR << 16 | cpu.PC; pcHits[pc] = pcHits.GetValueOrDefault(pc) + 1; }
-                    : null;
+                    ? cpu => { uint pc = (uint)cpu.PBR << 16 | cpu.PC; pcHits[pc] = pcHits.GetValueOrDefault(pc) + 1; if (sa1Cover != null && !cpuSeen.ContainsKey(pc)) cpuSeen[pc] = curFrame; }
+                    : sa1Cover != null ? cpu => { uint pc = (uint)cpu.PBR << 16 | cpu.PC; if (!cpuSeen.ContainsKey(pc)) cpuSeen[pc] = curFrame; } : null;
                 board.RunFrame();
                 int got;
                 while ((got = board.Apu.ReadSamples(audioBuf)) > 0)
@@ -183,6 +190,8 @@ internal static class SnesRunCli
             dspLogWriter?.Dispose();
             if (sramPath != null && cart.Sram.Length > 0) File.WriteAllBytes(sramPath, cart.Sram);
             var c = board.Cpu;
+            if (sa1Cover != null) File.WriteAllLines(sa1Cover, sa1Seen.OrderBy(kv => kv.Value).ThenBy(kv => kv.Key).Select(kv => $"{kv.Value} {kv.Key:X6}"));
+            if (sa1Cover != null) File.WriteAllLines(sa1Cover + ".cpu", cpuSeen.OrderBy(kv => kv.Value).ThenBy(kv => kv.Key).Select(kv => $"{kv.Value} {kv.Key:X6}"));
             var sb = new StringBuilder();
             sb.AppendLine($"{Path.GetFileName(romPath)}: \"{cart.Title}\" {(cart.HiRom ? "HiROM" : "LoROM")} map=${cart.MapMode:X2} rom={cart.Rom.Length / 1024}KB sram={cart.Sram.Length / 1024}KB");
             sb.AppendLine($"frames={board.FrameCount} instructions={c.InstructionCount:N0} nmis={board.NmiCount} nmitimen=${board.NmiTimen:X2} forcedBlank={board.Ppu.ForcedBlank} {sw.Elapsed.TotalSeconds:F2}s");

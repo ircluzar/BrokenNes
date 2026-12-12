@@ -82,6 +82,22 @@ public sealed partial class SnesCartridge
         if (hiRom ? mode is 1 or 5 : mode is 0 or 2) score += 2;
         int reset = rom[h + 0x3C] | rom[h + 0x3D] << 8;
         if (reset >= 0x8000) score += 1;
+        // What the reset vector points at (bsnes/Mesen heuristic). Some carts carry a stray
+        // header block in the wrong half (Batman: Revenge of the Joker has a valid HiROM-looking
+        // title+checksum at $FFC0 but is wired LoROM; its $FFC0 "reset" lands mid-routine).
+        if (reset >= 0x8000)
+        {
+            int target = hiRom ? (h & ~0xFFFF) | reset : (h & ~0x7FFF) | (reset & 0x7FFF);
+            if (target < rom.Length)
+                score += rom[target] switch
+                {
+                    0x78 or 0x18 or 0x38 or 0x9C or 0x4C or 0x5C => 8,              // sei clc sec stz jmp jml
+                    0xC2 or 0xE2 or 0xAD or 0xAE or 0xAC or 0xAF or 0xA9 or 0xA2 or 0xA0 or 0x20 or 0x22 => 4,
+                    0x40 or 0x60 or 0x6B or 0xCD or 0xEC or 0xCC => -4,               // rti rts rtl cmp cpx cpy
+                    0x00 or 0x02 or 0xDB or 0x42 or 0xFF => -8,                       // brk cop stp wdm sbc-long
+                    _ => 0,
+                };
+        }
         bool printable = true;
         for (int i = 0; i < 21; i++) { byte c = rom[h + i]; if (c < 0x20 || c > 0x7E) { printable = false; break; } }
         if (printable) score += 1;

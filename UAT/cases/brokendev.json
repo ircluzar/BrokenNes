@@ -1,295 +1,295 @@
-{
-  "schema": 1,
-  "suite": "brokendev",
-  "description": "The BrokenDev projects (the user's homebrew: VRUN NES demake, Nested VRUN, Nested VRUN enhanced, the SMB1 remake and its Nested version, Super VRUN) built by BrokenDev\\brokendev.ps1 into BROKENDEV_HOME\\out and run on BrokenNes. The ROMs are built from private source and are never in git: every case skips with a stated reason when its ROM is not there. Record or refresh the expected values with: UAT\\run-suite.ps1 -Exe <fresh Workshop> -Filter brokendev- -UpdateGolden. Each case pins its ROM's SHA-256 (pinRom, recorded by -UpdateGolden): a rebuilt ROM fails as 'ROM REBUILT', not as a hash mismatch.",
-  "roots": {
-    "brokendev": "T:/BrokenDev/env/out"
-  },
-  "cases": [
-    {
-      "id": "brokendev-vrun-nes-boot",
-      "description": "BrokenDev project 'vrun-nes', scenario 'boot': VRUN CTW (NES demake of Corrupt The World, NESFab, mapper 30). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking).",
-      "kind": "romtest",
-      "rom": "{brokendev}/vrun-nes/vrun_game.nes",
-      "frames": 900,
-      "cpu": "FIX",
-      "ppu": "FIX",
-      "apu": "FIX",
-      "tags": [
-        "brokendev",
-        "vrun-nes",
-        "nes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "EEA08ED4DD0BE3C7",
-        "framesRun": 900,
-        "distinctColors": 8,
-        "result": "ok",
-        "crashInfo": ""
-      },
-      "pinRom": true,
-      "romSha256": "dd9750320f3bde45a9b960d40502b8b87af48fc981134009e215c7a8d368ab5e"
-    },
-    {
-      "id": "brokendev-vrun-nes-play",
-      "description": "BrokenDev project 'vrun-nes', scenario 'play': VRUN CTW (NES demake of Corrupt The World, NESFab, mapper 30). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game's, not BrokenNes's.",
-      "kind": "romtest",
-      "rom": "{brokendev}/vrun-nes/vrun_game.nes",
-      "frames": 2400,
-      "cpu": "FIX",
-      "ppu": "FIX",
-      "apu": "FIX",
-      "input": "120:Start,132:,400:Right,600:Right+B,700:Right,900:Up,1000:Right+B,1200:Down,1300:Right+A,1500:Left+B,1800:Right",
-      "tags": [
-        "brokendev",
-        "vrun-nes",
-        "nes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "25285801D4EF6BA5",
-        "framesRun": 2400,
-        "distinctColors": 14,
-        "result": "ok",
-        "crashInfo": ""
-      },
-      "pinRom": true,
-      "romSha256": "dd9750320f3bde45a9b960d40502b8b87af48fc981134009e215c7a8d368ab5e"
-    },
-    {
-      "id": "brokendev-smb1-nes-boot",
-      "description": "BrokenDev project 'smb1-nes', scenario 'boot': SMB1 remake (frame-accurate Super Mario Bros. in NESFab, mapper 30). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking).",
-      "kind": "romtest",
-      "rom": "{brokendev}/smb1-nes/smb1_game.nes",
-      "frames": 900,
-      "cpu": "FIX",
-      "ppu": "FIX",
-      "apu": "FIX",
-      "powerOnRam": "zeros",
-      "tags": [
-        "brokendev",
-        "smb1-nes",
-        "nes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "94E1E850C973FF7D",
-        "framesRun": 900,
-        "distinctColors": 11,
-        "result": "ok",
-        "crashInfo": ""
-      },
-      "pinRom": true,
-      "romSha256": "a80b9a590f054305d15b89d0c1829199033ed8a87812d4651f94acc97097ef41"
-    },
-    {
-      "id": "brokendev-smb1-nes-play",
-      "description": "BrokenDev project 'smb1-nes', scenario 'play': SMB1 remake (frame-accurate Super Mario Bros. in NESFab, mapper 30). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking).",
-      "kind": "romtest",
-      "rom": "{brokendev}/smb1-nes/smb1_game.nes",
-      "frames": 2400,
-      "cpu": "FIX",
-      "ppu": "FIX",
-      "apu": "FIX",
-      "input": "120:Start,126:,420:Right,1100:Right+A,1160:Right,1300:Right+B,1500:Right+A+B,1560:Right+B",
-      "powerOnRam": "zeros",
-      "tags": [
-        "brokendev",
-        "smb1-nes",
-        "nes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "31ADC7055B2A1E0F",
-        "framesRun": 2400,
-        "distinctColors": 11,
-        "result": "ok",
-        "crashInfo": ""
-      },
-      "pinRom": true,
-      "romSha256": "a80b9a590f054305d15b89d0c1829199033ed8a87812d4651f94acc97097ef41"
-    },
-    {
-      "id": "brokendev-supervrun-boot",
-      "description": "BrokenDev project 'supervrun', scenario 'boot': Super VRUN (SNES, native: C + 65816 assembly on PVSnesLib). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game's, not BrokenNes's. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
-      "kind": "session",
-      "rom": "{brokendev}/supervrun/supervrun.sfc",
-      "frames": 900,
-      "tags": [
-        "brokendev",
-        "supervrun",
-        "snes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "8E308B97B9D82225",
-        "audioHash": "E6FDEA9C2C394E97",
-        "framesRun": 900,
-        "distinctColors": 44,
-        "result": "ok"
-      },
-      "pinRom": true,
-      "romSha256": "9526becfda7d35722021561fea1e0ea6d180e043756174a5f859dc28f45e4cea"
-    },
-    {
-      "id": "brokendev-supervrun-play",
-      "description": "BrokenDev project 'supervrun', scenario 'play': Super VRUN (SNES, native: C + 65816 assembly on PVSnesLib). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game's, not BrokenNes's. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
-      "kind": "session",
-      "rom": "{brokendev}/supervrun/supervrun.sfc",
-      "frames": 1500,
-      "input": "300:Start,306:,520:Start,526:,1000:Right,1100:Right+Y,1150:Right",
-      "tags": [
-        "brokendev",
-        "supervrun",
-        "snes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "855F8EE5876BB278",
-        "audioHash": "E91163C0A6B69B1B",
-        "framesRun": 1500,
-        "distinctColors": 158,
-        "result": "ok"
-      },
-      "pinRom": true,
-      "romSha256": "9526becfda7d35722021561fea1e0ea6d180e043756174a5f859dc28f45e4cea"
-    },
-    {
-      "id": "brokendev-vrun-nested-boot",
-      "description": "BrokenDev project 'vrun-nested', scenario 'boot': Nested VRUN (VRUN CTW on the SNES through Project Nested). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game's, not BrokenNes's. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
-      "kind": "session",
-      "rom": "{brokendev}/vrun-nested/vrun_game_nested_SNES.smc",
-      "frames": 1200,
-      "tags": [
-        "brokendev",
-        "vrun-nested",
-        "snes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "6C4E8664BB99D064",
-        "audioHash": "875775FB45596BE2",
-        "framesRun": 1200,
-        "distinctColors": 8,
-        "result": "ok"
-      },
-      "pinRom": true,
-      "romSha256": "0e10cea385ceaa9c53813ef21d4181d358fd66630dd41a1f7e5c1a281075014e"
-    },
-    {
-      "id": "brokendev-vrun-nested-play",
-      "description": "BrokenDev project 'vrun-nested', scenario 'play': Nested VRUN (VRUN CTW on the SNES through Project Nested). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game's, not BrokenNes's. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
-      "kind": "session",
-      "rom": "{brokendev}/vrun-nested/vrun_game_nested_SNES.smc",
-      "frames": 3000,
-      "input": "240:Start,252:,600:Right,800:Right+B,900:Right,1100:Up,1200:Right+B,1400:Down,1500:Right+A,1800:Left+B,2100:Right",
-      "tags": [
-        "brokendev",
-        "vrun-nested",
-        "snes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "DDD99FC42AF71351",
-        "audioHash": "E7ABA4FBDEB27579",
-        "framesRun": 3000,
-        "distinctColors": 16,
-        "result": "ok"
-      },
-      "pinRom": true,
-      "romSha256": "0e10cea385ceaa9c53813ef21d4181d358fd66630dd41a1f7e5c1a281075014e"
-    },
-    {
-      "id": "brokendev-vrun-nested-enhanced-boot",
-      "description": "BrokenDev project 'vrun-nested-enhanced', scenario 'boot': Nested VRUN, enhanced for the SNES (shaded sprites and blocks, custom font). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game's, not BrokenNes's. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
-      "kind": "session",
-      "rom": "{brokendev}/vrun-nested-enhanced/vrun_game_SNES_enhanced.smc",
-      "frames": 1200,
-      "tags": [
-        "brokendev",
-        "vrun-nested-enhanced",
-        "snes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "D957CACF699B63A1",
-        "audioHash": "4A632F4095F678D3",
-        "framesRun": 1200,
-        "distinctColors": 20,
-        "result": "ok"
-      },
-      "pinRom": true,
-      "romSha256": "f425303783d3a4314b569cb5a06941a93a8c827e4732c6560c6533b62460ce90"
-    },
-    {
-      "id": "brokendev-vrun-nested-enhanced-play",
-      "description": "BrokenDev project 'vrun-nested-enhanced', scenario 'play': Nested VRUN, enhanced for the SNES (shaded sprites and blocks, custom font). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game's, not BrokenNes's. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
-      "kind": "session",
-      "rom": "{brokendev}/vrun-nested-enhanced/vrun_game_SNES_enhanced.smc",
-      "frames": 3000,
-      "input": "240:Start,252:,600:Right,800:Right+B,900:Right,1100:Up,1200:Right+B,1400:Down,1500:Right+A,1800:Left+B,2100:Right",
-      "tags": [
-        "brokendev",
-        "vrun-nested-enhanced",
-        "snes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "BEA7E8C14E70DB33",
-        "audioHash": "6A5BDA082A42028A",
-        "framesRun": 3000,
-        "distinctColors": 47,
-        "result": "ok"
-      },
-      "pinRom": true,
-      "romSha256": "f425303783d3a4314b569cb5a06941a93a8c827e4732c6560c6533b62460ce90"
-    },
-    {
-      "id": "brokendev-smb1-nested-boot",
-      "description": "BrokenDev project 'smb1-nested', scenario 'boot': SMB1 remake on the SNES (Nested version). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-23: the remake now zeroes its RAM at power-on (NESFab ram-init, SMB1_Remake_dev f10dbd6), which re-packs its banks and moves the Nested runtime's timing (was 28E323BA356B4A02 / 022DFE59DE10BBAB).",
-      "kind": "session",
-      "rom": "{brokendev}/smb1-nested/smb1_game_SNES.smc",
-      "frames": 1200,
-      "tags": [
-        "brokendev",
-        "smb1-nested",
-        "snes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "FC014F8C433F6C4D",
-        "audioHash": "DED08D28399A2899",
-        "framesRun": 1200,
-        "distinctColors": 12,
-        "result": "ok"
-      },
-      "pinRom": true,
-      "romSha256": "a834cff11cbabf031bdd403fd49175137f23feb88ca361d4f39b1f1ea8612c4b"
-    },
-    {
-      "id": "brokendev-smb1-nested-play",
-      "description": "BrokenDev project 'smb1-nested', scenario 'play': SMB1 remake on the SNES (Nested version). The ROM is BUILT from the user's own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins 'nothing moved' for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-23: the remake now zeroes its RAM at power-on (NESFab ram-init, SMB1_Remake_dev f10dbd6), which re-packs its banks and moves the Nested runtime's timing (was 1EEB50AAB7A96786 / 83BE2937A1912449).",
-      "kind": "session",
-      "rom": "{brokendev}/smb1-nested/smb1_game_SNES.smc",
-      "frames": 3000,
-      "input": "240:Start,246:,600:Right,1300:Right+A,1360:Right,1500:Right+B,1700:Right+A+B,1760:Right+B",
-      "tags": [
-        "brokendev",
-        "smb1-nested",
-        "snes"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "frameBufferHash": "A0CFF7C8F7373786",
-        "audioHash": "0CC77FACB1E870A0",
-        "framesRun": 3000,
-        "distinctColors": 13,
-        "result": "ok"
-      },
-      "pinRom": true,
-      "romSha256": "a834cff11cbabf031bdd403fd49175137f23feb88ca361d4f39b1f1ea8612c4b"
-    }
-  ],
-  "goldenGeneratedUtc": "2026-11-06T21:11:57Z"
+﻿{
+    "schema":  1,
+    "suite":  "brokendev",
+    "description":  "The BrokenDev projects (the user\u0027s homebrew: VRUN NES demake, Nested VRUN, Nested VRUN enhanced, the SMB1 remake and its Nested version, Super VRUN) built by BrokenDev\\brokendev.ps1 into BROKENDEV_HOME\\out and run on BrokenNes. The ROMs are built from private source and are never in git: every case skips with a stated reason when its ROM is not there. Record or refresh the expected values with: UAT\\run-suite.ps1 -Exe \u003cfresh Workshop\u003e -Filter brokendev- -UpdateGolden. Each case pins its ROM\u0027s SHA-256 (pinRom, recorded by -UpdateGolden): a rebuilt ROM fails as \u0027ROM REBUILT\u0027, not as a hash mismatch.",
+    "roots":  {
+                  "brokendev":  "T:/BrokenDev/env/out"
+              },
+    "cases":  [
+                  {
+                      "id":  "brokendev-vrun-nes-boot",
+                      "description":  "BrokenDev project \u0027vrun-nes\u0027, scenario \u0027boot\u0027: VRUN CTW (NES demake of Corrupt The World, NESFab, mapper 30). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking).",
+                      "kind":  "romtest",
+                      "rom":  "{brokendev}/vrun-nes/vrun_game.nes",
+                      "frames":  900,
+                      "cpu":  "FIX",
+                      "ppu":  "FIX",
+                      "apu":  "FIX",
+                      "tags":  [
+                                   "brokendev",
+                                   "vrun-nes",
+                                   "nes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "EEA08ED4DD0BE3C7",
+                                     "framesRun":  900,
+                                     "distinctColors":  8,
+                                     "result":  "ok",
+                                     "crashInfo":  ""
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "dd9750320f3bde45a9b960d40502b8b87af48fc981134009e215c7a8d368ab5e"
+                  },
+                  {
+                      "id":  "brokendev-vrun-nes-play",
+                      "description":  "BrokenDev project \u0027vrun-nes\u0027, scenario \u0027play\u0027: VRUN CTW (NES demake of Corrupt The World, NESFab, mapper 30). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game\u0027s, not BrokenNes\u0027s.",
+                      "kind":  "romtest",
+                      "rom":  "{brokendev}/vrun-nes/vrun_game.nes",
+                      "frames":  2400,
+                      "cpu":  "FIX",
+                      "ppu":  "FIX",
+                      "apu":  "FIX",
+                      "input":  "120:Start,132:,400:Right,600:Right+B,700:Right,900:Up,1000:Right+B,1200:Down,1300:Right+A,1500:Left+B,1800:Right",
+                      "tags":  [
+                                   "brokendev",
+                                   "vrun-nes",
+                                   "nes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "25285801D4EF6BA5",
+                                     "framesRun":  2400,
+                                     "distinctColors":  14,
+                                     "result":  "ok",
+                                     "crashInfo":  ""
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "dd9750320f3bde45a9b960d40502b8b87af48fc981134009e215c7a8d368ab5e"
+                  },
+                  {
+                      "id":  "brokendev-smb1-nes-boot",
+                      "description":  "BrokenDev project \u0027smb1-nes\u0027, scenario \u0027boot\u0027: SMB1 remake (frame-accurate Super Mario Bros. in NESFab, mapper 30). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking).",
+                      "kind":  "romtest",
+                      "rom":  "{brokendev}/smb1-nes/smb1_game.nes",
+                      "frames":  900,
+                      "cpu":  "FIX",
+                      "ppu":  "FIX",
+                      "apu":  "FIX",
+                      "powerOnRam":  "zeros",
+                      "tags":  [
+                                   "brokendev",
+                                   "smb1-nes",
+                                   "nes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "94E1E850C973FF7D",
+                                     "framesRun":  900,
+                                     "distinctColors":  11,
+                                     "result":  "ok",
+                                     "crashInfo":  ""
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "a80b9a590f054305d15b89d0c1829199033ed8a87812d4651f94acc97097ef41"
+                  },
+                  {
+                      "id":  "brokendev-smb1-nes-play",
+                      "description":  "BrokenDev project \u0027smb1-nes\u0027, scenario \u0027play\u0027: SMB1 remake (frame-accurate Super Mario Bros. in NESFab, mapper 30). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking).",
+                      "kind":  "romtest",
+                      "rom":  "{brokendev}/smb1-nes/smb1_game.nes",
+                      "frames":  2400,
+                      "cpu":  "FIX",
+                      "ppu":  "FIX",
+                      "apu":  "FIX",
+                      "input":  "120:Start,126:,420:Right,1100:Right+A,1160:Right,1300:Right+B,1500:Right+A+B,1560:Right+B",
+                      "powerOnRam":  "zeros",
+                      "tags":  [
+                                   "brokendev",
+                                   "smb1-nes",
+                                   "nes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "31ADC7055B2A1E0F",
+                                     "framesRun":  2400,
+                                     "distinctColors":  11,
+                                     "result":  "ok",
+                                     "crashInfo":  ""
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "a80b9a590f054305d15b89d0c1829199033ed8a87812d4651f94acc97097ef41"
+                  },
+                  {
+                      "id":  "brokendev-supervrun-boot",
+                      "description":  "BrokenDev project \u0027supervrun\u0027, scenario \u0027boot\u0027: Super VRUN (SNES, native: C + 65816 assembly on PVSnesLib). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game\u0027s, not BrokenNes\u0027s. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
+                      "kind":  "session",
+                      "rom":  "{brokendev}/supervrun/supervrun.sfc",
+                      "frames":  900,
+                      "tags":  [
+                                   "brokendev",
+                                   "supervrun",
+                                   "snes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "8E308B97B9D82225",
+                                     "audioHash":  "7568F74139A94796",
+                                     "framesRun":  900,
+                                     "distinctColors":  44,
+                                     "result":  "ok"
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "9526becfda7d35722021561fea1e0ea6d180e043756174a5f859dc28f45e4cea"
+                  },
+                  {
+                      "id":  "brokendev-supervrun-play",
+                      "description":  "BrokenDev project \u0027supervrun\u0027, scenario \u0027play\u0027: Super VRUN (SNES, native: C + 65816 assembly on PVSnesLib). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game\u0027s, not BrokenNes\u0027s. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
+                      "kind":  "session",
+                      "rom":  "{brokendev}/supervrun/supervrun.sfc",
+                      "frames":  1500,
+                      "input":  "300:Start,306:,520:Start,526:,1000:Right,1100:Right+Y,1150:Right",
+                      "tags":  [
+                                   "brokendev",
+                                   "supervrun",
+                                   "snes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "855F8EE5876BB278",
+                                     "audioHash":  "B8D9EDD83A1447CF",
+                                     "framesRun":  1500,
+                                     "distinctColors":  158,
+                                     "result":  "ok"
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "9526becfda7d35722021561fea1e0ea6d180e043756174a5f859dc28f45e4cea"
+                  },
+                  {
+                      "id":  "brokendev-vrun-nested-boot",
+                      "description":  "BrokenDev project \u0027vrun-nested\u0027, scenario \u0027boot\u0027: Nested VRUN (VRUN CTW on the SNES through Project Nested). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game\u0027s, not BrokenNes\u0027s. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
+                      "kind":  "session",
+                      "rom":  "{brokendev}/vrun-nested/vrun_game_nested_SNES.smc",
+                      "frames":  1200,
+                      "tags":  [
+                                   "brokendev",
+                                   "vrun-nested",
+                                   "snes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "6C4E8664BB99D064",
+                                     "audioHash":  "23D9057FF8F7061E",
+                                     "framesRun":  1200,
+                                     "distinctColors":  8,
+                                     "result":  "ok"
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "0e10cea385ceaa9c53813ef21d4181d358fd66630dd41a1f7e5c1a281075014e"
+                  },
+                  {
+                      "id":  "brokendev-vrun-nested-play",
+                      "description":  "BrokenDev project \u0027vrun-nested\u0027, scenario \u0027play\u0027: Nested VRUN (VRUN CTW on the SNES through Project Nested). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game\u0027s, not BrokenNes\u0027s. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
+                      "kind":  "session",
+                      "rom":  "{brokendev}/vrun-nested/vrun_game_nested_SNES.smc",
+                      "frames":  3000,
+                      "input":  "240:Start,252:,600:Right,800:Right+B,900:Right,1100:Up,1200:Right+B,1400:Down,1500:Right+A,1800:Left+B,2100:Right",
+                      "tags":  [
+                                   "brokendev",
+                                   "vrun-nested",
+                                   "snes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "DDD99FC42AF71351",
+                                     "audioHash":  "DE01976E61048DAF",
+                                     "framesRun":  3000,
+                                     "distinctColors":  16,
+                                     "result":  "ok"
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "0e10cea385ceaa9c53813ef21d4181d358fd66630dd41a1f7e5c1a281075014e"
+                  },
+                  {
+                      "id":  "brokendev-vrun-nested-enhanced-boot",
+                      "description":  "BrokenDev project \u0027vrun-nested-enhanced\u0027, scenario \u0027boot\u0027: Nested VRUN, enhanced for the SNES (shaded sprites and blocks, custom font). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game\u0027s, not BrokenNes\u0027s. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
+                      "kind":  "session",
+                      "rom":  "{brokendev}/vrun-nested-enhanced/vrun_game_SNES_enhanced.smc",
+                      "frames":  1200,
+                      "tags":  [
+                                   "brokendev",
+                                   "vrun-nested-enhanced",
+                                   "snes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "D957CACF699B63A1",
+                                     "audioHash":  "3F1FDA7CFAE1411B",
+                                     "framesRun":  1200,
+                                     "distinctColors":  20,
+                                     "result":  "ok"
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "f425303783d3a4314b569cb5a06941a93a8c827e4732c6560c6533b62460ce90"
+                  },
+                  {
+                      "id":  "brokendev-vrun-nested-enhanced-play",
+                      "description":  "BrokenDev project \u0027vrun-nested-enhanced\u0027, scenario \u0027play\u0027: Nested VRUN, enhanced for the SNES (shaded sprites and blocks, custom font). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-24: the game was rebuilt in the VRUN games round of 2026-10-23 (power-on RAM fixes, the Super VRUN two-player merge, the Nested input shift); the unchanged emulator (2ae11a8) gives these values, so the change is the game\u0027s, not BrokenNes\u0027s. Re-recorded 2026-11-06: rebuilt from live source in the env move (Super VRUN since 10-30, VRUN_Nes_Dev since 10-23); the emulator still gives the old values on the old ROMs (safety copy, 12/12) and the new ROMs pass their BrokenDev verify scenarios.",
+                      "kind":  "session",
+                      "rom":  "{brokendev}/vrun-nested-enhanced/vrun_game_SNES_enhanced.smc",
+                      "frames":  3000,
+                      "input":  "240:Start,252:,600:Right,800:Right+B,900:Right,1100:Up,1200:Right+B,1400:Down,1500:Right+A,1800:Left+B,2100:Right",
+                      "tags":  [
+                                   "brokendev",
+                                   "vrun-nested-enhanced",
+                                   "snes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "BEA7E8C14E70DB33",
+                                     "audioHash":  "4C8D71C4EDAEC779",
+                                     "framesRun":  3000,
+                                     "distinctColors":  47,
+                                     "result":  "ok"
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "f425303783d3a4314b569cb5a06941a93a8c827e4732c6560c6533b62460ce90"
+                  },
+                  {
+                      "id":  "brokendev-smb1-nested-boot",
+                      "description":  "BrokenDev project \u0027smb1-nested\u0027, scenario \u0027boot\u0027: SMB1 remake on the SNES (Nested version). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-23: the remake now zeroes its RAM at power-on (NESFab ram-init, SMB1_Remake_dev f10dbd6), which re-packs its banks and moves the Nested runtime\u0027s timing (was 28E323BA356B4A02 / 022DFE59DE10BBAB).",
+                      "kind":  "session",
+                      "rom":  "{brokendev}/smb1-nested/smb1_game_SNES.smc",
+                      "frames":  1200,
+                      "tags":  [
+                                   "brokendev",
+                                   "smb1-nested",
+                                   "snes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "FC014F8C433F6C4D",
+                                     "audioHash":  "FD7534991283BFC1",
+                                     "framesRun":  1200,
+                                     "distinctColors":  12,
+                                     "result":  "ok"
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "a834cff11cbabf031bdd403fd49175137f23feb88ca361d4f39b1f1ea8612c4b"
+                  },
+                  {
+                      "id":  "brokendev-smb1-nested-play",
+                      "description":  "BrokenDev project \u0027smb1-nested\u0027, scenario \u0027play\u0027: SMB1 remake on the SNES (Nested version). The ROM is BUILT from the user\u0027s own homebrew source (archives under P:\\BrokenDev, restored by BrokenDev\\brokendev.ps1) and lives outside git, so on a machine without it this case SKIPS. The picture hash pins \u0027nothing moved\u0027 for that build; it does not prove the game is right (BrokenDev verify and diff do the looking). Re-recorded 2026-10-23: the remake now zeroes its RAM at power-on (NESFab ram-init, SMB1_Remake_dev f10dbd6), which re-packs its banks and moves the Nested runtime\u0027s timing (was 1EEB50AAB7A96786 / 83BE2937A1912449).",
+                      "kind":  "session",
+                      "rom":  "{brokendev}/smb1-nested/smb1_game_SNES.smc",
+                      "frames":  3000,
+                      "input":  "240:Start,246:,600:Right,1300:Right+A,1360:Right,1500:Right+B,1700:Right+A+B,1760:Right+B",
+                      "tags":  [
+                                   "brokendev",
+                                   "smb1-nested",
+                                   "snes"
+                               ],
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frameBufferHash":  "A0CFF7C8F7373786",
+                                     "audioHash":  "83037CBD2B903B6D",
+                                     "framesRun":  3000,
+                                     "distinctColors":  13,
+                                     "result":  "ok"
+                                 },
+                      "pinRom":  true,
+                      "romSha256":  "a834cff11cbabf031bdd403fd49175137f23feb88ca361d4f39b1f1ea8612c4b"
+                  }
+              ],
+    "goldenGeneratedUtc":  "2026-12-12T21:15:43Z"
 }

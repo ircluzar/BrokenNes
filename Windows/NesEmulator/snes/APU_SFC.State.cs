@@ -11,7 +11,8 @@ namespace NesEmulator.Snes;
 /// </summary>
 public partial class APU_SFC
 {
-    private const byte StateVersion = 1;
+    // 2: the SPC700 clock became 1.02528 MHz (SpcHz); a version-1 state counted its cycles at 1.024 MHz and is rescaled on load.
+    private const byte StateVersion = 2;
 
     public void SaveState(BinaryWriter w)
     {
@@ -34,13 +35,15 @@ public partial class APU_SFC
 
     public void LoadState(BinaryReader r)
     {
-        SnesStateIo.Expect(r, StateVersion, "audio unit");
+        int version = r.ReadByte();
+        if (version != StateVersion && version != 1) throw new InvalidDataException($"The audio unit part of the state is version {version}; this build reads versions 1 and {StateVersion} (the state does not match the core, or its data is misaligned).");
         SnesStateIo.Get(r, Aram);
         SnesStateIo.Get(r, cpuToApu); SnesStateIo.Get(r, apuToCpu);
         iplEnabled = r.ReadBoolean(); dspAddr = r.ReadByte();
         SnesStateIo.Get(r, timerTarget); SnesStateIo.Get(r, timerStage); SnesStateIo.Get(r, timerOut); SnesStateIo.Get(r, timerOn);
         timerDiv8k = r.ReadInt32(); timerDiv64k = r.ReadInt32();
         smpCycles = r.ReadInt64(); dspCycles = r.ReadInt32();
+        if (version == 1) smpCycles = (long)((System.Int128)smpCycles * SpcHz / 1_024_000);   // its clock was 1.024 MHz: the same moment on the new clock, so the unit does not run a catch-up burst
         SamplesProduced = r.ReadInt64();
         int n = r.ReadInt32();
         if (n < 0 || n > ring.Length) throw new InvalidDataException($"The audio unit part of the state holds {n} unread samples; the output ring holds {ring.Length}.");

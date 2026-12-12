@@ -250,10 +250,10 @@
                                ],
                       "expect":  {
                                      "exitCode":  0,
-                                     "frameBufferHash":  "972DC5F3AC1AE5A6",
-                                     "audioHash":  "06F3CFC0C7716483",
+                                     "frameBufferHash":  "6486148D89484E5F",
+                                     "audioHash":  "41B2F6BE252CE17F",
                                      "framesRun":  1500,
-                                     "distinctColors":  207,
+                                     "distinctColors":  206,
                                      "result":  "ok"
                                  }
                   },
@@ -272,13 +272,13 @@
                                ],
                       "expect":  {
                                      "exitCode":  0,
-                                     "frameBufferHash":  "1A14BE6B21495FA8",
-                                     "audioHash":  "E1ADD442D96ABE58",
+                                     "frameBufferHash":  "BE5932EE289C00B8",
+                                     "audioHash":  "AB1D0E547AD97B15",
                                      "framesRun":  1500,
-                                     "distinctColors":  224,
+                                     "distinctColors":  222,
                                      "result":  "ok"
                                  }
                   }
               ],
-    "goldenGeneratedUtc":  "2026-11-04T12:36:33Z"
+    "goldenGeneratedUtc":  "2026-12-12T21:16:56Z"
 }

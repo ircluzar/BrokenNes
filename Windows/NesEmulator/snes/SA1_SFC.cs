@@ -116,6 +116,9 @@ public sealed partial class SA1_SFC : ISnesCoprocessor, ISnesBus
 
     public long Instructions => Cpu.InstructionCount;
 
+    /// <summary>Diagnosis only (Workshop --sa1-cover): called with PBR:PC before each SA-1 instruction. Null in play.</summary>
+    public Action<uint>? ExecHook;
+
     // =====================================================================================
     //  Scheduling
     // =====================================================================================
@@ -134,6 +137,7 @@ public sealed partial class SA1_SFC : ISnesCoprocessor, ISnesBus
             }
             long before = clock;
             nmiRaised = false;
+            ExecHook?.Invoke((uint)Cpu.PBR << 16 | Cpu.PC);
             Cpu.Step();
             if ((tmc & 3) != 0) CheckTimer(before, clock);
         }
@@ -193,11 +197,11 @@ public sealed partial class SA1_SFC : ISnesCoprocessor, ISnesBus
             if (offset < 0x2400) { WriteIo(offset, value); return; }
             if (offset < 0x3800) { if ((siwp >> (int)((offset >> 8) & 7) & 1) != 0) iram[offset & 0x7FF] = value; return; }
             uint a = (uint)(bmaps & 0x1F) * 0x2000 + (offset & 0x1FFF);
-            if (BwWritable(a, sbwe)) bwram[Bw(a)] = value;
+            if (BwWritable(a)) bwram[Bw(a)] = value;
             return;
         }
         uint linear = (bank & 0x0F) << 16 | offset;
-        if (BwWritable(linear, sbwe)) bwram[Bw(linear)] = value;
+        if (BwWritable(linear)) bwram[Bw(linear)] = value;
     }
 
     // =====================================================================================
@@ -287,13 +291,13 @@ public sealed partial class SA1_SFC : ISnesCoprocessor, ISnesBus
                 BwAccess();
                 uint w = (uint)(bmap & 0x7F) * 0x2000 + (offset & 0x1FFF);
                 if ((bmap & 0x80) != 0) BitmapWrite(w, value);
-                else if (BwWritable(w, cbwe)) bwram[Bw(w)] = value;
+                else if (BwWritable(w)) bwram[Bw(w)] = value;
                 return;
             }
             clock += 2;
             return;
         }
-        if ((bank & 0xF0) == 0x40) { BwAccess(); uint a = (bank & 0x0F) << 16 | offset; if (BwWritable(a, cbwe)) bwram[Bw(a)] = value; return; }
+        if ((bank & 0xF0) == 0x40) { BwAccess(); uint a = (bank & 0x0F) << 16 | offset; if (BwWritable(a)) bwram[Bw(a)] = value; return; }
         if ((bank & 0xF0) == 0x60) { BwAccess(); BitmapWrite((bank & 0x0F) << 16 | offset, value); return; }
         clock += 2;
     }
@@ -324,8 +328,13 @@ public sealed partial class SA1_SFC : ISnesCoprocessor, ISnesBus
 
     private int Bw(uint a) => bwMask >= 0 ? (int)(a & (uint)bwMask) : (int)(a % (uint)bwram.Length);
 
-    /// <summary>Writes into the first 256 &lt;&lt; BWPA bytes need the side's write-enable bit.</summary>
-    private bool BwWritable(uint a, bool enabled) => enabled || (a & 0x3FFFF) >= (0x100u << (bwpa & 0x0F));
+    /// <summary>
+    /// The first 256 &lt;&lt; BWPA bytes are protected only while BOTH write-enable bits (SBWE $2226, CBWE $2227) are
+    /// clear; either one opens the area to both CPUs (as Mesen and snes9x model it). Kirby's Dream Land 3 sets only
+    /// SBWE and has the SA-1 count its object wait timers down inside the area ($40:0322): with a per-side check the
+    /// SA-1's writes were dropped, no object ever resumed and the intro stayed a white screen.
+    /// </summary>
+    private bool BwWritable(uint a) => sbwe || cbwe || (a & 0x3FFFF) >= (0x100u << (bwpa & 0x0F));
 
     private byte BitmapRead(uint a)
     {
