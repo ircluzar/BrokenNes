@@ -245,4 +245,6 @@
     <Content Include="..\Windows\NesEmulator\sega\THIRD_PARTY_NOTICES.md" Link="wwwroot\THIRD_PARTY_NOTICES-sega.md" />
   </ItemGroup>
 
+  <PropertyGroup><HomebrewHost>lite</HomebrewHost></PropertyGroup>
+  <Import Project="..\Homebrew\Homebrew.targets" />
 </Project>

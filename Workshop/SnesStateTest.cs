@@ -84,6 +84,16 @@ internal static class SnesStateTest
         new("mmx2", "Mega Man X2", "Mega Man X 2 (U) [!].smc", "Cx4", Mash(900, 2600, 150, "Start"), new[] { 1000, 1700 }),
         new("mmx3", "Mega Man X3", "Mega Man X 3 (U) [!].smc", "Cx4", Mash(900, 2600, 150, "Start"), new[] { 1000, 1700 }),
         new("yoshi", "Yoshi's Island", "Super Mario World 2 - Yoshi's Island (U) (M3) (V1.1).smc", "Super FX", Mash(150, 2600, 45, "Start", "A", "A", "B", "Right", "Start"), new[] { 800, 2000 }),
+        // release round 1 (2026-12-12): the rest of the 20-game SNES Classic roster, so every roster game's state round trip is proven
+        new("ff3", "Final Fantasy III", "Final Fantasy III (U) (V1.1) [!].smc", "none", Mash(200, 2600, 50, "Start", "A", "A", "Up", "A"), new[] { 900, 2100 }),
+        new("som", "Secret of Mana", "Secret of Mana (U) [!].smc", "none", Mash(200, 2600, 50, "Start", "B", "B", "Right", "B"), new[] { 900, 2100 }),
+        new("eb", "EarthBound", "Earthbound (U) [!].smc", "none", Mash(200, 2600, 50, "Start", "A", "Start", "Down", "A"), new[] { 900, 2100 }),
+        new("kdc", "Kirby's Dream Course", "Kirby's Dream Course (U) [!].smc", "none", Mash(200, 2600, 50, "Start", "A", "A", "Right", "A"), new[] { 900, 2100 }),
+        new("spo", "Super Punch-Out!!", "Super Punch-Out!! (U) [!].smc", "none", Mash(200, 2600, 50, "Start", "A", "B", "Y", "A"), new[] { 900, 2100 }),
+        new("sgng", "Super Ghouls 'N Ghosts", "Super Ghouls 'N Ghosts (U) [!].smc", "none", Mash(200, 2600, 50, "Start", "A", "Right", "Y", "B"), new[] { 900, 2100 }),
+        new("scv4", "Super Castlevania IV", "Super Castlevania IV (U) [!].smc", "none", Mash(200, 2600, 50, "Start", "A", "Right", "Y", "B"), new[] { 900, 2100 }),
+        new("fzero", "F-Zero", "F-ZERO (U) [!].smc", "none", Mash(200, 2600, 50, "Start", "A", "B", "Right", "B"), new[] { 900, 2100 }),
+        new("mmx", "Mega Man X", "Mega Man X (U) (V1.1) [!].smc", "none", Mash(200, 2600, 50, "Start", "A", "Start", "Right", "B"), new[] { 900, 2100 }),
     };
 
     private static Dictionary<int, PadButtons> ParseInput(string spec)

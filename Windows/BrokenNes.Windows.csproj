@@ -191,4 +191,6 @@
   <!-- Nintendo 64: NesEmulator\n64 compiles by default here; the core is cor64 (cer64plus, MIT) from $(Cor64Root). -->
   <PropertyGroup><Cor64Root Condition="'$(Cor64Root)' == ''">$(MSBuildThisFileDirectory)..\third_party\cor64\</Cor64Root></PropertyGroup>
   <ItemGroup><ProjectReference Include="$(Cor64Root)src\cor64\cor64.csproj" /></ItemGroup>
+  <PropertyGroup><HomebrewHost>desktop</HomebrewHost></PropertyGroup>
+  <Import Project="..\Homebrew\Homebrew.targets" />
 </Project>

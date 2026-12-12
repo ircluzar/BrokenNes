@@ -1,0 +1,28 @@
+<Project>
+  <!-- The Homebrew Library (Homebrew/library.json). Imported by WebLite and the desktop app.
+       Manifest + screenshots are in git. The game files are the author's own builds, kept OUT of git (except WebLite/wwwroot/vrun.nes)
+       and copied in here from the rom store: HOMEBREW_STORE, default C:\BrokenNes-work\romstore\homebrew\<id>\<file>.
+       A machine without the store still builds: its cards say the game is not in this build. -->
+  <PropertyGroup>
+    <HomebrewStore Condition="'$(HomebrewStore)' == ''">$(HOMEBREW_STORE)</HomebrewStore>
+    <HomebrewStore Condition="'$(HomebrewStore)' == ''">C:\BrokenNes-work\romstore\homebrew</HomebrewStore>
+    <HomebrewDir>$(MSBuildThisFileDirectory)</HomebrewDir>
+  </PropertyGroup>
+
+  <!-- Lite: wwwroot/homebrew/ (manifest, screenshots, cartridge games; no DOS / Windows builds). -->
+  <ItemGroup Condition="'$(HomebrewHost)' == 'lite'">
+    <Content Include="$(HomebrewDir)library.json;$(HomebrewDir)**\*.png" Link="wwwroot\homebrew\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="$(HomebrewStore)\supervrun-snes\supervrun.sfc" Link="wwwroot\homebrew\supervrun-snes\supervrun.sfc" Condition="Exists('$(HomebrewStore)\supervrun-snes\supervrun.sfc')" />
+    <Content Include="$(HomebrewStore)\vrun-vaults-gb\vrun_voc.gbc" Link="wwwroot\homebrew\vrun-vaults-gb\vrun_voc.gbc" Condition="Exists('$(HomebrewStore)\vrun-vaults-gb\vrun_voc.gbc')" />
+    <Content Include="$(HomebrewStore)\vrun-vaults-gg\vrun_voc_gg.gg" Link="wwwroot\homebrew\vrun-vaults-gg\vrun_voc_gg.gg" Condition="Exists('$(HomebrewStore)\vrun-vaults-gg\vrun_voc_gg.gg')" />
+    <Content Include="$(HomebrewStore)\supervrun-md\supervrun_md.bin" Link="wwwroot\homebrew\supervrun-md\supervrun_md.bin" Condition="Exists('$(HomebrewStore)\supervrun-md\supervrun_md.bin')" />
+  </ItemGroup>
+
+  <!-- Desktop: Webmodules/RomManager/library/ (the library webmodule reads it through its own virtual host). -->
+  <ItemGroup Condition="'$(HomebrewHost)' == 'desktop'">
+    <None Include="$(HomebrewDir)library.json;$(HomebrewDir)**\*.png" Link="Webmodules\RomManager\library\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(HomebrewDir)..\WebLite\wwwroot\vrun.nes" Link="Webmodules\RomManager\library\vrun-ctw-nes\vrun.nes" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(HomebrewStore)\**\*" Exclude="$(HomebrewStore)\**\*.sha256;$(HomebrewStore)\**\*.png;$(HomebrewStore)\vrun-ctw-nes\**" Condition="Exists('$(HomebrewStore)')"
+          Link="Webmodules\RomManager\library\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -32,6 +32,8 @@ namespace BrokenNes
         /// <summary>The console actually running: a session's console, or the NES.</summary>
         public ConsoleKind ActiveConsole => session?.Console ?? SelectedConsole;
         public bool SessionActive => session != null;
+        /// <summary>The running session's load notice in Lite wording (the homemade DSP-1 line), "" when none. Kept on screen by StartEmulation too: never silent.</summary>
+        private string SessionLoadNotice => session?.LoadNotice is { Length: > 0 } n ? n.Replace("Put the firmware beside the ROM or in %APPDATA%\\BrokenNes\\Firmware for exact play.", "The browser version has no firmware slot yet.") : "";
         /// <summary>The running console session (null on the NES): the shared tool endpoints reach Butchering / GH hosts through it.</summary>
         public IConsoleSession? ActiveSession => session;
         public string? SessionTitle => session?.Title;
@@ -219,6 +221,7 @@ namespace BrokenNes
             try { await JS.InvokeVoidAsync("nesInterop.setTouchLayout", Consoles.Key(console)); } catch { }
             try { await JS.InvokeVoidAsync("nesInterop.setSessionFps", s.FramesPerSecond); } catch { }   // a PAL game runs at 50, not the page's 60
             Status.Set($"{Consoles.DisplayName(console)}: {s.Title}");
+            if (SessionLoadNotice is { Length: > 0 } notice) { nesController.ErrorMessage = notice; Status.Set(notice); }   // never silent: the stand-in chip is said on screen
             if (console == ConsoleKind.WideMess) await ApplySavedWideMessEnhancementsAsync();     // a SNES game on the WideMess: the enhancements kept for it, said on the status line (Emulator.WideMess.cs)
             await StartEmulation();
             StateHasChanged();

@@ -1,8 +1,8 @@
 {
   "displayMode": "web",
-  "title": "ROM Manager",
-  "description": "Manage your ROM collection",
-  "version": "1.0.0",
+  "title": "Homebrew Library",
+  "description": "Our homebrew games for every console, plus the ROMs you opened",
+  "version": "2.0.0",
   "showInToolsMenu": true,
   "isActivity": false,
   "hideMenuBar": true,

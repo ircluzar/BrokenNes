@@ -181,7 +181,7 @@ try {
       await L.load(p, base, rom2); await sleep(2000); await playKeys(p); let nk = {}; for (let s = 0; s < 60 && !Object.keys(nk).length; s += 5) { await sleep(5000); nk = since(await p.eval(L.IDB)); } log({ test: 'battery-sram', rom: rom2, newKeys: nk }); }
   }
   if (phase === 'misc') {
-    const romDir = A.romdir; const rows = () => p.eval(`[...document.querySelectorAll('#rom-table tbody tr')].map(r=>r.textContent.trim().replace(/\\s+/g,' ').slice(0,60))`);
+    const romDir = A.romdir; const rows = () => p.eval(`[...document.querySelectorAll('#rom-table [data-rom-key]')].map(r=>r.textContent.trim().replace(/\\s+/g,' ').slice(0,60))`);
     await L.load(p, base, ROMS.nes[0]); await sleep(1500); const rows0 = await rows();
     const { root } = await p.s('DOM.getDocument', { depth: -1 }); const { nodeId } = await p.s('DOM.querySelector', { nodeId: root.nodeId, selector: '#rom-upload' });
     await p.s('DOM.setFileInputFiles', { nodeId, files: [path.join(romDir, 'VRUN_Vaults_GG_9ea616a.gg')] }); await sleep(8000);

@@ -130,6 +130,7 @@ namespace BrokenNes.Windows
             WireBugApi(server);
             WireTimeflowApi(server);
             WireAutoTasApi(server);    // AutoTAS (MainForm.AutoTas.cs)
+            WireHomebrewApi(server);   // the Homebrew Library (MainForm.Homebrew.cs)
             server.GetLanShare = LanShareStatus;   // the LAN share's state (D8, MainForm.LanShare.cs): never the token
             WirePortApi(server);       // the debug port (BrokenDev D7, MainForm.DebugPort.cs)        // the bug capture (BrokenDev D6, MainForm.BugCapture.cs)
             WireN98InstallApi(server);   // nano98 install flow (MainForm.N98Install.cs)
@@ -617,7 +618,7 @@ namespace BrokenNes.Windows
         /// <summary>The part of starting a console session after the session exists (shared by the nano98 loading path).</summary>
         private void FinishStartSession(ConsoleKind console, IConsoleSession s, byte[] rom, string romName, string? romPath, bool start = true)
         {
-            session = s; sessionRom = rom; sessionRomName = romName; sessionFrames = 0; consoleNote = "";
+            session = s; sessionRom = rom; sessionRomName = romName; sessionFrames = 0; consoleNote = s.LoadNotice.Length > 0 ? "homemade DSP-1: firmware not found" : "";
             BugGameLoaded(rom, romName);   // the bug capture records the new game from its power-on
             currentRomPath = romPath ?? romName;
             Helpers.ConfigHelper.Update(config, c => c.SelectedConsole = Consoles.Key(console));
@@ -635,6 +636,7 @@ namespace BrokenNes.Windows
             UpdateCoresMenus();
             UpdateConsoleTitle();
             Console.WriteLine($"[Console] {s.Description}");
+            if (s.LoadNotice.Length > 0) Console.WriteLine($"[Console] {s.LoadNotice}");   // the title carries it too (consoleNote): no modal, so automated loads never block
             RefreshRecentRomsMenu();
             if (s is NesEmulator.X86.PcSession { Seat: not null } seat) seat.SeatEnded += (kind, detail) => BeginInvoke(() => OnSeatEnded(seat, kind, detail));
             if (start) StartEmulation();

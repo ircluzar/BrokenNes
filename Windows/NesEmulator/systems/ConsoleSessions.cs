@@ -150,6 +150,8 @@ public sealed partial class SnesSession : IConsoleSession, IButcherHost, IPointe
     private readonly byte[] romBytes;
     private string cpuId, ppuId, apuId;
     private readonly string chipLabel;
+    /// <inheritdoc/>
+    public string LoadNotice { get; } = "";
     /// <summary>The game's real SPC700 + DSP while the silent HLE unit stands in (swapped back in, it resumes).</summary>
     private APU_SFC? parkedSpc;
 
@@ -188,6 +190,7 @@ public sealed partial class SnesSession : IConsoleSession, IButcherHost, IPointe
         }
         else board = new BOARD_SFC(cart, unit, chip);
         cpuId = cpu; ppuId = ppu; apuId = apu;
+        if (chip is DSP1_SFC) LoadNotice = "DSP-1 firmware (dsp1b.rom / dsp1.rom) not found: the homemade DSP-1 is in use, so this game may drift slightly from real hardware. Put the firmware beside the ROM or in %APPDATA%\\BrokenNes\\Firmware for exact play.";
         chipLabel = chip != null ? $" | {chip.Name}" : chipNote != "" ? $" | {chipNote}" : "";
         Title = wmsGame && wmsHeader!.Title.Length > 0 ? wmsHeader.Title : cart.Title.Trim();
         SetPicture(ppu);

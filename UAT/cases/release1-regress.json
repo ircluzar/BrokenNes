@@ -1,0 +1,80 @@
+{
+ "schema": 1,
+ "suite": "release1-regress",
+ "description": "Release round 1 regression guards (12-07 sweep regressions, all fixed on main by 12-12). Goldens are what main 08f8ec02 does; old builds fail them.",
+ "roots": {
+  "nes": "C:/BrokenNes-work/romstore/lib/nes",
+  "snes": "C:/BrokenNes-work/romstore/lib/snes",
+  "gb": "C:/BrokenNes-work/romstore/lib/gb",
+  "gbc": "C:/BrokenNes-work/romstore/lib/gbc",
+  "md": "C:/BrokenNes-work/romstore/lib/md",
+  "sms": "C:/BrokenNes-work/romstore/lib/sms",
+  "tests": "C:/BrokenNes-work/romstore/tests"
+ },
+ "cases": [
+  {
+   "id": "r1-nes-jurassic-park-apu-ack",
+   "description": "NES Jurassic Park (MMC3) intro picture at 600 with RAM zeroed as the T1 sweep runs it. Blank from frame 300 on 6a4aae134..b6dab322 (a $4015 read left the APU IRQ line high); fixed by 513eb206. Release1 regress lane 2026-12-12.",
+   "kind": "romtest",
+   "rom": "{nes}/Jurassic Park (U).nes",
+   "cpu": "FIX",
+   "ppu": "FIX",
+   "apu": "FIX",
+   "powerOnRam": "zeros",
+   "frames": 600,
+   "tags": [
+    "release1",
+    "regress",
+    "nes-fix"
+   ],
+   "expect": {
+    "exitCode": 0,
+    "frameBufferHash": "A967CA75C4BF5799",
+    "framesRun": 600,
+    "distinctColors": 10,
+    "result": "ok",
+    "crashInfo": ""
+   }
+  },
+  {
+   "id": "r1-gb-batman-ei-ei",
+   "description": "GB Batman (MBC1): title animation moves after Start (the 12-07 sweep build froze on one picture, blank in T1); fixed by b10d19ee (EI with IME on does nothing). Release1 regress lane 2026-12-12.",
+   "kind": "session",
+   "rom": "{gb}/Batman (JU) [!].zip",
+   "frames": 600,
+   "input": "180:Start,188:",
+   "tags": [
+    "release1",
+    "regress",
+    "gb"
+   ],
+   "expect": {
+    "exitCode": 0,
+    "frameBufferHash": "6160B1ED78E6B50F",
+    "framesRun": 600,
+    "distinctColors": 4,
+    "result": "ok"
+   }
+  },
+  {
+   "id": "r1-gbc-lego-racers-ds-lcd-on",
+   "description": "GBC LEGO Racers: gets past the LEGO Media logo to the language menu (froze on the logo in the 12-07 sweep build); fixed by fc04038d (double-speed LCD-on mode edges). Release1 regress lane 2026-12-12.",
+   "kind": "session",
+   "rom": "{gbc}/LEGO Racers (USA).gbc",
+   "frames": 900,
+   "input": "60:Start,68:,300:Start,308:,480:A,488:",
+   "tags": [
+    "release1",
+    "regress",
+    "gbc"
+   ],
+   "expect": {
+    "exitCode": 0,
+    "frameBufferHash": "5F8375A2AA2E8941",
+    "framesRun": 900,
+    "distinctColors": 547,
+    "result": "ok"
+   }
+  }
+ ]
+}
