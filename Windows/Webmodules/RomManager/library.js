@@ -1,4 +1,4 @@
-// Homebrew Library (desktop): shelves of game cards from library/library.json (Homebrew/library.json in the repo),
+// Homebrew Library (desktop): series cards -> game cards with inline platform buttons from library/library.json (Homebrew/library.json in the repo),
 // plus "My ROMs" from the recent list. Play goes through /api/homebrew/play: cartridges and DOS disks open in the
 // emulator, a Windows 95 build starts as its own program.
 (function () {
@@ -9,28 +9,56 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const size = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 
-  function playLabel(g) {
-    if (g.desktop === 'exe') return 'Run on Windows';
-    if (g.desktop === 'disk') return 'Boot disk';
-    return 'Play';
+  // schema 2: series[] -> games[] -> builds[] (one build per platform). The view is the series list, or one series' games.
+  let view = null; // null = the series list, else a series id
+  const consoleOf = (key) => manifest.consoles.find(c => c.key === key) || { key, label: key, short: key };
+  const allGames = () => manifest.series.flatMap(s => s.games.map(g => ({ ...g, series: s })));
+  const findBuild = (id) => { for (const g of allGames()) { const b = g.builds.find(x => x.id === id); if (b) return { b, g }; } return null; };
+  const shot = (path, alt, alt2) => path
+    ? `<img src="library/${esc(path)}" alt="${esc(alt)}" loading="lazy">` + (alt2 ? `<img class="hb-alt" src="library/${esc(alt2)}" alt="" loading="lazy">` : '')
+    : `<div class="hb-noshot">${esc(alt)}</div>`;
+
+  // one platform button: greyed with its reason when the build cannot run here
+  function platformButton(b, g, single) {
+    const c = consoleOf(b.console);
+    let why = '';
+    if (b.status === 'planned' || !b.file) why = 'coming soon';
+    else if (present[b.id] === false) why = 'not in this build';
+    const verb = b.desktop === 'exe' ? 'Run' : b.desktop === 'disk' ? 'Boot' : 'Play';
+    const text = single && !why ? `${verb} · ${c.short}` : c.short;
+    const warn = b.status === 'untested' || b.status === 'wip' ? ` <span class="hb-plat-note">${b.status === 'wip' ? 'WIP' : 'untested'}</span>` : b.variant && !why ? ` <span class="hb-plat-note">${esc(b.variant)}</span>` : '';
+    return `<button type="button" class="hb-btn hb-plat ${why ? '' : 'hb-btn-primary'}" data-play="${esc(b.id)}" ${why ? 'disabled' : ''}
+      title="${esc(c.label)} · ${esc(b.version)}${b.statusNote ? ' · ' + esc(b.statusNote) : ''}"
+      aria-label="${esc(why ? `${g.title} on ${c.label}: ${why}` : `${verb} ${g.title} on ${c.label}`)}">${esc(text)}${why ? ` <span class="hb-plat-note">${why}</span>` : ''}${warn}</button>`;
   }
 
-  function card(g, consoleLabel) {
-    const has = present[g.id] !== false;
-    const shot = g.title_png
-      ? `<img src="library/${esc(g.id)}/${esc(g.title_png)}" alt="${esc(g.title)} title screen" loading="lazy">` +
-        (g.gameplay_png ? `<img class="hb-alt" src="library/${esc(g.id)}/${esc(g.gameplay_png)}" alt="" loading="lazy">` : '')
-      : `<div class="hb-noshot">${esc(g.title)}</div>`;
-    const warn = g.status && g.status !== 'ready' ? `<span class="hb-badge hb-badge-warn" title="${esc(g.statusNote || '')}">${g.status === 'wip' ? 'Work in progress' : 'Untested'}</span>` : '';
-    const missing = has ? '' : '<span class="hb-badge hb-badge-warn">Not in this build</span>';
-    return `<li class="hb-card" data-id="${esc(g.id)}">
-      <div class="hb-shot">${shot}</div>
+  function gameCard(g) {
+    const first = g.builds.find(b => b.title_png) || g.builds[0];
+    const cover = g.cover || (first && first.title_png ? `${first.id}/${first.title_png}` : null);
+    const alt2 = first && first.gameplay_png ? `${first.id}/${first.gameplay_png}` : null;
+    return `<li class="hb-card hb-game" data-game="${esc(g.id)}">
+      <div class="hb-shot">${shot(cover, g.title + ' title screen', alt2)}</div>
       <div class="hb-body">
-        <div class="hb-badges"><span class="hb-badge hb-badge-console">${esc(consoleLabel)}</span><span class="hb-badge">${esc(g.version)}</span>${warn}${missing}</div>
+        <div class="hb-badges">${g.builds.length} platform${g.builds.length > 1 ? 's' : ''}</div>
         <h3 class="hb-card-title">${esc(g.title)}</h3>
-        <p class="hb-desc">${esc(g.description)}${g.statusNote ? ' ' + esc(g.statusNote) : ''}</p>
-        <div class="hb-actions"><button type="button" class="hb-btn hb-btn-primary" data-play="${esc(g.id)}" ${has ? '' : 'disabled'} aria-label="${esc(playLabel(g))}: ${esc(g.title)} (${esc(consoleLabel)})">${esc(playLabel(g))}</button><span class="hb-my-path">${size(g.size)}</span></div>
+        <p class="hb-desc">${esc(g.description)}</p>
+        <div class="hb-plats" role="group" aria-label="Platforms for ${esc(g.title)}">${g.builds.map(b => platformButton(b, g, g.builds.length === 1)).join('')}</div>
       </div>
+    </li>`;
+  }
+
+  function seriesCard(s) {
+    const n = s.games.reduce((a, g) => a + g.builds.length, 0);
+    return `<li class="hb-card hb-series" data-series="${esc(s.id)}">
+      <button type="button" class="hb-series-open" data-series-open="${esc(s.id)}" aria-label="Open the ${esc(s.title)} series">
+        <div class="hb-shot">${shot(s.cover, s.title)}</div>
+        <div class="hb-body">
+          <div class="hb-badges"><span class="hb-badge">${esc(s.developer || '')}</span></div>
+          <h3 class="hb-card-title">${esc(s.title)}</h3>
+          <p class="hb-desc">${esc(s.description || '')}</p>
+          <span class="hb-my-path">${s.games.length} game${s.games.length > 1 ? 's' : ''} · ${n} builds</span>
+        </div>
+      </button>
     </li>`;
   }
 
@@ -38,10 +66,16 @@
     const q = $('hb-search').value.trim().toLowerCase();
     const match = (...s) => !q || s.some(x => String(x || '').toLowerCase().includes(q));
     let html = '';
-    for (const c of manifest.consoles) {
-      const games = manifest.games.filter(g => g.console === c.key && match(g.title, c.label, g.description));
-      if (!games.length) continue;
-      html += `<section class="hb-shelf" aria-labelledby="hb-s-${c.key}"><div class="hb-shelf-head"><h2 class="hb-shelf-title" id="hb-s-${c.key}">${esc(c.label)}<span class="hb-count">${games.length} game${games.length > 1 ? 's' : ''}</span></h2></div><ul class="hb-cards">${games.map(g => card(g, c.label)).join('')}</ul></section>`;
+    if (q) {
+      // a search looks through every series' games and platforms at once
+      const games = allGames().filter(g => match(g.title, g.description, g.series.title, ...g.builds.flatMap(b => [b.title, consoleOf(b.console).label])));
+      html = games.length ? `<section class="hb-shelf"><div class="hb-shelf-head"><h2 class="hb-shelf-title">Games<span class="hb-count">${games.length}</span></h2></div><ul class="hb-cards">${games.map(gameCard).join('')}</ul></section>` : '';
+    } else if (view && manifest.series.some(s => s.id === view)) {
+      const s = manifest.series.find(x => x.id === view);
+      html = `<section class="hb-shelf hb-wide" aria-labelledby="hb-s-${esc(s.id)}"><div class="hb-shelf-head"><h2 class="hb-shelf-title" id="hb-s-${esc(s.id)}"><button type="button" class="hb-btn hb-crumb" data-series-back="1">Series</button> › ${esc(s.title)}<span class="hb-count">${s.games.length} games</span></h2></div><ul class="hb-cards">${s.games.map(gameCard).join('')}</ul></section>`;
+    } else {
+      view = null;
+      html = `<section class="hb-shelf hb-wide" aria-labelledby="hb-s-series"><div class="hb-shelf-head"><h2 class="hb-shelf-title" id="hb-s-series">Series<span class="hb-count">${manifest.series.length}</span></h2></div><ul class="hb-cards">${manifest.series.map(seriesCard).join('')}</ul></section>`;
     }
     $('hb-shelves').innerHTML = html || '<p class="hb-empty">No homebrew matches the search.</p>';
     const mine = recent.filter(r => match(r.name, r.path));
@@ -62,9 +96,11 @@
 
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
-    if (b.dataset.play) {
-      const g = manifest.games.find(x => x.id === b.dataset.play);
-      status(`Starting ${g.title}…`); b.disabled = true;
+    if (b.dataset.seriesOpen) { view = b.dataset.seriesOpen; render(); const h = document.querySelector('.hb-crumb'); if (h) h.focus(); }
+    else if (b.dataset.seriesBack) { const was = view; view = null; render(); const o = document.querySelector(`[data-series-open="${was}"]`); if (o) o.focus(); }
+    else if (b.dataset.play) {
+      const { b: g } = findBuild(b.dataset.play);
+      status(`Starting ${g.title} (${consoleOf(g.console).label})…`); b.disabled = true;
       const r = await api.request('/api/homebrew/play', { method: 'POST', json: { id: g.id }, timeoutMs: 60000 }).catch(err => ({ error: String(err) }));
       b.disabled = false;
       if (r && r.success) { status(''); if (r.mode !== 'exe') await goToGame(); else status(`${g.title} started in its own window.`); }
@@ -82,7 +118,7 @@
     } else if (b.id === 'hb-back') await goToGame();
   });
   $('hb-search').addEventListener('input', render);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') goToGame(); if (e.key === '/' && document.activeElement !== $('hb-search')) { e.preventDefault(); $('hb-search').focus(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (view && !$('hb-search').value) { view = null; render(); } else goToGame(); } if (e.key === '/' && document.activeElement !== $('hb-search')) { e.preventDefault(); $('hb-search').focus(); } });
 
   (async () => {
     try { manifest = await (await fetch('library/library.json', { cache: 'no-cache' })).json(); }

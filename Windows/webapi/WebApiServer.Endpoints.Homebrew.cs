@@ -23,16 +23,29 @@ namespace BrokenNes.Windows.WebApi
         /// <summary>The library folder the build fills from Homebrew/ and the rom store (Homebrew/Homebrew.targets).</summary>
         public static string HomebrewLibraryDir => Path.Combine(AppContext.BaseDirectory, "Webmodules", "RomManager", "library");
 
+        /// <summary>Every build in the manifest: schema 2 nests them series[] -> games[] -> builds[]; schema 1 had a flat games[].</summary>
+        internal static IEnumerable<JsonElement> HomebrewBuilds(JsonElement root)
+        {
+            if (root.TryGetProperty("series", out var series))
+            {
+                foreach (var s in series.EnumerateArray())
+                    foreach (var g in s.GetProperty("games").EnumerateArray())
+                        foreach (var b in g.GetProperty("builds").EnumerateArray()) yield return b;
+            }
+            else if (root.TryGetProperty("games", out var flat))
+                foreach (var b in flat.EnumerateArray()) yield return b;
+        }
+
         /// <summary>The manifest's game entry for an id, with its file's full path (null when unknown).</summary>
         internal static (string path, string mode)? ResolveHomebrew(string id)
         {
             var manifest = Path.Combine(HomebrewLibraryDir, "library.json");
             if (!File.Exists(manifest) || string.IsNullOrWhiteSpace(id)) return null;
             using var doc = JsonDocument.Parse(File.ReadAllText(manifest));
-            foreach (var g in doc.RootElement.GetProperty("games").EnumerateArray())
+            foreach (var g in HomebrewBuilds(doc.RootElement))
             {
                 if (!string.Equals(g.GetProperty("id").GetString(), id, StringComparison.Ordinal)) continue;
-                var file = g.GetProperty("file").GetString() ?? "";
+                if (!g.TryGetProperty("file", out var f) || f.GetString() is not string file) return null; // a planned build has no file
                 var mode = g.TryGetProperty("desktop", out var d) ? d.GetString() ?? "rom" : "rom";
                 // the id and file come from our own manifest, never from the request: no path from the page is opened
                 return (Path.Combine(HomebrewLibraryDir, id, file), mode);
@@ -59,10 +72,10 @@ namespace BrokenNes.Windows.WebApi
                     if (File.Exists(manifest))
                     {
                         using var doc = JsonDocument.Parse(File.ReadAllText(manifest));
-                        foreach (var g in doc.RootElement.GetProperty("games").EnumerateArray())
+                        foreach (var g in HomebrewBuilds(doc.RootElement))
                         {
                             var id = g.GetProperty("id").GetString() ?? "";
-                            present[id] = File.Exists(Path.Combine(HomebrewLibraryDir, id, g.GetProperty("file").GetString() ?? ""));
+                            present[id] = g.TryGetProperty("file", out var f) && File.Exists(Path.Combine(HomebrewLibraryDir, id, f.GetString() ?? ""));
                         }
                     }
                 }

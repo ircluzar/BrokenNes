@@ -34,3 +34,13 @@
 .hb-empty { padding:.4rem; }
 :focus-visible { outline:3px solid #ffb38f; outline-offset:2px; }
 @media (max-width:480px) { .hb-cards { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.5rem; } .hb-desc { display:none; } .hb-card-title { font-size:.85rem; } }
+
+/* schema 2: series -> games -> platform buttons */
+.hb-series-open { all:unset; display:flex; flex-direction:column; flex:1; cursor:pointer; }
+.hb-series-open:focus-visible { outline:3px solid var(--bn-focus); outline-offset:-3px; }
+.hb-plats { display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.25rem; }
+.hb-plat { flex:1 1 auto; min-width:70px; font-weight:600; line-height:1.15; }
+.hb-plat:disabled { opacity:.55; }
+.hb-plat-note { display:block; font-size:.62rem; font-weight:400; opacity:.85; }
+.hb-crumb { padding:.05rem .5rem; margin-right:.25rem; }
+@media (max-width:480px) { .hb-plat { min-width:0; font-size:.72rem; padding:.2rem .3rem; } }
