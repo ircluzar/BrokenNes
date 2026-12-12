@@ -113,7 +113,7 @@
           "id": "vaults",
           "title": "VRUN: Vaults of Obsolete Code",
           "cover": "vrun-vaults-gb/title.png",
-          "description": "A 1:1 port of Eternal Degrade's VRUN: pull 18 clovers out of the Pillar.",
+          "description": "A part of Eternal Degrade, the sequel to Corrupt the World, backported to consoles: pull 18 clovers out of the Pillar.",
           "builds": [
             {
               "id": "vrun-vaults-gb",
@@ -126,7 +126,7 @@
               "sha256": "bfcd2945ecf653a0f6261038ec2f920703d19ac6ec5af8209aac7dbd4ea17b20",
               "title_png": "title.png",
               "gameplay_png": "gameplay.png",
-              "description": "A 1:1 Game Boy port of Eternal Degrade's VRUN: pull 18 clovers out of the Pillar. Colour and Super Game Boy aware.",
+              "description": "The Eternal Degrade vaults backported 1:1 to the Game Boy: pull 18 clovers out of the Pillar. Colour and Super Game Boy aware.",
               "lite": true,
               "desktop": "rom",
               "status": "ready"
