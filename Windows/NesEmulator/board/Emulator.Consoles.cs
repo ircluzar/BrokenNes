@@ -219,6 +219,7 @@ namespace BrokenNes
             try { await JS.InvokeVoidAsync("nesInterop.setTouchLayout", Consoles.Key(console)); } catch { }
             try { await JS.InvokeVoidAsync("nesInterop.setSessionFps", s.FramesPerSecond); } catch { }   // a PAL game runs at 50, not the page's 60
             Status.Set($"{Consoles.DisplayName(console)}: {s.Title}");
+            if (s.LoadNotice.Length > 0) { nesController.ErrorMessage = s.LoadNotice.Replace("Put the firmware beside the ROM or in %APPDATA%\\BrokenNes\\Firmware for exact play.", "The browser version has no firmware slot yet."); Status.Set(nesController.ErrorMessage); }   // never silent: the stand-in chip is said on screen
             if (console == ConsoleKind.WideMess) await ApplySavedWideMessEnhancementsAsync();     // a SNES game on the WideMess: the enhancements kept for it, said on the status line (Emulator.WideMess.cs)
             await StartEmulation();
             StateHasChanged();

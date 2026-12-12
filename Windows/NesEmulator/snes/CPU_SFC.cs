@@ -86,6 +86,12 @@ public sealed partial class CPU_SFC
     /// saw the old $0000 (NMI off) and the WAI never woke - a black screen from frame 409.</summary>
     public void RaiseNmiAfterNext() => nmiAfterNext = true;
     private bool nmiAfterNext;
+    public bool NmiPendingNow => nmiPending;
+    /// <summary>An NMI that arrived during a general DMA started by a write to $420B: the CPU polled its interrupt lines before
+    /// that write's last cycle, so the NMI is taken after the NEXT instruction (bsnes / Mesen). Zool's NMI handler does
+    /// STA $420B / STZ $0A with a 64 KB VRAM clear that outlasts a frame: taken at once, the nested handler saw $0A still set,
+    /// restarted the DMA, and every frame nested again until the stack ran into page 0 (black screen, CPU in bank $70).</summary>
+    public void DeferNmiOneInstruction() { if (nmiPending) { nmiPending = false; nmiAfterNext = true; } }
 
     /// <summary>Level-triggered: the board holds it while its IRQ flag is set.</summary>
     public void SetIrq(bool asserted) => irqLine = asserted;
