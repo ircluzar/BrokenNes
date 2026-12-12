@@ -39,6 +39,7 @@ import catalog  # noqa: E402
 # boot-timing differences vs Genplus-gx (S3&K, S&K+S2, Gaiares, Raiden Trad) made an 8-frame press land in frames one emulator
 # reads the pad and the other does not; a 40-frame hold is read on both. Every other console keeps 8 and its version string.
 MD_VERSION = "-md2"
+GB_VERSION = "-gbpf"   # gb/gbc: reference pictures also compared up to colour relabelling (PFREE, release1 2026-12-12)
 START_HOLD = {"md": 40}
 T1_VERSION = "t1-4"   # (md: BrokenNes pictures mapped onto Genplus-gx's colour ladder before comparing, see MD_LADDER) t1-4: NES input latch line241 (was line240 in t1-3: Lunar Pool / Death Race / Classic Concentration poll $4016 near 240:140 and read the next step early; line241 matches Mesen's inputPolled). t1-3: input latched at the same point on both sides + NES picture window fixed
 LATCH = os.environ.get("BNT1_LATCH", "line241")   # "frame" = the t1-2 behaviour (a frame of input skew vs Mesen)
@@ -220,9 +221,39 @@ def to_ref_ladder(img):
     return _MD_GP15[np.abs(img[..., None] - _MD_BN15).argmin(-1)].astype(np.int32)
 
 
-def picdiff(a, b):
-    """BrokenDev/mcp/Reference.cs PicDiff.Grid, ported: palette-blind (brightness cells + edge overlap). 0 same, <=0.02 same up
+PFREE_CONSOLES = ("gb", "gbc")
+PFREE = False   # Game Boy: Mesen 2.1.1 colourises DMG games (CGB compatibility / SGB palettes) and its GBC colours differ, so one
+                # shade of BrokenNes can be several colours there and brightness ranks swap (Super Mario Land: whole run 0.39
+                # "different"; release1 measure 2026-12-12: ~90 of the 104 GB Broken were this). Also accept "same picture up
+                # to any colour relabelling": the share of pixels that break the majority colour mapping, the worse direction.
+
+
+def _colour_ids(img):
+    k = (img[..., 0].astype(np.int64) << 16) | (img[..., 1].astype(np.int64) << 8) | img[..., 2].astype(np.int64)
+    return np.unique(k, return_inverse=True)[1].reshape(k.shape)
+
+
+def pfree(a, b):
+    h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+    x, y = _colour_ids(a[:h, :w]), _colour_ids(b[:h, :w])
+
+    def one(x, y):
+        j = np.zeros((x.max() + 1, y.max() + 1), np.int64)
+        np.add.at(j, (x.ravel(), y.ravel()), 1)
+        return 1 - j.max(1).sum() / x.size
+    return round(float(max(one(x, y), one(y, x))), 4)
+
+
+def picdiff(a, b, ref=False):
+    """(ref: a = BrokenNes, b = the reference emulator) BrokenDev/mcp/Reference.cs PicDiff.Grid, ported: palette-blind (brightness cells + edge overlap). 0 same, <=0.02 same up
     to palette, <=0.12 close, else different."""
+    d = _picdiff(a, b)
+    if ref and PFREE and d > 0.02 and a.shape == b.shape:
+        d = min(d, pfree(a, b))
+    return d
+
+
+def _picdiff(a, b):
     h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
     la, lb = luma(a, w, h), luma(b, w, h)
     if RANK:
@@ -301,7 +332,7 @@ def t2_movie_steps(path):
 
 
 def t1_version(console):
-    return T1_VERSION + MD_VERSION if console == "md" else T1_VERSION
+    return T1_VERSION + MD_VERSION if console == "md" else T1_VERSION + GB_VERSION if console in ("gb", "gbc") else T1_VERSION
 
 
 def generic_script(start, minutes, prefix=None, hold=8):
@@ -491,7 +522,7 @@ def best_match(img, ref_pics, f):
         p = ref_pics.get(k)
         if p is None:
             continue
-        s = picdiff(to_ref_ladder(img), fit_ref(load_ref(p), img))
+        s = picdiff(to_ref_ladder(img), fit_ref(load_ref(p), img), ref=True)
         if best is None or s < best[0]:
             best = (s, k)
     return best
@@ -618,8 +649,9 @@ def con_run(rom, console, frames, png_at, out_dir, script=None):
 
 
 def check_console(rec, console, minutes, keep_dir):
-    global REF_LAG, WIN, RANK, MD_LADDER
+    global REF_LAG, WIN, RANK, MD_LADDER, PFREE
     REF_LAG, WIN, RANK = 4, 6, console in RANK_CONSOLES
+    PFREE = console in PFREE_CONSOLES
     if console in ("snes", "gb", "gbc"):
         # 2026-11-19 offset probe (no input, a picture every 5 frames): Mesen's SNES picture is BrokenNes's f+6..f+7 on Super Mad
         # Champ and f+0..f-5 on NHL '94, Game Boy f+2 (Popeye 2): the old window f-10..f+2 missed the +side, and pictures in a fade
@@ -759,6 +791,18 @@ def grade_compare(res, p2, cmp, title):
         return grade_result(res, "OK", [], f"matches the reference at all {len(scores)} checkpoints (worst {worst})")
     if distinct_bn <= 1:
         return grade_result(res, "Broken", ["crash"], "the BrokenNes picture freezes; the reference keeps going")
+    if PFREE and title_row["score"] > 0.12:
+        # Game Boy (release1 2026-12-12): BrokenNes starts at the game, Mesen first runs its own boot, so the first checkpoint
+        # often catches the reference still blank, and a 1-frame title offset scores 0.12-0.3 on fading text. When the
+        # reference is blank there, or a later checkpoint before Start+470 is the same picture, the title row is the offset,
+        # not a defect: grade from the next row instead.
+        nxt = [r for r in have_ref[1:] if r["frame"] <= res["start"] + 470]
+        if title_row.get("refBlank") and not title_row.get("bnBlank") or any(r["score"] <= 0.03 for r in nxt):
+            res["titleSkipped"] = title_row["frame"]
+            have_ref = have_ref[1:]
+            title_row = have_ref[0] if have_ref else title_row
+            if have_ref and max(r["score"] for r in have_ref) <= 0.03:
+                return grade_result(res, "OK", [], f"matches the reference at every checkpoint after the boot offset at frame {res['titleSkipped']}")
     if title_row["score"] > 0.12:
         tag = "picture" if any(not r["bnBlank"] for r in bn_rows) else "crash"
         return grade_result(res, "Broken", [tag, "timing"] if tag == "picture" else [tag],
@@ -1070,8 +1114,9 @@ def cmd_ingest(a):
 def cmd_regrade(a):
     """re-score the kept checkpoint pictures (bn_/ref_ PNGs in the record's screenshots folder) with the current picdiff and grade again;
     no emulator runs. For records graded by an older comparison."""
-    global RANK, MD_LADDER
+    global RANK, MD_LADDER, PFREE
     RANK = a.console in RANK_CONSOLES
+    PFREE = a.console in PFREE_CONSOLES
     MD_LADDER = a.console == "md"
     n = seen = 0
     # (a list first: catalog.iter_records yields inside `with open(...)`, so the record file is still open and cannot be replaced)
@@ -1087,7 +1132,7 @@ def cmd_regrade(a):
         for r in cmp:
             if r.get("bn") and r.get("ref") and os.path.exists(os.path.join(kd, r["bn"])) and os.path.exists(os.path.join(kd, r["ref"])):
                 bimg = load_png(os.path.join(kd, r["bn"]))
-                r["score"] = picdiff(to_ref_ladder(bimg), load_png(os.path.join(kd, r["ref"])))
+                r["score"] = picdiff(to_ref_ladder(bimg), load_png(os.path.join(kd, r["ref"])), ref=True)
                 r["bnHash"] = hash(bimg.tobytes())
             elif r.get("bn") and os.path.exists(os.path.join(kd, r["bn"])):
                 r["bnHash"] = hash(load_png(os.path.join(kd, r["bn"])).tobytes())
