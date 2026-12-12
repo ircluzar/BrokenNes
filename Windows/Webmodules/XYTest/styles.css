@@ -9,7 +9,7 @@
   --cyan: #00d4ff;
   --green: #00ff88;
   --yellow: #ffcc00;
-  --red: #ff5a26;
+  --red: var(--bn-accent);
 }
 
 * {

@@ -230,7 +230,7 @@
     <Content Include="..\BrokenDev\web\debugger.html" Link="wwwroot\debug\debugger.html" />
     <!-- The desktop tool pages, LINKED (never copied): one copy in Windows/Webmodules serves both apps. shared/webapi.js picks its
          in-browser transport when wwwroot/lib/liteTools.js is present (the page's parent), so the pages run unchanged. -->
-    <Content Include="..\Windows\Webmodules\shared\webapi.js;..\Windows\Webmodules\shared\fonts.css" Link="wwwroot\Webmodules\shared\%(Filename)%(Extension)" />
+    <Content Include="..\Windows\Webmodules\shared\webapi.js;..\Windows\Webmodules\shared\fonts.css;..\Windows\Webmodules\shared\ui.css" Link="wwwroot\Webmodules\shared\%(Filename)%(Extension)" />
     <Content Include="..\Windows\Webmodules\shared\controls\**\*" Link="wwwroot\Webmodules\shared\controls\%(RecursiveDir)%(Filename)%(Extension)" />
     <Content Include="..\Windows\Webmodules\shared\fonts\**\*" Link="wwwroot\Webmodules\shared\fonts\%(RecursiveDir)%(Filename)%(Extension)" />
     <Content Include="..\Windows\Webmodules\GlitchHarvester\**\*" Link="wwwroot\Webmodules\GlitchHarvester\%(RecursiveDir)%(Filename)%(Extension)" />

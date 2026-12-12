@@ -1,0 +1,73 @@
+/* ui.css - the one BrokenNes web style (Homebrew Library look). Shared by every desktop web panel and by BrokenNes Lite
+   (Lite links this exact file; never copy it). Tokens are --bn-*; desktop follows the system light/dark setting,
+   a page can pin dark with <html data-bn-theme="dark"> (Lite does). Load it LAST so its base rules win over old page sheets. */
+:root {
+  --bn-bg: #0d1117; --bn-panel: #161b22; --bn-card: #1c2330; --bn-line: #30363d;
+  --bn-text: #e6edf3; --bn-dim: #9aa6b2; --bn-accent: #ff5a26; --bn-accent-hover: #ff7a45; --bn-accent-text: #fff;
+  --bn-focus: #ffb38f; --bn-ok: #3fb950; --bn-warn: #d29922; --bn-bad: #f85149;
+  --bn-font: system-ui, "Segoe UI", sans-serif; --bn-pixel: 'Press Start 2P', monospace;
+  --bn-mono: ui-monospace, Consolas, monospace;
+  --bn-r-card: 10px; --bn-r-row: 8px; --bn-r-ctl: 6px;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-bn-theme="dark"]) {
+    --bn-bg: #f6f8fa; --bn-panel: #ffffff; --bn-card: #ffffff; --bn-line: #d0d7de;
+    --bn-text: #1f2328; --bn-dim: #59636e; --bn-accent: #d4410f; --bn-accent-hover: #b8380c; --bn-focus: #0969da;
+    --bn-ok: #1a7f37; --bn-warn: #9a6700; --bn-bad: #cf222e; color-scheme: light;
+  }
+}
+/* Base: wins over old sheets (pixel font body, black backgrounds, text-shadows). */
+html body { background: var(--bn-bg); color: var(--bn-text); font: 15px/1.45 var(--bn-font); }
+body h1, body .bn-title { font-family: var(--bn-pixel); font-size: 22px; line-height: 1.4; color: var(--bn-accent); text-shadow: none; }
+body h2, body h3, body h4, body h5, body h6 { font-family: var(--bn-font); color: var(--bn-text); text-shadow: none; font-weight: 600; }
+body h2 { font-size: 18px; } body h3 { font-size: 16px; } body h4, body h5, body h6 { font-size: 14px; }
+body a { color: var(--bn-accent); }
+body button, body input, body select, body textarea { font-family: var(--bn-font); text-shadow: none; }
+body input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), body select, body textarea, .bn-input {
+  background: var(--bn-panel); color: var(--bn-text); border: 1px solid var(--bn-line); border-radius: var(--bn-r-ctl); }
+body input[type=checkbox], body input[type=radio], body input[type=range] { accent-color: var(--bn-accent); }
+body button:not(.bn-keep):not([class*="hb-"]):not([class*="bn-"]):not([class*="btn"]), .bn-btn {
+  background: var(--bn-panel); color: var(--bn-text); border: 1px solid var(--bn-line); border-radius: var(--bn-r-ctl);
+  box-shadow: none; text-shadow: none; cursor: pointer; }
+body button:not(.bn-keep):not([class*="hb-"]):not([class*="bn-"]):not([class*="btn"]):hover:not(:disabled), .bn-btn:hover:not(:disabled) { border-color: var(--bn-accent); }
+body button:disabled, .bn-btn:disabled { opacity: .5; cursor: not-allowed; }
+.bn-btn { padding: 8px 14px; font: inherit; }
+body .bn-btn-primary, body button.primary, body button.btn-primary { background: var(--bn-accent); border-color: var(--bn-accent); color: var(--bn-accent-text); font-weight: 600; }
+body .bn-btn-primary:hover:not(:disabled) { background: var(--bn-accent-hover); border-color: var(--bn-accent-hover); }
+body table { border-color: var(--bn-line); }
+body th { color: var(--bn-dim); font-weight: 600; }
+body th, body td { border-color: var(--bn-line); }
+body hr { border-color: var(--bn-line); }
+:focus-visible { outline: 3px solid var(--bn-focus); outline-offset: 2px; }
+::selection { background: var(--bn-accent); color: var(--bn-accent-text); }
+
+/* Components */
+.bn-page { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
+.bn-panel { background: var(--bn-panel); border: 1px solid var(--bn-line); border-radius: var(--bn-r-card); padding: 12px 14px; }
+.bn-card { display: flex; flex-direction: column; background: var(--bn-card); border: 1px solid var(--bn-line); border-radius: var(--bn-r-card); overflow: hidden; }
+.bn-card:hover, .bn-card:focus-within { border-color: var(--bn-accent); }
+.bn-shelf { margin-top: 22px; }
+.bn-shelf-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--bn-line); padding-bottom: 6px; margin-bottom: 12px; }
+.bn-badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--bn-line); color: var(--bn-dim); }
+.bn-badge-accent { background: var(--bn-accent); border-color: var(--bn-accent); color: var(--bn-accent-text); }
+.bn-badge-warn { border-color: var(--bn-warn); color: var(--bn-warn); }
+.bn-dim { color: var(--bn-dim); }
+.bn-modal-backdrop { position: fixed; inset: 0; background: rgba(1,4,9,.6); display: grid; place-items: center; z-index: 1000; }
+.bn-modal { background: var(--bn-panel); color: var(--bn-text); border: 1px solid var(--bn-line); border-radius: var(--bn-r-card); padding: 16px 18px; max-width: min(92vw, 640px); box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+.bn-visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Bootstrap (Lite) themed onto the tokens */
+body .btn { border-radius: var(--bn-r-ctl); font-family: var(--bn-font); text-shadow: none; box-shadow: none; }
+body .btn-primary, body .btn-success, body .btn-danger, body .btn-warning, body .btn-info {
+  background: var(--bn-accent); border-color: var(--bn-accent); color: var(--bn-accent-text); font-weight: 600; }
+body .btn-primary:hover, body .btn-success:hover, body .btn-danger:hover, body .btn-warning:hover, body .btn-info:hover { background: var(--bn-accent-hover); border-color: var(--bn-accent-hover); color: var(--bn-accent-text); }
+body .btn-secondary, body .btn-dark, body .btn-light, body [class*="btn-outline-"] { background: var(--bn-panel); border: 1px solid var(--bn-line); color: var(--bn-text); }
+body .btn-secondary:hover, body .btn-dark:hover, body .btn-light:hover, body [class*="btn-outline-"]:hover { background: var(--bn-panel); border-color: var(--bn-accent); color: var(--bn-text); }
+body .form-control, body .form-select { background-color: var(--bn-panel); color: var(--bn-text); border-color: var(--bn-line); border-radius: var(--bn-r-ctl); }
+body .form-control:focus, body .form-select:focus { background-color: var(--bn-panel); color: var(--bn-text); border-color: var(--bn-accent); box-shadow: none; }
+body .badge { border-radius: 999px; font-weight: 500; }
+body .text-muted { color: var(--bn-dim) !important; }
+body .card, body .modal-content, body .list-group-item, body .dropdown-menu { background: var(--bn-card); color: var(--bn-text); border-color: var(--bn-line); }
+body .alert { border-radius: var(--bn-r-row); }
+@media (max-width: 520px) { .bn-page { padding: 14px 12px 32px; } body h1, body .bn-title { font-size: 18px; } }

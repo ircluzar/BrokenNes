@@ -73,25 +73,24 @@ body {
 
 .rom-search {
   padding: 0.4rem 0.6rem;
-  border: 2px solid #fff;
-  background: #000;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  border: 1px solid var(--bn-line);
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.6rem;
   min-width: 180px;
 }
 
 .rom-search:focus {
-  outline: 2px solid #ff5a26;
-  outline-offset: 2px;
+  outline: none;
 }
 
 .rom-import-btn {
   padding: 0.5rem 1rem;
-  border: 3px solid #fff;
-  background: #ff5a26;
+  border: 1px solid var(--bn-line);
+  background: var(--bn-accent);
   color: #000;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   cursor: pointer;
   transition: all 0.1s;
@@ -106,16 +105,15 @@ body {
 
 .rom-import-btn:disabled {
   background: #666;
-  color: #333;
+  color: var(--bn-line);
   cursor: not-allowed;
   transform: none;
 }
 
 /* ROM List Container */
 .rom-list-container {
-  border: 3px solid #fff;
-  outline: 3px solid #ff5a26;
-  outline-offset: -6px;
+  border: 1px solid var(--bn-line);
+  outline: none;
   background: rgba(0, 0, 0, 0.7);
   min-height: min(64vh, 720px);
   max-height: min(64vh, 720px);
@@ -129,9 +127,9 @@ body {
 .rom-thead {
   position: sticky;
   top: 0;
-  background: #000;
+  background: var(--bn-bg);
   z-index: 10;
-  border-bottom: 2px solid #ff5a26;
+  border-bottom: 2px solid var(--bn-accent);
 }
 
 .rom-tr {
@@ -139,13 +137,13 @@ body {
   grid-template-columns: minmax(0, 1fr) 120px 110px;
   gap: 0.5rem;
   padding: 0.6rem 0.8rem;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid var(--bn-line);
   align-items: center;
 }
 
 .rom-th {
   font-size: 0.6rem;
-  color: #ff5a26;
+  color: var(--bn-accent);
   font-weight: bold;
 }
 
@@ -153,9 +151,9 @@ body {
   width: 100%;
   background: transparent;
   border: none;
-  border-bottom: 1px solid #333;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  border-bottom: 1px solid var(--bn-line);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.6rem;
   text-align: left;
   cursor: pointer;
@@ -165,14 +163,12 @@ body {
 .rom-td:hover,
 .rom-td:focus {
   background: rgba(255, 90, 38, 0.2);
-  outline: 2px solid #ff5a26;
-  outline-offset: -2px;
+  outline: none;
 }
 
 .rom-td.selected {
   background: rgba(255, 90, 38, 0.3);
-  outline: 2px solid #ff5a26;
-  outline-offset: -2px;
+  outline: none;
 }
 
 .rom-td.not-present {
@@ -197,7 +193,7 @@ body {
 
 .rom-title {
   font-size: 0.65rem;
-  color: #fff;
+  color: var(--bn-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -209,7 +205,7 @@ body {
 
 .rom-subtitle {
   font-size: 0.5rem;
-  color: #999;
+  color: var(--bn-dim);
   margin-top: 0.2rem;
 }
 
@@ -250,7 +246,7 @@ body {
 
 .chip.no {
   background: #ff0000;
-  color: #fff;
+  color: var(--bn-text);
   border-color: #ff0000;
 }
 
@@ -263,15 +259,14 @@ body {
 .rom-empty {
   padding: 2rem;
   text-align: center;
-  color: #999;
+  color: var(--bn-dim);
   font-size: 0.65rem;
 }
 
 /* ROM Details */
 .rom-details-box {
-  border: 3px solid #fff;
-  outline: 3px solid #ff5a26;
-  outline-offset: -6px;
+  border: 1px solid var(--bn-line);
+  outline: none;
   padding: 1.5rem;
   background: rgba(0, 0, 0, 0.7);
   min-height: min(64vh, 720px);
@@ -298,12 +293,12 @@ body {
 
 .rom-detail-row .label {
   font-size: 0.65rem;
-  color: #ff5a26;
+  color: var(--bn-accent);
 }
 
 .rom-detail-row .value {
   font-size: 0.65rem;
-  color: #fff;
+  color: var(--bn-text);
   word-break: break-all;
 }
 
@@ -317,10 +312,10 @@ body {
 
 .rom-action-btn {
   padding: 0.6rem 1.2rem;
-  border: 3px solid #fff;
-  background: #111;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  border: 1px solid var(--bn-line);
+  background: var(--bn-panel);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   cursor: pointer;
   transition: all 0.1s;
@@ -328,14 +323,14 @@ body {
 
 .rom-action-btn:hover,
 .rom-action-btn:focus {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
   transform: scale(1.05);
 }
 
 .rom-action-btn.danger {
   background: #ff0000;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 .rom-action-btn.danger:hover,
@@ -346,8 +341,8 @@ body {
 }
 
 .rom-action-btn:disabled {
-  background: #444;
-  color: #888;
+  background: var(--bn-line);
+  color: var(--bn-dim);
   cursor: not-allowed;
   transform: none;
 }
@@ -369,13 +364,13 @@ body {
   min-height: 180px;
   max-height: 48vh;
   overflow-y: auto;
-  border: 2px solid #333;
+  border: 2px solid var(--bn-line);
   padding: 0.5rem;
   background: rgba(0, 0, 0, 0.5);
 }
 
 .achievement-row {
-  border: 2px solid #444;
+  border: 2px solid var(--bn-line);
   padding: 0.6rem;
   margin-bottom: 0.5rem;
   background: rgba(255, 255, 255, 0.03);
@@ -398,7 +393,7 @@ body {
 .achievement-title {
   font-size: 0.62rem;
   line-height: 1.45;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 .achievement-row.unlocked .achievement-title {
@@ -417,7 +412,7 @@ body {
 }
 
 .achievement-row.locked .achievement-state {
-  color: #fff;
+  color: var(--bn-text);
 }
 
 /* Footer */
@@ -429,10 +424,10 @@ body {
 .rom-manager-link {
   display: inline-block;
   padding: 0.8rem 1.5rem;
-  border: 3px solid #fff;
-  background: #000;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  border: 1px solid var(--bn-line);
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.7rem;
   text-decoration: none;
   transition: all 0.1s;
@@ -440,7 +435,7 @@ body {
 
 .rom-manager-link:hover,
 .rom-manager-link:focus {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
   transform: scale(1.05);
 }
@@ -460,10 +455,9 @@ body {
 }
 
 .import-modal {
-  background: #000;
-  border: 4px solid #fff;
-  outline: 4px solid #ff5a26;
-  outline-offset: -8px;
+  background: var(--bn-bg);
+  border: 1px solid var(--bn-line);
+  outline: none;
   padding: 2rem;
   max-width: 600px;
   width: 90%;
@@ -473,10 +467,10 @@ body {
 
 .import-title {
   font-size: 1.2rem;
-  color: #fff;
+  color: var(--bn-text);
   text-align: center;
   margin-bottom: 1.5rem;
-  text-shadow: 0 0 8px #ff5a26;
+  text-shadow: none;
 }
 
 .import-body {
@@ -492,23 +486,23 @@ body {
   border: 3px dashed #fff;
   padding: 3rem 1rem;
   text-align: center;
-  color: #999;
+  color: var(--bn-dim);
   font-size: 0.7rem;
   margin-bottom: 1rem;
   transition: all 0.2s;
 }
 
 .import-drop.drag-over {
-  border-color: #ff5a26;
+  border-color: var(--bn-accent);
   background: rgba(255, 90, 38, 0.1);
-  color: #ff5a26;
+  color: var(--bn-accent);
 }
 
 .import-list-container {
   min-height: 100px;
   max-height: 200px;
   overflow-y: auto;
-  border: 2px solid #333;
+  border: 2px solid var(--bn-line);
   padding: 0.5rem;
   background: rgba(0, 0, 0, 0.5);
 }
@@ -521,8 +515,8 @@ body {
 
 .import-list li {
   padding: 0.5rem;
-  border-bottom: 1px solid #333;
-  color: #fff;
+  border-bottom: 1px solid var(--bn-line);
+  color: var(--bn-text);
   font-size: 0.6rem;
 }
 
@@ -538,10 +532,10 @@ body {
 
 .rom-cancel-btn {
   padding: 0.6rem 1.2rem;
-  border: 3px solid #fff;
-  background: #333;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  border: 1px solid var(--bn-line);
+  background: var(--bn-line);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   cursor: pointer;
   transition: all 0.1s;

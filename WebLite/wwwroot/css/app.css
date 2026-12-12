@@ -2,25 +2,25 @@
 
 /* Root variables for NES color palette */
 :root {
-    /* Shift palette to deeper blacks / charcoal, with subtle desaturated blues */
-    --nes-dark-bg: #0d0d0f;
-    --nes-darker-bg: #050506;
-    --nes-accent: #d63b52; /* slightly darker accent */
-    --nes-secondary: #c97a06; /* warmer orange toned down */
-    --nes-success: #06c39b; /* teal remains but muted */
-    --nes-text-light: #e0e0e0;
-    --nes-text-muted: #8a8a8a;
-    --nes-border: #1e1e22; /* near-black border */
-    --nes-shadow: rgba(214, 59, 82, 0.35);
-    --nes-glow: rgba(6, 195, 155, 0.35);
-    --nes-gray: #3a3a3d;
-    --nes-light-gray: #58585b;
+    /* Old --nes-* names kept as aliases of the shared --bn-* tokens (Webmodules/shared/ui.css). */
+    --nes-dark-bg: var(--bn-panel);
+    --nes-darker-bg: var(--bn-bg);
+    --nes-accent: var(--bn-accent);
+    --nes-secondary: var(--bn-warn);
+    --nes-success: var(--bn-ok);
+    --nes-text-light: var(--bn-text);
+    --nes-text-muted: var(--bn-dim);
+    --nes-border: var(--bn-line);
+    --nes-shadow: rgba(0,0,0,.35);
+    --nes-glow: rgba(0,0,0,.25);
+    --nes-gray: var(--bn-line);
+    --nes-light-gray: var(--bn-dim);
 }
 
 html, body {
-    font-family: 'Orbitron', 'Courier New', monospace;
+    font-family: var(--bn-font);
     /* Pure black background behind animated pixel layer */
-    background: #000;
+    background: var(--bn-bg);
     color: var(--nes-text-light);
     min-height: 100vh;
     margin: 0;
@@ -40,9 +40,9 @@ body * { max-width: 100vw; }
 
 /* 8-bit style headers */
 h1, h2, h3, h4, h5, h6 {
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     color: var(--nes-accent);
-    text-shadow: 2px 2px 0px var(--nes-border);
+    text-shadow: none;
     margin-bottom: 1rem;
 }
 
@@ -66,16 +66,16 @@ a, .btn-link {
 
 a:hover, .btn-link:hover {
     color: var(--nes-secondary);
-    text-shadow: 0 0 5px var(--nes-glow);
+    text-shadow: none;
 }
 
 /* Retro button styling */
 .btn {
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     font-size: 0.6rem;
     padding: 8px 16px;
     border: 3px solid;
-    border-radius: 0;
+    border-radius: var(--bn-r-ctl);
     text-transform: uppercase;
     position: relative;
     background: none;
@@ -92,7 +92,7 @@ a:hover, .btn-link:hover {
 }
 
 .btn-primary:hover:not(:disabled) {
-    background: linear-gradient(45deg, #ff4757, var(--nes-accent));
+    background: linear-gradient(45deg, var(--bn-accent), var(--nes-accent));
     transform: translateY(2px);
     box-shadow: 0 2px 0 var(--nes-border), 0 2px 4px rgba(0,0,0,0.3);
 }
@@ -125,13 +125,13 @@ a:hover, .btn-link:hover {
 
 .btn-danger {
     color: var(--nes-text-light);
-    background: linear-gradient(45deg, #ff4757, #ff6b8a);
-    border-color: #ff4757;
+    background: linear-gradient(45deg, var(--bn-accent), #ff6b8a);
+    border-color: var(--bn-accent);
     box-shadow: 0 4px 0 #c23649, 0 4px 8px rgba(0,0,0,0.3);
 }
 
 .btn-danger:hover:not(:disabled) {
-    background: linear-gradient(45deg, #ff6b8a, #ff4757);
+    background: linear-gradient(45deg, #ff6b8a, var(--bn-accent));
     transform: translateY(2px);
     box-shadow: 0 2px 0 #c23649, 0 2px 4px rgba(0,0,0,0.3);
 }
@@ -158,10 +158,10 @@ a:hover, .btn-link:hover {
 
 /* Form controls */
 .form-control, .form-select {
-    font-family: 'Orbitron', monospace;
+    font-family: var(--bn-font);
     background: var(--nes-darker-bg);
     border: 2px solid var(--nes-border);
-    border-radius: 0;
+    border-radius: var(--bn-r-ctl);
     color: var(--nes-text-light);
     padding: 8px 12px;
 }
@@ -179,7 +179,7 @@ a:hover, .btn-link:hover {
 }
 
 .form-label {
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     font-size: 0.6rem;
     color: var(--nes-secondary);
     margin-bottom: 8px;
@@ -188,9 +188,9 @@ a:hover, .btn-link:hover {
 
 /* Alert styling */
 .alert {
-    font-family: 'Orbitron', monospace;
+    font-family: var(--bn-font);
     border: 2px solid;
-    border-radius: 0;
+    border-radius: var(--bn-r-ctl);
     padding: 12px 16px;
     margin: 10px 0;
     position: relative;
@@ -198,7 +198,7 @@ a:hover, .btn-link:hover {
 
 .alert-danger {
     background: linear-gradient(135deg, rgba(255, 71, 87, 0.1), rgba(255, 71, 87, 0.2));
-    border-color: #ff4757;
+    border-color: var(--bn-accent);
     color: #ff6b8a;
 }
 
@@ -254,7 +254,7 @@ a:hover, .btn-link:hover {
 /* Canvas styling for the NES display */
 canvas {
     border: 4px solid var(--nes-border) !important;
-    background-color: #000 !important;
+    background-color: var(--bn-bg) !important;
     image-rendering: pixelated !important;
     box-shadow: 
         0 0 20px rgba(0, 0, 0, 0.8),
@@ -270,14 +270,14 @@ canvas {
 }
 
 .navbar-brand {
-    font-family: 'Press Start 2P', monospace !important;
+    font-family: var(--bn-font);
     color: var(--nes-accent) !important;
     font-size: 1rem !important;
-    text-shadow: 2px 2px 0px var(--nes-border);
+    text-shadow: none;
 }
 
 .nav-link {
-    font-family: 'Orbitron', monospace !important;
+    font-family: var(--bn-font);
     color: var(--nes-text-light) !important;
     font-weight: bold;
     text-transform: uppercase;
@@ -286,7 +286,7 @@ canvas {
 
 .nav-link:hover, .nav-link.active {
     color: var(--nes-success) !important;
-    text-shadow: 0 0 5px var(--nes-glow);
+    text-shadow: none;
 }
 
 /* Content area */
@@ -307,7 +307,7 @@ canvas {
     font-family: 'Courier New', monospace !important;
     color: var(--nes-success) !important;
     font-size: 0.7rem;
-    text-shadow: 0 0 3px rgba(0, 212, 170, 0.5);
+    text-shadow: none;
 }
 
 /* Loading and error states */
@@ -321,15 +321,15 @@ canvas {
 
 .validation-message {
     color: var(--nes-accent);
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     font-size: 0.5rem;
 }
 
 /* Error UI */
 #blazor-error-ui {
-    background: linear-gradient(135deg, var(--nes-accent), #ff4757);
+    background: linear-gradient(135deg, var(--nes-accent), var(--bn-accent));
     color: var(--nes-text-light);
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     font-size: 0.6rem;
     border-top: 3px solid var(--nes-border);
     position: fixed; /* keep consistent with default template behavior */
@@ -345,14 +345,14 @@ canvas {
 #blazor-error-ui.show { display: block; }
 
 .blazor-error-boundary {
-    background: linear-gradient(135deg, #ff4757, var(--nes-accent));
-    font-family: 'Orbitron', monospace;
+    background: linear-gradient(135deg, var(--bn-accent), var(--nes-accent));
+    font-family: var(--bn-font);
     border: 2px solid var(--nes-border);
 }
 
 .blazor-error-boundary::after {
     content: "⚠ SYSTEM ERROR DETECTED ⚠";
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     font-size: 0.6rem;
 }
 
@@ -395,12 +395,12 @@ canvas {
 }
 
 .loading-progress-text {
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     color: #b80f1f; /* darker red */
     font-size: 3rem;
     text-align: center;
     line-height: 1;
-    text-shadow: 0 0 4px #000;
+    text-shadow: none;
     position: absolute;
     top: 50%;
     left: 50%;
@@ -421,7 +421,7 @@ code {
 
 /* Utility classes */
 .text-glow {
-    text-shadow: 0 0 10px currentColor;
+    text-shadow: none;
 }
 
 .pixel-perfect {
@@ -479,7 +479,7 @@ code {
     font-size: 1.2em;
     margin-bottom: 20px;
     opacity: 0.9;
-    font-family: 'Orbitron', monospace;
+    font-family: var(--bn-font);
     position: relative;
     z-index: 1;
 }
@@ -492,7 +492,7 @@ code {
 }
 
 .subtitle {
-    font-family: 'Orbitron', monospace;
+    font-family: var(--bn-font);
     font-size: 0.9em;
     opacity: 0.8;
     margin-bottom: 30px;
@@ -550,7 +550,7 @@ code {
 .feature-card p {
     color: var(--nes-text-light);
     line-height: 1.6;
-    font-family: 'Orbitron', monospace;
+    font-family: var(--bn-font);
     font-size: 0.8em;
 }
 
@@ -605,7 +605,7 @@ code {
     display: flex;
     align-items: center;
     justify-content: center;
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     font-size: 1.2em;
     font-weight: bold;
 }
@@ -619,7 +619,7 @@ code {
 .step-content p {
     color: var(--nes-text-light);
     margin: 0;
-    font-family: 'Orbitron', monospace;
+    font-family: var(--bn-font);
     font-size: 0.9em;
 }
 
@@ -694,7 +694,7 @@ code {
     background: linear-gradient(135deg, var(--nes-darker-bg), var(--nes-dark-bg));
     padding: 8px 12px;
     border: 2px solid var(--nes-border);
-    font-family: 'Orbitron', monospace;
+    font-family: var(--bn-font);
     font-size: 0.8rem;
     color: var(--nes-success);
     text-align: center;
@@ -730,7 +730,7 @@ code {
 }
 
 .counter-label {
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     color: var(--nes-secondary);
     font-size: 0.7em;
     margin-bottom: 15px;
@@ -742,7 +742,7 @@ code {
     font-size: 3em;
     color: var(--nes-success);
     font-weight: bold;
-    text-shadow: 0 0 15px var(--nes-glow);
+    text-shadow: none;
     letter-spacing: 0.1em;
 }
 
@@ -785,7 +785,7 @@ code {
 }
 
 .stat-label {
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     color: var(--nes-secondary);
     font-size: 0.6em;
 }
@@ -809,7 +809,7 @@ code {
     height: 60px;
     border: 4px solid var(--nes-border);
     border-top: 4px solid var(--nes-accent);
-    border-radius: 0;
+    border-radius: var(--bn-r-ctl);
     animation: pixel-spin 1s linear infinite;
     margin: 0 auto 20px;
 }
@@ -820,7 +820,7 @@ code {
 }
 
 .loading-text {
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     color: var(--nes-secondary);
     font-size: 0.7em;
     margin-bottom: 10px;
@@ -828,7 +828,7 @@ code {
 
 .loading-dots span {
     animation: pixel-blink 1.4s infinite both;
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     color: var(--nes-success);
     font-size: 1.5em;
 }
@@ -875,7 +875,7 @@ code {
 }
 
 .weather-date {
-    font-family: 'Press Start 2P', monospace;
+    font-family: var(--bn-font);
     color: var(--nes-secondary);
     font-size: 0.6em;
     margin-bottom: 15px;
@@ -905,7 +905,7 @@ code {
 
 .weather-summary {
     text-align: center;
-    font-family: 'Orbitron', monospace;
+    font-family: var(--bn-font);
     color: var(--nes-text-light);
     margin: 15px 0;
     font-size: 0.9em;
@@ -1064,7 +1064,7 @@ code {
     gap:6px; 
     font-size:0.58rem; 
     line-height:1.15; 
-    font-family:'Orbitron', monospace; 
+    font-family: var(--bn-font); 
     color: var(--nes-text-light); /* higher contrast */
     letter-spacing:0.02em;
     box-shadow:0 2px 4px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.04) inset;
@@ -1073,7 +1073,7 @@ code {
     font-weight:600; 
     letter-spacing:0.08em; 
     color: var(--nes-secondary);
-    text-shadow:0 0 4px rgba(0,0,0,0.6);
+    text-shadow: none;
 }
 .status-bar.slim .message { 
     color: var(--nes-text-light); 
@@ -1101,8 +1101,8 @@ code {
     border-radius:0 0 5px 5px; 
     pointer-events:auto; 
 }
-.panel-block { border:2px solid var(--nes-border); background:rgba(0,0,0,0.25); padding:4px 8px; font-family:'Orbitron', monospace; }
-.panel-block > summary { cursor:pointer; font-size:0.65rem; font-family:'Press Start 2P', monospace; color:var(--nes-secondary); list-style:none; }
+.panel-block { border:2px solid var(--nes-border); background:rgba(0,0,0,0.25); padding:4px 8px; font-family: var(--bn-font); }
+.panel-block > summary { cursor:pointer; font-size:0.65rem; font-family: var(--bn-font); color:var(--nes-secondary); list-style:none; }
 .panel-block[open] { background:rgba(0,0,0,0.4); }
 .panel-content { margin-top:4px; font-size:0.55rem; display:flex; flex-direction:column; gap:4px; }
 .panel-content.key-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(70px,1fr)); gap:4px; }
@@ -1124,11 +1124,11 @@ code {
 /* ===== Tidy Home layout ===== */
 .home-hero.minimal-hero { padding:60px 20px 40px; text-align:center; background:linear-gradient(135deg,var(--nes-darker-bg),#111); border:2px solid var(--nes-border); }
 .home-hero h1 { font-size:2.2rem; margin:0 0 10px; }
-.home-hero .tagline { font-family:'Orbitron', monospace; font-size:0.9rem; color:var(--nes-text-muted); margin:0 0 20px; }
+.home-hero .tagline { font-family: var(--bn-font); font-size:0.9rem; color:var(--nes-text-muted); margin:0 0 20px; }
 .hero-actions { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; }
 .stack-section { max-width:900px; margin:40px auto; display:flex; flex-direction:column; gap:14px; }
 .stack-block { border:2px solid var(--nes-border); background:rgba(0,0,0,0.25); padding:10px 14px; }
-.stack-block > summary { cursor:pointer; font-family:'Press Start 2P', monospace; font-size:0.7rem; color:var(--nes-secondary); }
+.stack-block > summary { cursor:pointer; font-family: var(--bn-font); font-size:0.7rem; color:var(--nes-secondary); }
 .inline-list { list-style:none; padding:0; margin:6px 0 0; display:flex; flex-wrap:wrap; gap:10px; font-size:0.55rem; }
 .inline-list li { background:rgba(255,255,255,0.04); padding:4px 8px; border:1px solid var(--nes-border); }
 .two-col { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px 24px; font-size:0.6rem; }
@@ -1173,7 +1173,7 @@ code {
     z-index: 100;
 }
 .app-bar .brand { 
-  font-family:'Press Start 2P', monospace; 
+  font-family: var(--bn-font); 
   font-size:0.9rem; 
   color:var(--nes-accent); 
 }
@@ -1186,7 +1186,7 @@ code {
   gap:18px; 
 }
 .nav-inline a { 
-  font-family:'Orbitron', monospace; 
+  font-family: var(--bn-font); 
   font-size:0.6rem; 
   text-transform:uppercase; 
   letter-spacing:0.05em; 
@@ -1280,10 +1280,10 @@ code {
 }
 /* ---- tool overlay (lib/liteTools.js): a desktop webmodule beside the game (right panel on wide screens, bottom sheet on phones) */
 .tool-overlay { position: fixed; z-index: 2000; display: flex; flex-direction: column; background: #101014; box-shadow: 0 0 24px rgba(0,0,0,.6);
-  top: 0; right: 0; bottom: 0; width: min(560px, 46vw); border-left: 1px solid #333; }
+  top: 0; right: 0; bottom: 0; width: min(560px, 46vw); border-left: 1px solid var(--bn-line); }
 .tool-overlay-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; background: #1b1b22; color: #ddd; font-size: 14px; }
 .tool-overlay-close { background: none; border: 1px solid #555; color: #ddd; border-radius: 4px; min-width: 36px; min-height: 32px; }
 .tool-overlay-frame { flex: 1; border: 0; width: 100%; background: #101014; }
 @media (max-width: 899px) {
-  .tool-overlay { top: auto; left: 0; width: auto; height: 58vh; border-left: 0; border-top: 1px solid #333; }
+  .tool-overlay { top: auto; left: 0; width: auto; height: 58vh; border-left: 0; border-top: 1px solid var(--bn-line); }
 }

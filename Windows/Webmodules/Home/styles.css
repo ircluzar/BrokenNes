@@ -27,23 +27,23 @@
 }
 
 .hero-title {
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: clamp(2.1rem, 6vw, 4rem);
   line-height: 1.05;
   margin: 0 0 1rem;
   font-weight: 400;
   letter-spacing: 2px;
-  color: #ff5a26;
+  color: var(--bn-accent);
   text-shadow: none;
   filter: none;
 }
 
 .hero-title span {
-  color: #ffffff;
+  color: var(--bn-text);
 }
 
 .hero-sub {
-  font-family: 'Orbitron', monospace;
+  font-family: var(--bn-font);
   font-size: clamp(0.9rem, 1.6vw, 1.15rem);
   letter-spacing: 2px;
   text-transform: uppercase;
@@ -54,16 +54,16 @@
 
 .hero-btn {
   display: inline-block;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   padding: 1rem 1.75rem;
   font-size: 0.9rem;
   letter-spacing: 1px;
-  color: #fff;
-  border: 4px solid #ff5a26;
+  color: var(--bn-text);
+  border: 4px solid var(--bn-accent);
   text-decoration: none;
-  background: #000;
+  background: var(--bn-bg);
   box-shadow: none;
-  border-radius: 0;
+  border-radius: var(--bn-r-ctl);
   transition: background 0.05s steps(2, end), transform 0.05s steps(2, end);
 }
 
@@ -71,14 +71,14 @@
 .hero-btn:hover,
 .hero-btn:focus {
   transform: translateY(-2px);
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
 .hero-btn:active {
   transform: translateY(0);
   background: #b23f1a;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 @media (max-width: 540px) {
@@ -104,29 +104,28 @@
 }
 
 .health-warning-modal .card-body {
-  background: #000;
-  color: #e0e0e0;
-  border: 4px solid #ffffff;
-  outline: 4px solid #ff5a26;
-  outline-offset: -8px;
-  border-radius: 0;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 1px solid var(--bn-line);
+  outline: none;
+  border-radius: var(--bn-r-ctl);
   padding: clamp(1.25rem, 3vw, 2.5rem);
   overflow: auto;
   box-shadow: none;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
 }
 
 .health-warning-modal .hw-title {
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: clamp(1.1rem, 2.6vw, 1.8rem);
   letter-spacing: 2px;
   margin: 0 0 1rem;
-  color: #ff5a26;
+  color: var(--bn-accent);
   text-shadow: none;
 }
 
 .health-warning-modal .hw-text {
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: clamp(0.65rem, 1.2vw, 0.85rem);
   line-height: 1.55;
   letter-spacing: 1px;
@@ -140,23 +139,23 @@
   margin-top: 0.25rem;
   font-size: clamp(0.65rem, 1vw, 0.8rem);
   padding: 1rem 1.2rem;
-  border: 3px solid #ff5a26;
-  background: #000;
-  color: #fff;
-  border-radius: 0;
+  border: 3px solid var(--bn-accent);
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border-radius: var(--bn-r-ctl);
   transition: background 0.05s steps(2, end), color 0.05s steps(2, end);
   cursor: pointer;
 }
 
 .health-warning-modal .hw-ok-btn:hover,
 .health-warning-modal .hw-ok-btn:focus {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
 .health-warning-modal .hw-ok-btn:active {
   background: #b23f1a;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 .hw-center {
@@ -188,7 +187,7 @@
 
 .ew-back-btn:active {
   background: #555;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 /* Fade-in for hero after accepting warning */
@@ -224,10 +223,9 @@
   align-items: center;
   gap: 1.5rem;
   padding: 1.25rem 2rem;
-  border: 4px solid #ffffff;
-  outline: 4px solid #ff5a26;
-  outline-offset: -8px;
-  background: #000;
+  border: 1px solid var(--bn-line);
+  outline: none;
+  background: var(--bn-bg);
   box-shadow: none;
 }
 
@@ -240,15 +238,15 @@
 }
 
 .title-primary {
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: clamp(1.4rem, 3.8vw, 2.4rem);
   padding: 1.1rem 2.2rem;
-  border: 4px solid #ff5a26;
+  border: 4px solid var(--bn-accent);
   background: #080000;
-  color: #ffffff;
+  color: var(--bn-text);
   letter-spacing: 2px;
   box-shadow: none;
-  border-radius: 0;
+  border-radius: var(--bn-r-ctl);
   cursor: pointer;
   position: relative;
   overflow: hidden;
@@ -289,7 +287,7 @@
 .title-primary:hover,
 .title-primary:focus {
   background: #100000;
-  color: #ffffff;
+  color: var(--bn-text);
   transform: translateY(-3px);
 }
 
@@ -310,7 +308,7 @@
 
 .title-primary:active {
   background: #180000;
-  color: #fff;
+  color: var(--bn-text);
   transform: translateY(0);
 }
 
@@ -344,15 +342,15 @@
 }
 
 .title-secondary {
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: clamp(0.7rem, 1.4vw, 0.95rem);
   padding: 0.7rem 1.25rem;
-  border: 3px solid #ffffff;
-  background: #000;
-  color: #ffffff;
+  border: 1px solid var(--bn-line);
+  background: var(--bn-bg);
+  color: var(--bn-text);
   letter-spacing: 1px;
   box-shadow: none;
-  border-radius: 0;
+  border-radius: var(--bn-r-ctl);
   cursor: pointer;
   transition: background 0.05s steps(2, end), color 0.05s steps(2, end), transform 0.05s steps(2, end);
 }
@@ -503,21 +501,20 @@
 }
 
 .about-modal {
-  background: #000;
-  border: 4px solid #ffffff;
-  outline: 4px solid #ff5a26;
-  outline-offset: -8px;
+  background: var(--bn-bg);
+  border: 1px solid var(--bn-line);
+  outline: none;
   padding: 1.5rem 2rem;
   max-width: 640px;
   width: clamp(300px, 80vw, 640px);
-  font-family: 'Press Start 2P', monospace;
-  color: #fff;
+  font-family: var(--bn-font);
+  color: var(--bn-text);
 }
 
 .about-title {
   margin: 0 0 1rem;
   font-size: 1.4rem;
-  color: #ff5a26;
+  color: var(--bn-accent);
 }
 
 .about-text {
@@ -535,10 +532,10 @@
   margin-top: 1.25rem;
   display: inline-block;
   padding: 0.65rem 1.25rem;
-  border: 3px solid #ff5a26;
-  background: #000;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  border: 3px solid var(--bn-accent);
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   cursor: pointer;
   transition: background 0.05s steps(2, end), color 0.05s steps(2, end);
@@ -546,19 +543,19 @@
 
 .about-close:hover,
 .about-close:focus {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
 .about-close:active {
   background: #b23f1a;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 /* Title footer link */
 .title-footer {
   margin-top: 0.8rem;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: clamp(0.5rem, 0.9vw, 0.65rem);
   letter-spacing: 1px;
 }
@@ -589,10 +586,10 @@
 
 .title-footer a:hover,
 .title-footer a:focus {
-  color: #ffffff;
+  color: var(--bn-text);
   text-decoration: underline;
 }
 
 .title-footer a:active {
-  color: #ff5a26;
+  color: var(--bn-accent);
 }

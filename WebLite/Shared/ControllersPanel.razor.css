@@ -1,12 +1,12 @@
-.ctl-sheet { color: #dde6ee; padding: 4px 14px 10px; font-size: .85rem; }
+.ctl-sheet { color: var(--bn-text); padding: 4px 14px 10px; font-size: .85rem; }
 .ctl-sheet ::deep .opt-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 44px; }
-.ctl-sheet ::deep .small-note { color: #8aa0b3; font-size: .75rem; min-height: 0; }
+.ctl-sheet ::deep .small-note { color: var(--bn-dim); font-size: .75rem; min-height: 0; }
 .ctl-sheet ::deep .player-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .75rem; }
 .ctl-sheet ::deep .player-card { background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.15); border-radius: 8px; padding: .5rem .75rem; }
 .ctl-sheet ::deep h4 { font-size: .9rem; margin: .25rem 0; }
 .ctl-sheet ::deep .kbd-grid { display: flex; flex-direction: column; gap: .3rem; }
 .ctl-sheet ::deep .kbd-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.ctl-sheet ::deep .kbd-row button, .ctl-sheet ::deep select { min-width: 120px; min-height: 40px; background: #1a2430; color: inherit; border: 1px solid #2b3947; border-radius: 6px; }
+.ctl-sheet ::deep .kbd-row button, .ctl-sheet ::deep select { min-width: 120px; min-height: 40px; background: #1a2430; color: inherit; border: 1px solid var(--bn-line); border-radius: 6px; }
 .ctl-sheet ::deep input[type=checkbox] { width: 22px; height: 22px; }
 .opt-footer { display: flex; gap: .75rem; align-items: center; padding-top: .75rem; }
-.opt-link { min-height: 44px; padding: 0 1rem; background: #1f6f43; color: #fff; border: 0; border-radius: 6px; }
+.opt-link { min-height: 44px; padding: 0 1rem; background: #1f6f43; color: var(--bn-text); border: 0; border-radius: 6px; }

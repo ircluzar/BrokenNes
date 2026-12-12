@@ -5,8 +5,8 @@
 }
 
 body {
-  font-family: 'Press Start 2P', monospace;
-  background: #0a0a0a;
+  font-family: var(--bn-font);
+  background: var(--bn-bg);
   color: #00ff00;
   padding: 20px;
   line-height: 1.6;
@@ -29,7 +29,7 @@ header {
 h1 {
   font-size: 18px;
   margin-bottom: 15px;
-  text-shadow: 2px 2px #004400;
+  text-shadow: none;
 }
 
 .subtitle {
@@ -75,7 +75,7 @@ code {
   background: #001100;
   border: 2px solid #00ff00;
   color: #00ff00;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: 9px;
   outline: none;
 }
@@ -90,7 +90,7 @@ code {
   background: #003300;
   border: 2px solid #00ff00;
   color: #00ff00;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: 9px;
   cursor: pointer;
   transition: all 0.2s;
@@ -217,7 +217,7 @@ footer a {
 
 footer a:hover {
   color: #00ff00;
-  text-shadow: 0 0 10px #00ff00;
+  text-shadow: none;
 }
 
 /* Scrollbar styling */

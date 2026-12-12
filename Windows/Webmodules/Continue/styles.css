@@ -22,10 +22,9 @@
   align-items: stretch;
   justify-content: center;
   padding: 0;
-  border: 3px solid #fff;
-  outline: 3px solid #ff5a26;
-  outline-offset: -7px;
-  background: #000 !important;
+  border: 1px solid var(--bn-line);
+  outline: none;
+  background: var(--bn-bg) !important;
   box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.24), 0 20px 40px rgba(0, 0, 0, 0.38);
   isolation: isolate;
 }
@@ -89,9 +88,9 @@
 .start-btn .start-btn-title {
   display: inline-block;
   padding: 0.7rem 1.4rem;
-  border: 3px solid #ff5a26;
-  background: #000;
-  color: #fff;
+  border: 3px solid var(--bn-accent);
+  background: var(--bn-bg);
+  color: var(--bn-text);
   text-decoration: none;
   font-size: 0.7rem;
   transition: background 0.05s steps(2, end), color 0.05s steps(2, end);
@@ -101,15 +100,15 @@
 }
 
 .start-btn.unlocked {
-  border-color: #ff5a26;
-  color: #fff;
+  border-color: var(--bn-accent);
+  color: var(--bn-text);
   cursor: pointer;
 }
 
 .start-btn.unlocked:hover,
 .start-btn.unlocked:focus {
-  background: #0a0a0a;
-  color: #fff;
+  background: var(--bn-bg);
+  color: var(--bn-text);
   outline-color: #ffd166;
 }
 
@@ -127,7 +126,7 @@
 
 .start-btn.locked:hover,
 .start-btn.locked:focus {
-  background: #000;
+  background: var(--bn-bg);
   color: #9ca3af;
   outline: none;
 }
@@ -154,9 +153,8 @@
   align-items: stretch;
   justify-content: center;
   padding: 0;
-  border: 3px solid #fff;
-  outline: 3px solid #ff5a26;
-  outline-offset: -7px;
+  border: 1px solid var(--bn-line);
+  outline: none;
   background:
     radial-gradient(circle at 50% 16%, rgba(255, 213, 128, 0.18), transparent 34%),
     linear-gradient(180deg, rgba(255, 90, 38, 0.26), rgba(0, 0, 0, 0.2) 35%, rgba(0, 0, 0, 0.86)),
@@ -196,11 +194,11 @@
 .reset-btn .reset-btn-title {
   display: inline-block;
   padding: 0.7rem 1.4rem;
-  border: 3px solid #ff5a26;
-  background: #000;
+  border: 3px solid var(--bn-accent);
+  background: var(--bn-bg);
   text-decoration: none;
   font-size: 0.7rem;
-  color: #fff;
+  color: var(--bn-text);
   transition: background 0.05s steps(2, end), color 0.05s steps(2, end);
   line-height: normal;
   text-shadow: none;
@@ -282,7 +280,7 @@
 .arrival-panel {
   position: relative;
   width: min(560px, calc(100vw - 2rem));
-  border: 4px solid #fff;
+  border: 1px solid var(--bn-line);
   background: rgba(4, 4, 4, 0.94);
   padding: 1.2rem;
   box-shadow: 0 0 0 4px rgba(255, 90, 38, 0.3), 0 18px 48px rgba(0, 0, 0, 0.65);
@@ -298,7 +296,7 @@
 }
 
 .arrival-title {
-  color: #fff;
+  color: var(--bn-text);
   font-size: 0.95rem;
   line-height: 1.5;
 }
@@ -318,7 +316,7 @@
 }
 
 .arrival-stat {
-  border: 2px solid #ff5a26;
+  border: 2px solid var(--bn-accent);
   background: rgba(255, 90, 38, 0.08);
   padding: 0.8rem 0.6rem;
 }
@@ -332,7 +330,7 @@
 
 .arrival-stat strong {
   display: block;
-  color: #fff;
+  color: var(--bn-text);
   font-size: 1rem;
 }
 
@@ -371,7 +369,7 @@
 }
 
 .continue-root .cont-header {
-  border: 3px solid #fff;
+  border: 1px solid var(--bn-line);
   padding: 1rem;
   margin: 0;
 }
@@ -438,7 +436,7 @@
   background: #fff;
   color: #000;
   padding: 0.15rem 0.35rem;
-  border: 2px solid #ff5a26;
+  border: 2px solid var(--bn-accent);
 }
 
 .continue-root .lvl-title strong {
@@ -458,7 +456,7 @@
 .continue-root .lvl-status .status-chip {
   display: inline-block;
   padding: 0.2rem 0.4rem;
-  border: 2px solid #fff;
+  border: 1px solid var(--bn-line);
   font-size: 0.65rem;
 }
 
@@ -471,7 +469,7 @@
 .continue-root .lvl-status .status-chip.not-cleared {
   background: #374151;
   border-color: #9ca3af;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 .continue-root .hdr-cards {
@@ -486,16 +484,16 @@
 }
 
 .continue-root .enf-chip {
-  background: #000;
-  color: #fff;
-  border: 2px solid #fff;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 1px solid var(--bn-line);
   font-size: 0.6rem;
   padding: 0.2rem 0.35rem;
   cursor: zoom-in;
 }
 
 .continue-root .enf-chip:hover {
-  background: #111;
+  background: var(--bn-panel);
 }
 
 .continue-root .hdr-cta {
@@ -503,10 +501,10 @@
 }
 
 .continue-root .btn-next {
-  background: #000;
-  color: #fff;
-  border: 3px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 3px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.7rem;
   padding: 0.45rem 0.8rem;
   cursor: pointer;
@@ -518,7 +516,7 @@
 }
 
 .continue-root .btn-next:hover:not(:disabled) {
-  background: #0a0a0a;
+  background: var(--bn-bg);
 }
 
 /* Core Grid */
@@ -531,21 +529,21 @@
 
 .core-slot {
   position: relative;
-  border: 2px solid #fff;
+  border: 1px solid var(--bn-line);
   min-height: 92px;
   padding: 0.5rem;
   width: 100%;
 }
 
 .core-slot.locked {
-  border-color: #ff5a26;
+  border-color: var(--bn-accent);
   background: linear-gradient(180deg, rgba(255, 90, 38, 0.1), rgba(0, 0, 0, 0));
 }
 
 .core-slot .slot-title {
   font-size: 0.75rem;
   margin-bottom: 0.5rem;
-  color: #fff;
+  color: var(--bn-text);
   text-align: center;
 }
 
@@ -574,10 +572,10 @@
   justify-content: center;
   min-width: 100px;
   min-height: 80px;
-  background: #1a1a1a;
+  background: var(--bn-panel);
   color: #9ca3af;
   border: 2px dashed #9ca3af;
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: 0.6rem;
   padding: 0.5rem;
   cursor: pointer;
@@ -647,10 +645,10 @@
 }
 
 .core-slot .enforced-text {
-  color: #fff;
+  color: var(--bn-text);
   font-size: 0.9rem;
   font-weight: 700;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  text-shadow: none;
 }
 
 .core-slot .card-cover-btn {
@@ -670,9 +668,9 @@
 }
 
 .core-slot .slot-label {
-  background: #0a0a0a;
-  border: 2px solid #ff5a26;
-  color: #fff;
+  background: var(--bn-bg);
+  border: 2px solid var(--bn-accent);
+  color: var(--bn-text);
   padding: 0.5rem;
   font-size: 0.7rem;
   text-align: center;
@@ -706,10 +704,10 @@
 .rom-manage-btn {
   -webkit-appearance: none;
   appearance: none;
-  background: #000;
-  border: 2px solid #ff5a26;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  border: 2px solid var(--bn-accent);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   padding: 0.35rem 0.55rem;
   cursor: pointer;
@@ -717,7 +715,7 @@
 
 .rom-manage-btn:hover,
 .rom-manage-btn:focus-visible {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -728,15 +726,15 @@
 
 .rom-table {
   display: block;
-  border: 2px solid #fff;
+  border: 1px solid var(--bn-line);
   --rom-cols: 4fr 1fr;
   --rom-visible-rows: 5;
   --rom-row-height: 3.5rem;
 }
 
 .rom-thead {
-  background: #111;
-  border-bottom: 2px solid #fff;
+  background: var(--bn-panel);
+  border-bottom: 1px solid var(--bn-line);
 }
 
 .rom-tr {
@@ -767,22 +765,21 @@
 
 .rom-td {
   font-size: 0.75rem;
-  background: #000;
-  color: #fff;
-  border-bottom: 1px solid #333;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border-bottom: 1px solid var(--bn-line);
   text-align: left;
   cursor: pointer;
   width: 100%;
 }
 
 .rom-td:hover {
-  background: #0a0a0a;
+  background: var(--bn-bg);
 }
 
 .rom-td.selected {
-  outline: 2px solid #ff5a26;
-  outline-offset: -2px;
-  background: #111;
+  outline: none;
+  background: var(--bn-panel);
 }
 
 .rom-td.disabled {
@@ -1005,7 +1002,7 @@
   max-height: 100vh;
   border: none;
   outline: none;
-  border-radius: 0;
+  border-radius: var(--bn-r-ctl);
   box-shadow: none;
   background:
     radial-gradient(circle at top, rgba(255, 209, 102, 0.13), transparent 36%),
@@ -1022,21 +1019,21 @@
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.6rem 0.8rem;
-  border: 3px solid #fff;
-  background: #0a0a0a;
+  border: 1px solid var(--bn-line);
+  background: var(--bn-bg);
 }
 
 .picker-header h3 {
   margin: 0;
   font-size: 0.9rem;
-  color: #ff5a26;
+  color: var(--bn-accent);
 }
 
 .picker-close {
-  background: #000;
-  color: #fff;
-  border: 2px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 2px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 1rem;
   padding: 0.25rem 0.5rem;
   cursor: pointer;
@@ -1044,7 +1041,7 @@
 }
 
 .picker-close:hover {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -1082,10 +1079,10 @@
 }
 
 .picker-core-item {
-  background: #000;
-  color: #fff;
-  border: 2px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 2px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.52rem;
   padding: 0.6rem;
   cursor: pointer;
@@ -1111,7 +1108,7 @@
 }
 
 .picker-core-id {
-  color: #fff;
+  color: var(--bn-text);
   font-size: 0.6rem;
 }
 
@@ -1242,10 +1239,9 @@
 }
 
 .card-preview-modal {
-  background: #000;
-  border: 3px solid #fff;
-  outline: 3px solid #ff5a26;
-  outline-offset: -6px;
+  background: var(--bn-bg);
+  border: 1px solid var(--bn-line);
+  outline: none;
   border-radius: 10px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.7);
   width: min(520px, 96vw);
@@ -1260,8 +1256,8 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.8rem 0.9rem 0.7rem;
-  border-bottom: 3px solid #fff;
-  background: #0a0a0a;
+  border-bottom: 1px solid var(--bn-line);
+  background: var(--bn-bg);
 }
 
 .card-preview-heading {
@@ -1271,7 +1267,7 @@
 .card-preview-heading h3 {
   margin: 0;
   font-size: 0.9rem;
-  color: #ff5a26;
+  color: var(--bn-accent);
 }
 
 .card-preview-subtitle {
@@ -1281,10 +1277,10 @@
 }
 
 .card-preview-close {
-  background: #000;
-  color: #fff;
-  border: 2px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 2px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 1rem;
   padding: 0.25rem 0.5rem;
   cursor: pointer;
@@ -1292,7 +1288,7 @@
 }
 
 .card-preview-close:hover {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -1337,7 +1333,7 @@
   background:
     linear-gradient(180deg, rgba(255, 90, 38, 0.14), rgba(0, 0, 0, 0.86) 30%, rgba(0, 0, 0, 0.96)),
     #050505;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 .card-preview-generic-domain {
@@ -1410,7 +1406,7 @@
 .unlock-modal-header h3 {
   margin: 0;
   font-size: 1rem;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 .unlock-copy {
@@ -1480,7 +1476,7 @@
 }
 
 .unlock-card-id {
-  color: #fff;
+  color: var(--bn-text);
   font-size: 0.58rem;
 }
 
@@ -1521,9 +1517,9 @@
   align-items: center;
   justify-content: center;
   min-height: 250px;
-  border: 2px dashed #ff5a26;
+  border: 2px dashed var(--bn-accent);
   background: #090909;
-  color: #fff;
+  color: var(--bn-text);
   font-size: 0.75rem;
   text-align: center;
   padding: 0.9rem;
@@ -1561,10 +1557,10 @@
 
 .unlock-card-equip {
   width: 100%;
-  border: 2px solid #ff5a26;
+  border: 2px solid var(--bn-accent);
   background: #050505;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.58rem;
   line-height: 1.5;
   padding: 0.65rem 0.55rem;
@@ -1575,7 +1571,7 @@
 .unlock-card-equip:hover:not(:disabled),
 .unlock-card-equip:focus-visible:not(:disabled) {
   transform: translateY(-1px);
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -1611,12 +1607,11 @@
 
 .unlock-action {
   min-width: 180px;
-  border: 3px solid #fff;
-  outline: 3px solid #ff5a26;
-  outline-offset: -7px;
-  background: #000;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  border: 1px solid var(--bn-line);
+  outline: none;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.6rem;
   line-height: 1.5;
   padding: 0.75rem 0.95rem;
@@ -1676,8 +1671,7 @@
 .all-achievements-modal {
   width: min(560px, 100%);
   border: 3px solid #ffd166;
-  outline: 3px solid #ff5a26;
-  outline-offset: -8px;
+  outline: none;
   background:
     radial-gradient(circle at top, rgba(255, 209, 102, 0.18), transparent 42%),
     #050505;
@@ -1696,7 +1690,7 @@
 
 .all-achievements-modal h3 {
   margin: 0;
-  color: #fff;
+  color: var(--bn-text);
   font-size: 0.92rem;
 }
 
@@ -1711,9 +1705,9 @@
   margin-top: 1rem;
   width: 100%;
   border: 2px solid #ffd166;
-  background: #000;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.58rem;
   line-height: 1.5;
   padding: 0.7rem 0.6rem;
@@ -1752,8 +1746,7 @@
 .campaign-complete-modal,
 .credits-modal {
   border: 3px solid #ffd166;
-  outline: 3px solid #ff5a26;
-  outline-offset: -8px;
+  outline: none;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
   animation: unlock-modal-pop 220ms ease-out;
 }
@@ -1788,7 +1781,7 @@
 .campaign-complete-modal h3,
 .credits-modal h3 {
   margin: 0;
-  color: #fff;
+  color: var(--bn-text);
   font-size: 0.92rem;
 }
 
@@ -1815,9 +1808,9 @@
   margin-top: 1rem;
   width: 100%;
   border: 2px solid #ffd166;
-  background: #000;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.58rem;
   line-height: 1.5;
   padding: 0.7rem 0.6rem;
@@ -1847,8 +1840,7 @@
 .important-note-modal {
   width: min(720px, 100%);
   border: 3px solid #ffd166;
-  outline: 3px solid #ff5a26;
-  outline-offset: -8px;
+  outline: none;
   background:
     radial-gradient(circle at top, rgba(255, 209, 102, 0.18), transparent 44%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0.01)),
@@ -1868,7 +1860,7 @@
 
 .important-note-modal h3 {
   margin: 0;
-  color: #fff;
+  color: var(--bn-text);
   font-size: 0.92rem;
 }
 
@@ -1891,9 +1883,9 @@
   margin-top: 1rem;
   width: 100%;
   border: 2px solid #ffd166;
-  background: #000;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 0.58rem;
   line-height: 1.5;
   padding: 0.7rem 0.6rem;

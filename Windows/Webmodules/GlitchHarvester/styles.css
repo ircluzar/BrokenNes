@@ -378,8 +378,8 @@ body {
 }
 
 .gh-btn-primary:hover:not(:disabled) {
-  background: #5599ff;
-  border-color: #5599ff;
+  background: var(--bn-accent);
+  border-color: var(--bn-accent);
 }
 
 .gh-btn-danger {
@@ -439,7 +439,7 @@ body {
 }
 
 .gh-link {
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: 1rem;
   color: var(--cyan);
   text-decoration: none;
@@ -731,7 +731,7 @@ body {
 .gh-crash-status.ignore-errors {
   background: rgba(128, 128, 128, 0.2);
   border: 1px solid #888;
-  color: #aaa;
+  color: var(--bn-dim);
 }
 
 .gh-crash-status.imagine-fix {
@@ -920,7 +920,7 @@ body {
 
 .gh-btn-purple {
   background: linear-gradient(135deg, #483d8b 0%, #6a5acd 100%);
-  color: white;
+  color: var(--bn-text);
   border-color: #6a5acd;
 }
 
@@ -958,7 +958,7 @@ body {
 #frameMapCanvas {
   border: 2px solid var(--primary);
   border-radius: 4px;
-  background: #000;
+  background: var(--bn-bg);
   display: block;
   margin: 0 auto;
   cursor: crosshair;
@@ -972,7 +972,7 @@ body {
   font-size: 0.85rem;
 }
 
-.legend-active::before { content: '■ '; color: #4CAF50; }
+.legend-active::before { content: '■ '; color: var(--bn-ok); }
 .legend-post::before { content: '■ '; color: #FF9800; }
 .legend-vblank::before { content: '■ '; color: #2196F3; }
 .legend-target { color: #FF00FF; font-weight: bold; }

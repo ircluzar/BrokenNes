@@ -2,7 +2,7 @@
   --nes-bg:#0d0f13;
   --nes-panel:#161b22;
   --nes-border:#262f3d;
-  --nes-accent:#4fa3ff;
+  --nes-accent:var(--bn-accent);
   --nes-accent-glow:#4fa3ff55;
   --nes-radius:14px;
   --nes-radius-sm:8px;
@@ -12,8 +12,8 @@
 
 /* Boot overlay (shown before user clicks BOOT to unlock AudioContext) */
 .boot-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.78); backdrop-filter:blur(2px); display:flex; align-items:center; justify-content:center; z-index:12000; }
-.boot-btn { font-size:1rem; font-weight:800; letter-spacing:2px; padding:.9rem 2.2rem; border-radius:18px; border:3px solid #4fa3ff; background:#13202c; color:#e6edf3; cursor:pointer; text-transform:uppercase; position:relative; box-shadow:0 0 0 0 rgba(79,163,255,0); transition:.18s background,.18s box-shadow,.18s transform,.18s color; }
-.boot-btn:hover, .boot-btn:focus-visible { background:#4fa3ff; color:#04131e; box-shadow:0 0 0 6px rgba(79,163,255,.35),0 0 28px -4px #4fa3ff; }
+.boot-btn { font-size:1rem; font-weight:800; letter-spacing:2px; padding:.9rem 2.2rem; border-radius:18px; border:3px solid var(--bn-accent); background:#13202c; color:var(--bn-text); cursor:pointer; text-transform:uppercase; position:relative; box-shadow:0 0 0 0 rgba(79,163,255,0); transition:.18s background,.18s box-shadow,.18s transform,.18s color; }
+.boot-btn:hover, .boot-btn:focus-visible { background:var(--bn-accent); color:#04131e; box-shadow:0 0 0 6px rgba(79,163,255,.35),0 0 28px -4px var(--bn-accent); }
 .boot-btn:active { transform:translateY(2px); }
 .boot-btn-large { font-size:clamp(1.8rem,6vw,3.2rem); padding:1.4rem 3.4rem; letter-spacing:3px; }
 @media (max-width:520px){ .boot-btn-large { width:80%; font-size:clamp(1.6rem,8vw,2.4rem); padding:1.15rem 2.2rem; } }
@@ -106,7 +106,7 @@
   position:relative; 
   aspect-ratio: var(--screen-aspect, 256/240); 
   width:100%; 
-  background:#000; 
+  background:var(--bn-bg); 
   display:flex; 
   align-items:center; 
   justify-content:center; 
@@ -132,9 +132,9 @@
 .overlay-status .badges { pointer-events:none; }
 .overlay-status.small { font-size:.55rem; }
 .overlay-actions { display:flex; gap:.3rem; pointer-events:auto; margin-left:auto; }
-.overlay-actions .ov-btn { background:#1e2731; border:1px solid #2c3947; color:#e6edf3; font-size:.55rem; line-height:1; padding:.28rem .45rem; border-radius:5px; cursor:pointer; font-weight:600; min-width:28px; display:inline-flex; align-items:center; justify-content:center; }
+.overlay-actions .ov-btn { background:#1e2731; border:1px solid #2c3947; color:var(--bn-text); font-size:.55rem; line-height:1; padding:.28rem .45rem; border-radius:5px; cursor:pointer; font-weight:600; min-width:28px; display:inline-flex; align-items:center; justify-content:center; }
 .overlay-actions .ov-btn:hover { background:#273341; }
-.overlay-actions .ov-btn.active { background:var(--nes-accent); border-color:var(--nes-accent); color:#0d1117; box-shadow:0 0 0 3px var(--nes-accent-glow); }
+.overlay-actions .ov-btn.active { background:var(--nes-accent); border-color:var(--nes-accent); color:var(--bn-bg); box-shadow:0 0 0 3px var(--nes-accent-glow); }
 .overlay-actions .ov-btn:active { transform:translateY(1px); }
 
 .quick-controls .btn-group .btn { min-width:70px; }
@@ -145,7 +145,7 @@
 .quick-controls .btn-fmc,
 .quick-controls .btn-save-state,
 .quick-controls .btn-load-state { 
-  background:#0d1117; 
+  background:var(--bn-bg); 
   font-weight:600; 
   letter-spacing:.5px;
   position:relative;
@@ -153,8 +153,8 @@
 }
 /* RF toggle (shader) */
 .quick-controls .btn-rf { 
-  border:1px solid #4fa3ff; 
-  color:#4fa3ff; 
+  border:1px solid var(--bn-accent); 
+  color:var(--bn-accent); 
 }
 .quick-controls .btn-rf:hover:not(:disabled),
 .quick-controls .btn-rf:focus-visible { 
@@ -177,15 +177,15 @@
 
 /* Save State (more orangered) */
 .quick-controls .btn-save-state { 
-  border:1px solid #ff5a26; 
+  border:1px solid var(--bn-accent); 
   color:#ff7546; 
   box-shadow:0 0 0 0 rgba(255,90,38,0); 
 }
 .quick-controls .btn-save-state:hover:not(:disabled),
 .quick-controls .btn-save-state:focus-visible { 
   background:#19120f; 
-  color:#ff5a26; 
-  border-color:#ff5a26; 
+  color:var(--bn-accent); 
+  border-color:var(--bn-accent); 
   box-shadow:0 0 0 3px rgba(255,90,38,.35); 
 }
 .quick-controls .btn-save-state:active:not(:disabled) { filter:brightness(1.12); }
@@ -219,7 +219,7 @@
 .screen-shell.scale-100 .screen-aspect { max-width:100%; }
 
 /* Fullscreen desktop */
-.fs-desktop-active { position:fixed !important; inset:0; margin:0 !important; padding:0 !important; z-index:9999; background:#000; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.fs-desktop-active { position:fixed !important; inset:0; margin:0 !important; padding:0 !important; z-index:9999; background:var(--bn-bg); display:flex; flex-direction:column; align-items:center; justify-content:center; }
 /* Center letterboxed scaling: compute max size based on viewport while keeping 256:240 */
 .fs-desktop-active .screen-aspect { 
   width:100%;
@@ -233,7 +233,7 @@
 /* Mobile fullscreen layout: a phone upright, or held sideways (landscape with a short screen; its own placement follows below). Keep this query in step with MOBILE_FS_QUERY in nesInterop.js. */
 @media (max-width: 899px) and (orientation: portrait), (orientation: landscape) and (max-height: 599px){
   /* Reduced bottom padding to remove large gap; dynamic JS may further tweak when switching views */
-  .mobile-fs-active { position:fixed !important; inset:0; background:#000; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; padding:0.25rem 0.25rem 1.25rem; overflow:hidden; }
+  .mobile-fs-active { position:fixed !important; inset:0; background:var(--bn-bg); z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; padding:0.25rem 0.25rem 1.25rem; overflow:hidden; }
   .mobile-fs-active .screen-shell { background:transparent; box-shadow:none; border:none; width:100% !important; max-width:100% !important; padding:0 0 0.35rem !important; }
   .mobile-fs-active .screen-aspect { width:100%; max-width:100%; height:auto; aspect-ratio:var(--screen-aspect, 256/240); }
   /* View switch bar */
@@ -549,10 +549,10 @@ table.rom-table tbody tr.table-primary:hover { background:#2d4d70; }
 /* Lighten muted / secondary style text inside this page for dark background */
 .text-muted, .text-secondary { color:#b8c4cf !important; }
 /* Overlay FPS + status badges: make readable on near-black */
-.overlay-status .badge { background:#1e2731 !important; color:#e6edf3 !important; border:1px solid #2c3947; font-weight:500; padding:.15rem .4rem; font-size:.55rem; line-height:1; border-radius:4px; }
-.badge.bg-dark-subtle, .badge.bg-dark-subtle.text-dark { background:#1e2731 !important; color:#e6edf3 !important; }
+.overlay-status .badge { background:#1e2731 !important; color:var(--bn-text) !important; border:1px solid #2c3947; font-weight:500; padding:.15rem .4rem; font-size:.55rem; line-height:1; border-radius:4px; }
+.badge.bg-dark-subtle, .badge.bg-dark-subtle.text-dark { background:#1e2731 !important; color:var(--bn-text) !important; }
 /* Table header contrast */
-table.rom-table thead { background:#2b3947 !important; color:#f0f4f8 !important; }
+table.rom-table thead { background:var(--bn-line) !important; color:#f0f4f8 !important; }
 table.rom-table thead th { border-color:#3a4a59 !important; }
 /* Status chips: slightly brighter text */
 .status-chip { color:#d2d9df; }
@@ -867,20 +867,20 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
   min-width:92px; 
   font-size:.8rem; 
   line-height:1.15; 
-  background:#0d1117 !important; /* solid dark so system focus styles don't invert text */
+  background:var(--bn-bg) !important; /* solid dark so system focus styles don't invert text */
   color:inherit; 
   position:relative; 
   border-radius:0 !important; 
   padding:.55rem .85rem .50rem .75rem !important; 
   font-weight:700; 
 }
-.quick-controls .btn-group .btn-select option { background:#0d1117; color:#e6edf3; font-size:.75rem; }
+.quick-controls .btn-group .btn-select option { background:var(--bn-bg); color:var(--bn-text); font-size:.75rem; }
 .quick-controls .btn-group .btn-select:focus { outline:none; box-shadow:0 0 0 3px rgba(79,163,255,.35); }
 .quick-controls .btn-group .btn-fmc.btn-select:focus { box-shadow:0 0 0 3px rgba(62,198,226,.35); }
 /* Force text color to remain themed (avoid turning black on focus in some browsers) */
 .quick-controls .btn-group select.btn-rf.btn-select,
 .quick-controls .btn-group select.btn-rf.btn-select:focus,
-.quick-controls .btn-group select.btn-rf.btn-select:active { color:#4fa3ff !important; -webkit-text-fill-color:#4fa3ff; }
+.quick-controls .btn-group select.btn-rf.btn-select:active { color:var(--bn-accent) !important; -webkit-text-fill-color:var(--bn-accent); }
 .quick-controls .btn-group select.btn-fmc.btn-select,
 .quick-controls .btn-group select.btn-fmc.btn-select:focus,
 .quick-controls .btn-group select.btn-fmc.btn-select:active { color:#3ec6e2 !important; -webkit-text-fill-color:#3ec6e2; }
@@ -949,10 +949,10 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
 /* Base color assignments (outline + text). We rely on existing CSS variables / color codes already used earlier */
 .quick-controls .btn-group .btn.btn-success { color:var(--nes-success); border-color:var(--nes-success); }
 .quick-controls .btn-group .btn.btn-warning { color:var(--nes-secondary); border-color:var(--nes-secondary); }
-.quick-controls .btn-group .btn.btn-danger { color:#ff4757; border-color:#ff4757; }
-.quick-controls .btn-group .btn.btn-rf { color:#4fa3ff; border-color:#4fa3ff; }
+.quick-controls .btn-group .btn.btn-danger { color:var(--bn-accent); border-color:var(--bn-accent); }
+.quick-controls .btn-group .btn.btn-rf { color:var(--bn-accent); border-color:var(--bn-accent); }
 .quick-controls .btn-group .btn.btn-fmc { color:#3ec6e2; border-color:#3ec6e2; }
-.quick-controls .btn-group .btn.btn-save-state { color:#ff7546; border-color:#ff5a26; }
+.quick-controls .btn-group .btn.btn-save-state { color:#ff7546; border-color:var(--bn-accent); }
 .quick-controls .btn-group .btn.btn-load-state { color:#ffe48a; border-color:#ffd84d; }
 
 /* Hover / focus: fill with color (or gradient similar to original) and invert text for readability */
@@ -961,13 +961,13 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
 .quick-controls .btn-group .btn.btn-warning:hover:not(:disabled),
 .quick-controls .btn-group .btn.btn-warning:focus-visible { background:linear-gradient(45deg,var(--nes-secondary),#ffb84d); color:#1b1202; box-shadow:0 0 0 3px rgba(201,122,6,.35); }
 .quick-controls .btn-group .btn.btn-danger:hover:not(:disabled),
-.quick-controls .btn-group .btn.btn-danger:focus-visible { background:linear-gradient(45deg,#ff4757,#ff6b8a); color:#180305; box-shadow:0 0 0 3px rgba(255,71,87,.35); }
+.quick-controls .btn-group .btn.btn-danger:focus-visible { background:linear-gradient(45deg,var(--bn-accent),#ff6b8a); color:#180305; box-shadow:0 0 0 3px rgba(255,71,87,.35); }
 .quick-controls .btn-group .btn.btn-rf:hover:not(:disabled),
-.quick-controls .btn-group .btn.btn-rf:focus-visible { background:#4fa3ff; color:#031421; box-shadow:0 0 0 3px rgba(79,163,255,.45); }
+.quick-controls .btn-group .btn.btn-rf:focus-visible { background:var(--bn-accent); color:#031421; box-shadow:0 0 0 3px rgba(79,163,255,.45); }
 .quick-controls .btn-group .btn.btn-fmc:hover:not(:disabled),
 .quick-controls .btn-group .btn.btn-fmc:focus-visible { background:#3ec6e2; color:#041b20; box-shadow:0 0 0 3px rgba(62,198,226,.45); }
 .quick-controls .btn-group .btn.btn-save-state:hover:not(:disabled),
-.quick-controls .btn-group .btn.btn-save-state:focus-visible { background:#ff5a26; color:#1c0702; box-shadow:0 0 0 3px rgba(255,90,38,.45); }
+.quick-controls .btn-group .btn.btn-save-state:focus-visible { background:var(--bn-accent); color:#1c0702; box-shadow:0 0 0 3px rgba(255,90,38,.45); }
 .quick-controls .btn-group .btn.btn-load-state:hover:not(:disabled),
 .quick-controls .btn-group .btn.btn-load-state:focus-visible { background:#ffd84d; color:#211800; box-shadow:0 0 0 3px rgba(255,216,77,.45); }
 
@@ -999,25 +999,25 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
 
 /* ========= Core Picker Modal (NES emulator) ========= */
 .cp-modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.7);display:flex;align-items:flex-start;justify-content:center;z-index:10000;padding:16px;}
-.cp-modal{background:#0f141b;border:1px solid #2b3947;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.5);width:min(720px,96vw);margin-top:2rem;}
+.cp-modal{background:var(--bn-bg);border:1px solid var(--bn-line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.5);width:min(720px,96vw);margin-top:2rem;}
 .cp-header{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.6rem .8rem;border-bottom:1px solid #243140;background:#111823;}
 .cp-body{padding:.8rem;max-height:70vh;overflow:auto;}
 /* Reuse list-row styling but ensure base visuals exist here too */
 .core-row-wrap{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;width:100%;}
-.core-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;padding:.55rem .7rem;border:1px solid #2b3947;background:#0e131a;color:#e6edf3;font-size:.8rem;text-align:left;cursor:pointer;width:100%;}
+.core-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;padding:.55rem .7rem;border:1px solid var(--bn-line);background:#0e131a;color:var(--bn-text);font-size:.8rem;text-align:left;cursor:pointer;width:100%;}
 .core-row:hover,.core-row:focus{background:#14202b;}
 .row-left{display:flex;align-items:center;gap:8px;}
 .row-main{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .row-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto;}
-.meta-badge{border:1px solid #ff5a26;padding:.15rem .4rem;}
+.meta-badge{border:1px solid var(--bn-accent);padding:.15rem .4rem;}
 .meta-perf{opacity:.95;}
 .meta-perf.perf-pos{color:#36ff5a;}
-.meta-perf.perf-neg{color:#ff5a26;}
+.meta-perf.perf-neg{color:var(--bn-accent);}
 .meta-stars{letter-spacing:1px;color:#ffcc00;font-size:.9rem;}
-.pill{display:inline-block;padding:.1rem .35rem;border:1px solid #fff;background:#222;color:#fff;font-size:.65rem;}
+.pill{display:inline-block;padding:.1rem .35rem;border:1px solid var(--bn-line);background:var(--bn-panel);color:var(--bn-text);font-size:.65rem;}
 .pill-cpu{border-color:#00e5ff;color:#00e5ff;}
 .pill-ppu{border-color:#36ff5a;color:#36ff5a;}
-.pill-apu{border-color:#ff5a26;color:#ff5a26;}
+.pill-apu{border-color:var(--bn-accent);color:var(--bn-accent);}
 .pill-clock{border-color:#ffa500;color:#ffa500;}
 .pill-shader{border-color:#b366ff;color:#b366ff;}
 .pill-rate-0{border-color:#6b7280;color:#6b7280;}
@@ -1026,8 +1026,8 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
 .pill-rate-3{border-color:#10b981;color:#10b981;}
 .pill-rate-4{border-color:#3b82f6;color:#3b82f6;}
 .pill-rate-5{border-color:#a855f7;color:#a855f7;}
-.view-btn{background:#000;border:1px solid #ff5a26;color:#fff;font-family:'Press Start 2P', monospace;font-size:.65rem;padding:.35rem .6rem;}
-.view-btn:hover,.view-btn:focus{background:#ff5a26;color:#000;}
+.view-btn{background:var(--bn-bg);border:1px solid var(--bn-accent);color:var(--bn-text);font-family: var(--bn-font);font-size:.65rem;padding:.35rem .6rem;}
+.view-btn:hover,.view-btn:focus{background:var(--bn-accent);color:#000;}
 
 /* Ensure card preview modal centers above the picker */
 .card-modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;z-index:11000;padding:16px;}
@@ -1101,9 +1101,9 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
 
 /* ===== Achievement Unlocked Modal (retro skin to match Continue) ===== */
 .ach-modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;z-index:10000}
-.ach-modal{background:#000;color:#fff;border:4px solid #ffffff;outline:4px solid #ff5a26;outline-offset:-8px;border-radius:10px;padding:1.4rem 1.2rem;width:min(560px,92vw);text-align:center;font-family:'Press Start 2P', monospace;box-shadow:0 8px 24px rgba(0,0,0,.6)}
-.ach-title{margin:0 0 .5rem;font-size:1.1rem;color:#ff5a26;letter-spacing:1px}
-.ach-sub{font-size:.8rem;line-height:1.35;color:#ffffff}
+.ach-modal{background:var(--bn-bg);color:var(--bn-text);border:1px solid var(--bn-line);outline: none;border-radius:10px;padding:1.4rem 1.2rem;width:min(560px,92vw);text-align:center;font-family: var(--bn-font);box-shadow:0 8px 24px rgba(0,0,0,.6)}
+.ach-title{margin:0 0 .5rem;font-size:1.1rem;color:var(--bn-accent);letter-spacing:1px}
+.ach-sub{font-size:.8rem;line-height:1.35;color:var(--bn-text)}
 @media (max-width:520px){
   .ach-modal{border-width:3px;outline-width:3px;padding:1.1rem 0.9rem}
   .ach-title{font-size:1rem}
@@ -1119,10 +1119,10 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
    The gradient, border and max-width are copied from .screen-shell so the strip reads as the
    same slab of hardware sitting above the screen; the 3px left spine is the only thing that
    marks it out as a call to action. */
-.vrun-cta { width:100%; max-width:720px; box-sizing:border-box; margin:0 0 0.75rem; display:flex; align-items:center; gap:clamp(.6rem,2vw,1.25rem); padding:clamp(.7rem,2.5vw,1rem) clamp(.8rem,3vw,1.15rem); background:linear-gradient(145deg,#111822,#0b0f15); border:1px solid #1f2730; border-left:3px solid #4fa3ff; border-radius:14px; box-shadow:0 4px 12px -2px rgba(0,0,0,.4),0 2px 4px -1px rgba(0,0,0,.3); }
+.vrun-cta { width:100%; max-width:720px; box-sizing:border-box; margin:0 0 0.75rem; display:flex; align-items:center; gap:clamp(.6rem,2vw,1.25rem); padding:clamp(.7rem,2.5vw,1rem) clamp(.8rem,3vw,1.15rem); background:linear-gradient(145deg,#111822,#0b0f15); border:1px solid #1f2730; border-left:3px solid var(--bn-accent); border-radius:14px; box-shadow:0 4px 12px -2px rgba(0,0,0,.4),0 2px 4px -1px rgba(0,0,0,.3); }
 .vrun-cta-copy { flex:1 1 auto; min-width:0; }
 .vrun-cta-kicker { font-size:.5rem; line-height:1; letter-spacing:1px; text-transform:uppercase; font-weight:600; color:#8fa3b8; margin-bottom:.3rem; }
-.vrun-cta-title { font-size:clamp(.85rem,2.6vw,1.05rem); font-weight:700; letter-spacing:.3px; color:#e6edf3; }
+.vrun-cta-title { font-size:clamp(.85rem,2.6vw,1.05rem); font-weight:700; letter-spacing:.3px; color:var(--bn-text); }
 .vrun-cta-sub { margin-top:.25rem; font-size:.7rem; line-height:1.35; color:#b8c4cf; }
 /* .vrun-cta .boot-btn beats bare .boot-btn on specificity under isolation, so these land. */
 .vrun-cta .boot-btn { flex:0 0 auto; white-space:nowrap; }
@@ -1154,24 +1154,24 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
   background-color:#1a2230; border-color:#3a4a5e; cursor:pointer;
 }
 .side-panels #performance-panel .form-check-input:checked {
-  background-color:#4fa3ff; border-color:#4fa3ff;
+  background-color:var(--bn-accent); border-color:var(--bn-accent);
 }
 .side-panels #performance-panel .form-check-input:focus-visible {
   box-shadow:0 0 0 3px rgba(79,163,255,.35);
 }
 .side-panels #performance-panel .form-check-label {
-  font-size:.82rem; font-weight:600; color:#e6edf3; cursor:pointer; line-height:1.2;
+  font-size:.82rem; font-weight:600; color:var(--bn-text); cursor:pointer; line-height:1.2;
 }
 .side-panels #performance-panel .perf-state {
   flex:0 0 auto; font-size:.6rem; font-weight:700; letter-spacing:1px;
   padding:.15rem .45rem; border-radius:999px; border:1px solid currentColor;
 }
-.side-panels #performance-panel .perf-state.on  { color:#4fa3ff; }
+.side-panels #performance-panel .perf-state.on  { color:var(--bn-accent); }
 .side-panels #performance-panel .perf-state.off { color:#8fa3b8; }
 .side-panels #performance-panel .perf-note {
   margin:.55rem 0 0; font-size:.7rem; line-height:1.45; color:#b8c4cf;
 }
-.side-panels #performance-panel .perf-note strong { color:#e6edf3; }
+.side-panels #performance-panel .perf-note strong { color:var(--bn-text); }
 .side-panels #performance-panel .perf-state.pending { color:#ffd84d; }
 /* Pending-restart callout. Amber rather than the panel's blue so it reads as "needs an action"
    without shouting; literal colours for the same isolation reason as the block above. */
@@ -1202,20 +1202,20 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
    picture would reach the gutters); the d-pad sits in the left gutter, the face buttons in the right one, the shoulders in the top corners, Select / Start (Pause, Mode,
    Enter...) in the bottom corners and the system buttons under the shoulders. Nothing of the pad is drawn over the picture. ===== */
 @media (orientation: landscape) and (max-height: 599px){
-  .mobile-fs-active { --side: clamp(150px, 24vw, 230px); --kbd-h: 0px; position:fixed !important; inset:0; display:block !important; padding:0 !important; background:#000; overflow:hidden; z-index:9999; }
+  .mobile-fs-active { --side: clamp(150px, 24vw, 230px); --kbd-h: 0px; position:fixed !important; inset:0; display:block !important; padding:0 !important; background:var(--bn-bg); overflow:hidden; z-index:9999; }
   .mobile-fs-active.x86-kbd-open { --kbd-h: min(58dvh, 216px); }
   .mobile-fs-active .overlay-status, .mobile-fs-active #mobile-fs-view-bar { display:none !important; }
-  .mobile-fs-active.screen-shell { width:100vw !important; max-width:100vw !important; height:100dvh; border:none; box-shadow:none; border-radius:0; }
+  .mobile-fs-active.screen-shell { width:100vw !important; max-width:100vw !important; height:100dvh; border:none; box-shadow:none; border-radius: var(--bn-r-ctl); }
   .mobile-fs-active .screen-aspect {
     position:absolute; top:0; left:50%; transform:translateX(-50%);
     width:min(calc((100dvh - var(--kbd-h)) * var(--screen-ratio, 1.0667)), calc(100vw - 2 * var(--side))) !important;
-    max-width:none !important; height:auto; aspect-ratio:var(--screen-aspect, 256/240); border-radius:0;
+    max-width:none !important; height:auto; aspect-ratio:var(--screen-aspect, 256/240); border-radius: var(--bn-r-ctl);
   }
   .mobile-fs-active:not(.x86-kbd-open) .screen-aspect { top:50%; transform:translate(-50%, -50%); }
   .mobile-fs-active .screen-aspect canvas { width:100% !important; height:100% !important; }
   .mobile-fs-active .mobile-fs-extra-views { position:absolute; inset:0; margin:0 !important; padding:0 !important; pointer-events:none; overflow:visible; background:none; }
   .mobile-fs-active .mobile-fs-extra-views .mobile-view.controller-view,
-  .mobile-fs-active #touch-controller { position:absolute; inset:0; width:auto !important; padding:0 !important; margin:0; background:none !important; border:none !important; box-shadow:none !important; border-radius:0; pointer-events:none; }
+  .mobile-fs-active #touch-controller { position:absolute; inset:0; width:auto !important; padding:0 !important; margin:0; background:none !important; border:none !important; box-shadow:none !important; border-radius: var(--bn-r-ctl); pointer-events:none; }
   .mobile-fs-active #touch-controller .controller-grid { position:absolute; inset:0; display:block; }
   .mobile-fs-active #touch-controller [data-btn], .mobile-fs-active #touch-controller [data-act], .mobile-fs-active #touch-controller ::deep .x86-kbd { pointer-events:auto; }
   /* the shoulders: top corners */
@@ -1244,7 +1244,7 @@ table.rom-table thead th { border-color:#3a4a59 !important; }
 #touch-controller ::deep .x86-kbd { position:fixed; left:0; right:0; bottom:0; z-index:10002; display:flex; flex-direction:column; gap:4px; padding:5px 4px calc(5px + env(safe-area-inset-bottom)); background:#0b0f14f2; border-top:1px solid #2c3947; box-sizing:border-box; touch-action:none; }
 #touch-controller ::deep .x86-kbd[hidden] { display:none; }
 #touch-controller ::deep .x86-kbd-row { display:flex; gap:4px; flex:0 0 auto; }
-#touch-controller ::deep .x86-kbd .x86-key { flex:1 1 0; min-width:0; min-height:40px; padding:0; border-radius:6px; background:#1f2730; border:1px solid #3a4653; color:#e6edf3; font-size:.7rem; font-weight:600; line-height:1; user-select:none; -webkit-user-select:none; touch-action:none; }
+#touch-controller ::deep .x86-kbd .x86-key { flex:1 1 0; min-width:0; min-height:40px; padding:0; border-radius:6px; background:#1f2730; border:1px solid #3a4653; color:var(--bn-text); font-size:.7rem; font-weight:600; line-height:1; user-select:none; -webkit-user-select:none; touch-action:none; }
 #touch-controller ::deep .x86-kbd .x86-key.pressed, #touch-controller ::deep .x86-kbd .x86-key.latched { background:var(--nes-accent); border-color:var(--nes-accent); color:#041019; }
 /* The fullscreen button on a touch screen: a finger-sized target (it was 28 x 20). */
 @media (pointer: coarse){ .overlay-actions .ov-btn { min-width:44px; min-height:36px; font-size:.8rem; } }

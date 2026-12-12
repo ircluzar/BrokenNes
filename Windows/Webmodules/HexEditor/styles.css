@@ -80,7 +80,7 @@ body {
 }
 
 .hex-title-text {
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: 1rem;
   color: var(--cyan);
   letter-spacing: 0.5px;

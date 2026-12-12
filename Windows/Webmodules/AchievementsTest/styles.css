@@ -2,8 +2,8 @@
 
 body {
   background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-  font-family: 'Press Start 2P', monospace;
-  color: #fff;
+  font-family: var(--bn-font);
+  color: var(--bn-text);
   margin: 0;
   padding: 0;
   min-height: 100vh;
@@ -24,7 +24,7 @@ header {
   text-align: center;
   margin-bottom: 0.75rem;
   padding-bottom: 0.5rem;
-  border-bottom: 2px solid #ff5a26;
+  border-bottom: 2px solid var(--bn-accent);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -35,23 +35,23 @@ header {
 
 header h1 {
   font-size: 1rem;
-  color: #ff5a26;
+  color: var(--bn-accent);
   margin: 0;
-  text-shadow: 2px 2px 0 #000;
+  text-shadow: none;
 }
 
 /* Reset Button */
 .reset-button {
-  font-family: 'Press Start 2P', monospace;
+  font-family: var(--bn-font);
   font-size: 0.5rem;
   padding: 0.4rem 0.6rem;
   background: #e74c3c;
-  color: #fff;
+  color: var(--bn-text);
   border: 2px solid #c0392b;
   border-radius: 4px;
   cursor: pointer;
   transition: all 0.2s;
-  text-shadow: 1px 1px 0 #000;
+  text-shadow: none;
   white-space: nowrap;
 }
 
@@ -109,17 +109,17 @@ header h1 {
 
 .achievement-card:hover {
   transform: translateX(-2px);
-  box-shadow: 2px 0 0 #ff5a26;
+  box-shadow: 2px 0 0 var(--bn-accent);
   border-color: #fff;
 }
 
 .achievement-card.completed {
-  border-color: #4CAF50;
+  border-color: var(--bn-ok);
   background: rgba(76, 175, 80, 0.15);
 }
 
 .achievement-card.completed .achievement-icon {
-  color: #4CAF50;
+  color: var(--bn-ok);
 }
 
 @keyframes checkPop {
@@ -153,7 +153,7 @@ header h1 {
 .achievement-title {
   flex: 1;
   font-size: 0.55rem;
-  color: #fff;
+  color: var(--bn-text);
   margin: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -162,7 +162,7 @@ header h1 {
 }
 
 .achievement-card.locked .achievement-title {
-  color: #999;
+  color: var(--bn-dim);
 }
 
 
@@ -172,7 +172,7 @@ header h1 {
   text-align: center;
   padding: 2rem 1rem;
   font-size: 0.6rem;
-  color: #fff;
+  color: var(--bn-text);
 }
 
 .loading::after {
@@ -206,7 +206,7 @@ header h1 {
 }
 
 .achievements-container::-webkit-scrollbar-thumb {
-  background: #ff5a26;
+  background: var(--bn-accent);
   border-radius: 4px;
 }
 
@@ -249,9 +249,9 @@ header h1 {
 .modal-text {
   font-size: 0.85rem;
   text-align: center;
-  color: #fff;
+  color: var(--bn-text);
   margin-bottom: 1rem;
-  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
+  text-shadow: none;
   line-height: 1.6;
 }
 

@@ -10,7 +10,7 @@
   --text-secondary: #cccccc;
   --text-muted: #888888;
   --cyan: #00d4ff;
-  --red: #ff5a26;
+  --red: var(--bn-accent);
   --red-glow: rgba(255, 90, 38, 0.4);
   --green: #00ff88;
   --yellow: #ffcc00;
@@ -83,7 +83,7 @@ body {
   font-size: 1.25rem;
   color: var(--cyan);
   margin-bottom: 0;
-  text-shadow: 0 0 10px rgba(0, 212, 255, 0.5);
+  text-shadow: none;
   text-transform: uppercase;
   letter-spacing: 1px;
   font-weight: 600;
@@ -734,12 +734,9 @@ body {
   font-size: 5rem;
   line-height: 1;
   font-weight: 700;
-  color: #fff;
+  color: var(--bn-text);
   text-transform: uppercase;
-  text-shadow: 
-    0 0 20px var(--cyan),
-    0 0 40px var(--cyan),
-    0 0 60px var(--red);
+  text-shadow: none;
   margin-bottom: 4rem;
   letter-spacing: 0.5rem;
   animation: logoPulse 4s ease-in-out infinite;
@@ -749,11 +746,11 @@ body {
 
 @keyframes logoPulse {
   0%, 100% { 
-    text-shadow: 0 0 20px var(--cyan), 0 0 40px var(--cyan), 0 0 60px var(--red); 
+    text-shadow: none; 
     opacity: 1; 
   }
   50% { 
-    text-shadow: 0 0 10px var(--cyan), 0 0 20px var(--cyan), 0 0 30px var(--red); 
+    text-shadow: none; 
     opacity: 0.9; 
   }
 }
