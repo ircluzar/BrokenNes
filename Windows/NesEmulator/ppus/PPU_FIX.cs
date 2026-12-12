@@ -150,6 +150,66 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 		// speed: these mappers (exact types) keep IMapper's default nametable hooks (no override, -1 / false), so a nametable fetch can skip the two interface calls
 		var mt = bus?.cartridge?.mapper?.GetType();
 		ntPlainMapper = mt == typeof(Mapper0) || mt == typeof(Mapper1) || mt == typeof(Mapper2) || mt == typeof(Mapper3) || mt == typeof(Mapper4) || mt == typeof(Mapper7) || mt == typeof(Mapper30);
+		// NES-LAZY t005 (NESLAZY_CHRPAGES): the same exact-type whitelist; the page table is rebuilt at the next fetch (once a line at least)
+		chrPagesOn = ntPlainMapper && bus!.Lazy.ChrPages;
+		if (bus != null) chrSeq = unchecked(bus.ChrMapSeq - 1);
+		chrBuiltThisLine = false;
+	}
+
+	// === NES-LAZY t005: CHR and nametable page pointers for the four fetch sites (BG pattern, nametable, attribute, sprite pattern) ===
+	// For the whitelisted exact mapper types PPURead has no side effects and IMapper.TryPpuToChrIndex gives the index it reads, so the
+	// table holds, per 1 KiB of $0000-$1FFF, the chip and the index of the page's first byte (null = that page stays on the slow path),
+	// and per nametable the vram offset. Rebuilt lazily when the bus's ChrMapSeq moves (every CPU write to cartridge space, every state
+	// load), at every line start and $2001 write, and after a PPU state load. Butchering mode (any Butcher object) always takes the slow path.
+	private bool chrPagesOn;
+	private int chrSeq = -1;
+	private bool chrBuiltThisLine;
+#if NES_TWIN
+	// twin-only planted control (NESLAZY_T005PLANT=1): CPU writes no longer rebuild the table, only line starts do (a stale-bank bug)
+	private static readonly bool T005Plant = System.Environment.GetEnvironmentVariable("NESLAZY_T005PLANT") == "1";
+#else
+	private const bool T005Plant = false;
+#endif
+	private readonly byte[]?[] chrPage = new byte[]?[8];
+	private readonly int[] chrPageOff = new int[8];
+	private readonly int[] ntPageOff = new int[4];
+
+	private void RebuildChrPages()
+	{
+		chrSeq = bus.ChrMapSeq; chrBuiltThisLine = true;
+		var c = bus.cartridge; var m = c.mapper;
+		byte[] chip = c.chrBanks > 0 ? c.chrROM : c.chrRAM;
+		for (int k = 0; k < 8; k++)
+		{
+			ushort a = (ushort)(k << 10);
+			if (m.TryPpuToChrIndex(a, out int i0) && m.TryPpuToChrIndex((ushort)(a + 0x3FF), out int i1) && i0 >= 0 && i1 == i0 + 0x3FF && i1 < chip.Length)
+			{ chrPage[k] = chip; chrPageOff[k] = i0; }
+			else chrPage[k] = null;
+		}
+		for (int n = 0; n < 4; n++) ntPageOff[n] = MirrorVRAMAddressUnbent((ushort)(0x2000 + (n << 10)));
+	}
+
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+	private byte FetchChr(ushort address)
+	{
+		if (chrPagesOn && address < 0x2000 && bus.Butcher == null)
+		{
+			if (chrSeq != bus.ChrMapSeq && !(T005Plant && chrBuiltThisLine)) RebuildChrPages();
+			var p = chrPage[address >> 10];
+			if (p != null) return p[chrPageOff[address >> 10] + (address & 0x3FF)];
+		}
+		return Read(address);
+	}
+
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+	private byte FetchNt(ushort address)
+	{
+		if (chrPagesOn && bus.Butcher == null && (address & 0x3FFF) - 0x2000 < 0x1F00 && (address & 0x3FFF) >= 0x2000)
+		{
+			if (chrSeq != bus.ChrMapSeq && !(T005Plant && chrBuiltThisLine)) RebuildChrPages();
+			return vram[ntPageOff[(address >> 10) & 3] + (address & 0x3FF)];
+		}
+		return Read(address);
 	}
 	private bool mmc5TileHooks, hasCartridge, ntPlainMapper, fourScreen;
 	// PPUMASK-derived colour-output state, refreshed whenever $2001 changes and at the top of every
@@ -627,8 +687,8 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 					// byte, and reused for the high byte - as on hardware and in Mesen 2.1.1 - so a mid-line
 					// $2006/$2000 write landing between the two fetches cannot give one tile two rows or two
 					// tables. Mega Man 3's stage-select split: 47 -> 60 of 61 frames exact.
-					case 4: bgPatternAddr = BgPatternAddress(); bgNextLo = Read(bgPatternAddr); break;
-					case 5: bgNextHi = Read((ushort)(bgPatternAddr + 8)); break;
+					case 4: bgPatternAddr = BgPatternAddress(); bgNextLo = FetchChr(bgPatternAddr); break;
+					case 5: bgNextHi = FetchChr((ushort)(bgPatternAddr + 8)); break;
 				}
 			}
 			if ((act & (RdDot257 | RdSprFetch | RdDot321)) != 0)
@@ -715,7 +775,7 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 	{
 		ushort ntAddr = (ushort)(0x2000 | ((v ^ bandNtXor) & 0x0FFF));
 		if (mmc5TileHooks) bus.cartridge!.mapper.PpuNtFetch(ntAddr); // MMC5 ExRAM mode 1 tracks which tile is being fetched
-		bgNextNt = Read(ntAddr);
+		bgNextNt = FetchNt(ntAddr);
 	}
 
 	private void FetchBgAttribute()
@@ -725,7 +785,7 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 			int mmc5Pal = bus.cartridge!.mapper.GetMmc5Mode1BgPaletteIndex();
 			if (mmc5Pal >= 0) { bgNextAt = (byte)mmc5Pal; return; }
 		}
-		byte a = Read((ushort)(0x23C0 | ((v ^ bandNtXor) & 0x0C00) | ((v >> 4) & 0x38) | ((v >> 2) & 0x07)));
+		byte a = FetchNt((ushort)(0x23C0 | ((v ^ bandNtXor) & 0x0C00) | ((v >> 4) & 0x38) | ((v >> 2) & 0x07)));
 		if ((v & 0x40) != 0) a >>= 4; // bottom half of the 32x32 attribute block
 		if ((v & 0x02) != 0) a >>= 2; // right half
 		bgNextAt = (byte)(a & 0x03);
@@ -814,8 +874,8 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 		int addr = tall
 			? ((tile & 1) << 12) + ((tile & 0xFE) + (row >> 3)) * 16 + (row & 7)
 			: ((PPUCTRL & 0x08) << 9) + tile * 16 + row;
-		if (high) nSprHi[slot] = Read((ushort)(addr + 8));
-		else nSprLo[slot] = Read((ushort)addr);
+		if (high) nSprHi[slot] = FetchChr((ushort)(addr + 8));
+		else nSprLo[slot] = FetchChr((ushort)addr);
 	}
 
 	private void CommitNextLineSprites()

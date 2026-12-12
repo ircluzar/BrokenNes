@@ -65,9 +65,10 @@ internal static class NesTwinCli
         new("muted", 1, "skeptic", "pulse timers stand still while their channel is silent"),
         new("mmc5skip", 1, "skeptic", "the MMC5's sound is never stepped"),
         new("mmc5frame", 1, "fuzz", "the MMC5 sound's frame counter reloads N cycles late (--mmc5fuzz only)"),
+        new("apuhorizon", 1, "t004", "the APU debt runs N cycles past its horizon: frame events and DMC fetches N cycles late (needs --switches APUDEBT)"),
         new("mmc5mix", 1, "fuzz", "the MMC5 level mixed into the samples Bus.GetAudioSamples returns is one drain old (--mmc5fuzz only)"),
     };
-    public static readonly string[] Plants = PlantDefs.Where(p => p.Origin != "fuzz").Select(p => p.Name).ToArray();
+    public static readonly string[] Plants = PlantDefs.Where(p => p.Origin != "fuzz" && p.Origin != "t004").Select(p => p.Name).ToArray();
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     private sealed class Side
@@ -209,6 +210,7 @@ internal static class NesTwinCli
                 case "openbus": s.Bus.TwinPlantOpenBus = 1; applied = "Bus: PRG reads do not refresh the open-bus latch"; break;
                 case "ppuwrite": s.Bus.TwinPlantPpuWriteDots = size; applied = $"Bus: PPU register writes land {size} dot(s) early"; break;
                 case "muted": if (apu != null) { apu.TwinPlantMuted = 1; applied = "APU_FIX: pulse timers stand still while their channel is silent"; } break;
+                case "apuhorizon": if (s.Bus.Lazy.ApuDebt) { s.Bus.TwinPlantApuHorizon = size; applied = $"Bus: the APU debt runs {size} cycle(s) past its horizon"; } break;
                 case "mmc5skip": s.Bus.TwinPlantMmc5Skip = 1; applied = "Bus: the MMC5's sound is never stepped"; break;
                 case "mmc5frame": s.Bus.TwinPlantMmc5Frame = size; applied = $"MMC5Audio: the frame counter reloads {size} cycle(s) late"; break;
                 case "mmc5mix": s.Bus.TwinPlantMmc5Mix = 1; applied = "Bus: the MMC5 level mixed into the drained samples is one drain old"; break;
@@ -449,7 +451,7 @@ internal static class NesTwinCli
                 "irqlate" => Any(ev, "frame IRQ"),
                 "length" => Any(ev, "length counter", "frame IRQ", "DMC IRQ"),
                 "mmc3" or "m3dot" => Any(ev, "MMC3"),
-                "status" or "preread" or "ppuwrite" or "dmc" or "openbus" => true,   // these move the CPU against the PPU or the APU: any stamp can be the first
+                "status" or "preread" or "ppuwrite" or "dmc" or "openbus" or "apuhorizon" => true,   // these move the CPU against the PPU or the APU: any stamp can be the first
                 _ => false,   // flip, muted, mmc5skip touch no event
             };
         if (r.FirstBusFrame >= 0 && !r.CrashOnly)   // a crash with no differing record: found, nothing to judge
