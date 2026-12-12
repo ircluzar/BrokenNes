@@ -162,6 +162,9 @@ public sealed class BOARD_GB : IGbCpuBus
     /// <summary>Per-frame bookkeeping RunFrame does after the frame (the cartridge clock); callers that step the board
     /// themselves (StepInstruction) call it once per frame.</summary>
     public void RunFrameEndHousekeeping() { Cart.AdvanceClock(clockAccumulator); clockAccumulator = 0; }
+    /// <summary>Bring the cartridge clock (MBC3 RTC / HuC-3) up to this M-cycle before the CPU touches it, so ticks land
+    /// at the exact cycle (rtc3test measures them to 1 ms), not at the next frame end.</summary>
+    private void SyncRtc() { if (Cart.HasRtc && clockAccumulator != 0) { Cart.AdvanceClock(clockAccumulator); clockAccumulator = 0; } }
 
     public void StepInstruction()
     {
@@ -353,7 +356,7 @@ public sealed class BOARD_GB : IGbCpuBus
             case 0x0: case 0x1: case 0x2: case 0x3: case 0x4: case 0x5: case 0x6: case 0x7:
                 return Butcher?.CpuPins != null && cpu ? Butcher.CpuRead8(a, 15, x => Cart.ReadRom((ushort)x)) : Cart.ReadRom(a);
             case 0x8: case 0x9: return Ppu.ReadVram(a);
-            case 0xA: case 0xB: return Cart.ReadRam(a);
+            case 0xA: case 0xB: SyncRtc(); return Cart.ReadRam(a);
             case 0xC: return Butcher?.RamBusFaults != null && cpu ? Butcher.RamRead8(a & 0x0FFF, 13, i => wram[(i & 0x1000) != 0 ? (wramBank << 12) | (i & 0x0FFF) : i & 0x0FFF]) : wram[a & 0x0FFF];
             case 0xD: return Butcher?.RamBusFaults != null && cpu ? Butcher.RamRead8(0x1000 | (a & 0x0FFF), 13, i => wram[(i & 0x1000) != 0 ? (wramBank << 12) | (i & 0x0FFF) : i & 0x0FFF]) : wram[(wramBank << 12) | (a & 0x0FFF)];
             case 0xE: return wram[a & 0x0FFF];
@@ -372,10 +375,11 @@ public sealed class BOARD_GB : IGbCpuBus
         switch (a >> 12)
         {
             case 0x0: case 0x1: case 0x2: case 0x3: case 0x4: case 0x5: case 0x6: case 0x7:
+                SyncRtc();
                 if (Butcher?.CpuPins != null) Butcher.CpuWrite8(a, v, 15, (x, y) => Cart.WriteRom((ushort)x, y)); else Cart.WriteRom(a, v);
                 return;
             case 0x8: case 0x9: Ppu.WriteVram(a, v); return;
-            case 0xA: case 0xB: Cart.WriteRam(a, v); return;
+            case 0xA: case 0xB: SyncRtc(); Cart.WriteRam(a, v); return;
             case 0xC: wram[a & 0x0FFF] = v; return;
             case 0xD: wram[(wramBank << 12) | (a & 0x0FFF)] = v; return;
             case 0xE: wram[a & 0x0FFF] = v; return;
@@ -743,7 +747,7 @@ public sealed class BOARD_GB : IGbCpuBus
         using (var w = new BinaryWriter(ms))
         {
             w.Write("GBST"u8); w.Write(StateVersion);
-            Core.SaveState(w); Ppu.SaveState(w); Apu.SaveState(w); Cart.SaveState(w);
+            SyncRtc(); Core.SaveState(w); Ppu.SaveState(w); Apu.SaveState(w); Cart.SaveState(w);
             w.Write(wram); w.Write(hram); w.Write(ie); w.Write(iflag); w.Write(wramBank); w.Write(joypSelect);
             w.Write(divCounter); w.Write(tima); w.Write(tma); w.Write(tac); w.Write(timaState);
             w.Write(sb); w.Write(sc); w.Write(serialBits); w.Write(serialCounter);
@@ -767,7 +771,7 @@ public sealed class BOARD_GB : IGbCpuBus
         if (r.ReadUInt32() != 0x54534247) throw new InvalidDataException("Not a BrokenNes Game Boy state.");
         int version = r.ReadInt32();
         if (version is not (1 or 2 or 3 or 8 or 9 or 10 or StateVersion)) throw new InvalidDataException(version is >= 4 and <= 7 ? "A Game Boy state written by an unmerged work branch (version " + version + "): not supported." : "Not a BrokenNes Game Boy state.");
-        Core.LoadState(r); Ppu.LoadState(r); Apu.LoadState(r); Cart.LoadState(r);
+        Core.LoadState(r); Ppu.LoadState(r); Apu.LoadState(r); Cart.LoadState(r); clockAccumulator = 0;
         r.ReadBytes(wram.Length).CopyTo(wram, 0); r.ReadBytes(hram.Length).CopyTo(hram, 0);
         ie = r.ReadByte(); iflag = r.ReadByte(); wramBank = r.ReadInt32(); joypSelect = r.ReadByte();
         divCounter = r.ReadUInt16(); tima = r.ReadByte(); tma = r.ReadByte(); tac = r.ReadByte(); timaState = r.ReadInt32();
