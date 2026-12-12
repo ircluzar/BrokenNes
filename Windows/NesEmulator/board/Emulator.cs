@@ -811,7 +811,7 @@ namespace BrokenNes
                     nesController.ErrorMessage = "NES emulator not initialized"; return; }
                 try { await JS.InvokeVoidAsync("nesInterop.ensureAudioContext"); } catch {}
                 Logger.LogInformation("Starting emulation");
-                nesController.IsRunning = true; nesController.ErrorMessage = ""; Status.Set("Emulation running...");
+                nesController.IsRunning = true; nesController.ErrorMessage = SessionActive ? SessionLoadNotice : (nes?.UnsupportedMapperMessage ?? ""); Status.Set(nesController.ErrorMessage != "" ? nesController.ErrorMessage : "Emulation running...");
                 await StartClockAsync();
                 StateHasChanged();
             }
@@ -1098,6 +1098,7 @@ namespace BrokenNes
                 var batteryNotice = await LoadBatteryForCurrentRomAsync();
                 try { nes.RunFrame(); nesController.framebuffer = nes.GetFrameBuffer(); await JS.InvokeVoidAsync("nesInterop.drawFrame", "nes-canvas", nesController.framebuffer); } catch {}
                 Status.Set($"ROM '{nesController.RomFileName}' loaded successfully!"); nesController.ErrorMessage = "";
+                if (nes.UnsupportedMapperMessage is { } um) { nesController.ErrorMessage = um; Status.Set(um); }
                 if (batteryNotice != null) Status.Set(batteryNotice);
                 if (!string.Equals(nesController.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase)) { try { await JS.InvokeVoidAsync("nesInterop.focusCorruptorPanel"); } catch {} }
                 if (nesController.HasBooted && wasRunning) { await StartEmulation(); }
