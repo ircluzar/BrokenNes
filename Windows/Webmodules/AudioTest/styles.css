@@ -4,13 +4,13 @@
   --primary-color: #4a90e2;
   --secondary-color: #6c757d;
   --danger-color: #e74c3c;
-  --success-color: #2ecc71;
-  --bg-dark: #1a1a1a;
+  --success-color: var(--bn-ok);
+  --bg-dark: var(--bn-panel);
   --bg-panel: #2a2a2a;
-  --bg-item: #333;
+  --bg-item: var(--bn-line);
   --text-light: #e0e0e0;
   --text-muted: #888;
-  --border-color: #444;
+  --border-color: var(--bn-line);
 }
 
 * {
@@ -20,7 +20,7 @@
 body {
   margin: 0;
   padding: 20px;
-  background: linear-gradient(135deg, #1a1a1a 0%, #2d2d2d 100%);
+  background: linear-gradient(135deg, var(--bn-panel) 0%, #2d2d2d 100%);
   min-height: 100vh;
   color: var(--text-light);
 }
@@ -43,7 +43,7 @@ body {
   margin: 0 0 0.5rem 0;
   font-size: 2.5rem;
   color: var(--primary-color);
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+  text-shadow: none;
 }
 
 .subtitle {
@@ -171,7 +171,7 @@ body {
 }
 
 .slider::-webkit-slider-thumb:hover {
-  background: #5aa0f2;
+  background: var(--bn-accent);
 }
 
 .slider::-moz-range-thumb {
@@ -185,7 +185,7 @@ body {
 }
 
 .slider::-moz-range-thumb:hover {
-  background: #5aa0f2;
+  background: var(--bn-accent);
 }
 
 .music-controls {
@@ -296,16 +296,16 @@ body {
 
 .btn-primary {
   background: linear-gradient(135deg, var(--primary-color) 0%, #3a7bc8 100%);
-  color: white;
+  color: var(--bn-text);
 }
 
 .btn-primary:hover {
-  background: linear-gradient(135deg, #5aa0f2 0%, #4a8bd8 100%);
+  background: linear-gradient(135deg, var(--bn-accent) 0%, #4a8bd8 100%);
 }
 
 .btn-secondary {
   background: linear-gradient(135deg, var(--secondary-color) 0%, #5a6268 100%);
-  color: white;
+  color: var(--bn-text);
 }
 
 .btn-secondary:hover {
@@ -314,7 +314,7 @@ body {
 
 .btn-danger {
   background: linear-gradient(135deg, var(--danger-color) 0%, #c0392b 100%);
-  color: white;
+  color: var(--bn-text);
 }
 
 .btn-danger:hover {

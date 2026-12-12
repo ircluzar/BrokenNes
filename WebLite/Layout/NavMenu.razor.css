@@ -5,12 +5,12 @@
     height: 2.5rem;
     color: var(--nes-text-light);
     border: 2px solid var(--nes-accent);
-    background: linear-gradient(135deg, var(--nes-accent), #ff4757);
+    background: linear-gradient(135deg, var(--nes-accent), var(--bn-accent));
     transition: all 0.2s ease;
 }
 
 .navbar-toggler:hover {
-    background: linear-gradient(135deg, #ff4757, var(--nes-accent));
+    background: linear-gradient(135deg, var(--bn-accent), var(--nes-accent));
     box-shadow: 0 0 10px var(--nes-shadow);
 }
 
@@ -80,7 +80,7 @@
 }
 
 .nav-link {
-    font-family: 'Orbitron', monospace !important;
+    font-family: var(--bn-font);
     color: var(--nes-text-light) !important;
     font-weight: bold;
     text-transform: uppercase;
@@ -95,14 +95,14 @@
     color: var(--nes-success) !important;
     background: linear-gradient(90deg, rgba(0, 212, 170, 0.1), transparent);
     border-left-color: var(--nes-success);
-    text-shadow: 0 0 5px var(--nes-glow);
+    text-shadow: none;
 }
 
 .nav-link.active {
     color: var(--nes-secondary) !important;
     background: linear-gradient(90deg, rgba(243, 152, 1, 0.2), transparent);
     border-left-color: var(--nes-secondary);
-    text-shadow: 0 0 8px rgba(243, 152, 1, 0.6);
+    text-shadow: none;
 }
 
 .nav-item {
@@ -184,12 +184,12 @@
 
 .nav-item ::deep a.active {
     background-color: rgba(255,255,255,0.37);
-    color: white;
+    color: var(--bn-text);
 }
 
 .nav-item ::deep a:hover {
     background-color: rgba(255,255,255,0.1);
-    color: white;
+    color: var(--bn-text);
 }
 
 @media (min-width: 641px) {

@@ -26,26 +26,25 @@ body {
 }
 
 .deck-slot {
-  border: 3px solid #fff;
+  border: 1px solid var(--bn-line);
   padding: 0.9rem 0.4rem;
   text-align: center;
   font-size: 0.65rem;
-  background: #000;
+  background: var(--bn-bg);
   cursor: pointer;
   transition: background 0.05s steps(2, end), color 0.05s steps(2, end);
 }
 
 .deck-slot:hover,
 .deck-slot:focus {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
 /* Summary box */
 .summary-box {
-  border: 3px solid #fff;
-  outline: 3px solid #ff5a26;
-  outline-offset: -6px;
+  border: 1px solid var(--bn-line);
+  outline: none;
   padding: 1rem 1.2rem;
   margin: 0 auto 1.5rem;
   width: var(--deck-box-width);

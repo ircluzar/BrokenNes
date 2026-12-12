@@ -78,12 +78,12 @@
       "lite": false, "desktop": "disk", "status": "ready"
     },
     {
-      "id": "vrun-vaults-dos", "title": "Vaults DOS", "console": "dos", "version": "2c2760c",
+      "id": "vrun-vaults-dos", "title": "Vaults DOS", "console": "dos", "version": "fd2e584",
       "file": "vaults_dos_hdd.img", "size": 33554432, "extra": ["VRUNVOC.EXE"],
-      "sha256": "f1d4034a7765ba464a3596677371e9809cb238a9ced3aa35da7e52a3f74c35bc",
-      "title_png": "title.png",
+      "sha256": "425a853af57607ae6ec5b2cd425c1f47fe10beea3c9b8ee73257e7fd55fe965c",
+      "title_png": "title.png", "gameplay_png": "gameplay.png",
       "description": "Vaults for MS-DOS: text mode, AdLib and PC speaker.",
-      "lite": false, "desktop": "disk", "status": "wip", "statusNote": "Work in progress: stops after the title screen."
+      "lite": false, "desktop": "disk", "status": "ready"
     },
     {
       "id": "supervrun-95", "title": "Super VRUN 95", "console": "win95", "version": "8736731",

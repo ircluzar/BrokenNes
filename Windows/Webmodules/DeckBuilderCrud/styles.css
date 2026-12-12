@@ -46,12 +46,11 @@
   max-width: 1100px;
   margin: 1.5rem auto;
   padding: 1rem 1.25rem;
-  border: 4px solid #ffffff;
-  outline: 4px solid #ff5a26;
-  outline-offset: -8px;
+  border: 1px solid var(--bn-line);
+  outline: none;
   background: transparent;
-  color: #fff;
-  font-family: 'Press Start 2P', monospace;
+  color: var(--bn-text);
+  font-family: var(--bn-font);
   font-size: 12px;
   position: relative;
   overflow: hidden;
@@ -60,7 +59,7 @@
 .crud-title {
   margin: 0 0 0.9rem;
   font-size: 1.1rem;
-  color: #ff5a26;
+  color: var(--bn-accent);
 }
 
 .crud-toolbar {
@@ -73,10 +72,10 @@
 
 .crud-toolbar button,
 .crud-toolbar .crud-link {
-  background: #000;
-  color: #fff;
-  border: 3px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 3px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.75rem;
   padding: 0.35rem 0.6rem;
   cursor: pointer;
@@ -86,13 +85,13 @@
 
 .crud-toolbar .crud-link:hover,
 .crud-toolbar button:hover {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
 .crud-toolbar button.active,
 .crud-toolbar button.toggle-btn.active {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -101,10 +100,10 @@
 }
 
 .crud-columns > button {
-  background: #000;
-  color: #fff;
-  border: 3px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 3px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.75rem;
   padding: 0.35rem 0.6rem;
   cursor: pointer;
@@ -115,8 +114,8 @@
   top: 100%;
   left: 0;
   margin-top: 0.25rem;
-  background: #111;
-  border: 3px solid #ff5a26;
+  background: var(--bn-panel);
+  border: 3px solid var(--bn-accent);
   padding: 0.4rem 0.5rem;
   z-index: 10;
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
@@ -140,10 +139,10 @@
 }
 
 .crud-tabs .tab-btn {
-  background: #000;
-  color: #fff;
-  border: 3px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 3px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.75rem;
   padding: 0.3rem 0.55rem;
   cursor: pointer;
@@ -153,11 +152,11 @@
 .crud-tabs .tab-btn.active,
 .crud-tabs .tab-btn:hover {
   opacity: 1;
-  background: #111;
+  background: var(--bn-panel);
 }
 
 .crud-pane {
-  border: 3px solid #fff;
+  border: 1px solid var(--bn-line);
   padding: 0.75rem;
 }
 
@@ -201,20 +200,20 @@
 
 .grid-row input,
 .grid-row select {
-  background: #000;
-  color: #fff;
-  border: 2px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 2px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   padding: 0.25rem 0.35rem;
   width: 100%;
 }
 
 .grid-row button {
-  background: #000;
-  color: #fff;
-  border: 2px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 2px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   padding: 0.25rem 0.4rem;
   cursor: pointer;
@@ -222,7 +221,7 @@
 }
 
 .grid-row button:hover {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
@@ -269,25 +268,25 @@
 }
 
 .games-toolbar button {
-  background: #000;
-  color: #fff;
-  border: 3px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 3px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.75rem;
   padding: 0.35rem 0.6rem;
   cursor: pointer;
 }
 
 .games-toolbar button:hover {
-  background: #ff5a26;
+  background: var(--bn-accent);
   color: #000;
 }
 
 .games-toolbar input[type="text"] {
-  background: #000;
-  color: #fff;
-  border: 3px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 3px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.75rem;
   padding: 0.35rem 0.6rem;
   flex: 1;
@@ -361,10 +360,10 @@
 
 .card-slots select {
   min-width: 9rem;
-  background: #000;
-  color: #fff;
-  border: 2px solid #ff5a26;
-  font-family: 'Press Start 2P', monospace;
+  background: var(--bn-bg);
+  color: var(--bn-text);
+  border: 2px solid var(--bn-accent);
+  font-family: var(--bn-font);
   font-size: 0.65rem;
   padding: 0.25rem 0.35rem;
 }

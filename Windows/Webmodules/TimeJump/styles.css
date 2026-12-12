@@ -1,20 +1,20 @@
 /* TimeJump Web Module Styles */
 
 :root {
-  --bg-primary: #1a1a1a;
-  --bg-secondary: #2d2d30;
-  --bg-tertiary: #3c3c3c;
-  --bg-hover: #454545;
-  --border-color: #555555;
-  --text-primary: #ffffff;
-  --text-secondary: #cccccc;
-  --text-muted: #888888;
-  --cyan: #00d4ff;
-  --red: #ff5a26;
+  --bg-primary: var(--bn-panel);
+  --bg-secondary: var(--bn-panel);
+  --bg-tertiary: var(--bn-line);
+  --bg-hover: var(--bn-line);
+  --border-color: var(--bn-line);
+  --text-primary: var(--bn-text);
+  --text-secondary: var(--bn-dim);
+  --text-muted: var(--bn-dim);
+  --cyan: var(--bn-accent);
+  --red: var(--bn-accent);
   --red-glow: rgba(255, 90, 38, 0.4);
-  --green: #00ff88;
-  --yellow: #ffcc00;
-  --blue: #4488ff;
+  --green: var(--bn-ok);
+  --yellow: var(--bn-warn);
+  --blue: var(--bn-accent);
   --shadow: rgba(0, 0, 0, 0.5);
 }
 
@@ -66,7 +66,7 @@ body {
   height: 100vh;
   padding: 0;
   gap: 0;
-  background: rgba(26, 26, 26, 0.75);
+  background: var(--bn-panel);
   backdrop-filter: blur(2px);
 }
 
@@ -74,7 +74,7 @@ body {
 .tj-header {
   text-align: center;
   padding: 0.75rem;
-  background: rgba(45, 45, 48, 0.9);
+  background: var(--bn-panel);
   border-bottom: 2px solid var(--border-color);
   flex-shrink: 0;
 }
@@ -83,7 +83,7 @@ body {
   font-size: 1.25rem;
   color: var(--cyan);
   margin-bottom: 0;
-  text-shadow: 0 0 10px rgba(0, 212, 255, 0.5);
+  text-shadow: none;
   text-transform: uppercase;
   letter-spacing: 1px;
   font-weight: 600;
@@ -130,7 +130,7 @@ body {
 
 /* Card */
 .tj-card {
-  background: rgba(45, 45, 48, 0.85);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 4px;
   padding: 1rem;
@@ -204,7 +204,7 @@ body {
 
 .tj-input {
   flex: 1;
-  background: rgba(60, 60, 60, 0.85);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 4px;
   padding: 0.4rem;
@@ -254,7 +254,7 @@ body {
   font-weight: 600;
   border: 1px solid var(--border-color);
   border-radius: 4px;
-  background: rgba(60, 60, 60, 0.85);
+  background: var(--bn-panel);
   color: var(--text-primary);
   cursor: pointer;
   transition: all 0.15s ease;
@@ -263,7 +263,7 @@ body {
 }
 
 .tj-btn:hover:not(:disabled) {
-  background: rgba(69, 69, 69, 0.9);
+  background: var(--bn-panel);
   border-color: var(--cyan);
 }
 
@@ -321,7 +321,7 @@ body {
 }
 
 .tj-btn-jump:disabled {
-  background: rgba(60, 60, 60, 0.85);
+  background: var(--bn-panel);
   border-color: var(--border-color);
   color: var(--text-muted);
   cursor: not-allowed;
@@ -357,7 +357,7 @@ body {
   height: 18px;
   border-radius: 999px;
   border: 1px solid var(--border-color);
-  background: rgba(60, 60, 60, 0.8);
+  background: var(--bn-panel);
   font-size: 0.7rem;
   font-weight: 700;
   line-height: 1;
@@ -393,7 +393,7 @@ body {
   align-items: center;
   gap: 0.75rem;
   padding: 0.75rem;
-  background: rgba(60, 60, 60, 0.85);
+  background: var(--bn-panel);
   border-radius: 4px;
   border: 1px solid var(--border-color);
 }
@@ -454,7 +454,7 @@ body {
 .tj-level-progress {
   width: 100%;
   height: 6px;
-  background: rgba(60, 60, 60, 0.85);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 3px;
   overflow: hidden;
@@ -510,7 +510,7 @@ body {
 
 /* Visualization */
 .tj-visualization {
-  background: rgba(60, 60, 60, 0.5);
+  background: var(--bn-panel);
   border-radius: 4px;
   border: 1px solid var(--border-color);
   padding: 1rem 0.25rem;
@@ -640,7 +640,7 @@ body {
   position: fixed;
   bottom: 20px;
   right: 20px;
-  background: rgba(45, 45, 48, 0.95);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 4px;
   padding: 0.75rem 1.25rem;
@@ -684,7 +684,7 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(60, 60, 60, 0.85);
+  background: var(--bn-panel);
 }
 
 ::-webkit-scrollbar-thumb {
@@ -734,12 +734,9 @@ body {
   font-size: 5rem;
   line-height: 1;
   font-weight: 700;
-  color: #fff;
+  color: var(--bn-text);
   text-transform: uppercase;
-  text-shadow: 
-    0 0 20px var(--cyan),
-    0 0 40px var(--cyan),
-    0 0 60px var(--red);
+  text-shadow: none;
   margin-bottom: 4rem;
   letter-spacing: 0.5rem;
   animation: logoPulse 4s ease-in-out infinite;
@@ -749,11 +746,11 @@ body {
 
 @keyframes logoPulse {
   0%, 100% { 
-    text-shadow: 0 0 20px var(--cyan), 0 0 40px var(--cyan), 0 0 60px var(--red); 
+    text-shadow: none; 
     opacity: 1; 
   }
   50% { 
-    text-shadow: 0 0 10px var(--cyan), 0 0 20px var(--cyan), 0 0 30px var(--red); 
+    text-shadow: none; 
     opacity: 0.9; 
   }
 }
@@ -874,7 +871,7 @@ body {
 .tj-start-content .tj-error-message {
   position: absolute;
   bottom: 2rem;
-  background: rgba(40, 0, 0, 0.8);
+  background: var(--bn-panel);
   border: 1px solid var(--red);
   color: #fca;
   padding: 1rem 2rem;

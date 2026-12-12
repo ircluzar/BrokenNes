@@ -1,15 +1,15 @@
 :root {
-  --bg-primary: #1a1a1a;
-  --bg-secondary: #2d2d30;
-  --bg-tertiary: #3c3c3c;
-  --border-color: #555555;
-  --text-primary: #ffffff;
-  --text-secondary: #cccccc;
-  --text-muted: #888888;
-  --cyan: #00d4ff;
-  --green: #00ff88;
-  --yellow: #ffcc00;
-  --red: #ff5a26;
+  --bg-primary: var(--bn-panel);
+  --bg-secondary: var(--bn-panel);
+  --bg-tertiary: var(--bn-line);
+  --border-color: var(--bn-line);
+  --text-primary: var(--bn-text);
+  --text-secondary: var(--bn-dim);
+  --text-muted: var(--bn-dim);
+  --cyan: var(--bn-accent);
+  --green: var(--bn-ok);
+  --yellow: var(--bn-warn);
+  --red: var(--bn-accent);
 }
 
 * {
@@ -31,13 +31,13 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: rgba(26, 26, 26, 0.85);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
 }
 
 .xy-header {
   padding: 0.9rem 1rem;
-  background: rgba(45, 45, 48, 0.9);
+  background: var(--bn-panel);
   border-bottom: 1px solid var(--border-color);
 }
 
@@ -70,7 +70,7 @@ body {
 }
 
 .xy-card {
-  background: rgba(45, 45, 48, 0.85);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 6px;
   padding: 0.9rem;
@@ -89,7 +89,7 @@ body {
 .xy-indicator {
   padding: 0.5rem 0.75rem;
   border-radius: 999px;
-  background: rgba(60, 60, 60, 0.8);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   display: inline-flex;
   align-items: center;
@@ -118,7 +118,7 @@ body {
 }
 
 .xy-stat {
-  background: rgba(60, 60, 60, 0.6);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 4px;
   padding: 0.5rem 0.6rem;
@@ -141,7 +141,7 @@ body {
 
 .xy-log {
   flex: 1;
-  background: rgba(45, 45, 48, 0.85);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 6px;
   display: flex;
@@ -166,7 +166,7 @@ body {
 
 .xy-btn {
   padding: 0.4rem 0.8rem;
-  background: rgba(60, 60, 60, 0.85);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 4px;
   color: var(--text-primary);
@@ -191,7 +191,7 @@ body {
 .xy-log-entry {
   font-size: 0.72rem;
   color: var(--text-secondary);
-  background: rgba(60, 60, 60, 0.5);
+  background: var(--bn-panel);
   border: 1px solid var(--border-color);
   border-radius: 4px;
   padding: 0.4rem 0.6rem;
