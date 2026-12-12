@@ -6,6 +6,7 @@
     { "key": "nes",     "label": "NES" },
     { "key": "snes",    "label": "Super NES" },
     { "key": "gb",      "label": "Game Boy / Color" },
+    { "key": "sms",     "label": "Master System" },
     { "key": "gg",      "label": "Game Gear" },
     { "key": "md",      "label": "Genesis / Mega Drive" },
     { "key": "dos",     "label": "MS-DOS PC" },
@@ -29,11 +30,27 @@
       "lite": true, "desktop": "rom", "status": "ready"
     },
     {
+      "id": "vrun-nested", "title": "Nested VRUN", "console": "snes", "version": "Nested 1656097a enhanced",
+      "file": "vrun_nested.sfc", "liteFile": "homebrew/vrun-nested/vrun_nested.sfc", "size": 4194304,
+      "sha256": "8ad811876043d41aec2118a1ed1d22ff5be50de7e41d8814b4f647784fe3fa41",
+      "title_png": "title.png", "gameplay_png": "gameplay.png",
+      "description": "VRUN: Corrupt the World on the Super NES through Project Nested, with shaded sprites and a custom font.",
+      "lite": true, "desktop": "rom", "status": "ready"
+    },
+    {
       "id": "vrun-vaults-gb", "title": "VRUN: Vaults of Obsolete Code", "console": "gb", "version": "V6 3d604d9",
       "file": "vrun_voc.gbc", "liteFile": "homebrew/vrun-vaults-gb/vrun_voc.gbc", "size": 1048576,
       "sha256": "bfcd2945ecf653a0f6261038ec2f920703d19ac6ec5af8209aac7dbd4ea17b20",
       "title_png": "title.png", "gameplay_png": "gameplay.png",
       "description": "A 1:1 Game Boy port of Eternal Degrade's VRUN: pull 18 clovers out of the Pillar. Colour and Super Game Boy aware.",
+      "lite": true, "desktop": "rom", "status": "ready"
+    },
+    {
+      "id": "vrun-ctw-sms", "title": "VRUN: Corrupt the World", "console": "sms", "version": "cedeaa4",
+      "file": "vrun_ctw_sms.sms", "liteFile": "homebrew/vrun-ctw-sms/vrun_ctw_sms.sms", "size": 524288,
+      "sha256": "97da8b0ec436dba2223fbd5bda71fd094d3a42296b29339f76a2ce0a1821b6b8",
+      "title_png": "title.png", "gameplay_png": "gameplay.png",
+      "description": "The Master System port of the NES game, translated to C. Pause starts a game.",
       "lite": true, "desktop": "rom", "status": "ready"
     },
     {
