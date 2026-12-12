@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
@@ -490,6 +491,14 @@ namespace BrokenNes.Windows
                 }
 
                 quickSaveState = ExtendStateWithUISettings(quickSaveState);
+                // Release 1: the NES quick slot is kept per game on disk like every other console's (States\nes\<game id>.quick.json under SaveRoot),
+                // so it survives a restart and an F5 never loads another game's state.
+                var slotPath = NesQuickSlotPath();
+                if (slotPath != null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(slotPath)!);
+                    File.WriteAllText(slotPath, quickSaveState);
+                }
                 Console.WriteLine($"Quick Saved: {Path.GetFileName(currentRomPath)}");
                 return true;
             }
@@ -505,6 +514,16 @@ namespace BrokenNes.Windows
             }
         }
 
+        /// <summary>The NES quick slot's file for the running game, or null when the game has no identity.</summary>
+        private string? NesQuickSlotPath()
+        {
+            if (nes == null) return null;
+            string id;
+            try { id = nes.ComputeGameIdentity().GameId; } catch { return null; }
+            var safe = new string((id ?? string.Empty).Where(char.IsLetterOrDigit).ToArray());
+            return string.IsNullOrEmpty(safe) ? null : Path.Combine(SaveRoot, "States", "nes", safe + ".quick.json");
+        }
+
         private bool TryQuickLoadState(bool showDialogs)
         {
             if (session != null) return TrySessionQuickLoad(showDialogs);
@@ -517,8 +536,16 @@ namespace BrokenNes.Windows
                 return false;
             }
 
+            var nesSlot = NesQuickSlotPath();
+            if (nesSlot != null)
+            {
+                try { quickSaveState = File.Exists(nesSlot) ? File.ReadAllText(nesSlot) : null; }
+                catch (Exception ex) { Console.WriteLine("Quick slot unreadable: " + ex.Message); quickSaveState = null; }
+            }
+
             if (string.IsNullOrEmpty(quickSaveState))
             {
+                lastStateMessage = "no quick save for this game yet (F7 makes one)";
                 if (showDialogs)
                 {
                     MessageBox.Show("No quick save state available. Use Quick Save State (F7) first.",

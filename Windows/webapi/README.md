@@ -168,6 +168,7 @@ replaces it). Memory and register writes through this API (and corruptions) star
 | --- | --- | --- |
 | GET | `/api/bugs/status` | On / recording, the console and game, seconds held, the last break (why the history started again), a state's cost, the folder a capture would go to and why |
 | POST | `/api/bugs/capture` `{note}` | Save a capture now: `{success, path, message, seconds, frames, start: state\|power-on\|none, noMovie}`; 400 with the reason when there is nothing to capture (off, the idle screen) |
+| POST | `/api/bugs/report` `{note}` | Help > Report a Problem without dialogs: a local folder (report.txt with version, Windows, game, console, cores + the newest diagnostics logs + a bug capture when the 30 s history is on); `{success, path, message}`; nothing is sent anywhere |
 | POST | `/api/bugs/enabled` `{enabled}` | Emulator > Keep the Last 30 s (config `bugCaptureEnabled`, on by default); off, nothing is recorded |
 | GET | `/api/timeflow/status` | BrokenDev Timeflow (T1/T2): recording on or off (and who switched it on), the timeline being written (id, folder, frames, bytes, the game folder's space against its cap), how the last one ended, an agent's request and its answer (`pending`, `allowed`, `declined`, `cancelled`), a replay in progress |
 | GET | `/api/timeflow/timelines` | The running game's timelines (a branch under its parent), its folder's space and cap |

@@ -19,6 +19,8 @@ namespace BrokenNes.Windows.WebApi
         /// <summary>Saves a capture of the last 30 s with this note, no dialog: (bundle folder or null, message, seconds, frames, start, no-movie reason).</summary>
         public Func<string, Task<(string? path, string message, double seconds, long frames, string start, string? noMovie)>>? CaptureBug { get; set; }
         public Action<bool>? SetBugCaptureEnabled { get; set; }
+        /// <summary>Help > Report a Problem without its dialogs: (report folder or null, message). Set by the main form.</summary>
+        public Func<string, Task<(string? dir, string message)>>? ReportProblem { get; set; }
         /// <summary>The x86 PC's keyboard and mouse from a script, the same way as the real ones (queued, given before the next frame): set by the main form.</summary>
         public Action<int, bool, bool>? PcKey { get; set; }
         public Action<int, int, int>? PcMouse { get; set; }
@@ -48,6 +50,16 @@ namespace BrokenNes.Windows.WebApi
                 var r = await ctx.Request.ReadFromJsonAsync<PcMouseRequest>();
                 if (r == null) return Results.BadRequest(new { success = false, error = "dx, dy, buttons" });
                 PcMouse(r.Dx, r.Dy, r.Buttons); return Results.Ok(new { success = true });
+            });
+
+            // Help > Report a Problem (release 1): the local report folder, nothing sent
+            app.MapPost("/api/bugs/report", async (HttpContext ctx) =>
+            {
+                if (ReportProblem == null) return Results.BadRequest(new { success = false, error = "not wired" });
+                BugCaptureRequest? r = null;
+                if (ctx.Request.ContentLength is > 0) r = await ctx.Request.ReadFromJsonAsync<BugCaptureRequest>();
+                var (dir, message) = await ReportProblem(r?.Note ?? "");
+                return Results.Ok(new { success = dir != null, path = dir, message });
             });
 
             app.MapPost("/api/bugs/capture", async (HttpContext ctx) =>
