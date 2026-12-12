@@ -104,7 +104,7 @@ public sealed partial class SnesSession : IConsoleSession, IButcherHost, IPointe
     { CpuPins = true, Cic = true, CpuAddressLines = 24, CpuDataLines = 8, CpuPinsTitle = "CPU bus · cartridge pins (A bus: A0-A23, D0-D7)",
       PadOrder = Butcher.PadSnes, PadNames = new[] { "Up", "Down", "Left", "Right", "B", "Y", "Select", "Start", "A", "X", "L", "R" },
       DmaLines = 24, DmaDataLines = 8,
-      CoproName = board.Coprocessor switch { SA1_SFC => "SA-1", GSU_SFC => "Super FX", DSP1_SFC => "DSP-1", _ => "" },
+      CoproName = board.Coprocessor switch { SA1_SFC => "SA-1", GSU_SFC => "Super FX", DSP1_SFC => "DSP-1", DSP2_SFC => "DSP-2", _ => "" },
       SoundCpuLines = ButcherApu() != null ? 16 : 0, SoundBusLines = 7, SampleLines = 16, SoundRam = ButcherApu() != null, SamplePinsTitle = "Sample fetch · BRR reads from ARAM (A0-A15, D0-D7)", SoundCpuTitle = "Sound CPU bus · SPC700 over its 64 KB ARAM (A0-A15, D0-D7)",
       Console = "snes", ConsoleAddressLines = ButcherProfile.Snes.ConsoleLines, ConsoleDataLines = 16, AttrNames = ButcherProfile.Snes.AttrNames, Channels = ButcherProfile.Snes.Channels,
       BandKinds = new[] { "shift", "slip", "patternSwap", "nametableSwap", "bgOff", "spritesOff", "bend" },
@@ -190,7 +190,7 @@ public sealed partial class SnesSession : IConsoleSession, IButcherHost, IPointe
         }
         else board = new BOARD_SFC(cart, unit, chip);
         cpuId = cpu; ppuId = ppu; apuId = apu;
-        if (chip is DSP1_SFC) LoadNotice = "DSP-1 firmware (dsp1b.rom / dsp1.rom) not found: the homemade DSP-1 is in use, so this game may drift slightly from real hardware. Put the firmware beside the ROM or in %APPDATA%\\BrokenNes\\Firmware for exact play.";
+        if (chip is DSP2_SFC) LoadNotice = "DSP-2 firmware (dsp2.rom) not found: the homemade DSP-2 is in use."; else if (chip is DSP1_SFC) LoadNotice = "DSP-1 firmware (dsp1b.rom / dsp1.rom) not found: the homemade DSP-1 is in use, so this game may drift slightly from real hardware. Put the firmware beside the ROM or in %APPDATA%\\BrokenNes\\Firmware for exact play.";
         chipLabel = chip != null ? $" | {chip.Name}" : chipNote != "" ? $" | {chipNote}" : "";
         Title = wmsGame && wmsHeader!.Title.Length > 0 ? wmsHeader.Title : cart.Title.Trim();
         SetPicture(ppu);

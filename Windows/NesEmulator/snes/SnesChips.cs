@@ -19,6 +19,17 @@ public static class SnesChips
         switch (cart.Chip)
         {
             case SnesChip.None: return null;
+            case SnesChip.Dsp when DSP2_SFC.IsDsp2Board(cart):
+            {
+                // The header's chipset byte is the same for every NEC DSP; the DSP-2 board is told apart by its one game, as every emulator does.
+                if (!preferHomemade && loadFirmware?.Invoke(new[] { "dsp2.rom" }) is { } fw2 && fw2.data.Length == 8192)
+                {
+                    note = $"DSP-2 firmware ({fw2.name})";
+                    return new NECDSP_SFC(fw2.data, NECDSP_SFC.Mapping.LoRomDsp2, "DSP-2");
+                }
+                note = "homemade DSP-2 (no firmware needed)";
+                return new DSP2_SFC();
+            }
             case SnesChip.Dsp:
             {
                 var mapping = NECDSP_SFC.MappingFor(cart);
