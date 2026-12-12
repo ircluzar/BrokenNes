@@ -184,6 +184,18 @@ if ($runN64 -and $Skip -notcontains 'n64') {
     $groups['N64 console'] = [pscustomobject]@{ ok = ($roms.Count -gt 0 -and $det.Count -eq 0); line = $(if ($roms.Count -eq 0) { 'no ROMs (set BROKENNES_N64_ROMS)' } else { "$okN of $($roms.Count) ROMs pass" }); details = $det }
 }
 
+# ---- 4e. NES battery saves (release round 1): MMC1 Zelda, MMC3 Kirby, MMC5 Nobunaga 2, mapper 30 VRUN: the game writes its save, file -> new power-on is identical,
+# the game reads it (pictures differ from a blank power-on), the save survives the reloaded run. ROMs from C:\BrokenNes-work\romstore (a missing ROM FAILs: the group is a release gate).
+if ($Consoles -contains 'nes' -and $Skip -notcontains 'nessave') {
+    Note "NES battery saves" White
+    $nsd = Join-Path $Out 'nessave'; New-Item -ItemType Directory -Force -Path $nsd | Out-Null
+    $p = Start-Process -FilePath $exe -ArgumentList @('--nes-save-test') -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $nsd 'nessave.txt') -RedirectStandardError (Join-Path $nsd 'nessave.err.txt')
+    $null = $p.Handle; $p | Wait-Process
+    $txt = @(Get-Content (Join-Path $nsd 'nessave.txt') -ErrorAction SilentlyContinue)
+    $sum = $txt | Where-Object { $_ -match '^nes-save-test: ' } | Select-Object -Last 1
+    $groups['NES battery saves'] = [pscustomobject]@{ ok = ($p.ExitCode -eq 0 -and $sum); line = $(if ($sum) { $sum -replace '^nes-save-test: ', '' } else { "no summary (exit $($p.ExitCode))" }); details = @($txt | Where-Object { $_ -match '^\s*FAIL' } | ForEach-Object { $_.Trim() }) }
+}
+
 # ---- 4b. the x86 PC console
 if ($runPc -and $Skip -notcontains 'x86') {
     Note "x86 PC console checks" White
