@@ -514,6 +514,7 @@
     private RenderFragment HelpMenu() => __builder =>
     {
         <div class="am-note">BrokenNes 2 Lite: the browser build of BrokenNes.</div>
+        <div class="am-note" id="am-report">Found a problem? Report it on the RTC Discord.</div>
         @Row("Notices…", () => JS.InvokeVoidAsync("open", "THIRD_PARTY_NOTICES.md", "_blank").AsTask(), id: "am-notices")
         @Row("Licence…", () => JS.InvokeVoidAsync("open", "LICENSE.txt", "_blank").AsTask())
     };
