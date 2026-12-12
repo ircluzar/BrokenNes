@@ -1132,6 +1132,8 @@ public interface IConsoleSession : IDisposable
     string Title { get; }
     /// <summary>What the chosen cores and chips are, for a status line.</summary>
     string Description { get; }
+    /// <summary>Something the user must be told when the game starts (a stand-in part in use, say), in words fit for a message; empty when there is nothing to say. Never a silent fallback.</summary>
+    string LoadNotice => "";
     double FramesPerSecond { get; }
     void SetPad(int player, PadButtons buttons);
     void RunFrame();
