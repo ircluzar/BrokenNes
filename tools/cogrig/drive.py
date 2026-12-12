@@ -304,6 +304,15 @@ def drive_pc(sdir, cells_dir, pc, token, log=print):
         raise SystemExit("cogrig drive: the box called %s answers as %s" % (pc, name))
     # push the tool when its manifest differs
     msha = audit.rig_sha()
+    # A session is measured by ONE rig code (the judge refuses mixed rig_sha lines). When this drive's rig differs
+    # from the rig of the lines already measured (e.g. main moved while the session was interrupted), pushing it
+    # would make the next line void the whole session: refuse before anything is pushed or run.
+    done = E.read_blocks(os.path.join(sdir, "blocks.jsonl")) if os.path.exists(os.path.join(sdir, "blocks.jsonl")) else []
+    seen = sorted({(l.get("rig") or {}).get("rig_sha") for l in done} - {None})
+    if seen and seen != [msha]:
+        raise SystemExit("cogrig drive: %s was measured with rig %s.., this checkout's rig is %s..: drive it from a "
+                         "checkout of that rig code, or start a new session (a new --stamp)"
+                         % (sdir, ",".join(x[:12] for x in seen), msha[:12]))
     out = remote(r"New-Item -ItemType Directory '%s','%s' -Force | Out-Null; if (Test-Path '%s\manifest.sha') { Get-Content '%s\manifest.sha' } else { 'none' }"
                  % (REMOTE_TOOL, rdir, REMOTE_TOOL, REMOTE_TOOL), 60)
     if out.strip().splitlines()[-1:] != [msha]:
