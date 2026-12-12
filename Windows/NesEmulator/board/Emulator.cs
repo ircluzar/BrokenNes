@@ -244,8 +244,8 @@ namespace BrokenNes
             nesController.RomOptions = new()
             {
                 new RomOption{ Key="test.nes", Label="Test ROM (test.nes)", BuiltIn=true},
-                // Bundled homebrew demo, shipped with the emulator by its author. Mapper 30, so it
-                // is also the one built-in that exercises the required-CPU-core path.
+                // Bundled homebrew, shipped with the emulator by its author: the current MMC3 build of VRUN
+                // (Homebrew/library.json lists it with the other consoles' games, the Homebrew Library panel).
                 new RomOption{ Key="vrun.nes", Label="VRUN: Corrupt the World", BuiltIn=true},
             };
             // Provide hooks for corruptor -> imagine bridge

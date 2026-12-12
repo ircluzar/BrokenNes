@@ -46,6 +46,7 @@ internal static class Program
         }
         bool Flag(string name) => args.Any(a => a.Equals("--" + name, StringComparison.OrdinalIgnoreCase));
 
+        if (Flag("save-selftest")) return SaveSelfTest.Run(Opt("rom", ""), Opt("dir", ""), Opt("phase", "write"));
         if (Flag("rtc-selftest")) { string r = Opt("rom", ""); return RtcSelfTest.Run(r == "" ? null : r); }
         root = Opt("roms", "");
         string outDir = Opt("out", "");

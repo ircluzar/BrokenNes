@@ -130,6 +130,7 @@ namespace BrokenNes.Windows
             WireBugApi(server);
             WireTimeflowApi(server);
             WireAutoTasApi(server);    // AutoTAS (MainForm.AutoTas.cs)
+            WireHomebrewApi(server);   // the Homebrew Library (MainForm.Homebrew.cs)
             server.GetLanShare = LanShareStatus;   // the LAN share's state (D8, MainForm.LanShare.cs): never the token
             WirePortApi(server);       // the debug port (BrokenDev D7, MainForm.DebugPort.cs)        // the bug capture (BrokenDev D6, MainForm.BugCapture.cs)
             WireN98InstallApi(server);   // nano98 install flow (MainForm.N98Install.cs)

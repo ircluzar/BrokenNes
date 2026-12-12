@@ -1,0 +1,36 @@
+/* Homebrew Library cards. Lite's page is dark-only; these follow its palette (the desktop page follows the system theme). */
+.hb-tools { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-bottom:.5rem; }
+.hb-search { max-width:240px; flex:1 1 160px; }
+.hb-status { color:#f0c674; margin-bottom:.5rem; }
+.hb-shelf { margin-top:.9rem; }
+.hb-shelf-title { font-size:1rem; font-weight:600; margin:0 0 .5rem; padding-bottom:.3rem; border-bottom:1px solid #2f3b48; color:#e6edf3; }
+.hb-count { font-size:.75rem; font-weight:400; color:#8b98a5; margin-left:.35rem; }
+.hb-cards { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:.75rem; }
+.hb-card { display:flex; flex-direction:column; background:#18212b; border:1px solid #2f3b48; border-radius:10px; overflow:hidden; }
+.hb-card:focus-within, .hb-card:hover { border-color:#ff7a45; }
+.hb-card.hb-current { border-color:#3fb950; box-shadow:0 0 0 1px #3fb950 inset; }
+.hb-shot { position:relative; aspect-ratio:4 / 3; background:#000; }
+.hb-shot img { width:100%; height:100%; object-fit:contain; image-rendering:pixelated; display:block; }
+.hb-shot img.hb-alt { position:absolute; inset:0; opacity:0; transition:opacity .25s; }
+.hb-card:hover .hb-shot img.hb-alt, .hb-card:focus-within .hb-shot img.hb-alt { opacity:1; }
+.hb-noshot { display:grid; place-items:center; height:100%; color:#8b98a5; font-size:.8rem; padding:.5rem; text-align:center; }
+.hb-body { padding:.55rem .65rem .7rem; display:flex; flex-direction:column; gap:.3rem; flex:1; }
+.hb-badges { display:flex; flex-wrap:wrap; gap:.25rem; }
+.hb-badge { font-size:.68rem; padding:.05rem .45rem; border-radius:999px; border:1px solid #3a4756; color:#aab6c2; }
+.hb-badge-console { background:#ff5a26; border-color:#ff5a26; color:#fff; }
+.hb-badge-warn { color:#e3b341; border-color:#e3b341; }
+.hb-card-title { font-size:.95rem; margin:0; color:#f0f4f8; }
+.hb-desc { font-size:.78rem; color:#9fb0c0; margin:0; flex:1; }
+.hb-play { margin-top:.25rem; font-weight:600; }
+.hb-desktop-only { color:#8b98a5; font-style:italic; margin-top:.25rem; }
+.hb-my-list { list-style:none; margin:0; padding:.25rem; display:grid; gap:.3rem; max-height:260px; overflow:auto; border:1px dashed #2f3b48; border-radius:8px; }
+.hb-my-list.drag-over { border-color:#ff7a45; background:#1f2a36; }
+.hb-my-row { display:flex; gap:.35rem; align-items:center; }
+.hb-my-open { flex:1; min-width:0; display:flex; justify-content:space-between; gap:.5rem; text-align:left; background:#18212b; border:1px solid #2f3b48; color:#e6edf3; }
+.hb-my-open:hover { background:#253344; color:#fff; }
+.hb-my-row.hb-current .hb-my-open { border-color:#3fb950; }
+.hb-my-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hb-my-size { color:#8b98a5; flex:none; }
+.hb-empty { padding:.4rem; }
+:focus-visible { outline:3px solid #ffb38f; outline-offset:2px; }
+@media (max-width:480px) { .hb-cards { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.5rem; } .hb-desc { display:none; } .hb-card-title { font-size:.85rem; } }

@@ -20,3 +20,10 @@ python -I tools/gbtests/report.py <dir> --manifest Workshop/Gb/gb-test-manifest.
 - ROMs never enter git. The tool links the cores through `Core/BrokenNes.Core.csproj`; it changes no core.
 
 First sweep (2026-12-04, main a5d64640): 2,825 of 4,334 ROMs pass (6,357 cases, 4,418 pass), 0 timeouts, 0 crashes.
+
+## Save / savestate restart proof (any cart)
+
+`gbtests --save-selftest --rom <cart> --dir <work> --phase write|read` (SaveSelfTest.cs) generalises `--rtc-selftest --rom`: the
+write phase plays a fixed input schedule for 900 frames and writes the battery file, a pattern-filled battery file and a savestate;
+the read phase (run as a new process = the restart) checks both battery files round-trip, the game boots on its own battery file,
+and the savestate continues 300 frames bit-identically. `python -I save_check.py <gbtests.exe> <work> <rom>...` runs both phases.

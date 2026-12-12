@@ -234,7 +234,7 @@
     {
         bool loaded = Emu.Controller.nes != null || Emu.SessionActive;
         @Row("Load ROM…", () => Emu.TriggerRomImportDialogPublic(), id: "am-load-rom")
-        @Row("ROM Manager…", () => OnRomManager.InvokeAsync(), id: "am-rom-manager")
+        @Row("Homebrew Library…", () => OnRomManager.InvokeAsync(), id: "am-rom-manager")
         @Sub("Recent ROMs", "recent")
         @Sep()
         @Row(Emu.Controller.IsRunning ? "Pause" : "Resume", () => Emu.TogglePauseAsync(), disabled: !loaded, id: "am-pause")
@@ -502,7 +502,7 @@
         @ToolRow("ImagineBug", "ImagineBug", Emu.ImagineUnlocked)
         @H("Tools")
         @ToolRow("Glitch Harvester", "GlitchHarvester", Emu.GhUnlocked || Emu.RtcUnlocked)
-        @ToolRow("ROM Manager", "RomManager", true)
+        @ToolRow("Homebrew Library", "RomManager", true)
         @ToolRow("Hex Editor", "HexEditor", true)
     };
     private RenderFragment ToolRow(string name, string module, bool unlocked) => __builder =>

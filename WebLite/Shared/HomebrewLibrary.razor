@@ -1,0 +1,165 @@
+@* The Homebrew Library (replaces the ROM Manager table): shelves of game cards from wwwroot/homebrew/library.json
+   (Homebrew/library.json in the repo, linked by Homebrew/Homebrew.targets), grouped by console, then "My ROMs": the
+   uploaded / cached ROMs from IndexedDB (import, drag-drop onto #rom-table, delete, search as before).
+   DOS and Windows 95 games are desktop-only: their cards say so and carry no file. *@
+@using System.Text.Json
+@using NesEmulator.Systems
+@inject HttpClient Http
+
+<div class="hb-tools">
+    <label class="visually-hidden" for="rom-search">Search games and ROMs</label>
+    <input id="rom-search" type="search" class="form-control form-control-sm hb-search" placeholder="Search games and ROMs…" @bind="Emu.RomSearch" @bind:event="oninput" />
+    <button type="button" class="btn btn-sm btn-success" @onclick="(()=>Emu.TriggerRomImportDialogPublic())">Import</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="(()=>Emu.ReloadCurrentRomPublic())" disabled="@(string.IsNullOrEmpty(Emu.Controller.CurrentRomName))">Reload</button>
+</div>
+@if (!string.IsNullOrEmpty(_status))
+{
+    <div class="hb-status small" role="status" aria-live="polite">@_status</div>
+}
+
+@if (_games == null)
+{
+    <div class="small text-muted">@(_loadError ?? "Loading the library…")</div>
+}
+else
+{
+    @foreach (var shelf in Shelves())
+    {
+        <section class="hb-shelf" aria-labelledby="@($"hb-shelf-{shelf.Key}")">
+            <h3 class="hb-shelf-title" id="@($"hb-shelf-{shelf.Key}")">@shelf.Label <span class="hb-count">@shelf.Games.Count</span></h3>
+            <ul class="hb-cards">
+                @foreach (var g in shelf.Games)
+                {
+                    var current = IsCurrent(g);
+                    <li class="hb-card @(current ? "hb-current" : "")" data-game="@g.Id">
+                        <div class="hb-shot">
+                            @if (g.TitlePng != null)
+                            {
+                                <img src="@($"homebrew/{g.Id}/{g.TitlePng}")" alt="@($"{g.Title} title screen")" loading="lazy" />
+                                @if (g.GameplayPng != null)
+                                {
+                                    <img class="hb-alt" src="@($"homebrew/{g.Id}/{g.GameplayPng}")" alt="" loading="lazy" />
+                                }
+                            }
+                            else
+                            {
+                                <div class="hb-noshot">@g.Title</div>
+                            }
+                        </div>
+                        <div class="hb-body">
+                            <div class="hb-badges">
+                                <span class="hb-badge hb-badge-console">@shelf.Label</span>
+                                <span class="hb-badge">@g.Version</span>
+                                @if (g.Status == "wip") { <span class="hb-badge hb-badge-warn">Work in progress</span> }
+                                else if (g.Status == "untested") { <span class="hb-badge hb-badge-warn">Untested</span> }
+                            </div>
+                            <h4 class="hb-card-title">@g.Title</h4>
+                            <p class="hb-desc">@g.Description</p>
+                            @if (g.LiteFile != null)
+                            {
+                                <button type="button" class="btn btn-sm btn-primary hb-play" disabled="@(_loading != null)" @onclick="(()=>PlayAsync(g))"
+                                        aria-label="@($"Play {g.Title} ({shelf.Label})")">@(_loading == g.Id ? "Loading…" : current ? "Playing" : "Play")</button>
+                            }
+                            else
+                            {
+                                <span class="hb-desktop-only small">In the BrokenNes desktop app</span>
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+<section class="hb-shelf hb-mine" aria-labelledby="hb-shelf-mine">
+    <h3 class="hb-shelf-title" id="hb-shelf-mine">My ROMs <span class="hb-count">@MyRoms().Count()</span></h3>
+    <div class="small text-muted mb-2">ROMs you imported, kept in this browser. Import or drop NES (.nes), SNES (.sfc, .smc), Game Boy / Color (.gb, .gbc)@(Consoles.All.Any(Consoles.IsSega) ? ", Sega (" + string.Join(" ", Consoles.All.Where(Consoles.IsSega).SelectMany(Consoles.Extensions)) + ")" : "")@(Consoles.IsAvailable(ConsoleKind.WideMess) ? ", WideMess (.wms)" : "") ROMs or a .zip holding one here: the console follows the ROM. A .7z or .rar cannot be opened in the browser: unpack it first.</div>
+    <ul id="rom-table" class="hb-my-list rom-table" aria-label="My ROMs (drop ROM files here)">
+        @if (!MyRoms().Any())
+        {
+            <li class="hb-empty small text-muted">@(string.IsNullOrWhiteSpace(Emu.RomSearch) ? "No ROMs yet: import one or drop it here." : "No ROM matches the search.")</li>
+        }
+        @foreach (var opt in MyRoms())
+        {
+            var isCurrent = opt.Key == Emu.Controller.CurrentRomName;
+            <li class="hb-my-row @(isCurrent ? "hb-current" : "")" data-rom-key="@opt.Key">
+                <button type="button" class="btn btn-sm hb-my-open" @onclick="(()=>Emu.OnRomRowClickedPublic(opt))" aria-label="@($"Play {opt.Label}")" aria-current="@(isCurrent ? "true" : null)">
+                    <span class="hb-my-name" title="@opt.Key">@(isCurrent ? "▶ " : "")@opt.Label</span>
+                    <span class="hb-my-size">@Emu.Controller.GetRomSizeDisplay(opt.Key)</span>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-danger" @onclick="(()=>Emu.DeleteRomPublic(opt.Key))" aria-label="@($"Delete {opt.Label}")">Del</button>
+            </li>
+        }
+    </ul>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Emulator Emu { get; set; } = default!;
+
+    private sealed record Game(string Id, string Title, string Console, string Version, string? LiteFile, string? TitlePng, string? GameplayPng, string Description, string Status);
+    private sealed record Shelf(string Key, string Label, List<Game> Games);
+
+    private List<Game>? _games;
+    private List<(string Key, string Label)> _consoles = new();
+    private string? _loadError, _loading, _status;
+
+    /// <summary>Lite file keys of the library's games (the hero strip and tests use vrun.nes).</summary>
+    public IReadOnlyList<string> LiteKeys => _games?.Where(g => g.LiteFile != null).Select(g => g.LiteFile!).ToList() ?? new List<string>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // JsonDocument, not a typed deserialize: nothing for the AOT trimmer to lose
+            var json = await Http.GetStringAsync("homebrew/library.json");
+            using var doc = JsonDocument.Parse(json);
+            string? S(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            _consoles = doc.RootElement.GetProperty("consoles").EnumerateArray().Select(c => (S(c, "key")!, S(c, "label")!)).ToList();
+            _games = doc.RootElement.GetProperty("games").EnumerateArray().Select(g => new Game(
+                S(g, "id")!, S(g, "title")!, S(g, "console")!, S(g, "version") ?? "",
+                g.TryGetProperty("lite", out var l) && l.ValueKind == JsonValueKind.True ? S(g, "liteFile") : null,
+                S(g, "title_png"), S(g, "gameplay_png"), S(g, "description") ?? "", S(g, "status") ?? "ready")).ToList();
+        }
+        catch (Exception ex) { _loadError = "The homebrew library list is missing from this build (" + ex.Message + ")."; }
+    }
+
+    private IEnumerable<Shelf> Shelves()
+    {
+        var q = Emu.RomSearch?.Trim() ?? "";
+        bool M(params string[] s) => q.Length == 0 || s.Any(x => x.Contains(q, StringComparison.OrdinalIgnoreCase));
+        foreach (var (key, label) in _consoles)
+        {
+            var games = _games!.Where(g => g.Console == key && M(g.Title, label, g.Description)).ToList();
+            if (games.Count > 0) yield return new Shelf(key, label, games);
+        }
+    }
+
+    // the uploaded / cached ROMs (the built-ins are test.nes, the static screen, and the library's own games)
+    private IEnumerable<BrokenNes.Models.RomOption> MyRoms() => Emu.FilteredRomOptionsPublic.Where(o => !o.BuiltIn);
+
+    private bool IsCurrent(Game g) => g.LiteFile != null && (string.Equals(Emu.Controller.CurrentRomName, g.LiteFile, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Emu.Controller.CurrentRomName, System.IO.Path.GetFileName(g.LiteFile), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Loads a library game (the console follows the ROM: LoadSelectedRomPublic fetches a non-.nes key and starts that console) and runs it.</summary>
+    public async Task PlayAsync(string id)
+    {
+        var g = _games?.FirstOrDefault(x => x.Id == id);
+        if (g != null) await PlayAsync(g);
+    }
+
+    private async Task PlayAsync(Game g)
+    {
+        if (_loading != null || g.LiteFile == null) return;
+        _loading = g.Id; _status = null; StateHasChanged();
+        try
+        {
+            Emu.Controller.RomFileName = g.LiteFile;
+            await Emu.LoadSelectedRomPublic();
+            await Emu.StartAsync();
+            if (!string.IsNullOrEmpty(Emu.Controller.ErrorMessage)) _status = $"{g.Title}: {Emu.Controller.ErrorMessage}";
+        }
+        catch (Exception ex) { _status = $"Could not start {g.Title}: {ex.Message}"; }
+        finally { _loading = null; StateHasChanged(); }
+    }
+}

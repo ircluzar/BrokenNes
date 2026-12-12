@@ -56,9 +56,9 @@
         {
         <div class="vrun-cta" role="region" aria-labelledby="vrun-cta-title">
             <div class="vrun-cta-copy">
-                <div class="vrun-cta-kicker">Bundled demo</div>
+                <div class="vrun-cta-kicker">Homebrew Library</div>
                 <div class="vrun-cta-title" id="vrun-cta-title">VRUN: Corrupt the World</div>
-                <div class="vrun-cta-sub">Homebrew built for real NES hardware &mdash; 512K self-flashing cartridge. No download, no setup.</div>
+                <div class="vrun-cta-sub">Our own games for NES, Super NES, Game Boy, Game Gear and Genesis &mdash; built for real hardware. No download, no setup. <a href="#rom-manager-panel" @onclick="OpenRomManager" @onclick:preventDefault="true">See them all</a></div>
             </div>
             <button type="button" class="boot-btn vrun-cta-btn" @onclick="PlayVrunAsync" disabled="@_vrunLoading" aria-label="Play VRUN: Corrupt the World">@(_vrunLoading ? "Loading…" : "Play VRUN")</button>
         </div>
@@ -194,53 +194,9 @@
     {
     <aside class="side-panels">
     <details id="rom-manager-panel" class="panel-block" open>
-        <summary>ROM Manager</summary>
+        <summary>Homebrew Library</summary>
         <div class="panel-content">
-            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
-                <input id="rom-search" type="text" class="form-control form-control-sm" placeholder="Search ROMs..." style="max-width:180px" @bind="emu!.RomSearch" @bind:event="oninput" />
-                <button class="btn btn-sm btn-success" @onclick="(()=>emu!.TriggerRomImportDialogPublic())">Import</button>
-                <button class="btn btn-sm btn-outline-secondary" @onclick="(()=>emu!.ReloadCurrentRomPublic())" disabled="@(string.IsNullOrEmpty(emu!.Controller.CurrentRomName))">Reload</button>
-            </div>
-            <div class="mb-2 small text-muted">Built-in + cached uploaded ROMs (persisted in browser storage). Click a row to load. Import or drag NES (.nes), SNES (.sfc, .smc) and Game Boy / Color (.gb, .gbc) ROMs@(Consoles.IsAvailable(ConsoleKind.WideMess) ? ", WideMess games (.wms)" : "")@(Consoles.All.Any(Consoles.IsSega) ? " (and Sega: " + string.Join(" ", Consoles.All.Where(Consoles.IsSega).SelectMany(Consoles.Extensions)) + (Consoles.SegaPreview ? ", preview on" : "") + ")" : ""), or a .zip holding one - the console follows the ROM. A .7z or .rar archive cannot be opened in the browser: unpack it first (7-Zip) or put the ROM in a .zip.</div>
-            <div class="table-responsive" style="max-height:260px; overflow:auto;">
-                <table id="rom-table" class="table table-sm table-dark align-middle mb-0 rom-table">
-                    <thead class="table-secondary text-dark" style="position:sticky;top:0;">
-                        <tr>
-                            <th style="width:1%;"></th>
-                            <th>Name</th>
-                            <th style="width:90px;">Size</th>
-                            <th style="width:80px;">Source</th>
-                            <th style="width:70px;">Delete</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @if (!emu!.FilteredRomOptionsPublic.Any())
-                        {
-                            <tr><td colspan="5" class="text-center text-muted small">No ROMs match filter.</td></tr>
-                        }
-                        else
-                        {
-                            @foreach (var opt in emu!.FilteredRomOptionsPublic)
-                            {
-                                var isCurrent = opt.Key == emu!.Controller.CurrentRomName;
-                                var sizeDisplay = emu!.Controller.GetRomSizeDisplay(opt.Key);
-                                <tr class="@(isCurrent ? "table-primary" : "")" @onclick="(()=>emu!.OnRomRowClickedPublic(opt))">
-                                    <td>@(isCurrent ? "▶" : "")</td>
-                                    <td class="text-truncate" style="max-width:200px;" title="@opt.Key">@opt.Label</td>
-                                    <td>@sizeDisplay</td>
-                                    <td>@(opt.BuiltIn ? "Built-in" : "Uploaded")</td>
-                                    <td><button class="btn btn-sm btn-outline-danger" @onclick:stopPropagation="true" @onclick="(()=>emu!.DeleteRomPublic(opt.Key))" disabled="@opt.BuiltIn">Del</button></td>
-                                </tr>
-                            }
-                        }
-                    </tbody>
-                </table>
-            </div>
-            <div class="mt-2 small d-flex flex-wrap gap-3 text-muted">
-                <div>Total: @emu!.FilteredRomOptionsPublic.Count() ROM(s)</div>
-                <div>Uploaded: @emu!.Controller.UploadedRoms.Count</div>
-                <div>Selected: @emu!.Controller.CurrentRomName</div>
-            </div>
+            <HomebrewLibrary @ref="homebrew" Emu="emu!" />
             <input @ref="fileInput" id="rom-upload" type="file" accept="@(string.Join(",", Consoles.AllRomExtensions))" class="d-none" @onchange="(()=>emu!.ImportRomsFromInputAsync(fileInput))" multiple />
         </div>
     </details>
@@ -782,6 +738,7 @@
 @code {
     private Emulator? emu;
     private ElementReference fileInput;
+    private HomebrewLibrary? homebrew;
     // Stage/Display modes & query overrides
     private bool StageMode = false;
     private bool DisplayOnlyMode = false;
@@ -854,7 +811,7 @@
     // Re-measure and update if NES.RunFrame's batching changes.
     private const string NtscAccurateCostPercentText = "20%";
 
-    // Deliberately does NOT touch the CPU picker. VRUN is mapper 30 and needs CPU_FIX, but that is
+    // Deliberately does NOT touch the CPU picker. A cartridge that needs a core (mapper 30 needs CPU_FIX) has it
     // decided from the ROM header inside the load path (Emulator.RequiredCpuCoreFor) and applied as
     // a session override, so it also covers a mapper-30 ROM the player uploads themselves. Calling
     // SetCpuCorePublic("FIX") here would persist pref_cpuCore to IndexedDB and silently change the
