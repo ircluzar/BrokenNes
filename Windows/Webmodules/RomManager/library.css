@@ -53,3 +53,15 @@ body { margin: 0; background: var(--hb-bg); color: var(--hb-text); font: 15px/1.
 #hb-shelves { display: flex; flex-wrap: wrap; gap: 0 24px; align-items: flex-start; }
 #hb-shelves > .hb-shelf { flex: 1 1 260px; min-width: 0; }
 #hb-shelves > .hb-shelf:has(.hb-card + .hb-card) { flex-basis: 540px; }
+
+/* schema 2: series -> games -> platform buttons */
+.hb-series { padding: 0; }
+.hb-series-open { all: unset; display: flex; flex-direction: column; cursor: pointer; flex: 1; }
+.hb-series-open:focus-visible { outline: 3px solid var(--bn-focus); outline-offset: -3px; }
+.hb-series:hover { border-color: var(--bn-accent); }
+.hb-plats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.hb-plat { flex: 1 1 auto; min-width: 84px; padding: 7px 10px; font-size: 13px; }
+.hb-plat:disabled { opacity: .55; }
+.hb-plat-note { display: block; font-size: 10px; font-weight: 400; opacity: .85; }
+.hb-crumb { padding: 2px 8px; font-size: 14px; }
+#hb-shelves > .hb-shelf.hb-wide { flex-basis: 100%; }
