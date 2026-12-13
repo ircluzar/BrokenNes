@@ -96,3 +96,8 @@ body.am-kbd .am-mn { text-decoration: underline; }
     .am-menus .am-h { padding: 6px 12px 2px 28px; font-size: .68rem; }
     .am-menus .am-note { padding: 4px 12px 4px 28px; font-size: .75rem; max-width: 340px; }
 }
+
+/* Phone fullscreen (nesInterop._applyMobileFullscreen puts mobile-no-scroll on <html>): the picture and the touch pad own the whole screen in both orientations.
+   From 768 px wide (a phone held sideways) the bar is sticky at z-index 10003, above the fullscreen shell (9999), and covered the top of the picture,
+   the L / R shoulders and the Exit / Load / Save buttons. */
+html.mobile-no-scroll .am-bar { display: none !important; }
