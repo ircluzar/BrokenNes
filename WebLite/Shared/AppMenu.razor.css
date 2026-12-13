@@ -69,7 +69,15 @@ body.am-kbd .am-mn { text-decoration: underline; }
     .am-notices { display: block; flex: 0 0 auto; padding: 0 9px; font-size: .75rem; color: var(--bn-dim); text-decoration: none; line-height: 26px; border-radius: 2px; }
     .am-notices:hover { color: var(--bn-text); background: color-mix(in srgb, var(--bn-accent) 20%, var(--bn-panel)); }
     .am-volume { margin-left: 0; }
-
+}
+/* 768-1023 px: tighter top buttons and an icon-only Volume so the bar fits on one row without clipping Notices / Volume */
+@media (min-width: 768px) and (max-width: 1023px) {
+    .am-brand { padding: 0 6px 0 4px; }
+    .am-top { padding: 0 5px; }
+    .am-notices { padding: 0 5px; }
+    .am-vol-txt { display: none; }
+}
+@media (min-width: 768px) {
     .am-backdrop-wide { z-index: 10001; }
     .am-menus { position: fixed; z-index: 10002; left: var(--am-left, 0); top: var(--am-top, 30px); }
     .am-dd, .am-fly { min-width: 220px; max-width: 380px; padding: 3px 0; background: var(--bn-panel); color: var(--bn-text); border: 1px solid var(--bn-line);
