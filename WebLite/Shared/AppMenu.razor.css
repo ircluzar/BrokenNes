@@ -1,4 +1,4 @@
-/* Lite app menu: a menu bar from 900 px, a hamburger drawer + bottom sheets below (lite-align L1). Rows are 44 px; long text ends in an ellipsis. */
+/* Lite app menu: a menu bar from 768 px, a hamburger drawer + bottom sheets below (lite-align L1). Rows are 44 px; long text ends in an ellipsis. */
 .am-bar { position: sticky; top: 0; z-index: 9000; display: flex; align-items: center; gap: 2px; width: 100%; min-height: 40px; padding: 0 6px; background: var(--bn-bg); border-bottom: 1px solid var(--bn-line); color: var(--bn-text); box-sizing: border-box; }
 .am-burger { display: none; width: 44px; height: 44px; background: none; border: 0; color: inherit; font-size: 1.4rem; }
 .am-now { display: none; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .8rem; color: var(--bn-dim); }
@@ -29,8 +29,8 @@
 .am-vol-val { width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
 .am-drawer-backdrop { display: none; }
 
-/* below 900 px: hamburger + drawer of the top menus; each menu is a bottom sheet */
-@media (max-width: 899px) {
+/* below 768 px: hamburger + drawer of the top menus; each menu is a bottom sheet */
+@media (max-width: 767px) {
     .am-burger { display: block; }
     .am-now { display: block; }
     .am-vol-txt { display: none; }
@@ -49,15 +49,15 @@
 .am-tag { margin-left: auto; flex: 0 0 auto; font-size: .68rem; padding: 1px 6px; border: 1px solid var(--bn-line); border-radius: 999px; color: var(--bn-dim); white-space: nowrap; }
 .am-row.am-unavail .am-text { color: #5d6b78; }
 .am-top.am-top-unavail { color: var(--bn-dim); }
-@media (min-width: 900px) { .am-tops { overflow-x: auto; scrollbar-width: none; } }
+@media (min-width: 768px) { .am-tops { overflow-x: auto; scrollbar-width: none; } }
 
-/* ---- desktop width (>= 900 px): ONE bar flush with the top of the window, behaving like the Windows desktop menu bar ----
+/* ---- desktop width (>= 768 px): ONE bar flush with the top of the window, behaving like the Windows desktop menu bar ----
    app name, the menus as flat text (hover / open highlight), status + Notices + Volume compact on the right; a drop-down under the
    bar and sub-menus cascading to the side (liteMenu.place). MainLayout's title strip and status chip are hidden there (app.css). */
 .am-brand, .am-status, .am-notices { display: none; }
 .am-mn { text-decoration: none; }
 body.am-kbd .am-mn { text-decoration: underline; }
-@media (min-width: 900px) {
+@media (min-width: 768px) {
     .am-bar { z-index: 10003; min-height: 30px; gap: 0; padding: 0 4px; margin: 0 -1rem 6px; width: calc(100% + 2rem); background: var(--bn-panel); border-bottom: 1px solid var(--bn-line); }
     .am-brand { display: block; flex: 0 0 auto; padding: 0 12px 0 8px; font-weight: 600; font-size: .85rem; color: var(--bn-accent); white-space: nowrap; user-select: none; }
     .am-tops { gap: 0; flex: 0 0 auto; }

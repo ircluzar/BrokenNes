@@ -94,12 +94,12 @@
         syncKnob(kind, value) {
             if (kind === 'speed' && lm._speedPanel && document.body.contains(lm._speedPanel.node)) lm._speedPanel.set('speed', Number(value) || 1);
         },
-        // ---- desktop width (>= 900 px): the menu bar behaves like the Windows one (AppMenu.razor wide mode) ----
-        isWide() { return window.matchMedia('(min-width: 900px)').matches; },
+        // ---- desktop width (>= 768 px): the menu bar behaves like the Windows one (AppMenu.razor wide mode) ----
+        isWide() { return window.matchMedia('(min-width: 768px)').matches; },
         watchWide(ref) {
             lm._ref = ref;
             if (!lm._wideMq) {
-                lm._wideMq = window.matchMedia('(min-width: 900px)');
+                lm._wideMq = window.matchMedia('(min-width: 768px)');
                 lm._wideMq.addEventListener('change', e => { lm._ref && lm._ref.invokeMethodAsync('SetWide', e.matches).catch(() => { }); });
                 lm._installKeys();
             }
@@ -194,7 +194,7 @@
             }, true);
             document.addEventListener('mousedown', e => { if (!e.target.closest || !e.target.closest('#am-panel, #app-menu')) lm._kbd(false); }, true);
         },
-        isNarrow() { return window.matchMedia('(max-width: 899px)').matches; },
+        isNarrow() { return window.matchMedia('(max-width: 767px)').matches; },
         // the shared menu tree (AppMenuModel) and the ids Lite runs, for the menu check (UAT/lite/test-lite-menubar.mjs)
         setModel(json, runnable) { try { lm.model = JSON.parse(json); lm.runnable = runnable || []; } catch (e) { console.warn('[liteMenu] model', e); } },
         openDebugViewer(which) { window.open('debug/viewers.html?lite=1' + (which ? '#' + which : ''), '_blank'); },

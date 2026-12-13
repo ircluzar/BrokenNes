@@ -1293,7 +1293,7 @@ code {
 
 /* Desktop width: the app menu (AppMenu .am-bar) is the one bar at the top of the window - app name, menus, status, Notices, Volume.
    The title strip and the status chip above it are hidden there; phones keep them (AppMenu.razor.css). */
-@media (min-width: 900px) {
+@media (min-width: 768px) {
   body:has(#app-menu) .app-shell > .app-bar,
   body:has(#app-menu) .app-shell > .status-dock { display: none; }
 }
