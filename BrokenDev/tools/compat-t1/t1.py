@@ -39,7 +39,7 @@ import catalog  # noqa: E402
 # boot-timing differences vs Genplus-gx (S3&K, S&K+S2, Gaiares, Raiden Trad) made an 8-frame press land in frames one emulator
 # reads the pad and the other does not; a 40-frame hold is read on both. Every other console keeps 8 and its version string.
 MD_VERSION = "-md2"
-SNES_VERSION = "-hr"   # snes: Mesen hi-res/interlace pictures read at their real size + boot-offset title row (release1 2026-12-12)
+SNES_VERSION = "-hr-tol2"   # -tol2 (2026-12-12): BN_TOL below   # snes: Mesen hi-res/interlace pictures read at their real size + boot-offset title row (release1 2026-12-12)
 GB_VERSION = "-gbpf"   # gb/gbc: reference pictures also compared up to colour relabelling (PFREE, release1 2026-12-12)
 GBC_VERSION = "-pb"    # gb + gbc: Mesen's pictures numbered from after its 13-frame boot as well, not only its input (mesen_t1.lua, release1 gb2)
 START_HOLD = {"md": 40}
@@ -63,6 +63,10 @@ LANE = os.environ.get("BNT1_LANE", "cc-t1")
 CORES = "CPU_FIX/PPU_FIX/APU_FIX"
 REF_NAME = "Mesen 2.1.1"   # (md: BizHawk 2.11.1 Genplus-gx)
 PROBE_FRAMES = 1200
+# BrokenNes-side frame tolerance (snes only, release1 jank9 2026-12-12): Mesen --testRunner skips drawing some SNES frames, so its
+# picture at a checkpoint can be a stale one no BrokenNes frame f matches. A checkpoint row also tries BrokenNes frames f-BN_TOL..f+BN_TOL
+# and keeps the best; every row records bnTol (the tolerance used) and bnOffset (which BrokenNes frame matched), never silent.
+BN_TOL = 0
 PROBE_STEP = 30
 WIN = 2
 REF_LAG = -1  # t1-3 (NES): Mesen frames counted by its PPU frame counter (BNT1_HW=1); measured on Thundercade: BrokenNes's picture
@@ -681,8 +685,9 @@ def con_run(rom, console, frames, png_at, out_dir, script=None):
 
 
 def check_console(rec, console, minutes, keep_dir):
-    global REF_LAG, WIN, RANK, MD_LADDER, PFREE, TITLE_SKIP
+    global REF_LAG, WIN, RANK, MD_LADDER, PFREE, TITLE_SKIP, BN_TOL
     REF_LAG, WIN, RANK = 4, 6, console in RANK_CONSOLES
+    BN_TOL = 2 if console == "snes" else 0
     PFREE = console in PFREE_CONSOLES
     TITLE_SKIP = console in ("gb", "gbc", "snes")
     if console in ("snes", "gb", "gbc"):
@@ -715,7 +720,8 @@ def check_console(rec, console, minutes, keep_dir):
     start, script, end, cps = plan_script(rec, title, minutes, res, console)
     res.update(frames=end, start=start, tas=None)
     os.makedirs(keep_dir, exist_ok=True)
-    p2 = con_run(rom, console, end + 1, cps, os.path.join(work, "bn"), script)
+    bn_at = sorted({f + d for f in cps for d in range(-BN_TOL, BN_TOL + 1) if 0 < f + d <= end})
+    p2 = con_run(rom, console, end + 1, bn_at, os.path.join(work, "bn"), script)
     p2["ok"] = p2["code"] == 0 and not p2["timeout"]
     res["bn"] = dict(exit=p2["code"], secs=p2["secs"], timeout=p2["timeout"])
     if not p2["ok"]:
@@ -756,6 +762,25 @@ def compare_rows(cps, bn_pngs, ref_pics, keep_dir):
             row["refBlank"] = blank(rimg)
         if bm:
             row["score"], row["refFrame"] = bm
+        if BN_TOL and bimg is not None and ref_pics:
+            row["bnTol"], row["bnOffset"] = BN_TOL, 0
+            if bm is None or bm[0] > 0.03:
+                for d in sorted(range(-BN_TOL, BN_TOL + 1), key=abs):
+                    op = bn_pngs.get(f + d) if d else None
+                    if op is None:
+                        continue
+                    oimg = load_png(op)
+                    obm = best_match(oimg, ref_pics, f + d)
+                    if obm and (row["score"] is None or obm[0] < row["score"]):
+                        row["score"], row["refFrame"], row["bnOffset"] = obm[0], obm[1], d
+                        shutil.copy2(op, os.path.join(keep_dir, f"bn_f{f:05d}.png"))
+                        rimg = fit_ref(load_ref(ref_pics[obm[1]]), oimg)
+                        Image.fromarray(rimg.astype(np.uint8)).save(os.path.join(keep_dir, f"ref_f{f:05d}.png"))
+                        row["ref"], row["refBlank"], row["bnBlank"] = f"ref_f{f:05d}.png", blank(rimg), blank(oimg)
+                        row["bnHash"] = hash(oimg.tobytes())
+            if row["bnOffset"]:
+                print(f"    t1 tolerance: checkpoint f{f} matched BrokenNes f{f + row['bnOffset']} (bnOffset {row['bnOffset']:+d}, "
+                      f"tol +-{BN_TOL}) score {row['score']}", flush=True)
         cmp.append(row)
     return cmp
 
@@ -820,8 +845,12 @@ def grade_compare(res, p2, cmp, title):
     res["summary"] = dict(titleScore=title_row["score"], worst=worst, mean=round(sum(scores) / len(scores), 4),
                           same=sum(s <= 0.03 for s in scores), close=sum(0.03 < s <= 0.12 for s in scores),
                           different=sum(s > 0.12 for s in scores), n=len(scores), bnDistinct=distinct_bn)
+    shifted = [r for r in cmp if r.get("bnOffset")]
+    if shifted:
+        res["summary"]["bnShifted"] = [[r["frame"], r["bnOffset"]] for r in shifted]
     if worst <= 0.03:
-        return grade_result(res, "OK", [], f"matches the reference at all {len(scores)} checkpoints (worst {worst})")
+        tol = f" ({len(shifted)} within the +-{shifted[0]['bnTol']}-frame tolerance)" if shifted else ""
+        return grade_result(res, "OK", [], f"matches the reference at all {len(scores)} checkpoints (worst {worst}){tol}")
     if distinct_bn <= 1:
         return grade_result(res, "Broken", ["crash"], "the BrokenNes picture freezes; the reference keeps going")
     if TITLE_SKIP and title_row["score"] > 0.12:
