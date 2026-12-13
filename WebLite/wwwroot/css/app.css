@@ -1313,15 +1313,17 @@ code {
 .pb-info .badge.pb-rom { color: var(--bn-text); overflow: hidden; text-overflow: ellipsis; max-width: 240px; min-width: 0; flex: 0 1 auto; }
 .pb-info .badge.pb-warn { color: #ffcf5c; border-color: #7a5d1c; overflow: hidden; text-overflow: ellipsis; max-width: 200px; flex: 0 1 auto; }
 /* collapsed: visually hidden but still rendered (innerText, the tooltip and screen readers keep them) */
-.pb-k, .pb-info .badge.pb-x, .pb-info.pb-nobadges .badge.pb-chip:not(.pb-console):not(.pb-rom) {
+/* the "ROM: " key: font-size 0 keeps it inline, so innerText still reads "ROM: <name>" on one line (an absolute span would break the line) */
+.pb-k { font-size: 0; }
+.pb-info .badge.pb-x, .pb-info.pb-nobadges .badge.pb-chip:not(.pb-console):not(.pb-rom) {
     position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; border: 0 !important;
     overflow: hidden !important; clip: rect(0 0 0 0) !important; white-space: nowrap !important; }
 @media (max-width: 1279px) { .pb-info .badge.pb-fps { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; border: 0; overflow: hidden; clip: rect(0 0 0 0); } }
 @media (min-width: 768px) {
     #app-menu .am-status { flex: 1 1 60px; }
 }
-/* 768-1023 px: the menus keep their row; the player strip and the status take a second row of the same bar */
-@media (min-width: 768px) and (max-width: 1023px) {
+/* 768-1279 px (at 1024 one row overlapped Notices): the menus keep their row; the player strip and the status take a second row of the same bar */
+@media (min-width: 768px) and (max-width: 1279px) {
     #app-menu.am-bar { flex-wrap: wrap; }
     .am-bar::before { content: ""; order: 4; flex: 0 0 100%; height: 0; }
     .am-transport { order: 5; padding: 0 2px 2px; }
