@@ -16,7 +16,8 @@ namespace NesEmulator
 		private INullProvider? currentNullProvider; // null provider for test ROM/no ROM scenarios
 		private string selectedNullProviderName = PreferredNullProvider; // name of the selected null provider
 		/// <summary>The null provider a new NES starts with (Lite sets it from its Config > Null Providers choice; the desktop calls SetNullProvider).</summary>
-		public static string PreferredNullProvider { get; set; } = "TV Static";
+		public const string RandomNullProviderName = NullProviderRegistry.RandomName;
+		public static string PreferredNullProvider { get; set; } = NullProviderRegistry.RandomName;
 		private int staticFrameCounter = 0; // shared frame counter for null providers
 		
 		// --- Atomic savestate snapshot mechanism ---

@@ -48,6 +48,31 @@ public static class BackgroundCatalog
 {
     public const string Default = "Gradient (Default)";
     public const string Black = "None (Black)";
+    /// <summary>"Random" (the default since 2026-12-12): one of the animated backgrounds, a fresh pick at app start and every Close Rom.</summary>
+    public const string Random = "Random";
+    /// <summary>Backgrounds Random never picks (plain or measured too slow/broken in Lite AOT). The gradient and black are never in the pool.</summary>
+    public static readonly HashSet<string> RandomExcluded = new(StringComparer.OrdinalIgnoreCase) { };
+    private static readonly System.Random rng = new();
+    private static string lastPick = "";
+
+    /// <summary>The animated backgrounds Random picks from.</summary>
+    public static IReadOnlyList<string> RandomPool
+    {
+        get { var l = new List<string>(); foreach (var b in all) if (!RandomExcluded.Contains(b.Name)) l.Add(b.Name); return l; }
+    }
+
+    /// <summary>A random animated background name (never the same as the previous pick when there is a choice).</summary>
+    public static string PickRandom()
+    {
+        var pool = RandomPool;
+        if (pool.Count == 0) return Default;
+        string pick;
+        do pick = pool[rng.Next(pool.Count)]; while (pool.Count > 1 && pick == lastPick);
+        return lastPick = pick;
+    }
+
+    /// <summary>The concrete name for a menu name: Random resolves to a fresh pick, anything else is itself.</summary>
+    public static string Resolve(string? name) => string.Equals(name, Random, StringComparison.OrdinalIgnoreCase) ? PickRandom() : (name ?? Default);
 
     private static readonly (string Name, Func<PixelBackground> Make)[] all =
     {
@@ -85,7 +110,7 @@ public static class BackgroundCatalog
     {
         get
         {
-            var l = new List<string> { Default, Black };
+            var l = new List<string> { Random, Default, Black };
             foreach (var b in all) l.Add(b.Name);
             return l;
         }
@@ -94,6 +119,7 @@ public static class BackgroundCatalog
     /// <summary>Makes a generator by menu name (or class name without "Background"); unknown names give the default gradient.</summary>
     public static PixelBackground Create(string? name)
     {
+        name = Resolve(name);
         if (string.Equals(name, Black, StringComparison.OrdinalIgnoreCase) || string.Equals(name, "Black", StringComparison.OrdinalIgnoreCase)) return new BlackPixels();
         foreach (var b in all) if (string.Equals(b.Name, name, StringComparison.OrdinalIgnoreCase)) return b.Make();
         return new StaticGradientPixels();

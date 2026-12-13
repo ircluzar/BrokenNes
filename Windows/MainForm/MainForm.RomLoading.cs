@@ -460,6 +460,14 @@ namespace BrokenNes.Windows
         private void LoadEmbeddedRom(bool allowHomeWebModule = true)
         {
             StopSession();
+            // the idle screen starts (start-up, Close Rom): Random background and null provider get a fresh pick (shared pools in NesEmulator)
+            try
+            {
+                if (string.Equals(config.SelectedBackground, NesEmulator.Backgrounds.BackgroundCatalog.Random, StringComparison.OrdinalIgnoreCase) && useDirectX && dxRenderer != null)
+                    dxRenderer.SetBackground(config.SelectedBackground);
+                NesEmulator.NullProviders.NullProviderRegistry.RerollRandom();
+            }
+            catch (Exception ex) { Console.WriteLine("[Idle] random pick: " + ex.Message); }
             try
             {
                 // Load the embedded test.nes ROM

@@ -20,7 +20,7 @@ window.liteBg = (function () {
     ctx.imageSmoothingEnabled = false;
     ctx.globalAlpha = 1; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cw, ch);
     ctx.globalAlpha = opacity; ctx.drawImage(small, 0, 0, cw, ch); ctx.globalAlpha = 1;
-    c.dataset.bg = c.dataset.want || '';
+    c.dataset.bg = c.dataset.shown || c.dataset.want || '';
     return true;
   }
   function get(key, def) { try { return localStorage.getItem(key) ?? def; } catch { return def; } }

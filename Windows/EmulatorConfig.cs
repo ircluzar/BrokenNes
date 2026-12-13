@@ -472,7 +472,7 @@ namespace BrokenNes.Windows
         /// Selected background renderer (Wave, Bubble, Gradient, None)
         /// </summary>
         [JsonPropertyName("selectedBackground")]
-        public string SelectedBackground { get; set; } = "Gradient (Default)";
+        public string SelectedBackground { get; set; } = "Random";
         
         /// <summary>
         /// Render scanlines on the background for a more authentic look
@@ -490,7 +490,11 @@ namespace BrokenNes.Windows
         /// Selected null provider (TV Static, Rainbow Plasma, etc) - used when test ROM is loaded
         /// </summary>
         [JsonPropertyName("selectedNullProvider")]
-        public string SelectedNullProvider { get; set; } = "Static";
+        public string SelectedNullProvider { get; set; } = "Random";
+
+        /// <summary>2026-12-12: the old defaults (Static null provider, Gradient background) were moved to Random once.</summary>
+        [JsonPropertyName("idleRandomMigrated")]
+        public bool IdleRandomMigrated { get; set; }
         
         /// <summary>
         /// Hide the menu bar when in full screen mode

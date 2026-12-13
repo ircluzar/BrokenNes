@@ -295,12 +295,22 @@ namespace BrokenNes.Windows
             }
 
             var unlocked = available.FirstOrDefault(name => progressionSaveService.IsNullProviderUnlocked(save, name));
-            return unlocked ?? "Static";
+            return unlocked ?? "Random";
         }
 
         private void EnsureUnlockedProgressionSelections(GameSave? save = null)
         {
             save ??= LoadProgressionSnapshot();
+            // 2026-12-12: Random is the idle default; the old defaults (TV Static, the plain gradient) move to it once (the user wants static gone)
+            if (!config.IdleRandomMigrated)
+            {
+                Helpers.ConfigHelper.Update(config, c =>
+                {
+                    if (c.SelectedNullProvider is null or "" or "Static" or "TV Static") c.SelectedNullProvider = "Random";
+                    if (c.SelectedBackground is null or "" or "Gradient (Default)" or "Gradient" or "StaticGradient") c.SelectedBackground = "Random";
+                    c.IdleRandomMigrated = true;
+                });
+            }
             EnsureUnlockedProgressionCapabilities(save);
 
             // With the legacy locks off (BrokenNes 2's default) every core is unlocked (IsCpuCoreUnlocked and the others say so): a stored pick is only checked for
@@ -345,8 +355,8 @@ namespace BrokenNes.Windows
 
         private static string GetNullProviderDisplayText(string providerName)
         {
-            return providerName.Equals("Static", StringComparison.OrdinalIgnoreCase)
-                ? "Static (Default)"
+            return providerName.Equals("Random", StringComparison.OrdinalIgnoreCase)
+                ? "Random (Default)"
                 : providerName.Equals("Void", StringComparison.OrdinalIgnoreCase)
                     ? "Void (Black)"
                     : providerName;
@@ -399,7 +409,7 @@ namespace BrokenNes.Windows
 
             nullProviderMenu.DropDownItems.Clear();
             var available = NesEmulator.NES.GetAvailableNullProviders().ToList();
-            var defaultProviders = new[] { "Static", "Void" };
+            var defaultProviders = new[] { "Random", "Static", "Void" };
 
             foreach (var providerName in defaultProviders)
             {

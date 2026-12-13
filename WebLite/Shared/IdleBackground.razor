@@ -4,14 +4,15 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
-<canvas id="bn-bg" class="bn-bg-canvas" aria-hidden="true" data-want="@current"></canvas>
+<canvas id="bn-bg" class="bn-bg-canvas" aria-hidden="true" data-want="@current" data-shown="@shown"></canvas>
 
 @code {
     public const string StoreKey = "bn_background";
     /// <summary>Raised when Config > Backgrounds picks one (AppMenu calls Select).</summary>
     public static IdleBackground? Instance { get; private set; }
 
-    private string current = BackgroundCatalog.Default;
+    private string current = BackgroundCatalog.Random;
+    private string shown = "";
     private PixelBackground gen = new StaticGradientPixels();
     private CancellationTokenSource? cts;
     private int drawnVersion = -1;
@@ -22,17 +23,33 @@
     {
         if (!firstRender) return;
         Instance = this;
-        try { current = await JS.InvokeAsync<string>("liteBg.get", StoreKey, BackgroundCatalog.Default); } catch { }
-        gen = BackgroundCatalog.Create(current);
+        try { current = await JS.InvokeAsync<string>("liteBg.get", StoreKey, BackgroundCatalog.Random); } catch { }
+        Make();
+        StateHasChanged();   // data-want / data-shown name what is drawn (the first render ran before the stored choice was read)
+        BrokenNes.Emulator.IdleEntered += OnIdleEntered;
         cts = new CancellationTokenSource();
         _ = Loop(cts.Token);
+    }
+
+    private void Make()
+    {
+        shown = BackgroundCatalog.Resolve(current);
+        gen = BackgroundCatalog.Create(shown);
+        drawnVersion = -1;
+    }
+
+    /// <summary>Close Rom / start-up idle: a fresh Random pick.</summary>
+    private void OnIdleEntered()
+    {
+        if (!string.Equals(current, BackgroundCatalog.Random, StringComparison.OrdinalIgnoreCase)) return;
+        Make();
+        _ = InvokeAsync(StateHasChanged);
     }
 
     public async Task Select(string name)
     {
         current = name;
-        gen = BackgroundCatalog.Create(name);
-        drawnVersion = -1;
+        Make();
         try { await JS.InvokeAsync<string>("liteBg.set", StoreKey, name); } catch { }
         StateHasChanged();
     }
@@ -65,6 +82,7 @@
     public ValueTask DisposeAsync()
     {
         cts?.Cancel();
+        BrokenNes.Emulator.IdleEntered -= OnIdleEntered;
         if (Instance == this) Instance = null;
         return ValueTask.CompletedTask;
     }

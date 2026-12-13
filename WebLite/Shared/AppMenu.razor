@@ -195,7 +195,13 @@ else if (open != null)
             try
             {
                 var np = await JS.InvokeAsync<string>("liteBg.get", NullProviderKey, "");
-                if (!string.IsNullOrEmpty(np)) ApplyNullProvider(np);
+                // 2026-12-12: TV Static was the old default; a stored Static moves to Random once (the user wants static gone), later picks stay
+                if (await JS.InvokeAsync<string>("liteBg.get", "bn_np_random_mig", "") != "1")
+                {
+                    if (np is "Static" or "TV Static") { np = NES.RandomNullProviderName; await JS.InvokeAsync<string>("liteBg.set", NullProviderKey, np); }
+                    await JS.InvokeAsync<string>("liteBg.set", "bn_np_random_mig", "1");
+                }
+                ApplyNullProvider(string.IsNullOrEmpty(np) ? NES.RandomNullProviderName : np);
             }
             catch { }
             await Emu.LoadSegaMachinePrefsAsync();
@@ -576,7 +582,7 @@ else if (open != null)
         {
             var name = n;
             @Row(name, async () => { if (IdleBackground.Instance is { } b) await b.Select(name); }, check: string.Equals(cur, name, StringComparison.OrdinalIgnoreCase), close: false, id: "am-bg-" + new string(name.Where(char.IsLetterOrDigit).ToArray()))
-            if (++i == 2) { @Sep() }
+            if (++i == 3) { @Sep() }
         }
     };
 
@@ -592,13 +598,13 @@ else if (open != null)
     private RenderFragment NullProvidersMenu() => __builder =>
     {
         var all = NES.GetAvailableNullProviders().ToList();
-        var cur = nullProvider.Length > 0 ? nullProvider : (Emu.Controller.nes?.GetCurrentNullProviderName() ?? "Static");
-        var first = new[] { ("Static", "Static (Default)"), ("Void", "Void (Black)") };
+        var cur = nullProvider.Length > 0 ? nullProvider : NES.PreferredNullProvider;
+        var first = new[] { (NES.RandomNullProviderName, "Random (Default)"), ("Static", "Static"), ("Void", "Void (Black)") };
         foreach (var (key, label) in first)
         {
             if (!all.Any(p => p.Equals(key, StringComparison.OrdinalIgnoreCase))) continue;
             var k = key;
-            @Row(label, async () => { ApplyNullProvider(k); await JS.InvokeAsync<string>("liteBg.set", NullProviderKey, k); }, check: string.Equals(cur, k, StringComparison.OrdinalIgnoreCase) || (k == "Static" && cur == "TV Static"), close: false, id: $"am-np-{k}")
+            @Row(label, async () => { ApplyNullProvider(k); await JS.InvokeAsync<string>("liteBg.set", NullProviderKey, k); }, check: string.Equals(cur, k, StringComparison.OrdinalIgnoreCase), close: false, id: $"am-np-{k}")
         }
         @Sep()
         foreach (var p in all.Where(n => !first.Any(f => f.Item1.Equals(n, StringComparison.OrdinalIgnoreCase))).OrderBy(n => n, StringComparer.OrdinalIgnoreCase))

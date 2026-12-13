@@ -382,12 +382,13 @@ namespace BrokenNes.Windows.Rendering
                 backgrounds.Clear();
                 
                 // Handle special display names
-                string actualBackgroundName = backgroundName;
-                if (backgroundName == "Gradient (Default)")
+                // Random (the shared pool, NesEmulator.Backgrounds.BackgroundCatalog): a fresh pick at every call (start-up, Close Rom)
+                string actualBackgroundName = NesEmulator.Backgrounds.BackgroundCatalog.Resolve(backgroundName);
+                if (actualBackgroundName == "Gradient (Default)")
                 {
                     actualBackgroundName = "StaticGradient";
                 }
-                else if (backgroundName == "None (Black)")
+                else if (actualBackgroundName == "None (Black)")
                 {
                     actualBackgroundName = "Black";
                 }
@@ -460,7 +461,10 @@ namespace BrokenNes.Windows.Rendering
             // Build final list with special ordering
             var result = new List<string>();
             
-            // 1. Gradient (Default) at top
+            // 0. Random (the default) at the very top
+            result.Add(NesEmulator.Backgrounds.BackgroundCatalog.Random);
+
+            // 1. Gradient at top
             var gradientName = sortedNames.FirstOrDefault(n => n.Equals("StaticGradient", StringComparison.OrdinalIgnoreCase));
             if (gradientName != null)
             {

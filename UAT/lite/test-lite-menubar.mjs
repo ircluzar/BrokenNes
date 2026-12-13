@@ -160,6 +160,36 @@ try {
   const now0 = await page.eval(`document.querySelector('.am-now')?.innerText || ''`);
   check('idle-no-rom', 'start-up is idle: no cartridge loaded (the bar names no ROM, no test.nes)', !now0.includes('\u00b7') && !/test\.nes/i.test(now0), now0);
   check('background', 'the default background (Gradient (Default)) is drawn behind the picture', bg0 && bg0.w > 100 && bg0.sum > 0, JSON.stringify(bg0));
+  // 3a. Random (the default since 2026-12-12): never TV static; a fresh pick at every start; the picks are measured in WASM
+  const dn = m => page.eval(`(async () => { for (let i = 0; i < 200; i++) { try { return await DotNet.invokeMethodAsync('BrokenNesLite', '${m}'); } catch (e) { await new Promise(r => setTimeout(r, 150)); } } return ''; })()`);
+  const idleNow = async () => { await sleep(1200); await page.waitFor(`!!document.getElementById('bn-bg')?.dataset.bg`, 20000).catch(() => {}); const [selected, provider] = (await dn('IdleShown')).split('|'); const s = { selected, provider }; const bg = await page.eval(`(() => { const c = document.getElementById('bn-bg'); return { want: c?.dataset.want, shown: c?.dataset.shown, bg: c?.dataset.bg }; })()`); return { ...s, bgWant: bg.want, bgShown: bg.shown || bg.bg }; };
+  const r0 = await idleNow();
+  check('random-default', 'by default the idle screen is Random: an animated provider, never Static/Void, and a Random background', r0.selected === 'Random' && r0.provider && !/^(Static|Void|TV Static)$/i.test(r0.provider) && r0.bgWant === 'Random' && r0.bgShown && r0.bgShown !== 'Random', JSON.stringify(r0));
+  const picks = [r0];
+  const idleShots = a['idle-shots'] || null;
+  if (idleShots) { fs.mkdirSync(idleShots, { recursive: true }); await page.shot(path.join(idleShots, `lite-1280-random-1-${r0.provider}-${r0.bgShown}.png`.replace(/\s+/g, ''))); }
+  for (let i = 0; i < 4; i++) {
+    await lab.open('/', { timeout: 240000 }); await page.eval(WALK);
+    const r = await idleNow(); picks.push(r);
+    if (idleShots && i < 2) await page.shot(path.join(idleShots, `lite-1280-random-${i + 2}-${r.provider}-${r.bgShown}.png`.replace(/\s+/g, '')));
+  }
+  const provs = new Set(picks.map(p => p.provider)), bgsPicked = new Set(picks.map(p => p.bgShown));
+  check('random-restarts', 'Random picks differ across restarts (5 starts)', provs.size >= 2 && bgsPicked.size >= 2 && picks.every(p => !/^(Static|Void)$/i.test(p.provider)), picks.map(p => `${p.provider}/${p.bgShown}`).join(', '));
+  {
+    await page.eval(`localStorage.setItem('bn_nullprovider', 'Static'); localStorage.removeItem('bn_np_random_mig')`);
+    await lab.open('/', { timeout: 240000 }); await page.eval(WALK);
+    const m = await idleNow();
+    check('static-migrates', 'a stored Static from the old default moves to Random once', m.selected === 'Random' && !/^Static$/i.test(m.provider), JSON.stringify(m));
+  }
+  if (a.bench) {
+    const rows = (await dn('IdleBench')).trim().split('\n').map(l => l.split('\t'));
+    const mk = k => rows.filter(r => r[0] === k).map(r => ({ name: r[1], msPerFrame: +r[2], frames: +r[3], inPool: r[4] === '1' }));
+    const b = { providers: mk('provider'), backgrounds: mk('background') };
+    fs.writeFileSync(a.bench, JSON.stringify(b, null, 2));
+    for (const p of b.providers || []) console.log(`  provider ${p.name.padEnd(16)} ${p.msPerFrame.toFixed(3)} ms/frame  ~${Math.min(60, Math.floor(1000 / Math.max(p.msPerFrame, 0.01)))} fps cap  pool=${p.inPool}`);
+    for (const p of b.backgrounds || []) console.log(`  background ${p.name.padEnd(24)} ${p.msPerFrame.toFixed(3)} ms/frame  pool=${p.inPool}`);
+    check('bench', 'every pooled provider costs under 8 ms a frame in this build (60 fps headroom)', b.providers.length >= 23 && b.providers.filter(p => p.inPool && p.msPerFrame > 8).length === 0, (b.providers || []).filter(p => p.inPool && p.msPerFrame > 8).map(p => `${p.name} ${p.msPerFrame}`).join(', '));
+  }
   await page.eval(`window.__openTop('config')`);
   await page.eval(`document.querySelector('#am-panel [data-node="config.backgrounds"]').click()`);
   await sleep(300);
@@ -173,7 +203,7 @@ try {
   await sleep(300);
   await shot(page, 'lite-1280-menu-nullproviders.png');
   const npCount = await page.eval(`document.querySelectorAll('#am-panel [id^="am-np-"]').length`);
-  check('null-providers', 'Config > Null Providers lists all the desktop\'s providers (24: Static, Void and 22 more)', npCount >= 24, `${npCount} listed`);
+  check('null-providers', 'Config > Null Providers lists all the desktop\'s providers (25: Random, Static, Void and 22 more)', npCount >= 25, `${npCount} listed`);
   const rect = await page.eval(`(() => { const r = document.getElementById('nes-canvas').getBoundingClientRect(); return { x: Math.round(r.x + 20), y: Math.round(r.y + 40), width: Math.round(r.width - 40), height: Math.round(r.height - 60) }; })()`);
   const picHash = async () => { const b = await page.shot(null, rect); let h = 0; for (let i = 0; i < b.length; i++) h = (Math.imul(h, 31) + b[i]) >>> 0; return `${h}/${b.length}`; };
   await page.eval(`document.getElementById('am-np-Stars')?.click()`);
@@ -182,6 +212,11 @@ try {
   const h1 = await picHash(); await sleep(400); const h2 = await picHash();
   check('null-provider-pick', 'Null Providers > Stars animates the idle picture', h1 !== h2, `${h1} -> ${h2}`);
   await shot(page, 'lite-1280-idle-starfield-stars.png');
+  {
+    await lab.open('/', { timeout: 240000 }); await page.eval(WALK);
+    const p = await idleNow();
+    check('explicit-persists', 'an explicit pick (Null Providers > Stars, Backgrounds > StarfieldDrift) is remembered across a restart', p.selected === 'Stars' && p.provider === 'Stars' && p.bgWant === 'StarfieldDrift' && p.bgShown === 'StarfieldDrift', JSON.stringify(p));
+  }
   await page.eval(`window.__openTop('console')`); await sleep(200);
   await shot(page, 'lite-1280-menu-console.png');
   await page.eval(`window.__closeMenu()`);

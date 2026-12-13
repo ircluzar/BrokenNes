@@ -85,9 +85,17 @@ public static class NullProviderRegistry
     /// </summary>
     public static INullProvider GetDefaultProvider()
     {
+        // only the last-resort fallback for unknown names; the app default is RandomNullProvider.Name
         return GetProvider("Static");
     }
     
+    /// <summary>A fresh Random pick (Lite's EnterIdle, the desktop's Close Rom).</summary>
+    public const string RandomName = RandomNullProvider.Name;
+    public static void RerollRandom() => (GetProvider(RandomNullProvider.Name) as RandomNullProvider)?.Reroll();
+
+    /// <summary>The provider "Random" shows now, or the name itself for an explicit pick.</summary>
+    public static string ResolveShown(string name) => GetProvider(name) is RandomNullProvider r ? r.CurrentName : name;
+
     /// <summary>
     /// Discover all types implementing INullProvider in the current assembly
     /// </summary>

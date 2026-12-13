@@ -909,7 +909,17 @@ namespace BrokenNes
             nesController.CurrentRomName = ""; nesController.RomFileName = ""; nesController.LastLoadedRomSize = 0;
             nesController.ErrorMessage = ""; nesController.RuntimeCpuCoreOverride = null;
             try { BuildMemoryDomains(); } catch { }
+            // a fresh Random pick (null provider and background) every time the idle screen starts: app start and every Close Rom
+            idleFrameCounter = 0;
+            try { NesEmulator.NullProviders.NullProviderRegistry.RerollRandom(); } catch { }
+            try { IdleEntered?.Invoke(); } catch { }
         }
+
+        /// <summary>Raised when the idle screen starts (start-up with no ROM, Close Rom): IdleBackground re-picks a Random background.</summary>
+        public static event Action? IdleEntered;
+
+        /// <summary>The null provider shown now (Random resolved), for the tests and the status line.</summary>
+        public string IdleProviderShown => NesEmulator.NullProviders.NullProviderRegistry.ResolveShown(NesEmulator.NES.PreferredNullProvider);
 
         private NesEmulator.NES NewNes()
         {
