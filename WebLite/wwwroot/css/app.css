@@ -1297,3 +1297,53 @@ code {
   body:has(#app-menu) .app-shell > .app-bar,
   body:has(#app-menu) .app-shell > .status-dock { display: none; }
 }
+
+/* ---- Player bar (Nes.razor PlayerBar, shown by AppMenu in .am-transport): small icon buttons + compact status chips in the top bar ---- */
+.am-transport { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; padding: 0 4px; }
+.pb-group { display: inline-flex; align-items: center; gap: 1px; flex: 0 0 auto; }
+.pb-btn { width: 26px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; border-radius: 3px;
+          color: var(--bn-text); cursor: pointer; font: inherit; font-size: .72rem; font-weight: 600; line-height: 1; }
+.pb-btn svg { width: 13px; height: 13px; fill: currentColor; }
+.pb-btn:hover:not(:disabled), .pb-btn:focus-visible { background: color-mix(in srgb, var(--bn-accent) 20%, var(--bn-panel)); outline: none; }
+.pb-btn:disabled { opacity: .35; cursor: default; }
+.pb-btn.pb-on { color: var(--bn-accent); }
+.pb-info { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; cursor: default; position: relative; }
+.pb-info .badge.pb-chip { display: inline-block; font-size: .68rem; font-weight: 500; padding: 1px 7px; line-height: 1.45; border: 1px solid var(--bn-line); border-radius: 999px;
+          color: var(--bn-dim); background: transparent; white-space: nowrap; flex: 0 0 auto; }
+.pb-info .badge.pb-rom { color: var(--bn-text); overflow: hidden; text-overflow: ellipsis; max-width: 240px; min-width: 0; flex: 0 1 auto; }
+.pb-info .badge.pb-warn { color: #ffcf5c; border-color: #7a5d1c; overflow: hidden; text-overflow: ellipsis; max-width: 200px; flex: 0 1 auto; }
+/* collapsed: visually hidden but still rendered (innerText, the tooltip and screen readers keep them) */
+.pb-k, .pb-info .badge.pb-x, .pb-info.pb-nobadges .badge.pb-chip:not(.pb-console):not(.pb-rom) {
+    position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; border: 0 !important;
+    overflow: hidden !important; clip: rect(0 0 0 0) !important; white-space: nowrap !important; }
+@media (max-width: 1279px) { .pb-info .badge.pb-fps { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; border: 0; overflow: hidden; clip: rect(0 0 0 0); } }
+@media (min-width: 768px) {
+    #app-menu .am-status { flex: 1 1 60px; }
+}
+/* 768-1023 px: the menus keep their row; the player strip and the status take a second row of the same bar */
+@media (min-width: 768px) and (max-width: 1023px) {
+    #app-menu.am-bar { flex-wrap: wrap; }
+    .am-bar::before { content: ""; order: 4; flex: 0 0 100%; height: 0; }
+    .am-transport { order: 5; padding: 0 2px 2px; }
+    #app-menu .am-status { order: 6; }
+    #app-menu .am-notices { margin-left: auto; }
+    .pb-info .badge.pb-rom { max-width: 300px; }
+}
+/* phones: the same buttons, touch sized, beside the hamburger's "now playing" line; the chips stay in the tooltip */
+@media (max-width: 767px) {
+    .am-transport { padding: 0; gap: 0; }
+    .pb-btn { width: 36px; height: 40px; }
+    .pb-btn svg { width: 16px; height: 16px; }
+    .pb-scale { display: none; }
+    .pb-info { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+}
+
+/* ---- no game loaded: the idle background fills the whole window behind the page; the frames around the picture turn glassy ---- */
+body .screen-shell.is-idle { isolation: auto; background: rgba(8, 12, 18, .35); border-color: rgba(255, 255, 255, .08); box-shadow: none; }
+body .screen-shell.is-idle .bn-bg-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: -1; border-radius: 0; }
+body:has(.screen-shell.is-idle) #app-menu.am-bar { background: rgba(10, 14, 20, .55); backdrop-filter: blur(6px); }
+body:has(.screen-shell.is-idle) .panel-block { background: rgba(0, 0, 0, .35); backdrop-filter: blur(4px); }
+body:has(.screen-shell.is-idle) .app-shell > .app-bar,
+body:has(.screen-shell.is-idle) .app-shell > .status-dock { background: rgba(0, 0, 0, .35); }
+/* exactly 768 px: app-main's padding is still the phone .5rem there, so the bar's -1rem bleed would push it off the left edge */
+@media (min-width: 768px) and (max-width: 768.98px) { #app-menu.am-bar { margin-left: -.5rem; margin-right: -.5rem; width: calc(100% + 1rem); } }

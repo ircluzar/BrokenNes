@@ -45,72 +45,15 @@
              ShowShader="ShowShaderPicker" ShowClock="ShowClockPicker" ToolsAllowed="!HideRtcGhImagine" ShaderLabel="@GetCurrentShaderLabel()"
              @bind-ShowBadges="showBadges" StartAt="@QMenu"
              OnCoreMenu="(slot => { coreMenuSlot = slot; StateHasChanged(); })" OnShaderPicker="OpenShaderPicker" OnClockPicker="OpenClockPicker"
-             OnTool="OpenToolModule" OnRomManager="OpenRomManager" />
+             OnTool="OpenToolModule" OnRomManager="OpenRomManager" Transport="PlayerBar" />
 }
 <div class="nes-grid @(DisplayOnlyMode ? "display-only" : (StageMode ? "stage-mode" : string.Empty))">
     <section class="play-area">
-        @* Bundled-demo call to action. Sits above the toolbar so it escapes the toolbar's <=420px
-           shrink rules, and dismisses itself once VRUN is the loaded ROM so it costs vertical
-           space only on the first screen. The ROM Manager row is the way back to it afterwards. *@
-        @if (!DisplayOnlyMode && !StageMode && !string.Equals(emu!.Controller.CurrentRomName, VrunRomKey, StringComparison.OrdinalIgnoreCase))
-        {
-        <div class="vrun-cta" role="region" aria-labelledby="vrun-cta-title">
-            <div class="vrun-cta-copy">
-                <div class="vrun-cta-kicker">Homebrew Library</div>
-                <div class="vrun-cta-title" id="vrun-cta-title">VRUN: Corrupt the World</div>
-                <div class="vrun-cta-sub">Our own games for NES, Super NES, Game Boy, Game Gear and Genesis &mdash; built for real hardware. No download, no setup. <a href="#rom-manager-panel" @onclick="OpenRomManager" @onclick:preventDefault="true">See them all</a></div>
-            </div>
-            <button type="button" class="boot-btn vrun-cta-btn" @onclick="PlayVrunAsync" disabled="@_vrunLoading" aria-label="Play VRUN: Corrupt the World">@(_vrunLoading ? "Loading…" : "Play VRUN")</button>
-        </div>
-        }
-        @if (!DisplayOnlyMode)
-        {
-        <div class="quick-controls btn-toolbar gap-2 flex-wrap justify-content-center mb-3" role="toolbar">
-            <div class="btn-group">
-                <button class="btn btn-success ctrl-btn" @onclick="(()=>emu!.StartAsync())" disabled="@(emu!.Controller.IsRunning || (emu!.Controller.nes == null && !emu!.IsIdle))" title="Start (Play)" aria-label="Start">
-                    <svg viewBox="0 0 100 100" class="ctrl-ico play" role="img" focusable="false"><polygon points="28,18 82,50 28,82" /></svg>
-                </button>
-                <button class="btn btn-warning ctrl-btn" @onclick="(()=>emu!.PauseAsync())" disabled="@(!emu!.Controller.IsRunning)" title="Pause" aria-label="Pause">
-                    <svg viewBox="0 0 100 100" class="ctrl-ico pause" role="img" focusable="false"><rect x="24" y="18" width="20" height="64" rx="6" /><rect x="56" y="18" width="20" height="64" rx="6" /></svg>
-                </button>
-                <button class="btn btn-danger ctrl-btn" @onclick="(()=>emu!.ResetAsyncFacade())" disabled="@(emu!.Controller.nes == null)" title="Reset" aria-label="Reset">
-                    <svg viewBox="0 0 100 100" class="ctrl-ico reset" role="img" focusable="false"><path d="M50 18a32 32 0 1 1-22.63 9.37" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/><path d="M23 13 30 40 5 34" fill="currentColor" /></svg>
-                </button>
-                <button class="btn @(emu!.Controller.FastForward ? "btn-info" : "btn-outline-info") ctrl-btn" @onclick="ToggleFastForward" disabled="@(emu!.Controller.nes == null)" title="Fast Forward (3x speed) - skip through cutscenes" aria-label="Fast Forward">
-                    <svg viewBox="0 0 100 100" class="ctrl-ico ff" role="img" focusable="false"><polygon points="8,18 46,50 8,82" /><polygon points="46,18 84,50 46,82" /></svg>
-                </button>
-            </div>
-            @* Console, the core / shader pickers, Load/Save, Bug and Debug moved into the app menu (AppMenu, lite-align L1/L2). *@
-        </div>
-        }
-    <div class="screen-shell @(emu!.Controller.EmuScale == 0.5 ? "scale-50" : "scale-100")" id="screen-shell">
+        @* The VRUN promo card and the big Play / Pause / Reset / Fast-forward row are gone: the player controls and the
+           FPS / state / console / ROM / size / core chips live in the app menu bar (AppMenu Transport = PlayerBar below).
+           VRUN is found through the Homebrew Library (Tools / Webmodules menus and the side panel). *@
+    <div class="screen-shell @(emu!.Controller.EmuScale == 0.5 ? "scale-50" : "scale-100") @(emu!.IsIdle && !DisplayOnlyMode && !StageMode ? "is-idle" : "")" id="screen-shell">
             <IdleBackground />
-            @if (!DisplayOnlyMode)
-            {
-            <div class="overlay-status small">
-                <div class="badges d-flex flex-wrap @(showBadges ? "" : "d-none")">
-                    <span class="badge bg-dark-subtle text-dark me-1">FPS: @emu!.Controller.Fps.ToString("F1")</span>
-                    @if (!string.IsNullOrEmpty(emu!.SessionSpeedNote))
-                    {
-                        <span class="badge bg-warning text-dark me-1" id="speed-note" title="This device cannot run this console and these cores at full speed: pick a lighter core: the console's own picture chip and sound unit are the fastest, a NES chip standing in for them costs the most.">@emu!.SessionSpeedNote</span>
-                    }
-                    <span class="badge bg-dark-subtle text-dark me-1">State: @(emu!.Controller.IsRunning ? "Running" : "Paused")</span>
-                    <span class="badge bg-dark-subtle text-dark me-1">@emu!.ActiveConsoleName</span>
-                    <span class="badge bg-dark-subtle text-dark me-1">ROM: <strong>@(emu!.IsIdle ? "(none)" : emu!.Controller.CurrentRomName)</strong></span>
-                    <span class="badge bg-dark-subtle text-dark">Size: @NesController.FormatSize(emu!.Controller.LastLoadedRomSize)</span>
-                    @if (emu!.ActiveConsole == ConsoleKind.Nes) { <span class="badge bg-dark-subtle text-dark ms-1">SF Core: @emu!.ActiveSfCoreDisplay</span> }
-                    @if (emu!.SoundFontLayering == true)
-                    {
-                        <span class="badge bg-warning text-dark ms-1" title="Layering enabled: both cores may receive note events">Layering</span>
-                    }
-                </div>
-                <div class="overlay-actions">
-                    <button type="button" class="ov-btn @(emu!.Controller.EmuScale==0.5 ? "active" : string.Empty) desktop-only" title="Scale 50%" @onclick="(()=>emu!.SetScalePublic(0.5))">½×</button>
-                    <button type="button" class="ov-btn @(emu!.Controller.EmuScale==1 ? "active" : string.Empty) desktop-only" title="Scale 100%" @onclick="(()=>emu!.SetScalePublic(1))">1×</button>
-                    <button type="button" class="ov-btn" title="Toggle Fullscreen" @onclick="(()=>emu!.ToggleFullscreenPublic())">⛶</button>
-                </div>
-            </div>
-            }
             <div class="screen-aspect">
                 <canvas id="nes-canvas" width="512" height="480" class="pixel-perfect responsive-canvas" tabindex="0" aria-label="@($"{emu!.ActiveConsoleName} screen")"></canvas>
             </div>
@@ -790,12 +733,51 @@
         </div>
     };
 
-    private bool HideCoreSelectors => StageMode || DisplayOnlyMode;
-    // The bundled homebrew demo. Registered as a built-in RomOption in Emulator.Initialize, so it
-    // is also reachable from the ROM Manager list after the hero strip dismisses itself.
-    private const string VrunRomKey = "vrun.nes";
-    private bool _vrunLoading;
+    // The player controls + status chips, rendered by AppMenu inside the top bar next to the status text (one strip at every width).
+    // Ids / titles / "ROM: " "State: " "FPS: " texts are what the UAT/lite scripts look for; the collapsed chips are visually hidden, not
+    // display:none, so they stay in innerText and in the info tooltip.
+    private RenderFragment PlayerBar => __builder =>
+    {
+        bool running = emu!.Controller.IsRunning;
+        bool canPlay = !(emu!.Controller.nes == null && !emu!.IsIdle);
+        bool noGame = emu!.Controller.nes == null;
+        string rom = emu!.IsIdle ? "(none)" : emu!.Controller.CurrentRomName;
+        string tip = $"{emu!.ActiveConsoleName} - ROM: {rom}\nState: {(running ? "Running" : "Paused")}  FPS: {emu!.Controller.Fps:F1}\nSize: {NesController.FormatSize(emu!.Controller.LastLoadedRomSize)}"
+                     + (emu!.ActiveConsole == ConsoleKind.Nes ? $"\nSF Core: {emu!.ActiveSfCoreDisplay}" : "");
+        <span class="pb-group" role="toolbar" aria-label="Player controls" id="pb-controls">
+            <button type="button" class="pb-btn @(running ? "pb-on" : "")" id="pb-play" title="@(running ? "Pause" : "Start")" aria-label="@(running ? "Pause" : "Start")" disabled="@(!running && !canPlay)"
+                    @onclick="(() => running ? emu!.PauseAsync() : emu!.StartAsync())">
+                @if (running) { <svg viewBox="0 0 100 100" aria-hidden="true"><rect x="24" y="18" width="18" height="64" rx="4" /><rect x="58" y="18" width="18" height="64" rx="4" /></svg> }
+                else { <svg viewBox="0 0 100 100" aria-hidden="true"><polygon points="28,16 84,50 28,84" /></svg> }
+            </button>
+            <button type="button" class="pb-btn" id="pb-reset" title="Reset" aria-label="Reset" disabled="@noGame" @onclick="(()=>emu!.ResetAsyncFacade())">
+                <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 18a32 32 0 1 1-22.63 9.37" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round"/><path d="M23 13 30 40 5 34" /></svg>
+            </button>
+            <button type="button" class="pb-btn @(emu!.Controller.FastForward ? "pb-on" : "")" id="pb-ff" title="Fast Forward (3x speed) - skip through cutscenes" aria-label="Fast Forward" aria-pressed="@(emu!.Controller.FastForward ? "true" : "false")" disabled="@noGame" @onclick="ToggleFastForward">
+                <svg viewBox="0 0 100 100" aria-hidden="true"><polygon points="8,20 46,50 8,80" /><polygon points="48,20 86,50 48,80" /></svg>
+            </button>
+            <button type="button" class="pb-btn pb-scale" id="pb-scale" title="@(emu!.Controller.EmuScale == 0.5 ? "Scale 50% (click for 100%)" : "Scale 100% (click for 50%)")" aria-label="Picture scale"
+                    @onclick="(()=>emu!.SetScalePublic(emu!.Controller.EmuScale == 0.5 ? 1 : 0.5))">@(emu!.Controller.EmuScale == 0.5 ? "½×" : "1×")</button>
+            <button type="button" class="pb-btn" id="pb-fs" title="Toggle Fullscreen" aria-label="Toggle Fullscreen" @onclick="(()=>emu!.ToggleFullscreenPublic())">
+                <svg viewBox="0 0 100 100" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round"><path d="M14 38V14h24M62 14h24v24M86 62v24H62M38 86H14V62"/></svg>
+            </button>
+        </span>
+        <span class="pb-info overlay-status @(showBadges ? "" : "pb-nobadges")" id="pb-info" title="@tip" tabindex="0">
+            <span class="badge pb-chip pb-console">@emu!.ActiveConsoleName</span>
+            <span class="badge pb-chip pb-rom"><span class="pb-k">ROM: </span>@rom</span>
+            @if (!string.IsNullOrEmpty(emu!.SessionSpeedNote))
+            {
+                <span class="badge pb-chip pb-warn" id="speed-note" title="This device cannot run this console and these cores at full speed: pick a lighter core: the console's own picture chip and sound unit are the fastest, a NES chip standing in for them costs the most.">@emu!.SessionSpeedNote</span>
+            }
+            @if (emu!.SoundFontLayering == true) { <span class="badge pb-chip pb-warn pb-x" title="Layering enabled: both cores may receive note events">Layering</span> }
+            <span class="badge pb-chip pb-fps">FPS: @emu!.Controller.Fps.ToString("F1")</span>
+            <span class="badge pb-chip pb-x">State: @(running ? "Running" : "Paused")</span>
+            <span class="badge pb-chip pb-x">Size: @NesController.FormatSize(emu!.Controller.LastLoadedRomSize)</span>
+            @if (emu!.ActiveConsole == ConsoleKind.Nes) { <span class="badge pb-chip pb-x">SF Core: @emu!.ActiveSfCoreDisplay</span> }
+        </span>
+    };
 
+    private bool HideCoreSelectors => StageMode || DisplayOnlyMode;
     // What the Performance panel quotes for the cost of NTSC-accurate timing. A measured number,
     // not an assumption: A/B'd in THIS build (Release + WASM AOT publish, Chrome, VRUN in gameplay
     // driven by an identical scripted input sequence) by timing FrameTick over 5 x 300 frames per
@@ -817,19 +799,6 @@
     // a session override, so it also covers a mapper-30 ROM the player uploads themselves. Calling
     // SetCpuCorePublic("FIX") here would persist pref_cpuCore to IndexedDB and silently change the
     // core for every other game they load afterwards.
-    private async Task PlayVrunAsync()
-    {
-        if (emu == null || _vrunLoading) return;
-        _vrunLoading = true; StateHasChanged();
-        try
-        {
-            emu.Controller.RomFileName = VrunRomKey;
-            await emu.LoadSelectedRomPublic();
-            await emu.StartAsync();
-        }
-        finally { _vrunLoading = false; StateHasChanged(); }
-    }
-
     private bool? SavestatesAllowedOverride = null; // null = no override
     private bool ShowSavestates => emu != null && emu.SavestatesUnlocked && (SavestatesAllowedOverride ?? true);
     private string? QRom;

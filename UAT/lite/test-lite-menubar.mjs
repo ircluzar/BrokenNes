@@ -239,6 +239,60 @@ try {
     await gp.close?.();
   }
 
+
+  // 3c. player layout (2026-12-12): no VRUN promo card, the player controls + status chips sit in the bar, nothing in the bar overflows at
+  // 768 / 1024 / 1280 / 1920, the idle background covers the whole window, and VRUN is still found through the Homebrew Library
+  {
+    const LAYOUT = `(() => {
+      const bar = document.getElementById('app-menu'), br = bar.getBoundingClientRect();
+      const kids = [...bar.querySelectorAll('.am-brand, .am-top, .am-status, .am-notices, .pb-btn, .pb-info .pb-chip')].filter(e => e.offsetParent !== null && getComputedStyle(e).clip === 'auto');
+      const out = kids.filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 0.5 || r.left < -0.5 || r.bottom > br.bottom + 0.5); }).map(e => e.id || e.className);
+      const bg = document.getElementById('bn-bg').getBoundingClientRect();
+      return { w: innerWidth, barH: Math.round(br.height), out, scrollW: document.documentElement.scrollWidth,
+               banner: !!document.querySelector('.vrun-cta') || /Play VRUN/.test(document.body.innerText),
+               inBar: ['pb-play', 'pb-reset', 'pb-ff', 'pb-fs'].every(id => document.getElementById(id)?.closest('#app-menu')),
+               oldRow: !!document.querySelector('.quick-controls, .overlay-actions, #screen-shell .badges'),
+               bgCover: bg.left <= 0.5 && bg.top <= 0.5 && bg.right >= innerWidth - 0.5 && bg.bottom >= innerHeight - 0.5 };
+    })()`;
+    const lp = await lab.open('/', { timeout: 240000 });
+    await lp.waitFor(`!!document.getElementById('pb-play')`, 60000);
+    for (const w of [768, 1024, 1280, 1920]) {
+      await lab.cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
+      await sleep(900);
+      const L = await lp.eval(LAYOUT);
+      check(`layout-${w}`, `${w} px idle: no promo card, controls in the bar, bar fits (no clipped item, at most two rows), background covers the window`,
+        !L.banner && L.inBar && !L.oldRow && L.out.length === 0 && L.barH <= 64 && L.scrollW <= w && L.bgCover, JSON.stringify(L));
+      await shot(lp, `layout-idle-${w}.png`);
+    }
+    await lab.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(600);
+    // the library is the way to VRUN: Webmodules > Homebrew Library, the VRUN series, the NES build
+    await lp.eval(WALK);
+    await lp.eval(`(async () => { await window.__openTop('webmodules'); document.getElementById('am-wm-homebrew')?.click(); })()`); await sleep(800);
+    const lib = await lp.eval(`(() => { const d = document.getElementById('rom-manager-panel'); return { open: !!d?.open, vrun: !!document.querySelector('[aria-label="Open the VRUN series"], .hb-plat[data-build="vrun-ctw-nes"]') }; })()`);
+    check('library-reachable', 'Webmodules > Homebrew Library opens the library, and VRUN is in it', lib.open && lib.vrun, JSON.stringify(lib));
+    await lp.eval(`document.querySelector('[aria-label="Open the VRUN series"]')?.click()`); await sleep(400);
+    await lp.eval(`document.querySelector('.hb-plat[data-build="vrun-ctw-nes"]')?.click()`);
+    await lp.waitFor(`/vrun\\.nes/i.test(document.getElementById('pb-info')?.innerText || '') && document.body.innerText.includes('State: Running')`, 120000).catch(() => {});
+    await sleep(2500);
+    const g = await lp.eval(`(() => { const s = document.getElementById('screen-shell'); return { idle: s.classList.contains('is-idle'), info: document.getElementById('pb-info').innerText.replace(/\\s+/g, ' '), play: document.getElementById('pb-play').title }; })()`);
+    check('library-play', 'VRUN from the library plays: the bar names it, the play button turned to Pause, the page left the idle look', !g.idle && /vrun\.nes/i.test(g.info) && g.play === 'Pause', JSON.stringify(g));
+    await lp.eval(`window.scrollTo(0, 0)`); await sleep(300);
+    await shot(lp, 'layout-game-1280.png');
+    await lp.eval(`document.getElementById('pb-play').click()`); await sleep(600);
+    const paused = await lp.eval(`document.getElementById('pb-play').title + '|' + (document.body.innerText.includes('State: Paused'))`);
+    check('play-toggle', 'the play button toggles to Pause and back (one button)', paused === 'Start|true', paused);
+    await lp.eval(`document.getElementById('pb-play').click()`);
+    await lab.cdp.send('Emulation.setDeviceMetricsOverride', { width: 400, height: 860, deviceScaleFactor: 2, mobile: true });
+    await sleep(900);
+    const ph = await lp.eval(`(() => { const ids = ['pb-play', 'pb-reset', 'pb-ff', 'pb-fs']; const rs = ids.map(id => document.getElementById(id).getBoundingClientRect()); const br = document.getElementById('app-menu').getBoundingClientRect();
+      return { visible: rs.every(r => r.width >= 30 && r.right <= innerWidth && r.top >= br.top - 1 && r.bottom <= br.bottom + 1), barH: Math.round(br.height), scrollW: document.documentElement.scrollWidth }; })()`);
+    check('phone-controls', '400 px: play / reset / fast-forward / fullscreen sit in the phone top strip, touch sized, no overflow', ph.visible && ph.scrollW <= 400, JSON.stringify(ph));
+    await shot(lp, 'layout-phone-400.png');
+    await lab.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await lp.close?.();
+  }
+
   // 4. phone width: the hamburger drawer and a bottom sheet
   await lab.cdp.send('Emulation.setDeviceMetricsOverride', { width: 400, height: 860, deviceScaleFactor: 2, mobile: true });
   await sleep(800);

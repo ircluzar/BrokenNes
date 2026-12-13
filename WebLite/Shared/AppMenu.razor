@@ -36,6 +36,7 @@
         }
     </div>
     @* desktop width: the old title strip (MainLayout .app-bar) and status chip live in this one bar; app.css hides them there *@
+    @if (Transport != null) { <span class="am-transport" id="am-transport">@Transport</span> }
     <span class="am-status" id="am-status" title="@StatusSvc.LastMessage">@StatusSvc.LastMessage</span>
     <a class="am-notices" id="am-notices" href="THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener" title="Third-party notices and licenses of the ported emulator cores">Notices</a>
     <button type="button" class="am-top am-volume @(open == "volume" ? "am-on" : "") @Keep" id="am-top-volume" data-menu="volume" title="Volume" aria-label="Volume" @onclick='(() => OpenTop("volume"))' @onmouseover='(() => HoverTop("volume"))'>@(muted ? "\U0001F507" : "\U0001F50A") <span class="am-vol-txt">Volume</span></button>
@@ -89,6 +90,8 @@ else if (open != null)
     [Parameter] public EventCallback<string> OnTool { get; set; }
     [Parameter] public EventCallback OnRomManager { get; set; }
     [Parameter] public string? StartAt { get; set; }
+    /// <summary>The player controls + status chips (Nes.razor PlayerBar), shown in the bar next to the status text.</summary>
+    [Parameter] public RenderFragment? Transport { get; set; }
 
     private string? open;     // top menu id
     private string? page;     // node id (or Lite page id) shown inside it
