@@ -260,8 +260,22 @@ public static class RomDetect
     }
 
     /// <summary>What a file no console recognises is told: its name and size, what BrokenNes plays (by console and file extension, only the consoles that are on), and the one near miss the Sega library has (a 32X cartridge).</summary>
-    public static string UnrecognisedMessage(string fileName, int length)
+    public static string UnrecognisedMessage(string fileName, int length) => UnrecognisedMessage(fileName, length, null);
+
+    /// <summary>A Sega add-on console's game (32X cartridge, Sega CD / Mega-CD disc image) that BrokenNes recognises but does not play, as one sentence; null for anything else.</summary>
+    public static string? UnsupportedSegaHardware(byte[]? rom, string fileName)
     {
+        string ext = Path.GetExtension(fileName).ToLowerInvariant();
+        if (ext == ".32x" || (rom != null && rom.Length >= 0x110 && rom.AsSpan(0x100, 16).IndexOf("32X"u8) >= 0 && rom.AsSpan(0x100, 16).IndexOf("SEGA"u8) >= 0))
+            return "Unsupported: this is a Sega 32X cartridge. The 32X's own processors are not emulated, so it does not play here.";
+        if (rom != null && ((rom.Length >= 14 && rom.AsSpan(0, 14).SequenceEqual("SEGADISCSYSTEM"u8)) || (rom.Length >= 0x1E && rom.AsSpan(0x10, 14).SequenceEqual("SEGADISCSYSTEM"u8))))
+            return "Unsupported: this is a Sega CD / Mega-CD disc. The Sega CD is not emulated, so it does not play here.";
+        return null;
+    }
+
+    public static string UnrecognisedMessage(string fileName, int length, byte[]? rom)
+    {
+        if (UnsupportedSegaHardware(rom, fileName) is { } sega) return sega + $"\n\n(\"{fileName}\", {length:N0} bytes.)";
         var sb = new System.Text.StringBuilder();
         sb.Append($"BrokenNes does not recognise \"{fileName}\" ({length:N0} bytes) as a game for any console it plays.\n\nIt plays:\n");
         foreach (var k in Consoles.All)
@@ -272,7 +286,6 @@ public static class RomDetect
             sb.Append($"  - {(k == ConsoleKind.GameBoy ? "Game Boy / Color" : Consoles.DisplayName(k))}: {string.Join(", ", ext)}\n");
         }
         sb.Append("\nor a .zip holding one of them. A file with another extension is read by its contents (a NES header, a Game Boy logo, a Sega header), so a renamed ROM still loads; this one matched none.");
-        if (Path.GetExtension(fileName).Equals(".32x", StringComparison.OrdinalIgnoreCase)) sb.Append("\n\nA Sega 32X cartridge needs the 32X's own processors and is not supported.");
         return sb.ToString();
     }
 

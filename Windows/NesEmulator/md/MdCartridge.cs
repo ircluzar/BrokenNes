@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using System;
 using System.IO;
 using System.Text;
@@ -138,9 +140,13 @@ public sealed class MdCartridge
         // its own "SEGA" header looked like an unknown locked-on game and the cart went to the "NO WAY?" screen (md-fix-r2).
         SkAlone = Serial.StartsWith("GM MK-1563") && rom.Length == 0x200000;
         JCart = IsJCart(Serial, HeaderChecksum, rom.Length);
+        PeripheralNote = UnsupportedPeripherals(Ascii(0x190, 16), Serial, DomesticTitle + " " + OverseasTitle);
+        // Mahjongg Lover (unlicensed, serial MDGM-0001-0001, checksum 0, 1 MB): a protection chip answers $90 at $400000 and $D3 at $401000; the game copies the first to RAM
+        // and waits forever for $90 (froze on the beach picture). Values from Genplus-gx's cart hardware table.
+        if (Serial.Contains("MDGM-0001") && HeaderChecksum == 0 && rom.Length == 0x100000) protectionRegs = [(0x400000, 0x90), (0x401000, 0xD3)];
         // Smart Mouse (unlicensed, Taiwan): a protection chip answers $55, $0F, $AA, $F0 at $400000/2/4/6; without it the game
         // fades to black for good after the first death (it sets a flag at $FF1115 and blanks). Genplus-gx md_cart.c rom_database.
-        if (rom.Length == 0x80000 && HeaderChecksum == 0x0000 && ComputedChecksum == 0x1A28) ProtectionRegs = new byte[] { 0x55, 0x0F, 0xAA, 0xF0 };
+        else if (rom.Length == 0x80000 && HeaderChecksum == 0x0000 && ComputedChecksum == 0x1A28) protectionRegs = [(0x400000, 0x55), (0x400002, 0x0F), (0x400004, 0xAA), (0x400006, 0xF0)];
 
         // Serial EEPROM: the header can say a cartridge has one (the SRAM header's type word $E840) but not which chip or how its two lines are wired, and several carts that have one say nothing at all;
         // MdEepromTable (by serial, header checksum and size) knows the ones this emulator has been checked against. A header that declares an EEPROM nobody can place is reported, not mapped as SRAM.
@@ -258,6 +264,48 @@ public sealed class MdCartridge
     /// carts Micro Machines Military and 96 by checksum). The pads behind it are idle 3-button pads.
     /// </summary>
     public readonly bool JCart;
+
+    /// <summary>
+    /// The add-ons this game can use that BrokenNes does not emulate (release 3: Menacer, Justifier, mouse, Team Player / 4 Way Play, Activator), in words for the user; empty when there are none.
+    /// Taken from the header's I/O field ($190: M mouse, G light gun, 4 multi-player adaptor, L Activator) plus the light-gun and 4 Way Play carts whose header says only "J".
+    /// Only the 3- and 6-button pads (and the J-Cart's two extra pads) are connected; the game is still started (most of these also play on a pad), never silently changed.
+    /// </summary>
+    public readonly string PeripheralNote;
+    private static readonly (string serial, string device)[] PeripheralBySerial =
+    {
+        ("T-95096", "Justifier light gun"), ("T-95136", "Justifier light gun"),   // Lethal Enforcers I / II
+        ("T-081156", "Menacer light gun"),                                         // Terminator 2: The Arcade Game
+        ("T-48123", "4 Way Play adaptor"),                                         // Gauntlet IV
+    };
+    public static string UnsupportedPeripherals(string io, string serial, string titles)
+    {
+        var found = new List<string>();
+        // a real I/O field is a few device letters; Codemasters' carts fill it with every letter ("OJKRPTBVFCA") and unlicensed carts with code: ignored
+        bool real = io.Length is > 0 and <= 8 && io.All(c => "J6M4GLA0BTVKRPCFDO ".IndexOf(c) >= 0) && io.Distinct().Count() <= 5;
+        if (real)
+        {
+            if (io.Contains('G')) found.Add("Menacer / Justifier light gun");
+            if (io.Contains('M')) found.Add("Sega Mouse");
+            if (io.Contains('4')) found.Add("Team Player / 4 Way Play adaptor");
+            if (io.Contains('L')) found.Add("Activator");
+        }
+        foreach (var (sn, dev) in PeripheralBySerial) if (serial.Contains(sn) && !found.Exists(f => f.Contains(dev.Split(' ')[0]))) found.Add(dev);
+        if (titles.Contains("MENACER", StringComparison.OrdinalIgnoreCase) && !found.Exists(f => f.Contains("Menacer"))) found.Add("Menacer light gun");
+        if (found.Count == 0) return "";
+        bool padToo = !real || io.Contains('J') || io.Contains('6');
+        string list = string.Join(", ", found);
+        return padToo ? $"Unsupported: {list}. Only the pads are connected; this game also plays on a pad."
+                      : $"Unsupported: {list}. This game needs it and BrokenNes does not emulate it, so it may not be playable.";
+    }
+    private readonly (uint addr, byte value)[]? protectionRegs;
+    /// <summary>An unlicensed cart's read-only protection register in the $400000+ space (see the constructor); false for every other address and cart.</summary>
+    public bool ReadProtection(uint address, out ushort value)
+    {
+        value = 0;
+        if (protectionRegs == null) return false;
+        foreach (var (a, v) in protectionRegs) if ((address & 0xFFFFFE) == a) { value = (ushort)(v << 8 | v); return true; }
+        return false;
+    }
     private static bool IsJCart(string serial, ushort checksum, int size)
     {
         if (serial.Contains("T-120096") || serial.Contains("T-120106") || serial.Contains("T-120146")) return true;
@@ -268,18 +316,6 @@ public sealed class MdCartridge
     /// <summary>The J-Cart word: idle pads' lines for the current TH (TH=1: C B R L D U released + TH; TH=0: Start A released, the two zero bits, D U released).</summary>
     public ushort ReadJCart() { byte lines = JCartTh ? (byte)0x7F : (byte)0x33; return (ushort)((lines & 0x3F) << 8 | lines & 0x7F); }
     public static bool IsJCartAddress(uint address) => (address & 0x3FFFFE) == 0x38FFFE;
-
-    /// <summary>Read-only protection registers at $400000, $400002, $400004, $400006 (unlicensed carts; null for the rest).</summary>
-    public readonly byte[]? ProtectionRegs;
-    /// <summary>A protection register's word (the byte on both halves of the bus), if <paramref name="address"/> is one.</summary>
-    public bool ReadProtection(uint address, out ushort value)
-    {
-        value = 0;
-        if (ProtectionRegs == null || address < 0x400000 || address > 0x400007) return false;
-        byte b = ProtectionRegs[(address >> 1) & 3];
-        value = (ushort)(b << 8 | b);
-        return true;
-    }
 
     /// <summary>A Sonic &amp; Knuckles cartridge with nothing locked on (see the constructor).</summary>
     public readonly bool SkAlone;

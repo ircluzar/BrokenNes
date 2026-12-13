@@ -16,6 +16,9 @@ internal static class Program
     private static int Main(string[] args)
     {
         NesEmulator.Systems.Consoles.WideMessEnabled = true;   // the WideMess console (docs/projects/widemess-spec.md): Workshop's runners and tests offer it
+        // BROKENNES_MD_SLOTSET="boot=790000;...": the Genesis experiment settings of --md-run --slot-set for every Workshop command (--romtest included), so a
+        // T1 run can be repeated with one (release3 L1: the power-on phase of Genplus-gx). Test tool only; the app never reads it.
+        if (Environment.GetEnvironmentVariable("BROKENNES_MD_SLOTSET") is { Length: > 0 } mdSlots) Sega.MdRunCli.ApplySlotSet(mdSlots);
         if (args.Length > 0 && args[0].Equals("--headless", StringComparison.OrdinalIgnoreCase))
         {
             return HeadlessRunner.Run(args);
@@ -120,6 +123,7 @@ internal static class Program
         if (args.Length > 0 && args[0].Equals("--state-audit", StringComparison.OrdinalIgnoreCase)) return StateAuditCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--alloc-probe", StringComparison.OrdinalIgnoreCase)) return AllocProbeCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--md-save-test", StringComparison.OrdinalIgnoreCase)) return Sega.MdSaveTest.Run(args);
+        if (args.Length > 0 && args[0].Equals("--md-restart-test", StringComparison.OrdinalIgnoreCase)) return Sega.MdRestartTest.Run(args);
         if (args.Length > 0 && args[0].Equals("--nes-save-test", StringComparison.OrdinalIgnoreCase)) return NesSaveTest.Run(args);
         if (args.Length > 0 && args[0].Equals("--md-render", StringComparison.OrdinalIgnoreCase)) return Sega.MdRenderCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--img-diff", StringComparison.OrdinalIgnoreCase)) return Sega.ImgDiffCli.Run(args);
