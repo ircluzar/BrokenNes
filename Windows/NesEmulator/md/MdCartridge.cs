@@ -141,6 +141,9 @@ public sealed class MdCartridge
         SkAlone = Serial.StartsWith("GM MK-1563") && rom.Length == 0x200000;
         JCart = IsJCart(Serial, HeaderChecksum, rom.Length);
         PeripheralNote = UnsupportedPeripherals(Ascii(0x190, 16), Serial, DomesticTitle + " " + OverseasTitle);
+        // Mahjongg Lover (unlicensed, serial MDGM-0001-0001, checksum 0, 1 MB): a protection chip answers $90 at $400000 and $D3 at $401000; the game copies the first to RAM
+        // and waits forever for $90 (froze on the beach picture). Values from Genplus-gx's cart hardware table.
+        if (Serial.Contains("MDGM-0001") && HeaderChecksum == 0 && rom.Length == 0x100000) protectionRegs = [(0x400000, 0x90), (0x401000, 0xD3)];
 
         // Serial EEPROM: the header can say a cartridge has one (the SRAM header's type word $E840) but not which chip or how its two lines are wired, and several carts that have one say nothing at all;
         // MdEepromTable (by serial, header checksum and size) knows the ones this emulator has been checked against. A header that declares an EEPROM nobody can place is reported, not mapped as SRAM.
@@ -290,6 +293,15 @@ public sealed class MdCartridge
         string list = string.Join(", ", found);
         return padToo ? $"Unsupported: {list}. Only the pads are connected; this game also plays on a pad."
                       : $"Unsupported: {list}. This game needs it and BrokenNes does not emulate it, so it may not be playable.";
+    }
+    private readonly (uint addr, byte value)[]? protectionRegs;
+    /// <summary>An unlicensed cart's read-only protection register in the $400000+ space (see the constructor); false for every other address and cart.</summary>
+    public bool ReadProtection(uint address, out ushort value)
+    {
+        value = 0;
+        if (protectionRegs == null) return false;
+        foreach (var (a, v) in protectionRegs) if ((address & 0xFFFFFE) == a) { value = (ushort)(v << 8 | v); return true; }
+        return false;
     }
     private static bool IsJCart(string serial, ushort checksum, int size)
     {
