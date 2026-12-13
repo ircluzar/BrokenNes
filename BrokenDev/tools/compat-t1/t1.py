@@ -46,6 +46,9 @@ GBC_VERSION = "-pb"    # gb + gbc: Mesen's pictures numbered from after its 13-f
 # Jank "differs right after Start": Mesen 2.1.1 missed the 8-frame GG Start press that BrokenNes took) + the boot-offset title row
 # skip (TITLE_SKIP) for gg: World Series Baseball / WSB '95 show the SEGA logo on BrokenNes while Mesen is still black at f60.
 GG_VERSION = "-gg2"
+# sms2 (release2, 2026-12-13, user: "Yes, turn it on"): the boot-offset title row skip (TITLE_SKIP) for sms as well
+# (American Pro Football / Walter Payton Football: boot-offset title-row differences, as on the GG football carts)
+SMS_VERSION = "-sms2"
 START_HOLD = {"md": 40, "gg": 40}
 T1_VERSION = "t1-4"   # (md: BrokenNes pictures mapped onto Genplus-gx's colour ladder before comparing, see MD_LADDER) t1-4: NES input latch line241 (was line240 in t1-3: Lunar Pool / Death Race / Classic Concentration poll $4016 near 240:140 and read the next step early; line241 matches Mesen's inputPolled). t1-3: input latched at the same point on both sides + NES picture window fixed
 LATCH = os.environ.get("BNT1_LATCH", "line241")   # "frame" = the t1-2 behaviour (a frame of input skew vs Mesen)
@@ -365,7 +368,7 @@ def t2_movie_steps(path):
 
 
 def t1_version(console):
-    return T1_VERSION + MD_VERSION if console == "md" else T1_VERSION + GB_VERSION + GBC_VERSION if console in ("gb", "gbc") else T1_VERSION + SNES_VERSION if console == "snes" else T1_VERSION + GG_VERSION if console == "gg" else T1_VERSION
+    return T1_VERSION + MD_VERSION if console == "md" else T1_VERSION + GB_VERSION + GBC_VERSION if console in ("gb", "gbc") else T1_VERSION + SNES_VERSION if console == "snes" else T1_VERSION + GG_VERSION if console == "gg" else T1_VERSION + SMS_VERSION if console == "sms" else T1_VERSION
 
 
 def generic_script(start, minutes, prefix=None, hold=8):
@@ -693,7 +696,7 @@ def check_console(rec, console, minutes, keep_dir):
     REF_LAG, WIN, RANK = 4, 6, console in RANK_CONSOLES
     BN_TOL = 2 if console == "snes" else 0
     PFREE = console in PFREE_CONSOLES
-    TITLE_SKIP = console in ("gb", "gbc", "snes", "gg")
+    TITLE_SKIP = console in ("gb", "gbc", "snes", "gg", "sms")
     if console in ("snes", "gb", "gbc"):
         # 2026-11-19 offset probe (no input, a picture every 5 frames): Mesen's SNES picture is BrokenNes's f+6..f+7 on Super Mad
         # Champ and f+0..f-5 on NHL '94, Game Boy f+2 (Popeye 2): the old window f-10..f+2 missed the +side, and pictures in a fade
@@ -1187,7 +1190,7 @@ def cmd_regrade(a):
     global RANK, MD_LADDER, PFREE, TITLE_SKIP
     RANK = a.console in RANK_CONSOLES
     PFREE = a.console in PFREE_CONSOLES
-    TITLE_SKIP = a.console in ("gb", "gbc", "snes", "gg")
+    TITLE_SKIP = a.console in ("gb", "gbc", "snes", "gg", "sms")
     MD_LADDER = a.console == "md"
     n = seen = 0
     # (a list first: catalog.iter_records yields inside `with open(...)`, so the record file is still open and cannot be replaced)
