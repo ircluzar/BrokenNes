@@ -1290,3 +1290,10 @@ code {
 /* Config > Backgrounds (Shared/IdleBackground.razor): the desktop's backgrounds behind the game picture. The shell is an
    isolated stacking context, so z-index -1 sits over the shell's own fill and under everything the shell holds. */
 .bn-bg-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; border-radius: inherit; image-rendering: pixelated; }
+
+/* Desktop width: the app menu (AppMenu .am-bar) is the one bar at the top of the window - app name, menus, status, Notices, Volume.
+   The title strip and the status chip above it are hidden there; phones keep them (AppMenu.razor.css). */
+@media (min-width: 900px) {
+  body:has(#app-menu) .app-shell > .app-bar,
+  body:has(#app-menu) .app-shell > .status-dock { display: none; }
+}

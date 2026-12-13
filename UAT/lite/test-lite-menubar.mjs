@@ -35,7 +35,7 @@ const shot = async (page, name) => { if (shots) await page.shot(path.join(shots,
 
 // walks the open menu panel depth first (clicks sub-menus, then Back), returns { id: {greyed, tag, text} } for every [data-node]
 const WALK = `window.__walk = async () => {
-  const seen = {};
+  const seen = {}, opened = new Set();
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const settle = async () => { await wait(60); for (let i = 0; i < 20 && !document.getElementById('am-panel'); i++) await wait(50); };
   async function here(depth) {
@@ -49,6 +49,7 @@ const WALK = `window.__walk = async () => {
     }
     if (depth > 6) return;
     for (const id of subs) {
+      if (opened.has(id)) continue; opened.add(id);   // desktop width: sub-menus are flyouts, the parents stay on screen
       const b = document.querySelector('#am-panel [data-node="' + id + '"]');
       if (!b) continue;
       b.click(); await settle();
@@ -60,7 +61,7 @@ const WALK = `window.__walk = async () => {
   return seen;
 };
 window.__openTop = async id => { const b = document.getElementById('am-top-' + id); if (!b) return false; b.click(); for (let i = 0; i < 40 && !document.getElementById('am-panel'); i++) await new Promise(r => setTimeout(r, 50)); return !!document.getElementById('am-panel'); };
-window.__closeMenu = () => { document.querySelector('.am-close')?.click(); return true; };
+window.__closeMenu = () => { (document.querySelector('.am-close') || document.querySelector('.am-backdrop'))?.click(); return true; };
 1`;
 
 // the tree's items Lite shows (separators and the inside of dynamic / desktop-only menus are the app's own business)
@@ -104,6 +105,27 @@ try {
     order && bar.length === shown.length && want.filter(w => !bar.some(b => b.id === w.id)).every(w => CONDITIONAL_TOPS.has(w.id)),
     bar.map(b => b.text).join(' | ') + '; not shown in this state: ' + want.filter(w => !bar.some(b => b.id === w.id)).map(w => w.text).join(', '));
   check('volume', 'Volume is the right-hand button', await page.eval(`!!document.getElementById('am-top-volume')`));
+  // 1b. desktop width: ONE bar flush with the top (title strip + status chip folded in), behaving like the Windows menu bar
+  const uni = await page.eval(`(() => { const b = document.getElementById('app-menu').getBoundingClientRect(); const vis = s => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== 'none'; };
+    return { top: Math.round(b.top), left: Math.round(b.left), w: Math.round(b.width), vw: innerWidth, strip: vis('.app-shell > .app-bar'), chip: vis('.app-shell > .status-dock'), brand: vis('#am-brand'), notices: vis('#am-notices'), status: vis('#am-status') }; })()`);
+  check('unified', '1280 px: one bar flush with the top edge (app name, menus, status, Notices, Volume); no separate title strip / status chip',
+    uni.top === 0 && uni.left === 0 && uni.w >= uni.vw - 20 && !uni.strip && !uni.chip && uni.brand && uni.notices && uni.status, JSON.stringify(uni));
+  const beh = await page.eval(`(async () => { const w = ms => new Promise(r => setTimeout(r, ms)); const out = {};
+    document.getElementById('am-top-emulator').click(); await w(300);
+    document.getElementById('am-top-config').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); await w(300);
+    out.hoverSwitch = document.getElementById('am-panel')?.dataset.menu;
+    const sub = document.querySelector('#am-panel [data-sub="config.display"]'); sub.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); await w(400);
+    const f = document.querySelector('#am-panel .am-fly[data-of="config.display"]'), dd = document.querySelector('#am-panel .am-dd');
+    out.flyout = !!f && f.getBoundingClientRect().left >= dd.getBoundingClientRect().right - 6; out.noClose = !document.querySelector('#am-panel .am-close, #am-panel .am-back');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await w(300); out.escFly = !document.querySelector('#am-panel .am-fly');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await w(300); out.escMenu = !document.getElementById('am-panel');
+    const k = (key, o) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key, bubbles: true, cancelable: true }, o || {})));
+    document.body.focus(); k('F10'); await w(100); out.f10 = document.activeElement.id; k('ArrowRight'); await w(100); out.right = document.activeElement.id;
+    k('ArrowDown'); await w(500); out.down = document.getElementById('am-panel')?.dataset.menu + '/' + (document.activeElement.dataset.node || '');
+    k('Escape'); await w(300); k('Escape'); await w(100); out.end = !document.getElementById('am-panel');
+    return out; })()`);
+  check('windows-behaviour', 'click opens, hover switches menus, sub-menus cascade to the side, Esc closes, F10 + arrows drive it',
+    beh.hoverSwitch === 'config' && beh.flyout && beh.noClose && beh.escFly && beh.escMenu && beh.f10 === 'am-top-emulator' && beh.right === 'am-top-console' && beh.down.startsWith('console/') && beh.end, JSON.stringify(beh));
   await shot(page, 'lite-1280-idle.png');
 
   // 2. every item, walked

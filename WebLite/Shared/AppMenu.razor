@@ -11,10 +11,14 @@
 @using NesEmulator.Sega
 @using NesEmulator.Menus
 @using NesEmulator.Backgrounds
+@using BrokenNes
 @inject IJSRuntime JS
+@inject StatusService StatusSvc
+@implements IDisposable
 
-<nav class="am-bar" id="app-menu" aria-label="Application menu">
+<nav class="am-bar @(wide ? "am-wide" : "")" id="app-menu" aria-label="Application menu">
     <button type="button" class="am-burger" id="am-burger" aria-label="Menu" aria-expanded="@(drawer ? "true" : "false")" @onclick="ToggleDrawer">&#9776;</button>
+    <span class="am-brand" id="am-brand">BrokenNes 2</span>
     <span class="am-now">@NowLabel</span>
     @if (drawer)
     {
@@ -27,13 +31,29 @@
             if (m.Id == "volume" || !TopVisible(m)) continue;
             var id = m.Id;
             bool unavail = m.Avail == MenuAvail.DesktopOnly && !Pages().ContainsKey(id);
-            <button type="button" role="menuitem" class="am-top @(open == id ? "am-on" : "") @(unavail ? "am-top-unavail" : "")" id="@($"am-top-{id}")" data-menu="@id" title="@(unavail ? "Desktop app" : null)" @onclick="(() => OpenTop(id))">@m.Plain</button>
+            <button type="button" role="menuitem" class="am-top @(open == id ? "am-on" : "") @(unavail ? "am-top-unavail" : "") @Keep" id="@($"am-top-{id}")" data-menu="@id" data-mn="@MnKey(m.Text)" aria-haspopup="true" aria-expanded="@(open == id ? "true" : "false")"
+                    title="@(unavail ? "Desktop app" : null)" @onclick="(() => OpenTop(id))" @onmouseover="(() => HoverTop(id))">@Mn(m.Text)</button>
         }
     </div>
-    <button type="button" class="am-top am-volume @(open == "volume" ? "am-on" : "")" id="am-top-volume" title="Volume" aria-label="Volume" @onclick='(() => OpenTop("volume"))'>@(muted ? "\U0001F507" : "\U0001F50A") <span class="am-vol-txt">Volume</span></button>
+    @* desktop width: the old title strip (MainLayout .app-bar) and status chip live in this one bar; app.css hides them there *@
+    <span class="am-status" id="am-status" title="@StatusSvc.LastMessage">@StatusSvc.LastMessage</span>
+    <a class="am-notices" id="am-notices" href="THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener" title="Third-party notices and licenses of the ported emulator cores">Notices</a>
+    <button type="button" class="am-top am-volume @(open == "volume" ? "am-on" : "") @Keep" id="am-top-volume" data-menu="volume" title="Volume" aria-label="Volume" @onclick='(() => OpenTop("volume"))' @onmouseover='(() => HoverTop("volume"))'>@(muted ? "\U0001F507" : "\U0001F50A") <span class="am-vol-txt">Volume</span></button>
 </nav>
 
-@if (open != null)
+@if (open != null && wide)
+{
+    @* desktop width: a Windows menu - a drop-down under the bar, sub-menus cascade to the side on hover (liteMenu.place puts them) *@
+    <div class="am-backdrop am-backdrop-wide" @onclick="Close"></div>
+    <div class="am-menus" id="am-panel" role="menu" data-menu="@open" data-page="@(fly.Count > 0 ? fly[^1] : "")" style="@PanelStyle" @onclick:stopPropagation="true">
+        @Pane(open, 0)
+        @for (int i = 0; i < fly.Count; i++)
+        {
+            @Pane(fly[i], i + 1)
+        }
+    </div>
+}
+else if (open != null)
 {
     <div class="am-backdrop" @onclick="Close"></div>
     <div class="am-panel" id="am-panel" role="menu" data-menu="@open" data-page="@(page ?? "")" style="@PanelStyle" @onclick:stopPropagation="true">
@@ -46,7 +66,7 @@
             <button type="button" class="am-close" aria-label="Close" @onclick="Close">&times;</button>
         </div>
         <div class="am-body">
-            @Body()
+            @Body(page ?? open)
         </div>
     </div>
 }
@@ -81,6 +101,15 @@
     private double left = 0, top = 0;
     private bool started;
     private bool smooth;
+    // desktop width (>= 900 px, liteMenu.watchWide): a Windows menu bar. fly = the cascade of open sub-menus right of the drop-down
+    private bool wide;
+    private readonly List<string> fly = new();
+    private int curLevel, clickLevel;
+    private bool skipRender;
+    private DotNetObjectReference<AppMenu>? selfRef;
+    private string Keep => wide ? "bn-keep" : "";
+    private bool Showing(string p) => page == p || fly.Contains(p);
+    protected override bool ShouldRender() { if (skipRender) { skipRender = false; return false; } return true; }
 
     private bool IsNes => Emu.ActiveConsole == ConsoleKind.Nes;
     private bool Loaded => Emu.Controller.nes != null || Emu.SessionActive;
@@ -146,14 +175,18 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (wide && open != null) { try { await JS.InvokeVoidAsync("liteMenu.place"); } catch { } }
         if (open == "volume") { try { await JS.InvokeAsync<bool>("liteMenu.mountKnobs", "am-volume-knobs", "volume", volume); } catch { } }
-        if (page == "speed-control")
+        if (Showing("speed-control"))
         {
             try { if (!await JS.InvokeAsync<bool>("liteMenu.mountKnobs", "am-speed-knobs", "speed", Emu.EmulationSpeed)) await JS.InvokeVoidAsync("liteMenu.syncKnob", "speed", Emu.EmulationSpeed); } catch { }
         }
         if (firstRender && !started)
         {
             started = true;
+            StatusSvc.StatusChanged += OnStatus;
+            selfRef = DotNetObjectReference.Create(this);
+            try { wide = await JS.InvokeAsync<bool>("liteMenu.watchWide", selfRef); } catch { }
             try { recents = (await JS.InvokeAsync<string[]>("liteMenu.recents")).ToList(); } catch { }
             try { await JS.InvokeVoidAsync("liteMenu.setModel", ModelJson(), RunnableIds.ToArray()); } catch { }
             try { muted = await JS.InvokeAsync<bool>("liteMenu.isMuted"); } catch { }
@@ -167,11 +200,73 @@
             catch { }
             await Emu.LoadSegaMachinePrefsAsync();
             await Emu.LoadPcMachinePrefsAsync();
-            if (StartAt == "controllers") { open = "config"; page = "controllers-panel"; await Anchor(); }
+            if (StartAt == "controllers") await OpenPage("controllers-panel");
             else if (!string.IsNullOrEmpty(StartAt) && AppMenuModel.Find(StartAt) != null) await OpenPage(StartAt);
             StateHasChanged();
         }
     }
+
+    private void OnStatus() => InvokeAsync(StateHasChanged);
+    public void Dispose() { StatusSvc.StatusChanged -= OnStatus; selfRef?.Dispose(); }
+
+    [JSInvokable] public Task SetWide(bool on) => InvokeAsync(() => { if (wide == on) return; wide = on; Close(); drawer = false; StateHasChanged(); });
+    /// <summary>Keyboard (liteMenu): closes the flyout at this level and the ones right of it; level 0 closes the menu.</summary>
+    [JSInvokable] public Task PopFly(int level) => InvokeAsync(() => { if (level <= 0) Close(); else if (fly.Count >= level) fly.RemoveRange(level - 1, fly.Count - level + 1); StateHasChanged(); });
+    [JSInvokable] public Task CloseMenu() => InvokeAsync(() => { Close(); StateHasChanged(); });
+
+    /// <summary>Windows: with a menu open, pointing at another menu name opens that one.</summary>
+    private async Task HoverTop(string id)
+    {
+        if (!wide || open == null || open == id || id is "cpu" or "ppu" or "apu") { skipRender = true; return; }
+        await OpenTop(id);
+    }
+    /// <summary>Pointing at an item of the pane at this level closes the flyouts right of it (a sub-menu row opens its own, FlyTo).</summary>
+    private void HoverLevel(int level)
+    {
+        if (fly.Count <= level) { skipRender = true; return; }
+        fly.RemoveRange(level, fly.Count - level);
+    }
+    private void FlyTo(int level, string pageId)
+    {
+        if (fly.Count > level && fly[level] == pageId) { skipRender = true; return; }
+        if (fly.Count > level) fly.RemoveRange(level, fly.Count - level);
+        fly.Add(pageId);
+    }
+    /// <summary>A row that shows another page: a flyout at desktop width, the next sheet page on a phone.</summary>
+    private void Go(string pageId) { if (wide) FlyTo(clickLevel, pageId); else page = pageId; }
+
+    /// <summary>The page ids from the top menu (exclusive) down to id: the flyouts that show it.</summary>
+    private static List<string> Chain(string top, string id)
+    {
+        if (id == top) return new();
+        if (ExtraPages.TryGetValue(id, out var x)) { var c = Chain(top, x.Parent); c.Add(id); return c; }
+        var path = new List<string>();
+        bool Walk(MenuNode n) { foreach (var ch in n.Children) { path.Add(ch.Id); if (ch.Id == id || Walk(ch)) return true; path.RemoveAt(path.Count - 1); } return false; }
+        var t = AppMenuModel.Top.FirstOrDefault(m => m.Id == top);
+        return t != null && Walk(t) ? path : new() { id };
+    }
+
+    /// <summary>The '&amp;' mnemonic of a desktop text, underlined (shown while the keyboard drives the menu, like Windows).</summary>
+    private static RenderFragment Mn(string text) => __builder =>
+    {
+        int i = -1;
+        for (int k = 0; k < text.Length - 1; k++) { if (text[k] == '&') { if (text[k + 1] == '&') { k++; continue; } i = k; break; } }
+        if (i < 0) { @(MenuNode.StripMnemonic(text)) return; }
+        @(MenuNode.StripMnemonic(text[..i]))<u class="am-mn">@(text[i + 1])</u>@(MenuNode.StripMnemonic(text[(i + 2)..]))
+    };
+    private static string? MnKey(string text)
+    {
+        for (int k = 0; k < text.Length - 1; k++) { if (text[k] == '&') { if (text[k + 1] == '&') { k++; continue; } return char.ToLowerInvariant(text[k + 1]).ToString(); } }
+        return null;
+    }
+
+    private RenderFragment Pane(string id, int level) => __builder =>
+    {
+        <div class="@(level == 0 ? "am-dd" : "am-fly")" @key="id" data-level="@level" data-of="@id" @onmouseover="(() => HoverLevel(level))">
+            @{ curLevel = level; }
+            @Body(id)
+        </div>
+    };
 
     private void ToggleDrawer() { drawer = !drawer; if (drawer) open = null; }
 
@@ -186,7 +281,7 @@
             case "apu": open = null; await OnCoreMenu.InvokeAsync(CoreSlot.Apu); return;
         }
         if (open == id) { Close(); return; }
-        open = id; page = null;
+        open = id; page = null; fly.Clear();
         if (id == "volume") { try { volume = await JS.InvokeAsync<double>("liteMenu.getVolume"); muted = await JS.InvokeAsync<bool>("liteMenu.isMuted"); } catch { } }
         await Anchor();
     }
@@ -197,6 +292,8 @@
         var t = AppMenuModel.Top.FirstOrDefault(x => x.Id == id || Contains(x, id));
         if (t == null) return;
         open = t.Id; page = t.Id == id ? null : id; drawer = false;
+        fly.Clear();
+        if (wide && page != null) fly.AddRange(Chain(t.Id, id));
         await Anchor();
         StateHasChanged();
     }
@@ -220,7 +317,7 @@
         var parent = AppMenuModel.All().FirstOrDefault(n => n.Children.Any(c => c.Id == page));
         page = parent == null || parent.Id == open ? null : parent.Id;
     }
-    private void Close() { open = null; page = null; }
+    private void Close() { open = null; page = null; fly.Clear(); }
 
     private async Task Do(Func<Task> act, bool close = true)
     {
@@ -229,23 +326,26 @@
     }
 
     // ---------------------------------------------------------------- rows
-    private RenderFragment Row(string text, Func<Task> act, bool? check = null, bool disabled = false, string? id = null, bool close = true, string? hint = null, string? node = null) => __builder =>
+    private RenderFragment Row(string text, Func<Task> act, bool? check = null, bool disabled = false, string? id = null, bool close = true, string? hint = null, string? node = null, string? mn = null) => __builder =>
     {
-        <button type="button" role="@(check.HasValue ? "menuitemcheckbox" : "menuitem")" aria-checked="@(check.HasValue ? (check.Value ? "true" : "false") : null)" class="am-row @(check == true ? "am-checked" : "")" id="@id" data-node="@node" disabled="@disabled" title="@hint" @onclick="(() => Do(act, close))">
-            <span class="am-tick">@(check == true ? "✓" : "")</span><span class="am-text">@text</span>
+        int lv = curLevel;
+        <button type="button" role="@(check.HasValue ? "menuitemcheckbox" : "menuitem")" aria-checked="@(check.HasValue ? (check.Value ? "true" : "false") : null)" class="am-row @(check == true ? "am-checked" : "") @Keep" id="@id" data-node="@node" data-mn="@(mn != null ? MnKey(mn) : null)" disabled="@disabled" title="@hint" @onclick="(() => { clickLevel = lv; return Do(act, close); })">
+            <span class="am-tick">@(check == true ? "✓" : "")</span><span class="am-text">@(mn != null ? Mn(mn) : (RenderFragment)(b => b.AddContent(0, text)))</span>
         </button>
     };
-    private RenderFragment Sub(string text, string pageId, bool disabled = false, string? id = null, string? node = null) => __builder =>
+    private RenderFragment Sub(string text, string pageId, bool disabled = false, string? id = null, string? node = null, string? mn = null) => __builder =>
     {
-        <button type="button" role="menuitem" class="am-row am-sub" id="@(id ?? $"am-sub-{pageId.Replace('.', '-')}")" data-node="@node" disabled="@disabled" @onclick="(() => { page = pageId; })">
-            <span class="am-tick"></span><span class="am-text">@text</span><span class="am-chev">&#8250;</span>
+        int lv = curLevel;
+        <button type="button" role="menuitem" aria-haspopup="true" aria-expanded="@(fly.Contains(pageId) ? "true" : "false")" class="am-row am-sub @(fly.Contains(pageId) ? "am-subopen" : "") @Keep" id="@(id ?? $"am-sub-{pageId.Replace('.', '-')}")" data-node="@node" data-sub="@pageId" data-mn="@(mn != null ? MnKey(mn) : null)" disabled="@disabled"
+                @onclick="(() => { if (wide) FlyTo(lv, pageId); else page = pageId; })" @onmouseover="(() => { if (wide && !disabled) FlyTo(lv, pageId); else skipRender = true; })" @onmouseover:stopPropagation="true">
+            <span class="am-tick"></span><span class="am-text">@(mn != null ? Mn(mn) : (RenderFragment)(b => b.AddContent(0, text)))</span><span class="am-chev">&#8250;</span>
         </button>
     };
     /// <summary>A tree item Lite can't run: greyed, with why.</summary>
     private RenderFragment Unavailable(MenuNode n) => __builder =>
     {
         bool desk = n.Avail == MenuAvail.DesktopOnly;
-        <button type="button" role="menuitem" class="am-row am-unavail" id="@DomId(n)" data-node="@n.Id" disabled="disabled" data-avail="@(desk ? "desktop" : "notyet")"
+        <button type="button" role="menuitem" class="am-row am-unavail @Keep" id="@DomId(n)" data-node="@n.Id" disabled="disabled" data-avail="@(desk ? "desktop" : "notyet")"
                 title="@((desk ? "In the BrokenNes desktop app (Windows)." : "In the desktop app; not in Lite yet.") + (n.Tip != null ? " " + n.Tip : ""))">
             <span class="am-tick"></span><span class="am-text">@n.Plain</span><span class="am-tag">@(desk ? "Desktop app" : "Not yet")</span>
         </button>
@@ -311,11 +411,11 @@
             ["display.scale100"] = new(() => { Emu.SetScalePublic(1); return Done; }, Checked: () => Emu.Controller.EmuScale == 1, Close: false),
             ["display.fullscreen"] = new(() => Emu.ToggleFullscreenPublic()),
 
-            ["controllers.p1"] = new(() => { page = "controllers-panel"; return Done; }, Close: false),
-            ["controllers.p2"] = new(() => { page = "controllers-panel"; return Done; }, Close: false),
+            ["controllers.p1"] = new(() => { Go("controllers-panel"); return Done; }, Close: false),
+            ["controllers.p2"] = new(() => { Go("controllers-panel"); return Done; }, Close: false),
 
             ["speed.no-limit"] = new(() => Emu.SetEmulationSpeed(Emu.EmulationSpeed >= 3.99 ? 1.0 : 4.0), Checked: () => Emu.EmulationSpeed >= 3.99, Close: false),
-            ["speed.control"] = new(() => { page = "speed-control"; return Done; }, Close: false),
+            ["speed.control"] = new(() => { Go("speed-control"); return Done; }, Close: false),
             ["speed.ntsc"] = new(() => { Emu.NtscAccurateFrameRateOn = !Emu.NtscAccurateFrameRateOn; return Done; }, Checked: () => Emu.NtscAccurateFrameRateOn, Close: false,
                                  Hint: "Runs the real NTSC frame (60.0988 fps). Turn it off if the game runs slowly: accurate timing costs about 20% more work per frame."),
 
@@ -324,7 +424,7 @@
             ["debugtools.panel"] = new(() => JS.InvokeVoidAsync("eval", "(function(){var d=document.getElementById('debug-panel');if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}})()").AsTask()),
 
             ["help.report"] = new(() => { Emu.SetStatus("Found a problem? Report it on the RTC Discord (Emulator > Capture Bug saves the last 30 s to attach)."); return Done; }),
-            ["help.about"] = new(() => { page = "about"; return Done; }, Close: false),
+            ["help.about"] = new(() => { Go("about"); return Done; }, Close: false),
             ["help.notices"] = new(() => JS.InvokeVoidAsync("open", "THIRD_PARTY_NOTICES.md", "_blank").AsTask()),
             ["help.licence"] = new(() => JS.InvokeVoidAsync("open", "LICENSE.txt", "_blank").AsTask()),
         };
@@ -392,9 +492,8 @@
         return sb.ToString();
     }
 
-    private RenderFragment Body() => __builder =>
+    private RenderFragment Body(string? id) => __builder =>
     {
-        var id = page ?? open;
         if (id == null) return;
         var pg = Pages();
         if (pg.TryGetValue(id, out var pf)) { @pf() return; }
@@ -423,17 +522,17 @@
                 break;
             case MenuKind.Submenu:
                 if (c.Avail == MenuAvail.DesktopOnly) { @Unavailable(c) }
-                else { @Sub(c.Plain, c.Id, id: DomId(c), node: c.Id) }
+                else { @Sub(c.Plain, c.Id, id: DomId(c), node: c.Id, mn: c.Text) }
                 break;
             case MenuKind.Dynamic:
-                if (pg.ContainsKey(c.Id)) { @Sub(c.Plain, c.Id, id: DomId(c), node: c.Id) }
+                if (pg.ContainsKey(c.Id)) { @Sub(c.Plain, c.Id, id: DomId(c), node: c.Id, mn: c.Text) }
                 else { @Unavailable(c) }
                 break;
             default:
                 if (Handlers.TryGetValue(c.Id, out var a))
                 {
                     bool? chk = c.Kind == MenuKind.Check || a.Checked != null ? (a.Checked?.Invoke() ?? false) : null;
-                    @Row(a.Text?.Invoke() ?? c.Plain, a.Run, check: chk, disabled: a.Disabled?.Invoke() ?? false, id: DomId(c), close: a.Close, hint: a.Hint ?? c.Tip, node: c.Id)
+                    @Row(a.Text?.Invoke() ?? c.Plain, a.Run, check: chk, disabled: a.Disabled?.Invoke() ?? false, id: DomId(c), close: a.Close, hint: a.Hint ?? c.Tip, node: c.Id, mn: a.Text == null ? c.Text : null)
                 }
                 else { @Unavailable(c) }
                 break;

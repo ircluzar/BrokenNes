@@ -94,6 +94,106 @@
         syncKnob(kind, value) {
             if (kind === 'speed' && lm._speedPanel && document.body.contains(lm._speedPanel.node)) lm._speedPanel.set('speed', Number(value) || 1);
         },
+        // ---- desktop width (>= 900 px): the menu bar behaves like the Windows one (AppMenu.razor wide mode) ----
+        isWide() { return window.matchMedia('(min-width: 900px)').matches; },
+        watchWide(ref) {
+            lm._ref = ref;
+            if (!lm._wideMq) {
+                lm._wideMq = window.matchMedia('(min-width: 900px)');
+                lm._wideMq.addEventListener('change', e => { lm._ref && lm._ref.invokeMethodAsync('SetWide', e.matches).catch(() => { }); });
+                lm._installKeys();
+            }
+            return lm._wideMq.matches;
+        },
+        // puts each flyout beside the sub-menu row that opened it (flips left at the window edge, slides up to fit) and keeps the drop-down on screen
+        place() {
+            const w = document.getElementById('am-panel'); if (!w || !w.classList.contains('am-menus')) return;
+            const dd = w.querySelector('.am-dd');
+            if (dd) { dd.style.marginLeft = '0px'; const r = dd.getBoundingClientRect(); if (r.right > innerWidth - 2) dd.style.marginLeft = Math.min(0, innerWidth - 2 - r.right) + 'px'; }
+            for (const f of w.querySelectorAll('.am-fly')) {
+                const row = w.querySelector('[data-sub="' + CSS.escape(f.dataset.of) + '"]');
+                if (!row) continue;
+                const pane = row.closest('.am-dd, .am-fly').getBoundingClientRect(), rr = row.getBoundingClientRect();
+                f.style.maxHeight = (innerHeight - 8) + 'px';
+                const fw = f.offsetWidth, fh = Math.min(f.scrollHeight + 2, innerHeight - 8);
+                let x = pane.right - 3; if (x + fw > innerWidth - 2) x = Math.max(2, pane.left - fw + 3);
+                let y = rr.top - 4; if (y + fh > innerHeight - 4) y = Math.max(4, innerHeight - 4 - fh);
+                f.style.left = x + 'px'; f.style.top = y + 'px'; f.dataset.placed = '1';
+            }
+        },
+        _until(fn, ms) { return new Promise(res => { const t0 = performance.now(); (function poll() { const v = fn(); if (v || performance.now() - t0 > (ms || 600)) res(v); else setTimeout(poll, 16); })(); }); },
+        _kbd(on) { document.body.classList.toggle('am-kbd', !!on); },
+        _tops() { return [...document.querySelectorAll('#app-menu .am-top')].filter(b => b.offsetParent !== null && !['cpu', 'ppu', 'apu'].includes(b.dataset.menu)); },
+        _rows(pane) { return pane ? [...pane.querySelectorAll('.am-row:not(:disabled)')] : []; },
+        async _openTop(btn, focusFirst) {
+            if (!btn) return;
+            const was = document.getElementById('am-panel');
+            if (!(was && was.dataset.menu === btn.dataset.menu)) btn.click();
+            const dd = await lm._until(() => { const p = document.getElementById('am-panel'); return p && p.dataset.menu === btn.dataset.menu && p.querySelector('.am-dd'); });
+            if (focusFirst && dd) { const r = lm._rows(dd)[0]; (r || btn).focus(); }
+        },
+        async _openSub(row) {
+            const id = row.dataset.sub; row.click();
+            const f = await lm._until(() => document.querySelector('#am-panel .am-fly[data-of="' + CSS.escape(id) + '"]'));
+            const r = lm._rows(f)[0]; if (r) r.focus();
+        },
+        _installKeys() {
+            let altAlone = false;
+            const barMode = () => { const a = document.activeElement; return a && a.classList && a.classList.contains('am-top') && a.closest('#app-menu'); };
+            const leave = () => { lm._kbd(false); if (barMode()) document.activeElement.blur(); };
+            document.addEventListener('keydown', async e => {
+                if (!lm.isWide() || !document.getElementById('app-menu')) return;
+                if (e.key === 'Alt') { altAlone = !e.repeat; return; }
+                altAlone = false;
+                const panel = document.getElementById('am-panel');
+                const tops = lm._tops();
+                const k = e.key;
+                if (k === 'F10' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); if (barMode() || panel) { panel && lm._ref && lm._ref.invokeMethodAsync('CloseMenu'); leave(); } else { lm._kbd(true); tops[0] && tops[0].focus(); } return; }
+                if (e.altKey && !e.ctrlKey && k.length === 1) {   // Alt+letter: the menu with that access key
+                    const t = tops.find(b => b.dataset.mn === k.toLowerCase());
+                    if (t) { e.preventDefault(); e.stopPropagation(); lm._kbd(true); await lm._openTop(t, true); }
+                    return;
+                }
+                if (!panel && !barMode()) return;
+                const step = (list, cur, d) => list.length ? list[((list.indexOf(cur) + d) % list.length + list.length) % list.length] : null;
+                if (!panel) {   // the bar has focus, no menu open
+                    const cur = document.activeElement;
+                    if (k === 'ArrowRight' || k === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); const n = step(tops, cur, k === 'ArrowRight' ? 1 : -1); n && n.focus(); }
+                    else if (k === 'ArrowDown' || k === 'Enter' || k === ' ') { e.preventDefault(); e.stopPropagation(); await lm._openTop(cur, true); }
+                    else if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); leave(); }
+                    else if (k.length === 1 && !e.ctrlKey && !e.metaKey) { const t = tops.find(b => b.dataset.mn === k.toLowerCase()); if (t) { e.preventDefault(); e.stopPropagation(); await lm._openTop(t, true); } }
+                    return;
+                }
+                const panes = [...panel.querySelectorAll('.am-dd, .am-fly')];
+                const a = document.activeElement;
+                const pane = (a && a.closest && a.closest('#am-panel .am-dd, #am-panel .am-fly')) || panes[panes.length - 1];
+                const rows = lm._rows(pane), level = Number(pane && pane.dataset.level || 0);
+                const row = rows.includes(a) ? a : null;
+                const curTop = tops.find(b => b.dataset.menu === panel.dataset.menu);
+                const backToParent = async () => {
+                    const of = pane.dataset.of; await lm._ref.invokeMethodAsync('PopFly', level);
+                    const p = await lm._until(() => document.querySelector('#am-panel [data-sub="' + CSS.escape(of) + '"]')); p && p.focus();
+                };
+                if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const n = row ? step(rows, row, k === 'ArrowDown' ? 1 : -1) : rows[k === 'ArrowDown' ? 0 : rows.length - 1]; n && n.focus(); }
+                else if (k === 'Home' || k === 'End') { e.preventDefault(); e.stopPropagation(); const n = rows[k === 'Home' ? 0 : rows.length - 1]; n && n.focus(); }
+                else if (k === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); if (row && row.classList.contains('am-sub')) await lm._openSub(row); else { lm._kbd(true); await lm._openTop(step(tops, curTop, 1), true); } }
+                else if (k === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); if (level > 0) await backToParent(); else { lm._kbd(true); await lm._openTop(step(tops, curTop, -1), true); } }
+                else if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); if (level > 0) await backToParent(); else { await lm._ref.invokeMethodAsync('CloseMenu'); if (curTop && document.body.classList.contains('am-kbd')) curTop.focus(); } }
+                else if ((k === 'Enter' || k === ' ') && row && row.classList.contains('am-sub')) { e.preventDefault(); e.stopPropagation(); await lm._openSub(row); }
+                else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                    const t = rows.find(r => r.dataset.mn === k.toLowerCase());
+                    if (t) { e.preventDefault(); e.stopPropagation(); if (t.classList.contains('am-sub')) await lm._openSub(t); else t.click(); }
+                }
+            }, true);
+            document.addEventListener('keyup', e => {
+                if (e.key !== 'Alt' || !altAlone || !lm.isWide() || !document.getElementById('app-menu')) return;
+                altAlone = false; e.preventDefault(); e.stopPropagation();
+                const panel = document.getElementById('am-panel');
+                if (panel || barMode()) { panel && lm._ref && lm._ref.invokeMethodAsync('CloseMenu'); leave(); }
+                else { const t = lm._tops()[0]; if (t) { lm._kbd(true); t.focus(); } }
+            }, true);
+            document.addEventListener('mousedown', e => { if (!e.target.closest || !e.target.closest('#am-panel, #app-menu')) lm._kbd(false); }, true);
+        },
         isNarrow() { return window.matchMedia('(max-width: 899px)').matches; },
         // the shared menu tree (AppMenuModel) and the ids Lite runs, for the menu check (UAT/lite/test-lite-menubar.mjs)
         setModel(json, runnable) { try { lm.model = JSON.parse(json); lm.runnable = runnable || []; } catch (e) { console.warn('[liteMenu] model', e); } },

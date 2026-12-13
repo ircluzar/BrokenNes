@@ -50,3 +50,41 @@
 .am-row.am-unavail .am-text { color: #5d6b78; }
 .am-top.am-top-unavail { color: var(--bn-dim); }
 @media (min-width: 900px) { .am-tops { overflow-x: auto; scrollbar-width: none; } }
+
+/* ---- desktop width (>= 900 px): ONE bar flush with the top of the window, behaving like the Windows desktop menu bar ----
+   app name, the menus as flat text (hover / open highlight), status + Notices + Volume compact on the right; a drop-down under the
+   bar and sub-menus cascading to the side (liteMenu.place). MainLayout's title strip and status chip are hidden there (app.css). */
+.am-brand, .am-status, .am-notices { display: none; }
+.am-mn { text-decoration: none; }
+body.am-kbd .am-mn { text-decoration: underline; }
+@media (min-width: 900px) {
+    .am-bar { z-index: 10003; min-height: 30px; gap: 0; padding: 0 4px; margin: 0 -1rem 6px; width: calc(100% + 2rem); background: var(--bn-panel); border-bottom: 1px solid var(--bn-line); }
+    .am-brand { display: block; flex: 0 0 auto; padding: 0 12px 0 8px; font-weight: 600; font-size: .85rem; color: var(--bn-accent); white-space: nowrap; user-select: none; }
+    .am-tops { gap: 0; flex: 0 0 auto; }
+    .am-top { min-height: 26px; padding: 0 9px; border: 0; border-radius: 2px; background: none; font-size: .85rem; line-height: 26px; color: var(--bn-text); }
+    .am-top:hover, .am-top:focus-visible, .am-top.am-on { background: color-mix(in srgb, var(--bn-accent) 20%, var(--bn-panel)); color: var(--bn-text); outline: none; }
+    .am-top.am-on { background: var(--bn-card); box-shadow: inset 0 0 0 1px var(--bn-line); }
+    .am-top.am-top-unavail { color: var(--bn-dim); }
+    .am-status { display: block; flex: 1 1 auto; min-width: 0; text-align: right; padding: 0 10px; font-size: .75rem; color: var(--bn-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .am-notices { display: block; flex: 0 0 auto; padding: 0 9px; font-size: .75rem; color: var(--bn-dim); text-decoration: none; line-height: 26px; border-radius: 2px; }
+    .am-notices:hover { color: var(--bn-text); background: color-mix(in srgb, var(--bn-accent) 20%, var(--bn-panel)); }
+    .am-volume { margin-left: 0; }
+
+    .am-backdrop-wide { z-index: 10001; }
+    .am-menus { position: fixed; z-index: 10002; left: var(--am-left, 0); top: var(--am-top, 30px); }
+    .am-dd, .am-fly { min-width: 220px; max-width: 380px; padding: 3px 0; background: var(--bn-panel); color: var(--bn-text); border: 1px solid var(--bn-line);
+                      box-shadow: 2px 4px 14px rgba(0,0,0,.5); overflow-y: auto; overflow-x: hidden; box-sizing: border-box; }
+    .am-dd { border-radius: 0 0 4px 4px; max-height: calc(100vh - var(--am-top, 30px) - 6px); }
+    .am-fly { position: fixed; left: 0; top: 0; border-radius: 4px; visibility: hidden; }
+    .am-fly[data-placed] { visibility: visible; }
+    .am-menus .am-row { min-height: 26px; padding: 0 12px 0 2px; border: 0; border-radius: 0; background: none; font-size: .85rem; color: var(--bn-text); gap: 2px; opacity: 1; }
+    .am-menus .am-row:hover:not(:disabled), .am-menus .am-row:focus-visible , .am-menus .am-row.am-subopen { background: color-mix(in srgb, var(--bn-accent) 22%, var(--bn-panel)); outline: none; }
+    .am-menus .am-row:disabled { color: var(--bn-dim); opacity: .6; }
+    .am-menus .am-row.am-checked { color: var(--bn-text); }
+    .am-menus .am-tick { flex: 0 0 24px; font-size: .8rem; }
+    .am-menus .am-chev { font-size: 1rem; padding-left: 14px; }
+    .am-menus .am-tag { font-size: .62rem; padding: 0 5px; margin-left: 14px; }
+    .am-menus .am-sep { margin: 3px 6px 3px 28px; }
+    .am-menus .am-h { padding: 6px 12px 2px 28px; font-size: .68rem; }
+    .am-menus .am-note { padding: 4px 12px 4px 28px; font-size: .75rem; max-width: 340px; }
+}
