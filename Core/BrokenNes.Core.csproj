@@ -78,6 +78,7 @@
          concrete provider must exist - NullProviderRegistry throws on an empty list. -->
     <Compile Include="$(NesRoot)nullproviders\INullProvider.cs"        Link="NesEmulator\nullproviders\INullProvider.cs" />
     <Compile Include="$(NesRoot)nullproviders\NullProviderRegistry.cs" Link="NesEmulator\nullproviders\NullProviderRegistry.cs" />
+    <Compile Include="$(NesRoot)nullproviders\RandomNullProvider.cs" Link="NesEmulator\nullproviders\RandomNullProvider.cs" />
     <Compile Include="$(NesRoot)nullproviders\StaticNullProvider.cs"   Link="NesEmulator\nullproviders\StaticNullProvider.cs" />
     <Compile Include="$(NesRoot)nullproviders\BlackNullProvider.cs"    Link="NesEmulator\nullproviders\BlackNullProvider.cs" />
   </ItemGroup>
