@@ -42,10 +42,12 @@ const WALK = `window.__walk = async () => {
     await settle();
     const nodes = [...document.querySelectorAll('#am-panel [data-node]')];
     const subs = [];
+    const panes = [...document.querySelectorAll('#am-panel .am-dd, #am-panel .am-fly')];   // desktop width: only the newest flyout's sub-menus
+    const deepest = panes.length ? panes[panes.length - 1] : document.getElementById('am-panel');
     for (const n of nodes) {
       const id = n.dataset.node;
       seen[id] = { greyed: n.classList.contains('am-unavail'), tag: n.querySelector('.am-tag')?.innerText || '', text: (n.querySelector('.am-text') || n).innerText.trim() };
-      if (n.classList.contains('am-sub') && !n.disabled) subs.push(id);
+      if (n.classList.contains('am-sub') && !n.disabled && n.closest('.am-dd, .am-fly, .am-panel') === deepest) subs.push(id);
     }
     if (depth > 6) return;
     for (const id of subs) {
