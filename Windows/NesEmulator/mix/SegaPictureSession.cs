@@ -129,6 +129,7 @@ public sealed class SegaPictureSession : IConsoleSession, IPictureBridgeInfo
     // ---------------------------------------------------------------------------------------------------------- IConsoleSession
     public ConsoleKind Console => inner.Console;
     public string Title => inner.Title;
+    public string LoadNotice => inner.LoadNotice;
     public string Description => Bridged ? $"{inner.Description} | PICTURE {ppuId} [{Counters.Summary(5)}]" : inner.Description;
     public double FramesPerSecond => inner.FramesPerSecond;
     public void SetPad(int player, PadButtons buttons) => inner.SetPad(player, buttons);

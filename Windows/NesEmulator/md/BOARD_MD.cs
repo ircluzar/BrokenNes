@@ -495,6 +495,7 @@ public sealed class BOARD_MD : IGenesisSoundHost, IMdVdpHost
         if (address == 0xA11200) return (ushort)(lastOpenBus & 0xFEFF | (Sound.IsInReset ? 0x0000 : 0x0100));
         if (address >= 0xA130F0 && address < 0xA13100) return 0xFFFF;
         if (Cart.Svp != null && address >= 0xA15000 && address < 0xA15100 && Cart.Svp.ReadReg(address, out ushort sr)) return sr;
+        if (Cart.ReadProtection(address, out ushort pv)) return pv;
         OpenBusReads++; LastOpenBusAddress = address;
         return lastOpenBus;
     }

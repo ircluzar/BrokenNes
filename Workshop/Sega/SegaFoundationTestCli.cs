@@ -230,6 +230,18 @@ internal static class SegaFoundationTestCli
         string msg = RomDetect.UnrecognisedMessage("notes.txt", 17);
         Check("the message names the file and its size and lists what is played with the extensions (every console that is on, and zip)", msg.Contains("notes.txt") && msg.Contains("17 bytes") && msg.Contains(".nes") && msg.Contains(".sfc") && msg.Contains(".gb") && msg.Contains(".sms") && msg.Contains(".gg") && msg.Contains(".md") && msg.Contains(".zip"), msg.Replace("\n", " | "));
         Check("a 32X cartridge gets its own sentence", RomDetect.UnrecognisedMessage("game.32x", 10).Contains("32X") && !msg.Contains("32X"));
+        // release 3 L6: Sega add-ons and add-on controllers are said, never silently ignored
+        var x32 = new byte[0x400]; "SEGA 32X        "u8.CopyTo(x32.AsSpan(0x100));
+        Check("a 32X cartridge by its header (any extension) is not taken as a Genesis game and is said unsupported", RomDetect.Detect(x32, "game.bin") == null && RomDetect.UnrecognisedMessage("game.bin", x32.Length, x32).StartsWith("Unsupported: this is a Sega 32X"));
+        var cd = new byte[0x800]; "SEGADISCSYSTEM"u8.CopyTo(cd.AsSpan(0x10));
+        Check("a Sega CD disc image (raw 2352 track) is said unsupported", RomDetect.UnsupportedSegaHardware(cd, "disc.bin")?.Contains("Sega CD") == true);
+        var cdIso = new byte[0x800]; "SEGADISCSYSTEM"u8.CopyTo(cdIso.AsSpan(0));
+        Check("a Sega CD disc image (iso) is said unsupported", RomDetect.UnsupportedSegaHardware(cdIso, "disc.iso")?.Contains("Sega CD") == true && RomDetect.UnsupportedSegaHardware(new byte[0x800], "x.bin") == null);
+        Check("header M = mouse note, pad still connected", NesEmulator.Sega.MdCartridge.UnsupportedPeripherals("JM", "GM T-00000", "LEMMINGS").Contains("Sega Mouse") && NesEmulator.Sega.MdCartridge.UnsupportedPeripherals("JM", "", "").Contains("also plays on a pad"));
+        Check("header G = light gun, 4 = Team Player, L = Activator", NesEmulator.Sega.MdCartridge.UnsupportedPeripherals("JMG", "", "").Contains("light gun") && NesEmulator.Sega.MdCartridge.UnsupportedPeripherals("J4", "", "").Contains("Team Player") && NesEmulator.Sega.MdCartridge.UnsupportedPeripherals("J6L", "", "").Contains("Activator"));
+        Check("Lethal Enforcers (header says only J) gets the Justifier note", NesEmulator.Sega.MdCartridge.UnsupportedPeripherals("J", "GM T-95096-00", "LETHAL ENFORCERS").Contains("Justifier"));
+        Check("a plain 3/6-button game and the Codemasters all-letters field get no note", NesEmulator.Sega.MdCartridge.UnsupportedPeripherals("J6", "GM 00001009-00", "SONIC") == "" && NesEmulator.Sega.MdCartridge.UnsupportedPeripherals("OJKRPTBVFCA", "GM 00000000-00", "MICRO MACHINES") == "");
+        Check("a gun-only header says it may not be playable", NesEmulator.Sega.MdCartridge.UnsupportedPeripherals("G", "", "").Contains("may not be playable"));
     }
 
     private static void Keys()

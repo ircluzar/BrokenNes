@@ -123,6 +123,7 @@ internal static class Program
         if (args.Length > 0 && args[0].Equals("--state-audit", StringComparison.OrdinalIgnoreCase)) return StateAuditCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--alloc-probe", StringComparison.OrdinalIgnoreCase)) return AllocProbeCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--md-save-test", StringComparison.OrdinalIgnoreCase)) return Sega.MdSaveTest.Run(args);
+        if (args.Length > 0 && args[0].Equals("--md-restart-test", StringComparison.OrdinalIgnoreCase)) return Sega.MdRestartTest.Run(args);
         if (args.Length > 0 && args[0].Equals("--nes-save-test", StringComparison.OrdinalIgnoreCase)) return NesSaveTest.Run(args);
         if (args.Length > 0 && args[0].Equals("--md-render", StringComparison.OrdinalIgnoreCase)) return Sega.MdRenderCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--img-diff", StringComparison.OrdinalIgnoreCase)) return Sega.ImgDiffCli.Run(args);

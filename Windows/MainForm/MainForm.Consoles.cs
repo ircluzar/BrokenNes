@@ -570,7 +570,7 @@ namespace BrokenNes.Windows
         {
             byte[] rom = RomDetect.Unwrap(romData, romName, out string inner);
             var kind = RomDetect.Detect(rom, inner);
-            if (kind == null) throw new InvalidDataException(RomDetect.UnrecognisedMessage(inner, rom.Length));      // not a NES message from the NES loader: say what this file is not and what is played
+            if (kind == null) throw new InvalidDataException(RomDetect.UnrecognisedMessage(inner, rom.Length, rom));      // not a NES message from the NES loader: say what this file is not and what is played
             if (kind == ConsoleKind.Nes)
             {
                 if (kind == ConsoleKind.Nes && SelectedConsole != ConsoleKind.Nes) Helpers.ConfigHelper.Update(config, c => c.SelectedConsole = "nes");
@@ -618,7 +618,7 @@ namespace BrokenNes.Windows
         /// <summary>The part of starting a console session after the session exists (shared by the nano98 loading path).</summary>
         private void FinishStartSession(ConsoleKind console, IConsoleSession s, byte[] rom, string romName, string? romPath, bool start = true)
         {
-            session = s; sessionRom = rom; sessionRomName = romName; sessionFrames = 0; consoleNote = s.LoadNotice.Length > 0 ? "homemade DSP-1: firmware not found" : "";
+            session = s; sessionRom = rom; sessionRomName = romName; sessionFrames = 0; consoleNote = s.LoadNotice.Length == 0 ? "" : s.Console is ConsoleKind.Snes or ConsoleKind.WideMess ? "homemade DSP-1: firmware not found" : s.LoadNotice;   // the Genesis says its unsupported add-on (release 3)
             BugGameLoaded(rom, romName);   // the bug capture records the new game from its power-on
             currentRomPath = romPath ?? romName;
             Helpers.ConfigHelper.Update(config, c => c.SelectedConsole = Consoles.Key(console));
