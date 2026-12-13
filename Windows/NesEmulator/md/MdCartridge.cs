@@ -138,6 +138,9 @@ public sealed class MdCartridge
         // its own "SEGA" header looked like an unknown locked-on game and the cart went to the "NO WAY?" screen (md-fix-r2).
         SkAlone = Serial.StartsWith("GM MK-1563") && rom.Length == 0x200000;
         JCart = IsJCart(Serial, HeaderChecksum, rom.Length);
+        // Smart Mouse (unlicensed, Taiwan): a protection chip answers $55, $0F, $AA, $F0 at $400000/2/4/6; without it the game
+        // fades to black for good after the first death (it sets a flag at $FF1115 and blanks). Genplus-gx md_cart.c rom_database.
+        if (rom.Length == 0x80000 && HeaderChecksum == 0x0000 && ComputedChecksum == 0x1A28) ProtectionRegs = new byte[] { 0x55, 0x0F, 0xAA, 0xF0 };
 
         // Serial EEPROM: the header can say a cartridge has one (the SRAM header's type word $E840) but not which chip or how its two lines are wired, and several carts that have one say nothing at all;
         // MdEepromTable (by serial, header checksum and size) knows the ones this emulator has been checked against. A header that declares an EEPROM nobody can place is reported, not mapped as SRAM.
@@ -265,6 +268,18 @@ public sealed class MdCartridge
     /// <summary>The J-Cart word: idle pads' lines for the current TH (TH=1: C B R L D U released + TH; TH=0: Start A released, the two zero bits, D U released).</summary>
     public ushort ReadJCart() { byte lines = JCartTh ? (byte)0x7F : (byte)0x33; return (ushort)((lines & 0x3F) << 8 | lines & 0x7F); }
     public static bool IsJCartAddress(uint address) => (address & 0x3FFFFE) == 0x38FFFE;
+
+    /// <summary>Read-only protection registers at $400000, $400002, $400004, $400006 (unlicensed carts; null for the rest).</summary>
+    public readonly byte[]? ProtectionRegs;
+    /// <summary>A protection register's word (the byte on both halves of the bus), if <paramref name="address"/> is one.</summary>
+    public bool ReadProtection(uint address, out ushort value)
+    {
+        value = 0;
+        if (ProtectionRegs == null || address < 0x400000 || address > 0x400007) return false;
+        byte b = ProtectionRegs[(address >> 1) & 3];
+        value = (ushort)(b << 8 | b);
+        return true;
+    }
 
     /// <summary>A Sonic &amp; Knuckles cartridge with nothing locked on (see the constructor).</summary>
     public readonly bool SkAlone;
