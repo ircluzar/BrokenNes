@@ -16,6 +16,9 @@ internal static class Program
     private static int Main(string[] args)
     {
         NesEmulator.Systems.Consoles.WideMessEnabled = true;   // the WideMess console (docs/projects/widemess-spec.md): Workshop's runners and tests offer it
+        // BROKENNES_MD_SLOTSET="boot=790000;...": the Genesis experiment settings of --md-run --slot-set for every Workshop command (--romtest included), so a
+        // T1 run can be repeated with one (release3 L1: the power-on phase of Genplus-gx). Test tool only; the app never reads it.
+        if (Environment.GetEnvironmentVariable("BROKENNES_MD_SLOTSET") is { Length: > 0 } mdSlots) Sega.MdRunCli.ApplySlotSet(mdSlots);
         if (args.Length > 0 && args[0].Equals("--headless", StringComparison.OrdinalIgnoreCase))
         {
             return HeadlessRunner.Run(args);
