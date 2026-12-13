@@ -176,6 +176,12 @@ namespace BrokenNes
             }
             catch { return false; }
             var kind = RomDetect.Detect(rom, inner);
+            if (kind == null && RomDetect.UnsupportedSegaHardware(rom, inner) is { } addOn)
+            {
+                // a 32X cartridge or a Sega CD disc: said on the page, never handed to the NES loader (release 3, no silent fallback)
+                nesController.ErrorMessage = addOn; Status.Set(addOn); StateHasChanged();
+                return true;
+            }
             if (kind == null || kind == ConsoleKind.Nes)
             {
                 if (session != null) await StopSessionAsync();

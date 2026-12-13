@@ -100,6 +100,8 @@ public sealed class MdSession : IConsoleSession, IButcherHost
 
     public ConsoleKind Console => ConsoleKind.Genesis;
     public string Title => title;
+    /// <inheritdoc/>
+    public string LoadNotice => Board.Cart.PeripheralNote;
     public string Description =>
         $"Genesis {title} ({Board.Cart.Mapper}) | {Board.Region} {Board.Model} | CPU {cpuId} | PPU {ppuId} | APU {apuId}: {Board.Sound.CoreName}";
     public double FramesPerSecond { get; }
