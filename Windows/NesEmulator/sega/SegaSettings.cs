@@ -78,6 +78,11 @@ public static class SegaSettings
     {
         byte[] md = SegaRomFormat.NormalizeGenesis(rom);
         if (md.Length < 0x1F3) return SegaRegion.Ntsc;
+        // Some carts spell the market out over the whole field instead of using letters (Superman (E): "EUROPE"); read as letters, its 'U' made it NTSC and the game
+        // stopped at "only works with standard PAL systems". Genplus-gx reads these words too.
+        string field = System.Text.Encoding.ASCII.GetString(md, 0x1F0, Math.Min(16, md.Length - 0x1F0)).Trim('\0', ' ').ToUpperInvariant();
+        if (field.StartsWith("EUR")) return SegaRegion.Pal;
+        if (field.StartsWith("USA") || field.StartsWith("JAP")) return SegaRegion.Ntsc;
         bool j = false, u = false, e = false, any = false;
         for (int i = 0; i < 3; i++)
         {

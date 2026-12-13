@@ -32,6 +32,9 @@ const CASES = [
   ['md-sonic2', 'md', 'md/Sonic the Hedgehog 2 (JUE) [!].bin'],
   ['md-streetsofrage', 'md', 'md/Streets of Rage (JUE) (REV 00) [!].bin'],
   ['md-gunstar', 'md', 'md/Gunstar Heroes (E) [!].bin'],
+  ['md-comixzone', 'md', 'md/Comix Zone (4) [!].bin', {}, 'release 3: worst native on the i3'],
+  ['md-virtuaracing', 'md', 'md/Virtua Racing (U).bin', {}, 'release 3: SVP'],
+  ['md-sonic3', 'md', 'md/Sonic The Hedgehog 3 (U) [!].gen', {}, 'release 3'],
   ['md-sonic>fixs', 'md', 'md/Sonic the Hedgehog (JUE) [!].bin', { ppu: 'NES:FIXS' }, 'picture on PPU_FIXS'],
   ['md-sonic>nesapu', 'md', 'md/Sonic the Hedgehog (JUE) [!].bin', { apu: 'NES:FIX' }, 'sound on APU_FIX'],
 ];
