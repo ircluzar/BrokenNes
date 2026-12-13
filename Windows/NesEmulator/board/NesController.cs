@@ -104,9 +104,8 @@ namespace BrokenNes
                 }
                 else
                 {
-                    nes = null;
-                    CurrentRomName = "None";
-                    setStatus("No built-in ROMs available. Please upload a ROM.");
+                    nes = null;   // the idle screen (Emulator.IsIdle)
+                    CurrentRomName = ""; RomFileName = "";
                 }
             }
             setStatus($"Deleted ROM {key}.");
@@ -132,9 +131,8 @@ namespace BrokenNes
                 }
                 else
                 {
-                    nes = null;
-                    CurrentRomName = "None";
-                    setStatus("No built-in ROMs available. Please upload a ROM.");
+                    nes = null;   // the idle screen (Emulator.IsIdle)
+                    CurrentRomName = ""; RomFileName = "";
                 }
             }
             setStatus("Cleared uploaded ROMs.");
@@ -284,8 +282,8 @@ namespace BrokenNes
     public int FrameCount = 0;
     public DateTime LastFpsUpdate = DateTime.Now;
     public int LastFrameCount = 0;
-    public string RomFileName = "test.nes";
-    public string CurrentRomName = "None";
+    public string RomFileName = "";   // empty = no cartridge (the idle screen)
+    public string CurrentRomName = "";
     public string RomSearch = string.Empty;
     public int LastLoadedRomSize 
     { 

@@ -432,6 +432,8 @@ namespace BrokenNes
             // another ROM loses the save that was just made.
             await SaveBatteryNowAsync();
             await FlushSessionSaveAsync();
+            // no ROM named: the idle screen (Close Rom, a deleted ROM, ?rom= empty)
+            if (string.IsNullOrEmpty(Controller.RomFileName)) { await CloseRomAsync(); return; }
             // BrokenNes 2: a SNES / Game Boy ROM starts a console session instead of loading into the NES.
             if (Controller.UploadedRoms.TryGetValue(Controller.RomFileName, out var uploaded))
             {
@@ -485,7 +487,7 @@ namespace BrokenNes
                 () => StateHasChanged(),
                 async removed => await JS.InvokeVoidAsync("nesInterop.removeStoredRom", removed),
                 async rk => { Controller.RomFileName = rk; await LoadSelectedRomPublic(); },
-                () => Controller.GetDefaultBuiltInRomKey()
+                () => ""   // deleting the playing ROM goes to the idle screen, not another game
             );
         }
 
@@ -497,7 +499,7 @@ namespace BrokenNes
                 () => StateHasChanged(),
                 async k => await JS.InvokeVoidAsync("nesInterop.removeStoredRom", k),
                 async rk => { Controller.RomFileName = rk; await LoadSelectedRomPublic(); },
-                () => Controller.GetDefaultBuiltInRomKey(),
+                () => "",   // the idle screen
                 () => IsBuiltInSelected
             );
         }
@@ -543,6 +545,21 @@ namespace BrokenNes
         }
 
         public string GetDefaultBuiltInRomKeyPublic() => Controller.GetDefaultBuiltInRomKey();
+
+        /// <summary>Emulator > Close Rom (and the tool API's close): commit the game's saves, drop the cartridge or end the console session,
+        /// and show the idle screen (the null provider under the background), as the desktop's Close Rom does. Keeps running.</summary>
+        public async Task CloseRomAsync()
+        {
+            bool wasRunning = Controller.IsRunning;
+            if (wasRunning) await PauseEmulation();
+            await SaveBatteryNowAsync();
+            if (SessionActive) await StopSessionAsync();   // saves the session's battery (the clock is paused, so it stays paused)
+            EnterIdle();
+            try { await JS.InvokeVoidAsync("nesInterop.resetAudioTimeline"); } catch { }
+            Status.Set("No ROM loaded");
+            await StartEmulation();
+            StateHasChanged();
+        }
 
         // Open the hidden import dialog in the UI by clicking the input element via JS.
         public async Task TriggerRomImportDialogPublic()
@@ -647,7 +664,7 @@ namespace BrokenNes
             await LoadSelectedRomPublic();
             Status.Set($"Dropped {added} ROM(s)." + (archiveNote != null ? " " + archiveNote : ""));
             if (archiveNote != null) Controller.ErrorMessage = archiveNote;
-            if (!string.Equals(Controller.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase))
+            if (!IsIdle)
             {
                 try { await JS.InvokeVoidAsync("nesInterop.focusCorruptorPanel"); } catch {}
             }
@@ -707,7 +724,7 @@ namespace BrokenNes
             var target = nes;
             if (target == null) return;
             // The embedded placeholder is not a game and has no progress worth keeping.
-            if (string.Equals(nesController.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase)) return;
+            if (IsIdle) return;
 
             try { _batterySaveService.QueueAutosave(target); } catch (Exception ex) { Logger.LogWarning(ex, "Battery autosave failed"); }
         }
@@ -717,7 +734,7 @@ namespace BrokenNes
         {
             var target = nes;
             if (target == null) return;
-            if (string.Equals(nesController.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase)) return;
+            if (IsIdle) return;
             try { await _batterySaveService.SaveNowAsync(target); }
             catch (Exception ex) { Logger.LogWarning(ex, "Battery save failed"); }
         }
@@ -739,7 +756,7 @@ namespace BrokenNes
         {
             var target = nes;
             if (target == null) return null;
-            if (string.Equals(nesController.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase)) return null;
+            if (IsIdle) return null;
             try
             {
                 var report = await _batterySaveService.LoadForAsync(target);

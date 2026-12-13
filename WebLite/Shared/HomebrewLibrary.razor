@@ -181,7 +181,7 @@ else
         </li>
     };
 
-    // the uploaded / cached ROMs (the built-ins are test.nes, the static screen, and the library's own games)
+    // the uploaded / cached ROMs (the built-ins are the library's own games)
     private IEnumerable<BrokenNes.Models.RomOption> MyRoms() => Emu.FilteredRomOptionsPublic.Where(o => !o.BuiltIn);
 
     private bool IsCurrent(Build b) => b.LiteFile != null && (string.Equals(Emu.Controller.CurrentRomName, b.LiteFile, StringComparison.OrdinalIgnoreCase)

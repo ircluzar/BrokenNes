@@ -238,12 +238,10 @@ namespace BrokenNes
         public void Initialize()
         {
             // Content from OnInitialized
-            // test.nes MUST stay first: GetDefaultBuiltInRomKey() returns the first built-in and is
-            // the fallback target when an uploaded ROM is deleted. Display order is unaffected -
-            // FilteredRomOptions sorts built-ins first, then by label.
+            // No test.nes any more: with no cartridge Lite is idle (nes == null, no session) and shows the
+            // desktop's null provider (IdleFrame), like the desktop's idle screen. Deleting the playing ROM goes idle too.
             nesController.RomOptions = new()
             {
-                new RomOption{ Key="test.nes", Label="Test ROM (test.nes)", BuiltIn=true},
                 // Bundled homebrew, shipped with the emulator by its author: the current MMC3 build of VRUN
                 // (Homebrew/library.json lists it with the other consoles' games, the Homebrew Library panel).
                 new RomOption{ Key="vrun.nes", Label="VRUN: Corrupt the World", BuiltIn=true},
@@ -367,7 +365,7 @@ namespace BrokenNes
                         if (restored > 0) Status.Set($"Restored {restored} uploaded ROM(s).");
                     }
                     if (_selfRef != null) await JS.InvokeVoidAsync("nesInterop.initRomDragDrop", "rom-table", _selfRef);
-                    await LoadRomFromServer();
+                    if (string.IsNullOrEmpty(nesController.RomFileName)) EnterIdle(); else await LoadRomFromServer();
                     ApplySelectedCores();
                     if (_selfRef != null) await JS.InvokeVoidAsync("nesInterop.setMainRef", _selfRef);
                     if (_selfRef != null) await JS.InvokeVoidAsync("nesInterop.registerInput", _selfRef);
@@ -407,7 +405,7 @@ namespace BrokenNes
                     Logger.LogInformation("NES Emulator initialized successfully");
                     try { await JS.InvokeVoidAsync("nesInterop.ensureLayoutStyles"); } catch {}
                     try { await JS.InvokeVoidAsync("nesInterop.ensureAudioContext"); } catch {}
-                    if (nes != null && !nesController.IsRunning) { try { await StartEmulation(); } catch { } }
+                    if (!nesController.IsRunning) { try { await StartEmulation(); } catch { } }   // a game, or the idle screen (nes == null)
                     // Register visibility events for CLR throttling and general lifecycle
                     if (_selfRef != null) { try { await JS.InvokeVoidAsync("nesInterop.registerVisibility", _selfRef); } catch { } }
                 }
@@ -506,6 +504,7 @@ namespace BrokenNes
                 return Task.FromResult(new FramePayload { Framebuffer = null, Audio = null, SampleRate = 0 });
             }
             if (session is { } s) return Task.FromResult(RunSessionFrame(s));   // BrokenNes 2: SNES / Game Boy
+            if (nes == null) return Task.FromResult(IdleFrame());                 // no cartridge: the null provider
             var payload = RunFrameAndBuildPayload();
             return Task.FromResult(payload);
         }
@@ -516,8 +515,7 @@ namespace BrokenNes
                 return new FramePayload { Framebuffer = null, Audio = null, SampleRate = 0 };
             try
             {
-                bool autoStatic = string.Equals(nesController.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase) && !nesController.AutoStaticSuppressed;
-                nes.EnableStatic(autoStatic);
+                nes.EnableStatic(false);
                 nes.SetInputs(inputState, inputStateP2);
                 // one frame (three when fast-forwarding: RunFrames(3) is three RunFrame calls), each told to the bug capture first (D6; it returns at once when off)
                 int runs = nesController.FastForward ? 3 : 1;
@@ -806,9 +804,7 @@ namespace BrokenNes
         {
             try
             {
-                if (nes == null)
-                {
-                    nesController.ErrorMessage = "NES emulator not initialized"; return; }
+                // nes == null with no session is the idle screen (IdleFrame): it runs like a game, so no error
                 try { await JS.InvokeVoidAsync("nesInterop.ensureAudioContext"); } catch {}
                 Logger.LogInformation("Starting emulation");
                 nesController.IsRunning = true; nesController.ErrorMessage = SessionActive ? SessionLoadNotice : (nes?.UnsupportedMapperMessage ?? ""); Status.Set(nesController.ErrorMessage != "" ? nesController.ErrorMessage : "Emulation running...");
@@ -889,6 +885,32 @@ namespace BrokenNes
         /// <summary>The first NES of the page: on the stored sound core, else the stock FIX one (the desktop's default cores since 2026-09-25). A bare NES starts on
         /// the frozen FMC sound core, and the ROM load copies the running core into the selection, so Lite ran every NES game on APU_FMC (whose state load resyncs
         /// the audio: a loaded state did not continue sample for sample) and never applied a stored sound core. Later ROM loads keep the running core (LoadROM).</summary>
+        // ------------------------------------------------------------------ the idle screen (no cartridge), like the desktop's
+        /// <summary>True when no game is loaded: no NES cartridge and no console session. The page shows the selected null provider
+        /// (Config > Null Providers) under the selected background (Config > Backgrounds), the desktop's idle screen.</summary>
+        public bool IsIdle => nes == null && session == null;
+        private byte[]? idleBuffer; private int idleFrameCounter;
+
+        /// <summary>One idle frame: the shared null provider (NullProviderRegistry, the desktop's NES.GetFrameBuffer static path) drawn into a 256x240 RGBA buffer. No CPU, no sound.</summary>
+        private FramePayload IdleFrame()
+        {
+            idleBuffer ??= new byte[256 * 240 * 4];
+            try { NesEmulator.NullProviders.NullProviderRegistry.GetProvider(NesEmulator.NES.PreferredNullProvider).GenerateFrame(idleBuffer, idleFrameCounter++); } catch { }
+            nesController.framebuffer = idleBuffer;
+            nesController.FrameCount++;
+            return new FramePayload { Framebuffer = idleBuffer, Audio = null, SampleRate = 0 };
+        }
+
+        /// <summary>Drop the cartridge and show the idle screen (start-up with no ROM, Emulator > Close Rom, deleting the playing ROM). The caller
+        /// commits saves first (CloseRomAsync does); the clock keeps running so the null provider animates.</summary>
+        private void EnterIdle()
+        {
+            nes = null;
+            nesController.CurrentRomName = ""; nesController.RomFileName = ""; nesController.LastLoadedRomSize = 0;
+            nesController.ErrorMessage = ""; nesController.RuntimeCpuCoreOverride = null;
+            try { BuildMemoryDomains(); } catch { }
+        }
+
         private NesEmulator.NES NewNes()
         {
             var n = new NesEmulator.NES();
@@ -1100,7 +1122,7 @@ namespace BrokenNes
                 Status.Set($"ROM '{nesController.RomFileName}' loaded successfully!"); nesController.ErrorMessage = "";
                 if (nes.UnsupportedMapperMessage is { } um) { nesController.ErrorMessage = um; Status.Set(um); }
                 if (batteryNotice != null) Status.Set(batteryNotice);
-                if (!string.Equals(nesController.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase)) { try { await JS.InvokeVoidAsync("nesInterop.focusCorruptorPanel"); } catch {} }
+                try { await JS.InvokeVoidAsync("nesInterop.focusCorruptorPanel"); } catch {}
                 if (nesController.HasBooted && wasRunning) { await StartEmulation(); }
                 StateHasChanged();
             }

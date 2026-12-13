@@ -53,8 +53,8 @@ namespace BrokenNes.Services
             });
             _lite.MapGet("/api/emulator/current-rom", () =>
             {
-                // the idle screen (test.nes under the background + null provider) is "no ROM", like the desktop's isTestRom
-                bool idle = string.IsNullOrEmpty(emu.Controller.CurrentRomName) || string.Equals(emu.Controller.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase);
+                // the idle screen (no cartridge: the null provider under the background) is "no ROM", like the desktop's isTestRom
+                bool idle = emu.IsIdle;
                 return ToolResults.Ok(new { success = true, path = emu.Controller.CurrentRomName, name = emu.Controller.CurrentRomName, isTestRom = idle, romLoaded = !idle });
             });
             _lite.MapPost("/api/ui/show-menu", () => ToolResults.Ok(new { success = true }));
@@ -86,8 +86,9 @@ namespace BrokenNes.Services
             _lite.MapPost("/api/emulator/null-provider", async (ToolContext c) =>
             {
                 var f = await c.Request.ReadFromJsonAsync<NameBody>();
-                if (string.IsNullOrWhiteSpace(f?.Name) || emu.Controller.nes == null) return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
-                emu.Controller.nes.SetNullProvider(f!.Name!);
+                if (string.IsNullOrWhiteSpace(f?.Name)) return ToolResults.BadRequest(new { success = false, error = "Invalid request" });
+                NesEmulator.NES.PreferredNullProvider = f!.Name!;   // the idle screen draws this one (Emulator.IdleFrame)
+                emu.Controller.nes?.SetNullProvider(f!.Name!);
                 return ToolResults.Ok(new { success = true, name = f.Name });
             });
             _lite.MapPost("/api/emulator/load-builtin-rom", async (ToolContext c) =>

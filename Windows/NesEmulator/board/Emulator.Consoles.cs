@@ -236,7 +236,7 @@ namespace BrokenNes
             FarmDetach();
             session.Dispose();
             session = null; sessionRom = null; sessionLastSave = null;
-            nesController.CurrentRomName = nes?.RomName ?? "test.nes";
+            nesController.CurrentRomName = nes?.RomName ?? "";   // no NES cartridge under the session: the idle screen
             SessionSpeedNote = ""; slowSeconds = 0;
             try { await JS.InvokeVoidAsync("nesInterop.setSessionFps", 0.0); } catch { }   // the NES paces at 60 again
             try { await JS.InvokeVoidAsync("nesInterop.setTouchLayout", Consoles.Key(ActiveConsole)); } catch { }

@@ -10,6 +10,8 @@
 //   - DesktopOnly items are greyed and tagged "Desktop app";
 //   - the idle screen: the #bn-bg background canvas is drawn behind the picture, Config > Backgrounds changes it, Config > Null Providers
 //     changes what the idle picture shows;
+//   - no cartridge at idle: at start-up the bar names no ROM (no test.nes underneath), and Emulator > Close Rom on a running game goes back
+//     to the same idle screen (no ROM, the null provider animating), not to a placeholder ROM;
 //   - the phone width (400 px): the hamburger opens a drawer with the same menus, a menu opens as a bottom sheet.
 // The desktop side of the same check is GET /api/menu (unmatched and missing must be empty): UAT/entrypoints/menu-model-desktop.ps1.
 import fs from 'node:fs';
@@ -131,6 +133,8 @@ try {
 
   // 3. the idle screen: the background canvas and the null provider
   const bg0 = await page.eval(`(() => { const c = document.getElementById('bn-bg'); if (!c) return null; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 4 * 97) s += d[i] + d[i + 1] + d[i + 2]; return { w: c.width, h: c.height, sum: s, bg: c.dataset.bg, rom: document.querySelector('.am-now')?.innerText || '' }; })()`);
+  const now0 = await page.eval(`document.querySelector('.am-now')?.innerText || ''`);
+  check('idle-no-rom', 'start-up is idle: no cartridge loaded (the bar names no ROM, no test.nes)', !now0.includes('\u00b7') && !/test\.nes/i.test(now0), now0);
   check('background', 'the default background (Gradient (Default)) is drawn behind the picture', bg0 && bg0.w > 100 && bg0.sum > 0, JSON.stringify(bg0));
   await page.eval(`window.__openTop('config')`);
   await page.eval(`document.querySelector('#am-panel [data-node="config.backgrounds"]').click()`);
@@ -157,6 +161,24 @@ try {
   await page.eval(`window.__openTop('console')`); await sleep(200);
   await shot(page, 'lite-1280-menu-console.png');
   await page.eval(`window.__closeMenu()`);
+
+  // 3b. Close Rom: a running game goes back to the idle screen, no cartridge
+  {
+    const gp = await lab.open('/?rom=vrun.nes', { timeout: 240000 });
+    await gp.waitFor(`/vrun\\.nes/i.test(document.querySelector('.am-now')?.innerText || '')`, 120000);
+    await gp.eval(WALK);
+    await sleep(1500);
+    const cr = await gp.eval(`(async () => { await window.__openTop('emulator'); const b = document.querySelector('#am-panel [data-node="emulator.close-rom"]'); const was = b ? !b.disabled && !b.classList.contains('am-unavail') : false; b?.click(); await new Promise(r => setTimeout(r, 1500)); return { was, now: document.querySelector('.am-now')?.innerText || '' }; })()`);
+    const r2 = await gp.eval(`(() => { const r = document.getElementById('nes-canvas').getBoundingClientRect(); return { x: Math.round(r.x + 20), y: Math.round(r.y + 40), width: Math.round(r.width - 40), height: Math.round(r.height - 60) }; })()`);
+    const hh = async () => { const b = await gp.shot(null, r2); let h = 0; for (let i = 0; i < b.length; i++) h = (Math.imul(h, 31) + b[i]) >>> 0; return h; };
+    const c1 = await hh(); await sleep(400); const c2 = await hh();
+    check('close-rom-idle', 'Emulator > Close Rom on VRUN goes to the idle screen: no ROM named, the null provider animates', cr.was && !cr.now.includes('\u00b7') && c1 !== c2, JSON.stringify({ ...cr, animates: c1 !== c2 }));
+    await gp.eval(`window.__openTop('emulator')`); await sleep(300);
+    const dis = await gp.eval(`(() => { const b = document.querySelector('#am-panel [data-node="emulator.close-rom"]'); return b ? (b.disabled || b.classList.contains('am-unavail')) : null; })()`);
+    check('close-rom-greyed', 'at idle, Close Rom is greyed (nothing to close)', dis === true, String(dis));
+    await shot(gp, 'lite-1280-closed-idle.png');
+    await gp.close?.();
+  }
 
   // 4. phone width: the hamburger drawer and a bottom sheet
   await lab.cdp.send('Emulation.setDeviceMetricsOverride', { width: 400, height: 860, deviceScaleFactor: 2, mobile: true });

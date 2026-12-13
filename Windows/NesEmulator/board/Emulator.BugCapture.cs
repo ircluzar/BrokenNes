@@ -50,7 +50,7 @@ namespace BrokenNes
         {
             var n = nes;
             if (n == null || (!BugCaptureEnabled && !bugRing.Attached)) return;
-            if (string.Equals(n.RomName, "test.nes", StringComparison.OrdinalIgnoreCase)) { if (bugRing.Attached) { bugRing.Detach(); bugAttachedTo = null; } return; }
+            if (string.IsNullOrEmpty(n.RomName) || string.Equals(n.RomName, "test.nes", StringComparison.OrdinalIgnoreCase)) { if (bugRing.Attached) { bugRing.Detach(); bugAttachedTo = null; } return; }
             if (!ReferenceEquals(bugAttachedTo, n) || n.RomLoads != bugAttachedLoads) { bugPowerOn = true; n.StateLoaded = () => BugBreak("a state was loaded"); }
             if (!BugPrepare(n, n.RomLoads, () => BugCaptureSource.For(n), n.GetAudioSampleRate(), 60.0)) return;
             bugRing.Frame(inputState, inputStateP2);

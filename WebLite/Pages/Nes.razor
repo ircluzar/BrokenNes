@@ -67,7 +67,7 @@
         {
         <div class="quick-controls btn-toolbar gap-2 flex-wrap justify-content-center mb-3" role="toolbar">
             <div class="btn-group">
-                <button class="btn btn-success ctrl-btn" @onclick="(()=>emu!.StartAsync())" disabled="@(emu!.Controller.IsRunning || emu!.Controller.nes == null)" title="Start (Play)" aria-label="Start">
+                <button class="btn btn-success ctrl-btn" @onclick="(()=>emu!.StartAsync())" disabled="@(emu!.Controller.IsRunning || (emu!.Controller.nes == null && !emu!.IsIdle))" title="Start (Play)" aria-label="Start">
                     <svg viewBox="0 0 100 100" class="ctrl-ico play" role="img" focusable="false"><polygon points="28,18 82,50 28,82" /></svg>
                 </button>
                 <button class="btn btn-warning ctrl-btn" @onclick="(()=>emu!.PauseAsync())" disabled="@(!emu!.Controller.IsRunning)" title="Pause" aria-label="Pause">
@@ -96,7 +96,7 @@
                     }
                     <span class="badge bg-dark-subtle text-dark me-1">State: @(emu!.Controller.IsRunning ? "Running" : "Paused")</span>
                     <span class="badge bg-dark-subtle text-dark me-1">@emu!.ActiveConsoleName</span>
-                    <span class="badge bg-dark-subtle text-dark me-1">ROM: <strong>@(string.Equals(emu!.Controller.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase) ? "(none)" : emu!.Controller.CurrentRomName)</strong></span>
+                    <span class="badge bg-dark-subtle text-dark me-1">ROM: <strong>@(emu!.IsIdle ? "(none)" : emu!.Controller.CurrentRomName)</strong></span>
                     <span class="badge bg-dark-subtle text-dark">Size: @NesController.FormatSize(emu!.Controller.LastLoadedRomSize)</span>
                     @if (emu!.ActiveConsole == ConsoleKind.Nes) { <span class="badge bg-dark-subtle text-dark ms-1">SF Core: @emu!.ActiveSfCoreDisplay</span> }
                     @if (emu!.SoundFontLayering == true)

@@ -84,7 +84,7 @@
 
     private bool IsNes => Emu.ActiveConsole == ConsoleKind.Nes;
     private bool Loaded => Emu.Controller.nes != null || Emu.SessionActive;
-    private bool IsIdle => string.Equals(Emu.Controller.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase);
+    private bool IsIdle => Emu.IsIdle;
 
     private bool TopVisible(MenuNode m) => m.Id switch
     {
@@ -282,7 +282,7 @@
         {
             ["emulator.load-rom"] = new(() => Emu.TriggerRomImportDialogPublic(), Hint: "Pick a ROM file from this device"),
             ["emulator.homebrew-library"] = new(() => OnRomManager.InvokeAsync()),
-            ["emulator.close-rom"] = new(() => Emu.LoadRomByKeyAsync("test.nes"), Disabled: () => IsIdle, Hint: "Back to the idle screen (Config > Null Providers, Config > Backgrounds)"),
+            ["emulator.close-rom"] = new(() => Emu.CloseRomAsync(), Disabled: () => IsIdle, Hint: "Back to the idle screen (Config > Null Providers, Config > Backgrounds)"),
             ["emulator.pause"] = new(() => Emu.TogglePauseAsync(), Disabled: () => !Loaded),
             ["emulator.reset"] = new(() => Emu.ResetAsyncFacade(), Disabled: () => !Loaded),
             ["emulator.quick-load"] = new(() => Emu.LoadStateAsyncPublic(), Disabled: () => !Loaded, Hint: "The quick slot kept in this browser"),
