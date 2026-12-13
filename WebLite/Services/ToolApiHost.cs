@@ -51,7 +51,12 @@ namespace BrokenNes.Services
                 bool loaded = emu.Controller.nes != null || emu.SessionActive;
                 return ToolResults.Ok(new { success = true, valid = loaded, romName = emu.Controller.CurrentRomName });
             });
-            _lite.MapGet("/api/emulator/current-rom", () => ToolResults.Ok(new { success = true, path = emu.Controller.CurrentRomName, name = emu.Controller.CurrentRomName }));
+            _lite.MapGet("/api/emulator/current-rom", () =>
+            {
+                // the idle screen (test.nes under the background + null provider) is "no ROM", like the desktop's isTestRom
+                bool idle = string.IsNullOrEmpty(emu.Controller.CurrentRomName) || string.Equals(emu.Controller.CurrentRomName, "test.nes", StringComparison.OrdinalIgnoreCase);
+                return ToolResults.Ok(new { success = true, path = emu.Controller.CurrentRomName, name = emu.Controller.CurrentRomName, isTestRom = idle, romLoaded = !idle });
+            });
             _lite.MapPost("/api/ui/show-menu", () => ToolResults.Ok(new { success = true }));
             _lite.MapPost("/api/ui/hide-menu", () => ToolResults.Ok(new { success = true }));
             _lite.MapPost("/api/navigation/go-to-emulator", async () =>
