@@ -128,3 +128,9 @@ call was quick and dirty first, with a smoke test only.
 | LX-2 | P3 | **Most BrokenDev and UAT PowerShell scripts call Windows `.exe` paths** (`Workshop/bin/Release/net10.0-windows/...`). Only `UAT/wav-compare.ps1` has been checked on Linux. `BrokenDev/doctor.ps1` requires Windows. | Let the scripts find `Workshop/cli.sh` (or `bin-cli/.../BrokenNes.Workshop.dll`) when `$IsLinux`. | 2026-11-01, `260febe0` | open |
 | LX-4 | P3 | **A tag called `main`** (an old commit, `86787591`, 2026-03-31) shares its name with the `main` branch. Tools that resolve `main` can pick the tag, and a cloud session's branch was once cut from it, so it started 956 commits behind. It does not change what GitHub visitors see (the default branch is the `main` branch). | With push access: `git fetch origin refs/tags/main:refs/tags/main`, then `git push origin refs/tags/main:refs/tags/v1-final-2026-03-31`, then `git push origin :refs/tags/main`. Cloud sessions can only push their own branch. | 2026-11-01, setup | open (do later) |
 | LX-3 | P3 | **The Windows-only modes can't be checked here:** `WorkshopForm`, `--snes`, `--gb`, `--input-test` and the desktop app. Changes to them are compile-checked only (`-p:EnableWindowsTargeting=true`). | Needs a Windows runner (local or CI). | 2026-11-01, `260febe0` | open |
+
+## Genesis SVP / Virtua Racing (`Windows/NesEmulator/md/MdSvp.cs`)
+
+- **SVP-1 Licence.** The SVP is ported from Genesis Plus GX (non-commercial licence). Commercial builds need a clean-room rewrite. Priority: before any commercial release. Status: open.
+- **SVP-2 Speedometer needle dashed.** The in-race speedometer needle draws dashed where BizHawk draws it solid. Likely a missing pixel in the SSP line-draw path or DRAM-to-VRAM DMA timing. Status: open, not fixed.
+- **SVP-3 One-frame input offset vs BizHawk.** Virtua Racing movies read input one frame off compared with BizHawk. Status: open, not fixed.
