@@ -47,6 +47,8 @@
 @media (max-width: 420px) { .am-knobs ::deep .bnc-plate { transform-origin: top center; } }
 /* shared-model items this app can't run: greyed with a tag (never hidden) - "Desktop app" or "Not yet" */
 .am-tag { margin-left: auto; flex: 0 0 auto; font-size: .68rem; padding: 1px 6px; border: 1px solid var(--bn-line); border-radius: 999px; color: var(--bn-dim); white-space: nowrap; }
+/* the desktop's shortcut key text at the right of a row (AppMenu.Accel) */
+.am-key { margin-left: auto; padding-left: 24px; flex: 0 0 auto; font-size: .75rem; color: var(--bn-dim); white-space: nowrap; }
 .am-row.am-unavail .am-text { color: #5d6b78; }
 .am-top.am-top-unavail { color: var(--bn-dim); }
 @media (min-width: 768px) { .am-tops { overflow-x: auto; scrollbar-width: none; } }

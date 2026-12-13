@@ -102,6 +102,8 @@
                 lm._wideMq = window.matchMedia('(min-width: 768px)');
                 lm._wideMq.addEventListener('change', e => { lm._ref && lm._ref.invokeMethodAsync('SetWide', e.matches).catch(() => { }); });
                 lm._installKeys();
+                lm._installAccel();
+                lm._installDrop();
             }
             return lm._wideMq.matches;
         },
@@ -193,6 +195,29 @@
                 else { const t = lm._tops()[0]; if (t) { lm._kbd(true); t.focus(); } }
             }, true);
             document.addEventListener('mousedown', e => { if (!e.target.closest || !e.target.closest('#am-panel, #app-menu')) lm._kbd(false); }, true);
+        },
+        // ---- the desktop's window title (AppMenu.WindowTitle) ----
+        setTitle(t) { if (t) document.title = t; },
+        // ---- the desktop's menu shortcut keys Lite binds (AppMenu.Accel: node id -> "Ctrl+Shift+S"); browser-reserved keys are not in it ----
+        setAccel(map) { lm._accel = {}; for (const id in (map || {})) lm._accel[String(map[id]).toLowerCase()] = id; },
+        _combo(e) {
+            let k = e.key; if (!k || k === 'Control' || k === 'Shift' || k === 'Alt' || k === 'Meta') return '';
+            if (k.length === 1) k = k.toUpperCase();
+            return ((e.ctrlKey ? 'ctrl+' : '') + (e.shiftKey ? 'shift+' : '') + (e.altKey ? 'alt+' : '') + k).toLowerCase();
+        },
+        _installAccel() {
+            document.addEventListener('keydown', e => {
+                if (!lm._accel || e.repeat || e.metaKey) return;
+                const id = lm._accel[lm._combo(e)]; if (!id) return;
+                const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+                e.preventDefault(); e.stopPropagation();
+                lm._ref && lm._ref.invokeMethodAsync('RunShortcut', id).catch(() => { });
+            }, true);
+        },
+        // ---- like the desktop window: a ROM file dropped anywhere on the page loads and runs (Emulator.OnRomsDropped) ----
+        _installDrop() {
+            const ni = window.nesInterop; if (!ni || !ni.initRomDragDrop) { setTimeout(lm._installDrop, 500); return; }
+            ni.initRomDragDrop(document.body, null);
         },
         isNarrow() { return window.matchMedia('(max-width: 767px)').matches; },
         // the shared menu tree (AppMenuModel) and the ids Lite runs, for the menu check (UAT/lite/test-lite-menubar.mjs)

@@ -179,6 +179,7 @@ else if (open != null)
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (wide && open != null) { try { await JS.InvokeVoidAsync("liteMenu.place"); } catch { } }
+        { var t = WindowTitle; if (t != shownTitle) { shownTitle = t; try { await JS.InvokeVoidAsync("liteMenu.setTitle", t); } catch { } } }
         if (open == "volume") { try { await JS.InvokeAsync<bool>("liteMenu.mountKnobs", "am-volume-knobs", "volume", volume); } catch { } }
         if (Showing("speed-control"))
         {
@@ -192,6 +193,7 @@ else if (open != null)
             try { wide = await JS.InvokeAsync<bool>("liteMenu.watchWide", selfRef); } catch { }
             try { recents = (await JS.InvokeAsync<string[]>("liteMenu.recents")).ToList(); } catch { }
             try { await JS.InvokeVoidAsync("liteMenu.setModel", ModelJson(), RunnableIds.ToArray()); } catch { }
+            try { await JS.InvokeVoidAsync("liteMenu.setAccel", Accel); } catch { }
             try { muted = await JS.InvokeAsync<bool>("liteMenu.isMuted"); } catch { }
             try { await JS.InvokeVoidAsync("liteMenu.applyStored"); } catch { }
             try { var sp = await JS.InvokeAsync<double>("liteMenu.getSpeed"); if (Math.Abs(sp - 1) > 0.01) await Emu.SetEmulationSpeed(sp); } catch { }
@@ -339,7 +341,7 @@ else if (open != null)
     {
         int lv = curLevel;
         <button type="button" role="@(check.HasValue ? "menuitemcheckbox" : "menuitem")" aria-checked="@(check.HasValue ? (check.Value ? "true" : "false") : null)" class="am-row @(check == true ? "am-checked" : "") @Keep" id="@id" data-node="@node" data-mn="@(mn != null ? MnKey(mn) : null)" disabled="@disabled" title="@hint" @onclick="(() => { clickLevel = lv; return Do(act, close); })">
-            <span class="am-tick">@(check == true ? "✓" : "")</span><span class="am-text">@(mn != null ? Mn(mn) : (RenderFragment)(b => b.AddContent(0, text)))</span>
+            <span class="am-tick">@(check == true ? "✓" : "")</span><span class="am-text">@(mn != null ? Mn(mn) : (RenderFragment)(b => b.AddContent(0, text)))</span>@if (node != null && Accel.TryGetValue(node, out var acc)) { <span class="am-key">@acc</span> }
         </button>
     };
     private RenderFragment Sub(string text, string pageId, bool disabled = false, string? id = null, string? node = null, string? mn = null) => __builder =>
@@ -364,6 +366,40 @@ else if (open != null)
     private RenderFragment Note(string text) => __builder => { <div class="am-note">@text</div> };
 
     private static Task Done => Task.CompletedTask;
+
+    /// <summary>The desktop's menu shortcut keys (MainForm.Initialization.cs / BugCapture.cs) that Lite binds too: shown at the right of the row like the
+    /// desktop's ShortcutKeys, and run by liteMenu's key handler through RunShortcut. Keys the browser keeps for itself (Ctrl+O, Ctrl+R, F5, F11, F12,
+    /// Alt+F4) are not bound: an open question (C:/BrokenNes-work/litealign/DIFFS.md).</summary>
+    public static readonly Dictionary<string, string> Accel = new()
+    {
+        ["emulator.quick-save"] = "F7",
+        ["emulator.load-state"] = "Ctrl+Shift+L",
+        ["emulator.save-state"] = "Ctrl+Shift+S",
+        ["emulator.capture-bug"] = "F9",
+        ["display.fullscreen"] = "Alt+Enter",
+    };
+    /// <summary>A shortcut key (liteMenu._installKeys): runs the item as a click would, only when the item is shown and live, like the desktop.</summary>
+    [JSInvokable] public async Task<bool> RunShortcut(string id)
+    {
+        if (!Accel.ContainsKey(id) || !ItemVisible(new MenuNode(id, id)) || !Handlers.TryGetValue(id, out var a) || (a.Disabled?.Invoke() ?? false)) return false;
+        if (a.Close) Close();
+        try { await a.Run(); } catch (Exception ex) { Console.WriteLine("[AppMenu] " + ex.Message); }
+        await InvokeAsync(StateHasChanged);
+        return true;
+    }
+
+    /// <summary>The desktop's window title (MainForm.UpdateConsoleTitle): "BrokenNes 2 - console - game", or "- Emulator > Load ROM" with no game.</summary>
+    private string WindowTitle
+    {
+        get
+        {
+            var rom = IsIdle ? "" : Emu.Controller.CurrentRomName ?? "";
+            if (string.Equals(rom, "test.nes", StringComparison.OrdinalIgnoreCase)) rom = "";
+            var game = rom.Length > 0 ? System.IO.Path.GetFileNameWithoutExtension(rom) : "";
+            return game.Length > 0 ? $"BrokenNes 2 Lite - {Emu.ActiveConsoleName} - {game}" : $"BrokenNes 2 Lite - {Emu.ActiveConsoleName} - Emulator > Load ROM";
+        }
+    }
+    private string? shownTitle;
 
     // the DOM ids Lite had before the shared tree (kept so pages, tests and docs that use them keep working)
     private static readonly Dictionary<string, string> Alias = new()

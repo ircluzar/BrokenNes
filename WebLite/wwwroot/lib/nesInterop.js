@@ -1937,13 +1937,18 @@ window.nesInterop = {
             console.log('[NES] Migrated', keys.length, 'legacy ROM(s) from localStorage to IndexedDB');
         } catch (e){ console.warn('ROM migration failed', e); }
     },
+    // elementId: an id or an element (liteMenu passes document.body: a drop anywhere, like the desktop window); dotNetRef null = the Emulator (setMainRef)
     initRomDragDrop: function(elementId, dotNetRef){
-        const el = document.getElementById(elementId);
-        if (!el) return;
+        const el = typeof elementId === 'string' ? document.getElementById(elementId) : elementId;
+        if (!el || el._bnRomDrop) return;
+        el._bnRomDrop = true;
+        const isFiles = e => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'));
         const highlight = (on)=>{ el.classList.toggle('drag-over', !!on); };
-        ['dragenter','dragover'].forEach(evt=>el.addEventListener(evt, e=>{ e.preventDefault(); e.stopPropagation(); highlight(true);}));
-        ['dragleave','drop'].forEach(evt=>el.addEventListener(evt, e=>{ e.preventDefault(); e.stopPropagation(); if(evt==='dragleave') highlight(false);}));
+        ['dragenter','dragover'].forEach(evt=>el.addEventListener(evt, e=>{ if (!isFiles(e)) return; e.preventDefault(); e.stopPropagation(); highlight(true);}));
+        ['dragleave','drop'].forEach(evt=>el.addEventListener(evt, e=>{ if (!isFiles(e)) return; e.preventDefault(); e.stopPropagation(); if(evt==='dragleave') highlight(false);}));
         el.addEventListener('drop', async (e)=>{
+            if (!isFiles(e)) return;
+            const ref = dotNetRef || window.nesInterop._mainRef;
             highlight(false);
             const dt = e.dataTransfer;
             if (!dt || !dt.files) return;
@@ -1961,8 +1966,8 @@ window.nesInterop = {
                     try { await window.nesInterop.saveRom(f.name, base64); } catch {}
                 } catch {}
             }
-            if (results.length && dotNetRef){
-                try { dotNetRef.invokeMethodAsync('OnRomsDropped', results); } catch(e){ console.warn('OnRomsDropped invoke fail', e);}        
+            if (results.length && ref){
+                try { ref.invokeMethodAsync('OnRomsDropped', results); } catch(e){ console.warn('OnRomsDropped invoke fail', e);}        
             }
         });
     },
