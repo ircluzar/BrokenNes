@@ -738,14 +738,16 @@
     // display:none, so they stay in innerText and in the info tooltip.
     private RenderFragment PlayerBar => __builder =>
     {
-        bool running = emu!.Controller.IsRunning;
-        bool canPlay = !(emu!.Controller.nes == null && !emu!.IsIdle);
-        bool noGame = emu!.Controller.nes == null;
+        // Idle (no game, the idle picture is what runs): play / reset / fast-forward show the stopped look and are greyed, like the desktop
+        bool idle = emu!.IsIdle;
+        bool running = emu!.Controller.IsRunning && !idle;
+        bool noGame = idle || emu!.Controller.nes == null;
+        bool canPlay = !noGame;
         string rom = emu!.IsIdle ? "(none)" : emu!.Controller.CurrentRomName;
         string tip = $"{emu!.ActiveConsoleName} - ROM: {rom}\nState: {(running ? "Running" : "Paused")}  FPS: {emu!.Controller.Fps:F1}\nSize: {NesController.FormatSize(emu!.Controller.LastLoadedRomSize)}"
                      + (emu!.ActiveConsole == ConsoleKind.Nes ? $"\nSF Core: {emu!.ActiveSfCoreDisplay}" : "");
         <span class="pb-group" role="toolbar" aria-label="Player controls" id="pb-controls">
-            <button type="button" class="pb-btn @(running ? "pb-on" : "")" id="pb-play" title="@(running ? "Pause" : "Start")" aria-label="@(running ? "Pause" : "Start")" disabled="@(!running && !canPlay)"
+            <button type="button" class="pb-btn @(running ? "pb-on" : "")" id="pb-play" title="@(running ? "Pause" : "Start")" aria-label="@(running ? "Pause" : "Start")" disabled="@(noGame || (!running && !canPlay))"
                     @onclick="(() => running ? emu!.PauseAsync() : emu!.StartAsync())">
                 @if (running) { <svg viewBox="0 0 100 100" aria-hidden="true"><rect x="24" y="18" width="18" height="64" rx="4" /><rect x="58" y="18" width="18" height="64" rx="4" /></svg> }
                 else { <svg viewBox="0 0 100 100" aria-hidden="true"><polygon points="28,16 84,50 28,84" /></svg> }

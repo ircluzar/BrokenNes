@@ -266,6 +266,11 @@ try {
     }
     await lab.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
     await sleep(600);
+    // no game loaded: the idle picture runs, but the bar shows the stopped look and greys play / reset / fast-forward (2026-12-13)
+    const idleBar = await lp.eval(`(() => { const b = id => document.getElementById(id); return { idle: b('screen-shell').classList.contains('is-idle'), play: b('pb-play').title,
+      dis: ['pb-play', 'pb-reset', 'pb-ff'].map(id => b(id).disabled), fsOk: !b('pb-fs').disabled, running: document.body.innerText.includes('State: Running') }; })()`);
+    check('idle-controls', 'no game: play shows Start (not Pause), play / reset / fast-forward are greyed, fullscreen stays usable, state is not Running',
+      idleBar.idle && idleBar.play === 'Start' && idleBar.dis.every(Boolean) && idleBar.fsOk && !idleBar.running, JSON.stringify(idleBar));
     // the library is the way to VRUN: Webmodules > Homebrew Library, the VRUN series, the NES build
     await lp.eval(WALK);
     await lp.eval(`(async () => { await window.__openTop('webmodules'); document.getElementById('am-wm-homebrew')?.click(); })()`); await sleep(800);
