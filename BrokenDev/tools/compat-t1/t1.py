@@ -769,7 +769,8 @@ def check_console(rec, console, minutes, keep_dir):
         # see MD_INPUT_TOL: the same BizHawk pictures, BrokenNes played with its script one frame earlier
         first = dict(grade=out["grade"], tags=out["tags"], why=out["why"], summary=out.get("summary"))
         p3 = con_run(rom, console, end + 1, bn_at, os.path.join(work, "bn_m1"), shift_script(script, MD_INPUT_LAG - 1))
-        if p3["code"] == 0 and not p3["timeout"]:
+        p3["ok"] = p3["code"] == 0 and not p3["timeout"]
+        if p3["ok"]:
             kd2 = keep_dir + "_m1"
             os.makedirs(kd2, exist_ok=True)
             cmp2 = compare_rows(cps, p3["pngs"], m["pics"], kd2)
