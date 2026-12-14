@@ -34,10 +34,11 @@ Sweep of 2026-12-12 (main faf51151), with the SNES re-checked on bfdf0427.
   (48 Mbit ExHiROM), not a retail dump. Black screen.
 - **M.A.C.S. Basic Rifle Simulator** (Broken): needs a Super Scope. It waits on the title screen for a
   trigger pull. The Super Scope is not supported.
-- **The Blues Brothers** (Broken): interlaced text is drawn from one field, so letters are half height.
-  Interlace rendering is not supported.
-- **Ranma 1/2 Hard Battle**, **Michael Andretti's Indy Car Challenge**, **True Lies**,
-  **2020 Super Baseball**, **Ballz 3D**, **Battle Grand Prix** (Broken): both emulators run the game.
+- **The Blues Brothers** (Jank, accepted 2026-12-14): interlaced text is drawn from one field, so
+  letters are half height. Interlace rendering is not supported; the game is playable.
+- **True Lies**, **Ranma 1/2 Hard Battle** (Jank, accepted 2026-12-14): both emulators run the game;
+  the remaining difference is a fade or blind-play drift (test-harness timing).
+- **Michael Andretti's Indy Car Challenge**, **2020 Super Baseball**, **Ballz 3D**, **Battle Grand Prix** (Broken): both emulators run the game.
   The grade comes from a fade or a one-frame title offset, or from blind play drifting apart
   (test-harness timing). Not believed to be defects.
 - **Kirby's Dream Land 3**: fixed 2026-12-12 (SA-1 BW-RAM write protection).

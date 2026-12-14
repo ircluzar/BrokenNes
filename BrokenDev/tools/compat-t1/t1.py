@@ -19,6 +19,7 @@ Only NES is wired up so far; other consoles need their own runner (ConsoleRunCli
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -50,7 +51,7 @@ GG_VERSION = "-gg2"
 # (American Pro Football / Walter Payton Football: boot-offset title-row differences, as on the GG football carts)
 SMS_VERSION = "-sms2"
 START_HOLD = {"md": 40, "gg": 40}
-# BNT1_MD_INPUT_TOL=1 (release3 L7, 2026-12-13, opt-in, default 0; version suffix "-it1"): a Genesis title graded Jank
+# BNT1_MD_INPUT_TOL (release3 L7 2026-12-13; DEFAULT ON since L9 2026-12-14, user "Turn it on"; =0 turns it off; version suffix "-it1"): a Genesis title graded Jank
 # "differs right after Start" is played once more on BrokenNes with its script one frame earlier (the BizHawk pictures are
 # reused) and keeps that grade when it is better; the row records bnInputShift -1 and the why says so (never silent).
 # Why: BrokenNes's game logic often runs ~1 frame ahead of Genplus-gx from power-on (Genplus's random 68000 start phase + the
@@ -59,7 +60,7 @@ START_HOLD = {"md": 40, "gg": 40}
 # Championship takes Start from BrokenNes frame 130 (the last frame of the 40-frame hold) and skips the SEGA logo, Genplus does not;
 # Golden Axe polls Start every other frame in its SEGA-logo loop ($44C). A fixed -1 for every title regressed Ishido (its lead is 0),
 # so it is a tolerance, like SNES's BN_TOL, not a shift. BNT1_MD_INPUT_SHIFT=N still forces a fixed shift (tests only).
-MD_INPUT_TOL = os.environ.get("BNT1_MD_INPUT_TOL", "0") == "1"
+MD_INPUT_TOL = os.environ.get("BNT1_MD_INPUT_TOL", "1") == "1"
 MD_INPUT_LAG = int(os.environ.get("BNT1_MD_INPUT_SHIFT", "0"))
 
 
@@ -556,8 +557,46 @@ def smd_to_md(rom, out_dir):
     return path
 
 
+# Reference save memory (release3 L9, 2026-12-14, user "Yes, both"): BizHawk's Genplus-gx maps no battery RAM for a header-less cart
+# unless its game database says sram=1 (it then exposes the SRAM and loads/saves the .SaveRAM). Header-less carts that probe $200001
+# for battery RAM and refuse to start without it get an entry in BizHawk's own user database (gamedb/gamedb_user.txt, read through
+# "#includeuser" in gamedb.txt), which bizhawk_run() appends when missing. BrokenNes maps the RAM for these carts already
+# (MdCartridge.SramHeaderless). Key = the ROM's MD5 (BizHawk's gamedb key), as BizHawk's own gamedb_sega_md.txt lists it.
+#   HardBall III (U) [!]: probes $20FFFF at f40 ($01C972); without RAM it prints "First time initialization complete. Press RESET"
+#   and waits forever (L8-titlediff.md), so every reference checkpoint from f540 on was that message.
+REF_GAMEDB_USER = [
+    ("6263D2270F97CC7E16BB380F1AF28C0F", "HardBall III (U) [!] (bnt1 L9: battery RAM at $200001)", "sram=1"),
+    #   Test Drive II - The Duel (U) [!]: Accolade's WriteByte ($21A6) writes $200001 and retries up to 100000 times until it reads
+    #   back; with no RAM the reference spins there from f17 to f70 (BizHawk PC trace, L9), so it ran ~54 frames behind BrokenNes
+    #   (and upstream Genplus-gx, which maps 64 KB at $200000 for every header-less ROM <= 2 MB, as BrokenNes does).
+    ("6995FAA82BBB2FF6A985A1505D1092D8", "Test Drive II - The Duel (U) [!] (bnt1 L9: battery RAM at $200001)", "sram=1"),
+]
+
+
+def bizhawk_gamedb_user():
+    """Make sure BizHawk's gamedb_user.txt holds REF_GAMEDB_USER (append-only, never rewrites other lines). Returns the list of
+    MD5s it had to add."""
+    path = os.path.join(os.path.dirname(BIZHAWK), "gamedb", "gamedb_user.txt")
+    try:
+        have = open(path, encoding="utf-8", errors="replace").read() if os.path.exists(path) else ""
+    except OSError:
+        return []
+    add = [e for e in REF_GAMEDB_USER if e[0].upper() not in have.upper()]
+    if add:
+        try:
+            with open(path, "a", encoding="utf-8", newline="") as f:
+                if have and not have.endswith("\n"):
+                    f.write("\r\n")
+                for md5, name, opt in add:
+                    f.write("%s\t\t%s\tGEN\t\t%s\r\n" % (md5, name, opt))
+        except OSError:
+            return []
+    return [e[0] for e in add]
+
+
 def bizhawk_run(rom, script, shots, out_dir, frames):
     rom = smd_to_md(rom, out_dir)
+    bizhawk_gamedb_user()
     home = os.path.join(SCRATCH, "_bizhawk_home")
     shutil.rmtree(os.path.join(home, "bizhawk", "SaveRAM"), ignore_errors=True)
     os.makedirs(home, exist_ok=True)
@@ -762,6 +801,14 @@ def check_console(rec, console, minutes, keep_dir):
     else:
         m = dict(code=None, secs=0, timeout=False, pics={})
     res["ref"] = dict(exit=m["code"], secs=m["secs"], timeout=m["timeout"], pictures=len(m["pics"]))
+    if console == "md":
+        try:
+            md5 = hashlib.md5(open(rom, "rb").read()).hexdigest().upper()
+        except OSError:
+            md5 = ""
+        opt = [e[2] for e in REF_GAMEDB_USER if e[0] == md5]
+        if opt:
+            res["ref"]["gamedbUser"] = opt[0]   # the reference ran with a BizHawk gamedb_user.txt option (never silent)
     cmp = compare_rows(cps, p2["pngs"], m["pics"], keep_dir)
     res["checkpoints"] = cmp
     out = grade_compare(res, p2, cmp, title)
