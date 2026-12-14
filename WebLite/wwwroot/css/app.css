@@ -1352,3 +1352,20 @@ body:has(.screen-shell.is-idle) .app-shell > .status-dock { background: rgba(0, 
 
 /* Phone fullscreen: a calm solid backdrop behind the picture and the touch pad (the busy idle-background animation is not drawn there). */
 .screen-shell.mobile-fs-active .bn-bg-canvas { display: none !important; }
+
+/* Config > Background Effects + Display (liteMenu.applyDisplay), the desktop's NesDirectXRenderer looks:
+   Render Scanlines = 2 px black lines at 35% every 4 px over the background (not over the picture);
+   Render Viewport Shadow = a soft black shadow about 40 px around the picture;
+   Hide Menu Bar in Full Screen off = the menu bar stays above the full-screen picture. */
+.bn-bg-scan { display: none; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit;
+  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, .35) 0, rgba(0, 0, 0, .35) 2px, transparent 2px, transparent 4px); }
+html.lite-bg-scanlines .bn-bg-scan { display: block; }
+body .screen-shell.is-idle .bn-bg-scan { position: fixed; inset: 0; width: 100vw; height: 100vh; border-radius: 0; }
+.screen-shell.mobile-fs-active .bn-bg-scan { display: none !important; }
+html.lite-vp-shadow .screen-aspect { overflow: visible; }
+html.lite-vp-shadow #nes-canvas { box-shadow: 0 0 28px 8px rgba(0, 0, 0, .85); }
+.screen-shell.mobile-fs-active #nes-canvas { box-shadow: none; }
+html.lite-pixel-perfect #nes-canvas { image-rendering: pixelated; }
+html.lite-fs-menu #app-menu.am-bar { position: fixed; top: 0; left: 0; right: 0; width: 100%; margin: 0; z-index: 10005; }
+html.lite-fs-menu .fs-desktop-active { top: var(--lite-bar-h, 40px) !important; }
+html:not(.lite-vp-shadow) #nes-canvas { box-shadow: none; }

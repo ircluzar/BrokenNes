@@ -707,12 +707,17 @@ window.nesInterop = {
         cache._cleared = false;
         const c = cache.canvas;
         c.width = AW * 2; c.height = H * 2;
-        try { c.style.aspectRatio = AW + ' / ' + H; } catch {}
-        try {
-            const rs = document.documentElement.style;
-            rs.setProperty('--screen-aspect', AW + ' / ' + H);
-            rs.setProperty('--screen-ratio', String(AW / H));
-        } catch {}
+        this._frameAW = AW; this._frameH = H;
+        // Config > Display (Force Native Aspect Ratio / Force Pixel Perfect) decides the shown shape: liteMenu.applyDisplay, as the desktop's CalculateDestinationRect
+        if (window.liteMenu && window.liteMenu.applyDisplay) { try { window.liteMenu.applyDisplay(); } catch {} }
+        else {
+            try { c.style.aspectRatio = AW + ' / ' + H; } catch {}
+            try {
+                const rs = document.documentElement.style;
+                rs.setProperty('--screen-aspect', AW + ' / ' + H);
+                rs.setProperty('--screen-ratio', String(AW / H));
+            } catch {}
+        }
         if (this._glObjects) {
             this._glObjects.initialized = false;
             if (this._gl && this._glObjects.prevFrameTexture) { try { this._gl.deleteTexture(this._glObjects.prevFrameTexture); } catch {} }
@@ -2179,9 +2184,14 @@ window.nesInterop = {
             if(shell.classList.contains('scale-50')){ this._prevScaleClass='scale-50'; shell.classList.remove('scale-50'); }
             else if(shell.classList.contains('scale-100')){ this._prevScaleClass='scale-100'; shell.classList.remove('scale-100'); }
             // entering
+            // Config > Display > Hide Menu Bar in Full Screen (on by default, as the desktop): off = the whole page goes full screen and the menu bar stays above the picture
+            const keepMenu = !!(window.liteMenu && window.liteMenu.display && !window.liteMenu.display().hideMenuFs);
             if(!document.fullscreenElement && !isMobilePortrait){
-                if(shell.requestFullscreen){ shell.requestFullscreen().catch(()=>{}); }
+                const target = keepMenu ? document.documentElement : shell;
+                if(target.requestFullscreen){ target.requestFullscreen().catch(()=>{}); }
             }
+            if(keepMenu){ const bar = document.getElementById('app-menu'); document.documentElement.style.setProperty('--lite-bar-h', ((bar && bar.offsetHeight) || 0) + 'px'); }
+            document.documentElement.classList.toggle('lite-fs-menu', keepMenu && !isMobilePortrait);
             if(isMobilePortrait){
                 this._applyMobileFullscreen(true);
                 this._fsWasPortrait = true;
@@ -2193,6 +2203,7 @@ window.nesInterop = {
             // exiting
             if(document.fullscreenElement){ document.exitFullscreen().catch(()=>{}); }
             shell.classList.remove('fs-desktop-active');
+            document.documentElement.classList.remove('lite-fs-menu');
             if(this._fsWasPortrait){ this._applyMobileFullscreen(false); this._fsWasPortrait=false; }
             this._isFullscreen = false;
             if(this._mainRef){ try{ this._mainRef.invokeMethodAsync('JsExitFullscreen'); }catch{} }
