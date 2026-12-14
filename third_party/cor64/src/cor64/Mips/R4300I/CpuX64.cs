@@ -317,10 +317,10 @@ namespace cor64.Mips.R4300I
         internal static readonly bool s_SpdSrAlt = Environment.GetEnvironmentVariable("COR64_SPD_SRALT") != "0";
         internal static readonly bool s_Cat17Seg = Environment.GetEnvironmentVariable("COR64_SPDCAT17_SEG") != "0";
         // [n64c ptderive] COR64_X64_PTDERIVE=1: no per-step Pt increment in native blocks; Pt is derived from Pcn at the exit (exact)
-        internal static readonly bool s_X64Val64 = Environment.GetEnvironmentVariable("COR64_X64_VAL64") == "1";
-        internal static readonly bool s_X64RCache = Environment.GetEnvironmentVariable("COR64_X64_RCACHE") == "1";
+        internal static readonly bool s_X64Val64 = Environment.GetEnvironmentVariable("COR64_X64_VAL64") != "0";
+        internal static readonly bool s_X64RCache = Environment.GetEnvironmentVariable("COR64_X64_RCACHE") != "0";
         internal static readonly int s_X64RCacheMin = int.TryParse(Environment.GetEnvironmentVariable("COR64_X64_RCACHE_MIN"), out int rcm) && rcm >= 1 ? rcm : 2;
-        internal static readonly bool s_PtDerive = Environment.GetEnvironmentVariable("COR64_X64_PTDERIVE") == "1";
+        internal static readonly bool s_PtDerive = Environment.GetEnvironmentVariable("COR64_X64_PTDERIVE") != "0";
         internal static readonly bool s_Cat16Chk = Environment.GetEnvironmentVariable("COR64_SPDCAT16_CHK") != "0";
         internal static readonly bool s_Cat13Brk = Environment.GetEnvironmentVariable("COR64_SPDCAT13_BRK") != "0";
         private static bool X64Br(in DecodedInstruction d) => IsCpuBranch(d) && !(s_Cat13Eret && d.Op.Op == "eret ");

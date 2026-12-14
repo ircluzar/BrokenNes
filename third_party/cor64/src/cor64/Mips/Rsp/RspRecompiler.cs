@@ -382,7 +382,7 @@ namespace cor64.Mips.Rsp
         private static readonly bool s_Spd1C0 = Environment.GetEnvironmentVariable("COR64_RSPSPD1_C0") != "0";
         private static readonly FieldInfo s_SkipForcedWait = typeof(RspInterpreter).GetField("m_SkipForcedWait", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly bool s_Spd1Dma = Environment.GetEnvironmentVariable("COR64_RSPSPD1_DMA") != "0";
-        private static readonly bool s_Spd2Dma = Environment.GetEnvironmentVariable("COR64_RSPSPD2_DMA") == "1";
+        private static readonly bool s_Spd2Dma = Environment.GetEnvironmentVariable("COR64_RSPSPD2_DMA") != "0";
         private static readonly bool s_Ho1Dpc = Environment.GetEnvironmentVariable("COR64_RDPHO1_DPC") == "1";
         private static readonly MethodInfo s_GetRdpInterface = typeof(InterpreterBaseRsp).GetProperty("RdpInterface", BindingFlags.Instance | BindingFlags.NonPublic).GetGetMethod(true);
         private static readonly MethodInfo s_DpRegWrite = typeof(cor64.RCP.DPCInterface).GetMethod("RegWriteFromRsp", BindingFlags.Instance | BindingFlags.Public);
