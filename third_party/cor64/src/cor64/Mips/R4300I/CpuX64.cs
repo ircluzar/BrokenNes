@@ -317,6 +317,9 @@ namespace cor64.Mips.R4300I
         internal static readonly bool s_SpdSrAlt = Environment.GetEnvironmentVariable("COR64_SPD_SRALT") != "0";
         internal static readonly bool s_Cat17Seg = Environment.GetEnvironmentVariable("COR64_SPDCAT17_SEG") != "0";
         // [n64c ptderive] COR64_X64_PTDERIVE=1: no per-step Pt increment in native blocks; Pt is derived from Pcn at the exit (exact)
+        internal static readonly bool s_X64Val64 = Environment.GetEnvironmentVariable("COR64_X64_VAL64") == "1";
+        internal static readonly bool s_X64RCache = Environment.GetEnvironmentVariable("COR64_X64_RCACHE") == "1";
+        internal static readonly int s_X64RCacheMin = int.TryParse(Environment.GetEnvironmentVariable("COR64_X64_RCACHE_MIN"), out int rcm) && rcm >= 1 ? rcm : 2;
         internal static readonly bool s_PtDerive = Environment.GetEnvironmentVariable("COR64_X64_PTDERIVE") == "1";
         internal static readonly bool s_Cat16Chk = Environment.GetEnvironmentVariable("COR64_SPDCAT16_CHK") != "0";
         internal static readonly bool s_Cat13Brk = Environment.GetEnvironmentVariable("COR64_SPDCAT13_BRK") != "0";
@@ -459,9 +462,13 @@ namespace cor64.Mips.R4300I
                 if (d == fwdHost) fwdReg = -1;
                 return false;
             }
-            void LdG(R d, int r) { if (Fwd(d, r, true)) return; if (r == 0) a.MovRI(d, 0); else a.MovRM(d, Gm(r)); }
-            void LdG32(R d, int r) { if (Fwd(d, r, false)) return; if (r == 0) a.MovRI(d, 0); else a.MovRM(d, Gm(r), false); }
-            void StG(int r, R s) { if (r != 0) { a.MovMR(Gm(r), s); if (fwdOn) { fwdReg = r; fwdHost = s; } } }
+            // [n64 speed r2] COR64_X64_RCACHE (needs PTDERIVE: r14 is free then): inside a batched segment's hot path, the guest
+            // register read most often there and written by none of its instructions stays in r14 (loaded once after the head
+            // check; the GPR file still holds it, so every exit and cold path is unchanged)
+            int rcReg = -1;
+            void LdG(R d, int r) { if (Fwd(d, r, true)) return; if (r == 0) a.MovRI(d, 0); else if (r == rcReg) a.MovRR(d, R.R14); else a.MovRM(d, Gm(r)); }
+            void LdG32(R d, int r) { if (Fwd(d, r, false)) return; if (r == 0) a.MovRI(d, 0); else if (r == rcReg) a.MovRR(d, R.R14, false); else a.MovRM(d, Gm(r), false); }
+            void StG(int r, R s) { if (r != 0) { a.MovMR(Gm(r), s); if (r == rcReg) a.MovRR(R.R14, s); if (fwdOn) { fwdReg = r; fwdHost = s; } } }
             void SetPc(long pc) { a.MovRI(R.Rax, pc); a.MovMR(O(s_OffPc), R.Rax); }
 
             var exitCommon = a.NewLabel(); var budgetStub = a.NewLabel(); var checkStub = a.NewLabel(); var trap = a.NewLabel();
@@ -1447,12 +1454,19 @@ namespace cor64.Mips.R4300I
                 a.MovRR(CAD, R.Rax, false); if (!ptd) a.AluRI(X64Asm.Alu8.Add, PT, m, false); a.AluRI(X64Asm.Alu8.Add, PCN, m, false);
                 int segEnd = i0 + m - 1;
                 fwdReg = -1;
+                if (ptd && s_X64RCache) {
+                    var cnt = new int[32]; var wr = new bool[32]; wr[0] = true; wr[31] = true;
+                    for (int j = i0; j <= segEnd; j++) { var dj = b.Insts[j]; cnt[dj.Source & 31]++; wr[dj.Destination & 31] = true; wr[dj.Target & 31] = true; }
+                    int best = -1; for (int r = 1; r < 32; r++) if (!wr[r] && cnt[r] >= s_X64RCacheMin && (best < 0 || cnt[r] > cnt[best])) best = r;
+                    if (best > 0) { a.MovRM(R.R14, Gm(best)); rcReg = best; }
+                }
                 bool br = segHasBr[i0]; curSegBr = br;
                 if (s_Cat17Seg && c0Native) for (int j = i0; j < i0 + m; j++) if (X64C0Status(b.Insts[j])) curSegBr = true; // a longer segment than before
                 srOn = s_SpdSrHoist; srValid = false; srEnd = segEnd; srHead = i0; srHeadL = slowL;
                 for (int j = i0; j <= (br ? segEnd - 2 : segEnd); j++) PlainStep(j, segEnd, true);
                 fwdReg = -1; fwdOn = false;
                 if (br) FastBranch(segEnd - 1);
+                rcReg = -1;
                 srOn = false; srValid = false;
                 cold.Add(() => {
                     a.Bind(slowL);
@@ -1537,6 +1551,17 @@ namespace cor64.Mips.R4300I
                 if (s_Cat17Cnt) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.IncM(new M(R.Rax, 0), true); a.AluMI(X64Asm.Alu8.Add, new M(R.Rax, 8), n, true); }
                 a.MovMI32(C(CBlk), xid, true);
                 a.AluMI(X64Asm.Alu8.Cmp, C(CEnd), 0, false); a.Jcc(Cc.LE, budgetStub);
+                if (s_X64Val64) {
+                    // [n64 speed r2] COR64_X64_VAL64: two words per compare (one 64-bit load of RAM vs the pair as an immediate;
+                    // RAM holds native-endian words, so the low half is word j): the same equality test in half the compares
+                    int j = 0;
+                    for (; j + 1 < n; j += 2) {
+                        a.MovRI(R.Rax, (long)((ulong)(uint)b.Raw[j] | ((ulong)(uint)b.Raw[j + 1] << 32)));
+                        a.AluRM(X64Asm.Alu8.Cmp, R.Rax, new M(RAM, (int)(b.StartPhys + 4 * j))); a.Jcc(Cc.NE, bad);
+                    }
+                    if (j < n) { a.AluMI(X64Asm.Alu8.Cmp, new M(RAM, (int)(b.StartPhys + 4 * j)), (int)b.Raw[j], false); a.Jcc(Cc.NE, bad); }
+                }
+                else
                 for (int j = 0; j < n; j++) { a.AluMI(X64Asm.Alu8.Cmp, new M(RAM, (int)(b.StartPhys + 4 * j)), (int)b.Raw[j], false); a.Jcc(Cc.NE, bad); }
                 a.Jmp(step[0]);
                 a.Bind(bad);

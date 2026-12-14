@@ -240,6 +240,16 @@ namespace cor64.Mips.Rsp
                         CallStubArg.Ld(il, 0); il.Emit(OpCodes.Call, s_GetInterface); il.Emit(OpCodes.Ldc_I4, c0d); LdGpr(c0s); il.Emit(OpCodes.Call, s_SpRegWrite);
                         return true;
                     }
+                    // [n64 speed r2] COR64_RSPSPD2_DMA (=0 off): a DMA length write ($c2/$c3) anywhere else in the block, outside a delay
+                    // slot, is the same direct RegWriteFromRsp call instead of TransferReg; the halt / IMEM-generation check after it
+                    // (HaltCheck) leaves the block at pc + 4 when the DMA overlaid IMEM, exactly as the handler path does.
+                    if (op == "mtc0" && s_Spd2Dma && (br < 0 || i < br) && d.Op.XferSource == RegBoundType.Gpr && d.Op.XferTarget == RegBoundType.Cp0 && (c0d == 2 || c0d == 3)) {
+                        CallStubArg.Ld(il, 0); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Stfld, s_SkipForcedWait);
+                        CallStubArg.Ld(il, 0); il.Emit(OpCodes.Call, s_GetInterface); il.Emit(OpCodes.Ldc_I4, c0d); LdGpr(c0s); il.Emit(OpCodes.Call, s_SpRegWrite);
+                        HaltCheck(i + 1, false, (pc + 4) & PC_ALIGN_MASK);
+                        if (i == n - 1) SetPcConst((pc + 4) & PC_ALIGN_MASK);
+                        return true;
+                    }
                 }
                 // [climb4 rdp_handoff1] COR64_RDPHO1_DPC=1 (opt-in; within noise on ASB99/SPR): mtc0 to DPC_START / DPC_END ($c8 / $c9) as a direct
                 // DPCInterface.RegWriteFromRsp call (what TransferReg does for them). Neither write can halt the RSP, read its
@@ -372,6 +382,7 @@ namespace cor64.Mips.Rsp
         private static readonly bool s_Spd1C0 = Environment.GetEnvironmentVariable("COR64_RSPSPD1_C0") != "0";
         private static readonly FieldInfo s_SkipForcedWait = typeof(RspInterpreter).GetField("m_SkipForcedWait", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly bool s_Spd1Dma = Environment.GetEnvironmentVariable("COR64_RSPSPD1_DMA") != "0";
+        private static readonly bool s_Spd2Dma = Environment.GetEnvironmentVariable("COR64_RSPSPD2_DMA") == "1";
         private static readonly bool s_Ho1Dpc = Environment.GetEnvironmentVariable("COR64_RDPHO1_DPC") == "1";
         private static readonly MethodInfo s_GetRdpInterface = typeof(InterpreterBaseRsp).GetProperty("RdpInterface", BindingFlags.Instance | BindingFlags.NonPublic).GetGetMethod(true);
         private static readonly MethodInfo s_DpRegWrite = typeof(cor64.RCP.DPCInterface).GetMethod("RegWriteFromRsp", BindingFlags.Instance | BindingFlags.Public);
