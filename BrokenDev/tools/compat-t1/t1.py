@@ -50,13 +50,16 @@ GG_VERSION = "-gg2"
 # (American Pro Football / Walter Payton Football: boot-offset title-row differences, as on the GG football carts)
 SMS_VERSION = "-sms2"
 START_HOLD = {"md": 40, "gg": 40}
-# BNT1_MD_INPUT_SHIFT=N (release3 L7, 2026-12-13, opt-in, default 0): BrokenNes gets the Genesis script N frames from BizHawk's
-# (N=-1: one frame earlier). BrokenNes's game logic runs ~1 frame ahead of Genplus-gx from power-on (Genplus's random 68000 start
-# phase + the pending VINT it drops, L1-boot.md; BrokenNes follows ares/BlastEm), the same lead the picture window already allows for
-# (refFrame = f-1). With the same absolute frames, a Start held 40 frames ends one game frame "later" on BizHawk: College Football's
-# National Championship starts taking Start at BrokenNes frame 130 (the hold's last frame) and skips the SEGA logo, Genplus does not;
-# Golden Axe polls Start every other frame in its SEGA-logo loop ($44C), so the edge lands on the polled frame on one emulator only.
-# N=-1 makes both play the same (measured: Golden Axe, College Football). The version string gets "-is<N>" so the grades stay apart.
+# BNT1_MD_INPUT_TOL=1 (release3 L7, 2026-12-13, opt-in, default 0; version suffix "-it1"): a Genesis title graded Jank
+# "differs right after Start" is played once more on BrokenNes with its script one frame earlier (the BizHawk pictures are
+# reused) and keeps that grade when it is better; the row records bnInputShift -1 and the why says so (never silent).
+# Why: BrokenNes's game logic often runs ~1 frame ahead of Genplus-gx from power-on (Genplus's random 68000 start phase + the
+# pending VINT it drops, L1-boot.md; BrokenNes follows ares/BlastEm), the same lead the picture window already allows for
+# (refFrame = f-1), so a press on the same absolute frame can land one game frame apart: College Football's National
+# Championship takes Start from BrokenNes frame 130 (the last frame of the 40-frame hold) and skips the SEGA logo, Genplus does not;
+# Golden Axe polls Start every other frame in its SEGA-logo loop ($44C). A fixed -1 for every title regressed Ishido (its lead is 0),
+# so it is a tolerance, like SNES's BN_TOL, not a shift. BNT1_MD_INPUT_SHIFT=N still forces a fixed shift (tests only).
+MD_INPUT_TOL = os.environ.get("BNT1_MD_INPUT_TOL", "0") == "1"
 MD_INPUT_LAG = int(os.environ.get("BNT1_MD_INPUT_SHIFT", "0"))
 
 
@@ -387,7 +390,7 @@ def t2_movie_steps(path):
 
 
 def t1_version(console):
-    return T1_VERSION + MD_VERSION + ("-is%d" % MD_INPUT_LAG if MD_INPUT_LAG else "") if console == "md" else T1_VERSION + GB_VERSION + GBC_VERSION if console in ("gb", "gbc") else T1_VERSION + SNES_VERSION if console == "snes" else T1_VERSION + GG_VERSION if console == "gg" else T1_VERSION + SMS_VERSION if console == "sms" else T1_VERSION
+    return T1_VERSION + MD_VERSION + ("-is%d" % MD_INPUT_LAG if MD_INPUT_LAG else "") + ("-it1" if MD_INPUT_TOL else "") if console == "md" else T1_VERSION + GB_VERSION + GBC_VERSION if console in ("gb", "gbc") else T1_VERSION + SNES_VERSION if console == "snes" else T1_VERSION + GG_VERSION if console == "gg" else T1_VERSION + SMS_VERSION if console == "sms" else T1_VERSION
 
 
 def generic_script(start, minutes, prefix=None, hold=8):
@@ -667,6 +670,29 @@ def check_nes(rec, minutes, keep_dir):
     cmp = compare_rows(cps, p2["pngs"], m["pics"], keep_dir)
     res["checkpoints"] = cmp
     out = grade_compare(res, p2, cmp, title)
+    if console == "md" and MD_INPUT_TOL and p2["ok"] and out.get("grade") == "Jank" and out.get("tags") == ["timing", "input"]:
+        # see MD_INPUT_TOL: the same BizHawk pictures, BrokenNes played with its script one frame earlier
+        first = dict(grade=out["grade"], tags=out["tags"], why=out["why"], summary=out.get("summary"))
+        p3 = con_run(rom, console, end + 1, bn_at, os.path.join(work, "bn_m1"), shift_script(script, MD_INPUT_LAG - 1))
+        if p3["code"] == 0 and not p3["timeout"]:
+            kd2 = keep_dir + "_m1"
+            os.makedirs(kd2, exist_ok=True)
+            cmp2 = compare_rows(cps, p3["pngs"], m["pics"], kd2)
+            res2 = grade_compare(dict(res, checkpoints=cmp2), p3, cmp2, title)
+            rank = {"OK": 0, "Jank": 1, "Broken": 2, "Nothing": 3}
+            if rank.get(res2["grade"], 9) < rank.get(first["grade"], 9):
+                for r in cmp2:
+                    r["bnInputShift"] = -1
+                for fn in os.listdir(kd2):
+                    shutil.copy2(os.path.join(kd2, fn), os.path.join(keep_dir, fn))
+                res2["inputTolerance"] = dict(shift=-1, firstGrade=first)
+                res2["why"] = res2["why"] + " (BrokenNes input one frame earlier, the +-1 Genesis input tolerance; same input: " + first["grade"] + ")"
+                res2["checkpoints"] = cmp2
+                out = res2
+                cmp = cmp2
+            else:
+                res["inputTolerance"] = dict(shift=-1, triedGrade=res2["grade"])
+            shutil.rmtree(kd2, ignore_errors=True)
     for r in cmp:
         r.pop("bnHash", None)
     shutil.rmtree(work, ignore_errors=True)
