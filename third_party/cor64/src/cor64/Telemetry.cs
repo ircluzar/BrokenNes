@@ -39,6 +39,7 @@ namespace cor64
         {
             int v = ViSpeedupFor(crc1);
             if (cor64.Session.GameDb.TryGet(cor64.Session.GameDb.Setting.ViCap, cor64.Session.GameDb.Id(gameCode), out var c) && c < v) v = c;
+            if (cor64.Session.GameDb.TryGet(cor64.Session.GameDb.Setting.ViFloor, cor64.Session.GameDb.Id(gameCode), out var f) && f > v) v = f; // [n64climb_r1]
             return v;
         }
         public static int DumpGfxTask = int.TryParse(System.Environment.GetEnvironmentVariable("COR64_DUMP_GFX"), out var dg) ? dg : 0;
