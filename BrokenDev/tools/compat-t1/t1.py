@@ -876,7 +876,15 @@ def grade_compare(res, p2, cmp, title):
             title_row = have_ref[0] if have_ref else title_row
             if have_ref and max(r["score"] for r in have_ref) <= 0.03:
                 return grade_result(res, "OK", [], f"matches the reference at every checkpoint after the boot offset at frame {res['titleSkipped']}")
-    if title_row["score"] > 0.12:
+    # snes-regress (2026-12-13): after a title-row skip the next row is often already after Start (Ballz 3D 840 > start 720,
+    # Battle Grand Prix 570 > 450, 2020 Super Baseball 480 > 360); a difference there is the post-Start check below (Jank),
+    # not "title screen differs" (Broken). The SPC700 clock change (7a91b371) moved these title rows by a frame or two,
+    # which triggered the skip and turned three Jank games Broken with the same pictures.
+    # Only when the two runs are seen agreeing (a later row <= 0.03) or the reference does show pictures later: a reference
+    # that stays blank (Michael Andretti's Indy Car Challenge) keeps the title-differs grade.
+    post_start = (res.get("titleSkipped") is not None and title_row["frame"] > res["start"]
+                  and (any(r["score"] <= 0.03 for r in have_ref) or any(r.get("refBlank") is False for r in have_ref)))
+    if title_row["score"] > 0.12 and not post_start:
         tag = "picture" if any(not r["bnBlank"] for r in bn_rows) else "crash"
         return grade_result(res, "Broken", [tag, "timing"] if tag == "picture" else [tag],
                             f"title screen differs from the reference (score {title_row['score']} at frame {title_row['frame']})")

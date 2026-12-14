@@ -68,6 +68,50 @@
         setSmooth(on) { const c = document.getElementById('nes-canvas'); if (c) c.style.imageRendering = on ? 'auto' : ''; lm.prefSet('smooth', on ? '1' : null); return !!on; },
         applyStored() {
             lm.setSmooth(lm.prefGet('smooth') === '1');
+            lm.applyDisplay();
+            if (!lm._ppWatch) { lm._ppWatch = true; window.addEventListener('resize', () => lm.applyDisplay()); document.addEventListener('fullscreenchange', () => setTimeout(() => lm.applyDisplay(), 30)); }
+        },
+        // ---- Config > Display + Background Effects: the desktop's EmulatorConfig switches (Windows/EmulatorConfig.cs), same defaults:
+        //      pixelPerfect / nativeAspect off, hideMenuFs on, scanlines on, shadow on. Look follows Windows/Rendering/NesDirectXRenderer.cs. ----
+        _dispDefaults: { pixelPerfect: false, nativeAspect: false, hideMenuFs: true, scanlines: true, shadow: true },
+        display() {
+            const out = {};
+            for (const k in lm._dispDefaults) { const v = lm.prefGet('disp.' + k); out[k] = v == null ? lm._dispDefaults[k] : v === '1'; }
+            return out;
+        },
+        setDisplay(key, on) {
+            if (!(key in lm._dispDefaults)) return false;
+            lm.prefSet('disp.' + key, on === lm._dispDefaults[key] ? null : (on ? '1' : '0'));
+            lm.applyDisplay();
+            return lm.display()[key];
+        },
+        applyDisplay() {
+            const d = lm.display(), root = document.documentElement;
+            root.classList.toggle('lite-bg-scanlines', d.scanlines);
+            root.classList.toggle('lite-vp-shadow', d.shadow);
+            root.classList.toggle('lite-pixel-perfect', d.pixelPerfect);
+            root.classList.toggle('lite-native-aspect', d.nativeAspect);
+            const ni = window.nesInterop, c = document.getElementById('nes-canvas');
+            const AW = (ni && ni._frameAW) || 256, H = (ni && ni._frameH) || 240;
+            // the desktop's 8:7 only for 256-wide pictures 224 lines or more (NES, SNES, Genesis H32); Game Boy and Master System keep their own shape
+            const native = d.nativeAspect && AW === 256 && H >= 224;
+            const ratio = native ? 8 / 7 : AW / H, shape = native ? '8 / 7' : AW + ' / ' + H;
+            root.style.setProperty('--screen-aspect', shape);
+            root.style.setProperty('--screen-ratio', String(ratio));
+            if (!c) return d;
+            c.style.aspectRatio = shape;
+            c.style.objectFit = native ? 'fill' : '';
+            // Force Pixel Perfect: a whole-number multiple of the picture that fits the box (1x minimum); a box smaller than 1x scales to fit, as the desktop
+            const box = c.parentElement;
+            c.style.width = ''; c.style.height = '';
+            if (d.pixelPerfect && box) {
+                const bw = box.clientWidth, bh = box.clientHeight || bw / ratio;
+                if (bw >= AW && bh >= H) {
+                    const s = Math.max(1, Math.min(Math.floor(bw / AW), Math.floor(bh / H)));
+                    c.style.width = (AW * s) + 'px'; c.style.height = (H * s) + 'px'; c.style.objectFit = 'fill'; c.style.aspectRatio = AW + ' / ' + H;
+                }
+            }
+            return d;
         },
         // ---- L3: controller-standard knobs (Windows/Webmodules/shared/controls, linked into wwwroot/controls) ----
         mountKnobs(hostId, kind, current) {
