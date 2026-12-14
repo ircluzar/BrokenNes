@@ -104,6 +104,9 @@ else if (open != null)
     private double left = 0, top = 0;
     private bool started;
     private bool smooth;
+    /// <summary>Config > Display / Background Effects switches (liteMenu.display, localStorage), the desktop's EmulatorConfig defaults.</summary>
+    private Dictionary<string, bool> disp = new() { ["pixelPerfect"] = false, ["nativeAspect"] = false, ["hideMenuFs"] = true, ["scanlines"] = true, ["shadow"] = true };
+    private Act DispCheck(string key, string hint) => new(async () => { disp[key] = await JS.InvokeAsync<bool>("liteMenu.setDisplay", key, !disp[key]); }, Checked: () => disp[key], Close: false, Hint: hint);
     // desktop width (>= 900 px, liteMenu.watchWide): a Windows menu bar. fly = the cascade of open sub-menus right of the drop-down
     private bool wide;
     private readonly List<string> fly = new();
@@ -196,6 +199,7 @@ else if (open != null)
             try { await JS.InvokeVoidAsync("liteMenu.setAccel", Accel); } catch { }
             try { muted = await JS.InvokeAsync<bool>("liteMenu.isMuted"); } catch { }
             try { await JS.InvokeVoidAsync("liteMenu.applyStored"); } catch { }
+            try { disp = await JS.InvokeAsync<Dictionary<string, bool>>("liteMenu.display"); } catch { }
             try { var sp = await JS.InvokeAsync<double>("liteMenu.getSpeed"); if (Math.Abs(sp - 1) > 0.01) await Emu.SetEmulationSpeed(sp); } catch { }
             try
             {
@@ -455,6 +459,11 @@ else if (open != null)
             ["display.scale50"] = new(() => { Emu.SetScalePublic(0.5); return Done; }, Checked: () => Emu.Controller.EmuScale == 0.5, Close: false),
             ["display.scale100"] = new(() => { Emu.SetScalePublic(1); return Done; }, Checked: () => Emu.Controller.EmuScale == 1, Close: false),
             ["display.fullscreen"] = new(() => Emu.ToggleFullscreenPublic()),
+            ["display.pixel-perfect"] = DispCheck("pixelPerfect", "A whole-number multiple of the picture (1x, 2x, 3x...) that fits"),
+            ["display.native-aspect"] = DispCheck("nativeAspect", "8:7 for 256-wide pictures (NES, SNES, Genesis H32); Game Boy and Master System keep their own shape"),
+            ["display.hide-menu-fs"] = DispCheck("hideMenuFs", "Off = the menu bar stays above the picture in full screen"),
+            ["bgfx.scanlines"] = DispCheck("scanlines", "Dark lines over the background around the picture"),
+            ["bgfx.shadow"] = DispCheck("shadow", "A soft shadow around the picture"),
 
             ["controllers.p1"] = new(() => { Go("controllers-panel"); return Done; }, Close: false),
             ["controllers.p2"] = new(() => { Go("controllers-panel"); return Done; }, Close: false),

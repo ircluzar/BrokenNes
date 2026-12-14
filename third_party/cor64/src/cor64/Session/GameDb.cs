@@ -20,6 +20,7 @@ namespace cor64.Session
             CountBase,   // Count ticks per CPU step, then raised to ceil(ViSpeedup/2) for ViCountFix games
             ViCountFix,  // visp_fix1: Count follows the VI speed-up (value unused)
             ViCap,       // VI speed-up ceiling
+            ViFloor,     // [n64climb_r1] VI speed-up floor: raised to this when COR64_VI_SPEEDUP asks for less (COR64_CLIMB1_FLOOR=0 off)
             PollSkip,    // speed_poll1 poll-loop skip (value unused)
             PollLong,    // speed_poll2 long cycles / store logs (value unused)
             ViLineWait,  // speed_cat9 VI line wait skip (value = loop head PC)
@@ -108,6 +109,7 @@ namespace cor64.Session
             R(ViCap, "M3", 6, "COR64_VISPFIX1_CAP", "Monster Truck Madness 64"),
             R(ViCap, "DM", 6, "COR64_VISPFIX1_CAP", "Doom 64"),
             R(ViCap, "TO", 3, "COR64_VISPFIX1_CAP", "Toukon Road: Brave Spirits"),
+            R(Setting.ViFloor, "TO", 3, "COR64_CLIMB1_FLOOR", "Toukon Road: Brave Spirits: at VI_SPEEDUP 1 the match load after the character select hangs (black, silent, no DP syncs; interpreter too); plays at 3 [n64climb_r1]"),
             R(ViCap, "XO", 1, "COR64_VISPFIX1_CAP", "Cruis'n Exotica"),
             // [visp_fix2] VI-11 hangs past the visp_fix1 screens (FINDINGS: visp_fix2)
             R(ViCap, "HC", 6, "COR64_VISPFIX2_CAP", "Hercules: title never leaves at 9/11"),
