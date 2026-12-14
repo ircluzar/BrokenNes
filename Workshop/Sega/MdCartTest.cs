@@ -411,6 +411,7 @@ internal static class MdCartTest
         Check("JE: domestic (Japan and Europe, not the Americas)", !Ov("JE"));
         Check("UE: overseas", Ov("UE"));
         Check("hex masks: 1 (Japan) domestic, 4 (Americas) overseas, 8 (Europe) overseas, 5 (Japan + Americas) overseas", !Ov("1") && Ov("4") && Ov("8") && Ov("5"));
+        Check("no region (blank or zeros, Golden Axe JU REV 00, Columns): overseas, as Genplus-gx picks", Ov("   ") && Ov("\0\0\0"));
     }
 
     // =====================================================================================================================

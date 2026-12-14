@@ -16,7 +16,7 @@ public enum MdPadKind { ThreeButton, SixButton }
 /// Reads, TH=1: bit 6 = TH, bit 5 = C, bit 4 = B, then right, left, down, up. TH=0: bit 5 = Start, bit 4 = A, bits 3 and 2 = 0, down, up. Buttons are active low. The 6-button pad goes through eight
 /// phases, TH high then low four times from the timeout: normal, normal, normal, normal, normal, Start, A and four zero bits (the 6-button ID), C, B, Mode, X, Y, Z, then Start, A and four one bits;
 /// counted in falling edges of TH (<c>Falls</c>, 0 at the timeout, 1 to 4 after): the ID is TH low with 3, the extra buttons TH high with 3, the ones TH low with 4, and the fifth edge starts the
-/// sequence over. Pins the console has set as outputs (control bit 1) read back what was written; TH, undriven, is pulled up.
+/// sequence over. Pins the console has set as outputs (control bit 1) read back what was written; TH, undriven, keeps the level it was last driven to (high from power-on; see Level).
 /// </remarks>
 public sealed class MdPads
 {
@@ -34,7 +34,10 @@ public sealed class MdPads
         public long LastEdge;
     }
 
-    private readonly Port[] ports = { new() { Kind = MdPadKind.SixButton }, new() { Kind = MdPadKind.ThreeButton }, new() { Kind = MdPadKind.ThreeButton } };
+    /// <summary>Test-only (Workshop --slot-set pad1=3): the pad new boards put in port 1. The app always uses the 6-button pad.</summary>
+    public static MdPadKind DefaultPad1 = MdPadKind.SixButton;
+
+    private readonly Port[] ports = { new() { Kind = DefaultPad1 }, new() { Kind = MdPadKind.ThreeButton }, new() { Kind = MdPadKind.ThreeButton } };
     private readonly byte version;
     private readonly byte[] serialTx = new byte[3], serialCtrl = new byte[3];
 
@@ -83,7 +86,7 @@ public sealed class MdPads
         if (index == 2) pins = 0x7F;      // nothing plugged into the expansion port
         else
         {
-            bool th = (p.Control & 0x40) != 0 ? (p.DataLatch & 0x40) != 0 : true;
+            bool th = Level(p);
             if (ButcherTh != null && index == 0) th = ButcherTh(th);   // Butchering mode: player 1's TH wire
             pins = Lines(p, th, now);
             if ((p.Control & 0x40) != 0) pins = (byte)(pins & ~0x40 | p.DataLatch & 0x40);
@@ -98,10 +101,10 @@ public sealed class MdPads
     public void WriteData(int index, byte value, long now)
     {
         var p = ports[index];
-        bool before = (p.Control & 0x40) != 0 ? (p.DataLatch & 0x40) != 0 : true;
+        bool before = Level(p);
         Expire(p, now);
         p.DataLatch = value;
-        bool after = (p.Control & 0x40) != 0 ? (value & 0x40) != 0 : true;
+        bool after = (p.Control & 0x40) != 0 ? (value & 0x40) != 0 : p.Th;
         Edge(p, before, after, now);
     }
 
@@ -110,11 +113,16 @@ public sealed class MdPads
     public void WriteControl(int index, byte value, long now)
     {
         var p = ports[index];
-        bool before = (p.Control & 0x40) != 0 ? (p.DataLatch & 0x40) != 0 : true;
+        bool before = Level(p);
         p.Control = value;
-        bool after = (p.Control & 0x40) != 0 ? (p.DataLatch & 0x40) != 0 : true;
+        bool after = Level(p);
         Edge(p, before, after, now);
     }
+
+    /// <summary>The level on TH. Driven (control bit 6 set): the data latch's bit 6. An input: the line keeps the level it was last driven to (it starts high).
+    /// Trouble Shooter drives TH low, then turns it into an input and reads Start and A: a pulled-up line answered with the TH-high buttons and Start was never seen
+    /// (release3 L7). Genplus-gx reads an input TH as low ("fixes Micro Machines 2"); holding the last level gives the same answer to both games.</summary>
+    private static bool Level(Port p) => (p.Control & 0x40) != 0 ? (p.DataLatch & 0x40) != 0 : p.Th;
 
     private static void Edge(Port p, bool before, bool after, long now)
     {

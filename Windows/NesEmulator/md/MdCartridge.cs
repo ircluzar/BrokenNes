@@ -147,6 +147,9 @@ public sealed class MdCartridge
         // Smart Mouse (unlicensed, Taiwan): a protection chip answers $55, $0F, $AA, $F0 at $400000/2/4/6; without it the game
         // fades to black for good after the first death (it sets a flag at $FF1115 and blanks). Genplus-gx md_cart.c rom_database.
         else if (rom.Length == 0x80000 && HeaderChecksum == 0x0000 && ComputedChecksum == 0x1A28) protectionRegs = [(0x400000, 0x55), (0x400002, 0x0F), (0x400004, 0xAA), (0x400006, 0xF0)];
+        // Super Bubble Bobble (unlicensed, Sun Mixing, 1 MB, header checksum 0, computed $16CD): $123E4 checks $55 at $400000 and $0F at $400002; without them it sets
+        // $FF008E and the title logo never drops in (release3 L7: "differs right after Start"). Genplus-gx md_cart.c rom_database.
+        else if (rom.Length == 0x100000 && HeaderChecksum == 0x0000 && ComputedChecksum == 0x16CD) protectionRegs = [(0x400000, 0x55), (0x400002, 0x0F)];
 
         // Serial EEPROM: the header can say a cartridge has one (the SRAM header's type word $E840) but not which chip or how its two lines are wired, and several carts that have one say nothing at all;
         // MdEepromTable (by serial, header checksum and size) knows the ones this emulator has been checked against. A header that declares an EEPROM nobody can place is reported, not mapped as SRAM.
@@ -231,7 +234,9 @@ public sealed class MdCartridge
                 if (c == 'J') j = true; else if (c == 'U') u = true; else if (c == 'E') e = true;
                 else if (i == 0 && Uri.IsHexDigit(c)) { int mask = Convert.ToInt32(c.ToString(), 16); j |= (mask & 1) != 0; u |= (mask & 4) != 0; e |= (mask & 8) != 0; }
             }
-            return u || e && !j;
+            // no region at all (blank, zeros or junk: Golden Axe "JU" REV 00, Columns, many unlicensed carts): an overseas console, as Genplus-gx and BlastEm pick.
+            // Golden Axe shows "CREDITS 4" overseas and 3 on a domestic console; the reference (Genplus-gx) shows 4 (release3 L7).
+            return u || e && !j || !j && !u && !e;
         }
     }
 

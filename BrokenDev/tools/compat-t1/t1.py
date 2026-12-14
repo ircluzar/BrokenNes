@@ -50,6 +50,25 @@ GG_VERSION = "-gg2"
 # (American Pro Football / Walter Payton Football: boot-offset title-row differences, as on the GG football carts)
 SMS_VERSION = "-sms2"
 START_HOLD = {"md": 40, "gg": 40}
+# BNT1_MD_INPUT_SHIFT=N (release3 L7, 2026-12-13, opt-in, default 0): BrokenNes gets the Genesis script N frames from BizHawk's
+# (N=-1: one frame earlier). BrokenNes's game logic runs ~1 frame ahead of Genplus-gx from power-on (Genplus's random 68000 start
+# phase + the pending VINT it drops, L1-boot.md; BrokenNes follows ares/BlastEm), the same lead the picture window already allows for
+# (refFrame = f-1). With the same absolute frames, a Start held 40 frames ends one game frame "later" on BizHawk: College Football's
+# National Championship starts taking Start at BrokenNes frame 130 (the hold's last frame) and skips the SEGA logo, Genplus does not;
+# Golden Axe polls Start every other frame in its SEGA-logo loop ($44C), so the edge lands on the polled frame on one emulator only.
+# N=-1 makes both play the same (measured: Golden Axe, College Football). The version string gets "-is<N>" so the grades stay apart.
+MD_INPUT_LAG = int(os.environ.get("BNT1_MD_INPUT_SHIFT", "0"))
+
+
+def shift_script(script, n):
+    """a "f:Buttons,f:,..." script with every frame number moved by n (n > 0: later, n < 0: earlier, never below frame 0)"""
+    if not script or not n:
+        return script
+    out = []
+    for st in script.split(","):
+        f, _, b = st.partition(":")
+        out.append("%d:%s" % (max(0, int(f) + n), b) if f.strip().isdigit() else st)
+    return ",".join(out)
 T1_VERSION = "t1-4"   # (md: BrokenNes pictures mapped onto Genplus-gx's colour ladder before comparing, see MD_LADDER) t1-4: NES input latch line241 (was line240 in t1-3: Lunar Pool / Death Race / Classic Concentration poll $4016 near 240:140 and read the next step early; line241 matches Mesen's inputPolled). t1-3: input latched at the same point on both sides + NES picture window fixed
 LATCH = os.environ.get("BNT1_LATCH", "line241")   # "frame" = the t1-2 behaviour (a frame of input skew vs Mesen)
 HEAVY = os.environ.get("BNT1_HEAVY", r"C:\BrokenNes-work\heavy")
@@ -368,7 +387,7 @@ def t2_movie_steps(path):
 
 
 def t1_version(console):
-    return T1_VERSION + MD_VERSION if console == "md" else T1_VERSION + GB_VERSION + GBC_VERSION if console in ("gb", "gbc") else T1_VERSION + SNES_VERSION if console == "snes" else T1_VERSION + GG_VERSION if console == "gg" else T1_VERSION + SMS_VERSION if console == "sms" else T1_VERSION
+    return T1_VERSION + MD_VERSION + ("-is%d" % MD_INPUT_LAG if MD_INPUT_LAG else "") if console == "md" else T1_VERSION + GB_VERSION + GBC_VERSION if console in ("gb", "gbc") else T1_VERSION + SNES_VERSION if console == "snes" else T1_VERSION + GG_VERSION if console == "gg" else T1_VERSION + SMS_VERSION if console == "sms" else T1_VERSION
 
 
 def generic_script(start, minutes, prefix=None, hold=8):
@@ -728,7 +747,7 @@ def check_console(rec, console, minutes, keep_dir):
     res.update(frames=end, start=start, tas=None)
     os.makedirs(keep_dir, exist_ok=True)
     bn_at = sorted({f + d for f in cps for d in range(-BN_TOL, BN_TOL + 1) if 0 < f + d <= end})
-    p2 = con_run(rom, console, end + 1, bn_at, os.path.join(work, "bn"), script)
+    p2 = con_run(rom, console, end + 1, bn_at, os.path.join(work, "bn"), shift_script(script, MD_INPUT_LAG) if console == "md" else script)
     p2["ok"] = p2["code"] == 0 and not p2["timeout"]
     res["bn"] = dict(exit=p2["code"], secs=p2["secs"], timeout=p2["timeout"])
     if not p2["ok"]:

@@ -327,6 +327,7 @@ internal static class MdRunCli
             int[] v = part[(eq + 1)..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse).ToArray();
             switch (name)
             {
+                case "pad1": NesEmulator.Sega.MdPads.DefaultPad1 = v[0] == 3 ? NesEmulator.Sega.MdPadKind.ThreeButton : NesEmulator.Sega.MdPadKind.SixButton; break;   // release3 L7: the reference (BizHawk Genplus-gx) has 3-button pads
                 case "dmadelay": MdVdp.DmaStartDelay = v[0]; break;
                 case "release": MdVdp.ReleaseLatency = v[0]; break;
                 case "dmarelease": MdVdp.DmaReleaseLatency = v[0]; break;
