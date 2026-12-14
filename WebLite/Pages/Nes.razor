@@ -54,6 +54,7 @@
            VRUN is found through the Homebrew Library (Tools / Webmodules menus and the side panel). *@
     <div class="screen-shell @(emu!.Controller.EmuScale == 0.5 ? "scale-50" : "scale-100") @(emu!.IsIdle && !DisplayOnlyMode && !StageMode ? "is-idle" : "")" id="screen-shell">
             <IdleBackground />
+            <div class="bn-bg-scan" aria-hidden="true"></div>
             <div class="screen-aspect">
                 <canvas id="nes-canvas" width="512" height="480" class="pixel-perfect responsive-canvas" tabindex="0" aria-label="@($"{emu!.ActiveConsoleName} screen")"></canvas>
             </div>
