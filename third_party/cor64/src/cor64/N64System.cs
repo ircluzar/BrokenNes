@@ -237,6 +237,10 @@ namespace cor64
         // SbTickLimit: set by N64Session.RunFrame (its frame guard); 0 = no superbatches (other hosts).
         public static readonly bool s_Sb = Environment.GetEnvironmentVariable("COR64_SB") != "0";
         static readonly int s_SbMax = int.TryParse(Environment.GetEnvironmentVariable("COR64_SB_MAX"), out var sbm) && sbm >= 2 ? sbm : 64;
+        // COR64_SB_MAXN: only slices of at most this many steps (default 64). The superbatch exists for the 16-step slices of the
+        // certified games, whose budget cuts drop native segments into their per-step copies; 1024-step slices are rarely cut,
+        // and there a superbatch only delays the idle / poll fast-forwards, which work batch by batch (Monaco GP: 148 -> 138 %).
+        static readonly int s_SbMaxN = int.TryParse(Environment.GetEnvironmentVariable("COR64_SB_MAXN"), out var sbn) && sbn >= 1 ? sbn : 64;
         static readonly bool s_SbStat = Environment.GetEnvironmentVariable("COR64_SB_STAT") == "1";
         public static long SbCalls, SbBatches, SbTry, SbStat2;
         [NonSerialized] public long SbTickLimit;
@@ -260,7 +264,7 @@ namespace cor64
         }
         private bool TrySuperBatch(cor64.Mips.R4300I.Interpreter ip, int n)
         {
-            if (!s_Sb || s_PhaseTiming || s_SplitTiming) return false;
+            if (!s_Sb || n > s_SbMaxN || s_PhaseTiming || s_SplitTiming) return false;
             if (DeviceRcp.DeviceRsp is not cor64.Mips.Rsp.RspInterpreter ri || !ri.IsHalted) return false;
             var mi = DeviceRcp.RcpInterface; if (mi.DmaPending) return false;
             if (SystemMemory.PiLatchActive) return false;
