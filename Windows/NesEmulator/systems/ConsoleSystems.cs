@@ -273,9 +273,24 @@ public static class RomDetect
         return null;
     }
 
+    /// <summary>[n64_l6] A Nintendo 64DD disk image (by the .ndd extension or the two disk image sizes), as one sentence; null for anything else.
+    /// The 64DD (and the N64 Mouse, which only its Mario Artist disks use) is not emulated. Cartridges that only probe for the drive are unaffected.</summary>
+    public static string? UnsupportedN64Hardware(int length, string fileName)
+    {
+        string ext = Path.GetExtension(fileName).ToLowerInvariant();
+        // 0x3DEC800: a retail .ndd image (MAME / ares layout); 0x435B0C0: the raw dump layout
+        if (ext == ".ndd" || length == 0x3DEC800 || length == 0x435B0C0)
+            return "Unsupported: this is a Nintendo 64DD disk (Mario Artist, SimCity 64, ...). The 64DD drive and the N64 Mouse are not emulated, so it does not play here.";
+        return null;
+    }
+
+    /// <summary>A game for hardware BrokenNes recognises but does not play (Sega 32X / Sega CD, Nintendo 64DD), as one sentence; null for anything else.</summary>
+    public static string? UnsupportedHardware(byte[]? rom, string fileName) => UnsupportedSegaHardware(rom, fileName) ?? UnsupportedN64Hardware(rom?.Length ?? 0, fileName);
+
     public static string UnrecognisedMessage(string fileName, int length, byte[]? rom)
     {
         if (UnsupportedSegaHardware(rom, fileName) is { } sega) return sega + $"\n\n(\"{fileName}\", {length:N0} bytes.)";
+        if (UnsupportedN64Hardware(length, fileName) is { } dd) return dd + $"\n\n(\"{fileName}\", {length:N0} bytes.)";
         var sb = new System.Text.StringBuilder();
         sb.Append($"BrokenNes does not recognise \"{fileName}\" ({length:N0} bytes) as a game for any console it plays.\n\nIt plays:\n");
         foreach (var k in Consoles.All)

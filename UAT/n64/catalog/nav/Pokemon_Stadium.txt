@@ -1,4 +1,5 @@
-# nav1 Pokemon_Stadium: prefix to entry select, A-walk, mirrored A/START mix (All ready!), more A -> battle
+# nav4 Pokemon_Stadium: nav1 prefix (rental team), A-walk to the battle order; there 1P must pick 3 with the indicated buttons
+# (the green "All ready!" is the COM side): L clears, then B, C-left, C-up, A = Yes, then no input (extra A presses re-toggle the pick)
 run 600
 screenshot o00
 run 150
@@ -100,231 +101,70 @@ screenshot o37
 press START 6 20
 run 130
 screenshot o38
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w3
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w6
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w9
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w12
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w15
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w18
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w21
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w24
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w27
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w30
+press A 8 40
+run 250
+screenshot q1
+press A 8 40
+run 250
+screenshot q2
+press A 8 40
+run 250
+screenshot q3
+press A 8 40
+run 250
+screenshot q4
+press A 8 40
+run 250
+screenshot q5
+press A 8 40
+run 250
+screenshot q6
+press A 8 40
+run 250
+screenshot q7
+press A 8 40
+run 250
+screenshot q8
 run 300
-screenshot x1
+press L 8 40
+run 60
+press L 8 40
+run 60
+press L 8 40
+run 60
+press L 8 40
+run 120
+screenshot p0
+press B 8 40
+run 90
+press CL 8 40
+run 90
+press CU 8 40
+run 150
+screenshot p1
+press A 8 40
 run 300
-screenshot x2
+screenshot p2
 run 300
-screenshot x3
-run 300
-screenshot x4
-run 300
-screenshot x5
-run 300
-screenshot x6
-release
-stick 0 0
-mirror 4
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot m2
-press A 8 30
-run 100
-press START 8 30
-run 100
-screenshot m4
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot m6
-press A 8 30
-run 100
-press START 8 30
-run 100
-screenshot m8
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot m10
-press A 8 30
-run 100
-press START 8 30
-run 100
-screenshot m12
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot m14
-press A 8 30
-run 100
-press START 8 30
-run 100
-screenshot m16
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot m18
-press A 8 30
-run 100
-press START 8 30
-run 100
-screenshot m20
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot m22
-press A 8 30
-run 100
-press START 8 30
-run 100
-screenshot m24
-hold A
-stick 0 80
-run 300
-screenshot x1
-run 300
-screenshot x2
-run 300
-screenshot x3
-run 300
-screenshot x4
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w3
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w6
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w9
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w12
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w15
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w18
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w21
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w24
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w27
-press A 8 30
-run 100
-press A 8 30
-run 100
-press A 8 30
-run 100
-screenshot w30
+screenshot n1
+run 400
+screenshot n2
+run 400
+screenshot n3
+run 400
+screenshot n4
+run 400
+screenshot n5
+run 400
+screenshot n6
+run 400
+screenshot n7
+run 400
+screenshot n8
+run 400
+screenshot n9
+run 400
+screenshot n10
 hold A
 stick 0 80
 run 300

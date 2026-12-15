@@ -8,6 +8,8 @@ NesEmulator.Systems.Consoles.WideMessEnabled = true;
 // The x86 PC (a DOS machine booting a disk image): on in Lite since the 2026-11-14 Lite fix round, with its own touch layout (the pad as arrows / Ctrl / Alt / Space / Esc / Enter and a pop-up keyboard, nesInterop.js).
 // A bootable floppy (.img: FreeDOS and the game on it) runs; a bare DOS program (.exe) needs the 33 MB FreeDOS disk, which Lite does not ship, and says so.
 NesEmulator.Systems.Consoles.X86Enabled = true;
+// [n64_l6] The Nintendo 64 runs on x64 PCs only (decided 2026-12-10): Lite recognises an N64 ROM and says so instead of taking it for another console.
+NesEmulator.Systems.Consoles.N64UnavailableWhy = "N64 needs an x64 PC: open this game in the BrokenNes 2 desktop app on an x64 Windows PC.";
 
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
 builder.RootComponents.Add<App>("#app");
