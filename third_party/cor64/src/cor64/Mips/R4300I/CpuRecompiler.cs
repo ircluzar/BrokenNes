@@ -14,6 +14,7 @@
 //    every RSP/VI/AI interleaving are unchanged.
 // COR64_CPU_REC=0 turns it off.
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -224,6 +225,13 @@ namespace cor64.Mips.R4300I
             int done = 0;
             while (done < m_SbStop) {
                 m_SbBase = done; m_SbOff = 0;
+                if (s_SbIdleHead && SbAtIdleHead()) {
+                    // [l5b] the CPU reached its idle loop: end the superbatch at the end of this batch (now, if at a boundary),
+                    // so the next batch is offered to the idle skip / fast-forward as batch-by-batch stepping would.
+                    int stop = done % n == 0 ? done : (done / n + 1) * n; if (stop < m_SbStop) m_SbStop = stop;
+                    SbIdleEnds++;
+                    if (done >= m_SbStop) break;
+                }
                 var b = RecEntry(out int start);
                 if (b != null) {
                     if (m_XPendLink != 0) X64TryLink(b, start);
@@ -248,10 +256,47 @@ namespace cor64.Mips.R4300I
             m_SbN = 0; m_SbOff = -1;
             return m_SbStop / n;
         }
+        // [l5b] COR64_SB_IDLEHEAD=1: a superbatch ends at the batch end where the CPU enters its idle loop (exact: the same
+        // batches reach the idle skip). COR64_SB_IDLEHEAD lets superbatches run on large slices (COR64_SB_MAXN).
+        public static readonly bool s_SbIdleHead = Environment.GetEnvironmentVariable("COR64_SB_IDLEHEAD") == "1";
+        public static long SbIdleEnds;
+        private bool SbAtIdleHead()
+        {
+            if (BU_ConditionalPending || BU_UnconditionalPending || BU_DelaySlotNext || BU_ExecuteBranchDelay || BU_NullifyNext) return false;
+            long pc = PC;
+            return IdlePhys(pc, 4, out long phys) && IdleLoopHead(pc, phys);
+        }
         // called by the memory controller (superbatch running) before an access above RDRAM
-        internal void SbHook()
+        // [l5b] COR64_SB_STATIC=1 (default off): a read that cannot depend on device time does not end the superbatch:
+        // cart ROM (0x10000000-0x1FBFFFFF, outside Dom2; reads only, the PI latch is closed during a superbatch) and the
+        // registers in SbStaticReg. COR64_SB_HIST=1 prints the addresses that ended superbatches at exit (measurement only).
+        public static readonly bool s_SbStatic = Environment.GetEnvironmentVariable("COR64_SB_STATIC") == "1";
+        static readonly bool s_SbHist = Environment.GetEnvironmentVariable("COR64_SB_HIST") == "1";
+        static readonly Dictionary<long, long> SbHist = SbHistReg();
+        public static long SbStaticSkips;
+        static Dictionary<long, long> SbHistReg()
+        {
+            var d = new Dictionary<long, long>();
+            if (s_SbHist) AppDomain.CurrentDomain.ProcessExit += (_, _) => {
+                Console.Error.WriteLine($"SBHIST staticSkips={SbStaticSkips}");
+                foreach (var kv in d.OrderByDescending(k => k.Value).Take(24)) Console.Error.WriteLine($"SBHIST {(kv.Key < 0 ? "W" : "R")} {(kv.Key & 0xFFFFFFFFL):X8} {kv.Value}");
+            };
+            return d;
+        }
+        internal static bool SbStaticRead(uint a)
+        {
+            if (a - 0x10000000u < 0x0FC00000u) return true; // cart ROM
+            return SbStaticReg(a);
+        }
+        // RSP DMEM/IMEM: a superbatch starts only with the RSP halted, and it can start again only by a CPU write to
+        // SP_STATUS, which ends the superbatch at the end of its own batch; until then the devices of that batch have not
+        // run in batch-by-batch stepping either, so a DMEM/IMEM read sees the same bytes.
+        internal static bool SbStaticReg(uint a) => a - 0x04000000u < 0x2000u;
+        internal void SbHook(long address, bool write)
         {
             if (m_SbN == 0) return;
+            if (!write && s_SbStatic && SbStaticRead((uint)address)) { SbStaticSkips++; return; }
+            if (s_SbHist) { long key = write ? (long)((uint)address & ~3u) | long.MinValue : (long)((uint)address & ~3u); SbHist.TryGetValue(key, out long c); SbHist[key] = c + 1; }
             SbHooks++;
             if (m_SbOff < 0) { SbUnknown++; return; }
             int j = (m_SbBase + m_SbOff) / m_SbN;

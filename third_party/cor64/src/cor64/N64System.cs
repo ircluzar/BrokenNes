@@ -247,7 +247,7 @@ namespace cor64
         [NonSerialized] private int m_SbTicked, m_SbN;
         [NonSerialized] private Action<int> m_SbCatch;
         static readonly bool s_SbStatReg = SbStatReg();
-        static bool SbStatReg() { if (s_SbStat) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"SB try={SbTry} calls={SbCalls} batches={SbBatches} perCall={SbBatches / (double)Math.Max(1, SbCalls):F2} hooks={cor64.Mips.R4300I.Interpreter.SbHooks} unknown={cor64.Mips.R4300I.Interpreter.SbUnknown}"); return s_SbStat; }
+        static bool SbStatReg() { if (s_SbStat) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"SB try={SbTry} calls={SbCalls} batches={SbBatches} perCall={SbBatches / (double)Math.Max(1, SbCalls):F2} hooks={cor64.Mips.R4300I.Interpreter.SbHooks} unknown={cor64.Mips.R4300I.Interpreter.SbUnknown} idleEnds={cor64.Mips.R4300I.Interpreter.SbIdleEnds} staticSkips={cor64.Mips.R4300I.Interpreter.SbStaticSkips}"); return s_SbStat; }
         private void SbTickOne(int n)
         {
             Telemetry.Ticks += n; Ticks += n;
