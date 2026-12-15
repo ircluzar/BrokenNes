@@ -289,6 +289,11 @@ namespace cor64.Mips.R4300I
         // [2] steps run in a batched segment's hot path, [3] steps run per step (StepTicks), [4] segment entries,
         // [5] segment entries that took the per-step copy (budget / check due / sr alt)
         public static readonly bool s_R3Stat = Environment.GetEnvironmentVariable("COR64_R3_STAT") == "1";
+        // [n64 cpu r3 stage 1] COR64_R3_SEGCUT=1 (default off): a segment whose cadence check falls inside it while the quiet
+        // window is closed runs a phase variant (one per entry cad) instead of the per-step copy: fast chunks with the ticks
+        // added per chunk and an inline check at exactly the steps the per-step copy would check. A real check leaves through
+        // checkStub as StepTicks would; anything the variant cannot cover (budget short, br/ds on a check step) takes the old copy.
+        public static readonly bool s_R3SegCut = Environment.GetEnvironmentVariable("COR64_R3_SEGCUT") == "1";
         // per-step steps by kind:op (br = a branch, ds = a branch delay slot, ps = any other step outside a segment's hot path)
         public static readonly unsafe long* s_R3Hist = (long*)System.Runtime.InteropServices.NativeMemory.AllocZeroed(512 * 8);
         public static readonly System.Collections.Generic.List<string> s_R3Keys = new();
@@ -1483,8 +1488,21 @@ namespace cor64.Mips.R4300I
                 if (br) FastBranch(segEnd - 1);
                 rcReg = -1;
                 srOn = false; srValid = false;
+                bool segCut = s_R3SegCut && every >= 2 && every <= 8;
+                var oldL = segCut ? a.NewLabel() : null;
                 cold.Add(() => {
                     a.Bind(slowL);
+                    if (segCut) {
+                        var vl = new XLabel[every];
+                        for (int v = 0; v < every; v++) vl[v] = a.NewLabel();
+                        var cL = a.NewLabel();
+                        a.AluRI(X64Asm.Alu8.Cmp, CAD, every, false); a.Jcc(Cc.AE, s_R3Stat ? cL : oldL);
+                        if (s_R3Stat) cold.Add(() => { a.Bind(cL); a.MovRI(R.Rax, (long)(s_R3Hist + 504)); a.IncM(new M(R.Rax, 0), true); a.Jmp(oldL); });
+                        for (int v = 0; v < every - 1; v++) { a.AluRI(X64Asm.Alu8.Cmp, CAD, v, false); a.Jcc(Cc.E, vl[v]); }
+                        a.Jmp(vl[every - 1]);
+                        for (int v = 0; v < every; v++) { int vv = v; var lab = vl[v]; cold.Add(() => EmitSegVariant(i0, m, vv, lab, oldL, br)); }
+                        a.Bind(oldL);
+                    }
                     if (s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.IncM(new M(R.Rax, 40), true); }
                     r3Copy = true;
                     if (!br) { for (int j = i0; j <= segEnd; j++) { if (j > i0) a.Bind(step[j]); StepTicks(j); PlainStep(j, segEnd, false); } a.Jmp(step[segEnd + 1]); r3Copy = false; return; }
@@ -1493,6 +1511,60 @@ namespace cor64.Mips.R4300I
                     if (!ended) a.Jmp(step[segEnd + 1]);
                     r3Copy = false;
                 });
+            }
+
+            // [n64 cpu r3 stage 1] phase variant v (entry cad = v) of segment i0..i0+m-1: check steps c = i0 + every-1-v + t*every
+            void EmitSegVariant(int i0, int m, int v, XLabel lab, XLabel oldL, bool br)
+            {
+                int every = s_IntCheckEvery, segEnd = i0 + m - 1;
+                var checks = new System.Collections.Generic.List<int>();
+                for (int c = i0 + every - 1 - v; c <= segEnd; c += every) checks.Add(c);
+                a.Bind(lab);
+                // a check on a closing branch / its delay slot: run fast up to it, then the per-step copy from that step
+                int tail = -1;
+                if (br && checks.Count > 0 && checks[checks.Count - 1] >= segEnd - 1) { tail = checks[checks.Count - 1]; checks.RemoveAt(checks.Count - 1); tail = segEnd - 1; } // enter the per-step copy at the branch
+                if (tail == i0) { a.Jmp(oldL); return; }
+                if (s_R3Stat && tail >= 0) { a.MovRI(R.Rax, (long)(s_R3Hist + 506)); a.IncM(new M(R.Rax, 0), true); }
+                if (s_R3Stat) { a.MovRI(R.Rax, (long)(s_R3Hist + 502)); a.IncM(new M(R.Rax, 0), true); } // segcut variant entries
+                fwdReg = -1; fwdOn = false; srOn = false; srValid = false; rcReg = -1;
+                curSegBr = br; if (s_Cat17Seg && c0Native) for (int j = i0; j <= segEnd; j++) if (X64C0Status(b.Insts[j])) curSegBr = true;
+                if (ptd && s_X64RCache) {
+                    var cnt = new int[32]; var wr = new bool[32]; wr[0] = true; wr[31] = true;
+                    for (int j = i0; j <= segEnd; j++) { var dj = b.Insts[j]; cnt[dj.Source & 31]++; wr[dj.Destination & 31] = true; wr[dj.Target & 31] = true; }
+                    int best = -1; for (int r = 1; r < 32; r++) if (!wr[r] && cnt[r] >= s_X64RCacheMin && (best < 0 || cnt[r] > cnt[best])) best = r;
+                    if (best > 0) { a.MovRM(R.R14, Gm(best)); rcReg = best; }
+                }
+                int start = i0;
+                for (int ci = 0; ci <= checks.Count; ci++) {
+                    int cEnd = ci < checks.Count ? checks[ci] - 1 : tail >= 0 ? tail - 1 : segEnd; // chunk start..cEnd
+                    bool afterCheck = ci > 0;
+                    if (cEnd >= start) {
+                        // the budget ends inside this chunk: the per-step copy from step `start` on (before its ticks and check)
+                        var cut = a.NewLabel(); var tgt = start == i0 ? oldL : step[start];
+                        cold.Add(() => { a.Bind(cut); if (s_R3Stat) { a.MovRI(R.Rax, (long)(s_R3Hist + 503)); a.IncM(new M(R.Rax, 0), true); } a.Jmp(tgt); });
+                        a.AluMI(X64Asm.Alu8.Cmp, C(CEnd), cEnd, false); a.Jcc(Cc.LE, cut);
+                    }
+                    if (afterCheck) {
+                        // step `start` is a check step: StepTicks would have added its Pt and cad, then checked with Pcn before its tick
+                        int kk = start; var real = a.NewLabel();
+                        cold.Add(() => { a.Bind(real); if (!ptd) a.Inc(PT); a.MovRI(R.Rax, kk); a.Jmp(checkStub); });
+                        a.AluRM(X64Asm.Alu8.Cmp, PCN, C(CQuiet), false); a.Jcc(Cc.GE, real);
+                        a.MovRI(CAD, 0);
+                    }
+                    int len = cEnd - start + 1;
+                    if (len > 0) {
+                        if (!ptd) a.AluRI(X64Asm.Alu8.Add, PT, len, false); a.AluRI(X64Asm.Alu8.Add, PCN, len, false);
+                        int cadAdd = afterCheck ? len - 1 : len; if (cadAdd > 0) a.AluRI(X64Asm.Alu8.Add, CAD, cadAdd, false);
+                        if (s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.AluMI(X64Asm.Alu8.Add, new M(R.Rax, 16), len, true); }
+                        bool last = ci == checks.Count && tail < 0;
+                        for (int j = start; j <= (last && br ? cEnd - 2 : cEnd); j++) PlainStep(j, cEnd, true);
+                        fwdReg = -1; fwdOn = false;
+                        if (last && br) FastBranch(segEnd - 1);
+                    }
+                    if (ci < checks.Count) start = checks[ci];
+                }
+                if (tail >= 0) a.Jmp(step[tail]); else if (!br) a.Jmp(step[segEnd + 1]);
+                rcReg = -1; fwdReg = -1;
             }
 
             bool inDelay = false;
