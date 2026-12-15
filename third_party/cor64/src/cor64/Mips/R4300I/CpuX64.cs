@@ -332,6 +332,7 @@ namespace cor64.Mips.R4300I
         // [n64c ptderive] COR64_X64_PTDERIVE=1: no per-step Pt increment in native blocks; Pt is derived from Pcn at the exit (exact)
         internal static readonly bool s_X64Val64 = Environment.GetEnvironmentVariable("COR64_X64_VAL64") != "0";
         internal static readonly bool s_X64RCache = Environment.GetEnvironmentVariable("COR64_X64_RCACHE") != "0";
+        internal static readonly bool s_RegAlloc = Environment.GetEnvironmentVariable("COR64_R3_REGALLOC") == "1"; // [l5b]
         internal static readonly int s_X64RCacheMin = int.TryParse(Environment.GetEnvironmentVariable("COR64_X64_RCACHE_MIN"), out int rcm) && rcm >= 1 ? rcm : 2;
         internal static readonly bool s_PtDerive = Environment.GetEnvironmentVariable("COR64_X64_PTDERIVE") != "0";
         internal static readonly bool s_Cat16Chk = Environment.GetEnvironmentVariable("COR64_SPDCAT16_CHK") != "0";
@@ -478,10 +479,27 @@ namespace cor64.Mips.R4300I
             // [n64 speed r2] COR64_X64_RCACHE (needs PTDERIVE: r14 is free then): inside a batched segment's hot path, the guest
             // register read most often there and written by none of its instructions stays in r14 (loaded once after the head
             // check; the GPR file still holds it, so every exit and cold path is unchanged)
-            int rcReg = -1;
-            void LdG(R d, int r) { if (Fwd(d, r, true)) return; if (r == 0) a.MovRI(d, 0); else if (r == rcReg) a.MovRR(d, R.R14); else a.MovRM(d, Gm(r)); }
-            void LdG32(R d, int r) { if (Fwd(d, r, false)) return; if (r == 0) a.MovRI(d, 0); else if (r == rcReg) a.MovRR(d, R.R14, false); else a.MovRM(d, Gm(r), false); }
-            void StG(int r, R s) { if (r != 0) { a.MovMR(Gm(r), s); if (r == rcReg) a.MovRR(R.R14, s); if (fwdOn) { fwdReg = r; fwdHost = s; } } }
+            int rcReg = -1, rcReg2 = -1, rcReg3 = -1; // [l5b REGALLOC] rcReg2 in r9, rcReg3 in r10 (same rules as rcReg / r14)
+            void LdG(R d, int r) { if (Fwd(d, r, true)) return; if (r == 0) a.MovRI(d, 0); else if (r == rcReg) a.MovRR(d, R.R14); else if (r == rcReg2) a.MovRR(d, R.R9); else if (r == rcReg3) a.MovRR(d, R.R10); else a.MovRM(d, Gm(r)); }
+            void LdG32(R d, int r) { if (Fwd(d, r, false)) return; if (r == 0) a.MovRI(d, 0); else if (r == rcReg) a.MovRR(d, R.R14, false); else if (r == rcReg2) a.MovRR(d, R.R9, false); else if (r == rcReg3) a.MovRR(d, R.R10, false); else a.MovRM(d, Gm(r), false); }
+            void StG(int r, R s) { if (r != 0) { a.MovMR(Gm(r), s); if (r == rcReg) a.MovRR(R.R14, s); else if (r == rcReg2) a.MovRR(R.R9, s); else if (r == rcReg3) a.MovRR(R.R10, s); if (fwdOn) { fwdReg = r; fwdHost = s; } } }
+            // [l5b REGALLOC] COR64_R3_REGALLOC=1: besides r14, the 2nd most-read read-only guest register of a segment's hot path
+            // stays in r9 (free in hot code: only the mid-entry and link exits use it, before a segment head or after leaving),
+            // and the 3rd in r10 when the segment has no load/store (TLB-mapped cold paths use r10 and return) and no jr.
+            void RcPick(int i0, int segEnd)
+            {
+                var cnt = new int[32]; var wr = new bool[32]; wr[0] = true; wr[31] = true;
+                bool noR10 = false;
+                for (int j = i0; j <= segEnd; j++) { var dj = b.Insts[j]; cnt[dj.Source & 31]++; wr[dj.Destination & 31] = true; wr[dj.Target & 31] = true; { string on = dj.Op.Op; if (X64Mem(dj) || on == "jr" || on == "jalr" || on == "lwc1" || on == "ldc1" || on == "swc1" || on == "sdc1") noR10 = true; } }
+                int best = -1; for (int r = 1; r < 32; r++) if (!wr[r] && cnt[r] >= s_X64RCacheMin && (best < 0 || cnt[r] > cnt[best])) best = r;
+                if (best > 0) { a.MovRM(R.R14, Gm(best)); rcReg = best; }
+                if (!s_RegAlloc || best <= 0) return;
+                int b2 = -1; for (int r = 1; r < 32; r++) if (r != best && !wr[r] && cnt[r] >= s_X64RCacheMin && (b2 < 0 || cnt[r] > cnt[b2])) b2 = r;
+                if (b2 > 0) { a.MovRM(R.R9, Gm(b2)); rcReg2 = b2; } else return;
+                if (noR10) return;
+                int b3 = -1; for (int r = 1; r < 32; r++) if (r != best && r != b2 && !wr[r] && cnt[r] >= s_X64RCacheMin && (b3 < 0 || cnt[r] > cnt[b3])) b3 = r;
+                if (b3 > 0) { a.MovRM(R.R10, Gm(b3)); rcReg3 = b3; }
+            }
             void SetPc(long pc) { a.MovRI(R.Rax, pc); a.MovMR(O(s_OffPc), R.Rax); }
 
             var exitCommon = a.NewLabel(); var budgetStub = a.NewLabel(); var checkStub = a.NewLabel(); var trap = a.NewLabel();
@@ -1484,19 +1502,14 @@ namespace cor64.Mips.R4300I
                 int segEnd = i0 + m - 1;
                 if (s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.AluMI(X64Asm.Alu8.Add, new M(R.Rax, 16), m, true); }
                 fwdReg = -1;
-                if (ptd && s_X64RCache) {
-                    var cnt = new int[32]; var wr = new bool[32]; wr[0] = true; wr[31] = true;
-                    for (int j = i0; j <= segEnd; j++) { var dj = b.Insts[j]; cnt[dj.Source & 31]++; wr[dj.Destination & 31] = true; wr[dj.Target & 31] = true; }
-                    int best = -1; for (int r = 1; r < 32; r++) if (!wr[r] && cnt[r] >= s_X64RCacheMin && (best < 0 || cnt[r] > cnt[best])) best = r;
-                    if (best > 0) { a.MovRM(R.R14, Gm(best)); rcReg = best; }
-                }
+                if (ptd && s_X64RCache) RcPick(i0, segEnd);
                 bool br = segHasBr[i0]; curSegBr = br;
                 if (s_Cat17Seg && c0Native) for (int j = i0; j < i0 + m; j++) if (X64C0Status(b.Insts[j])) curSegBr = true; // a longer segment than before
                 srOn = s_SpdSrHoist; srValid = false; srEnd = segEnd; srHead = i0; srHeadL = slowL;
                 for (int j = i0; j <= (br ? segEnd - 2 : segEnd); j++) PlainStep(j, segEnd, true);
                 fwdReg = -1; fwdOn = false;
                 if (br) FastBranch(segEnd - 1);
-                rcReg = -1;
+                rcReg = -1; rcReg2 = -1; rcReg3 = -1;
                 srOn = false; srValid = false;
                 bool segCut = s_R3SegCut && every >= 2 && every <= 8;
                 var oldL = segCut ? a.NewLabel() : null;
@@ -1540,14 +1553,9 @@ namespace cor64.Mips.R4300I
                 if (tail == i0 || (br && bIMem && checks.Count > 0)) { a.Jmp(oldL); return; }
                 if (s_R3Stat && tail >= 0) { a.MovRI(R.Rax, (long)(s_R3Hist + 506)); a.IncM(new M(R.Rax, 0), true); }
                 if (s_R3Stat) { a.MovRI(R.Rax, (long)(s_R3Hist + 502)); a.IncM(new M(R.Rax, 0), true); } // segcut variant entries
-                fwdReg = -1; fwdOn = false; srOn = false; srValid = false; rcReg = -1;
+                fwdReg = -1; fwdOn = false; srOn = false; srValid = false; rcReg = -1; rcReg2 = -1; rcReg3 = -1;
                 curSegBr = br; if (s_Cat17Seg && c0Native) for (int j = i0; j <= segEnd; j++) if (X64C0Status(b.Insts[j])) curSegBr = true;
-                if (ptd && s_X64RCache) {
-                    var cnt = new int[32]; var wr = new bool[32]; wr[0] = true; wr[31] = true;
-                    for (int j = i0; j <= segEnd; j++) { var dj = b.Insts[j]; cnt[dj.Source & 31]++; wr[dj.Destination & 31] = true; wr[dj.Target & 31] = true; }
-                    int best = -1; for (int r = 1; r < 32; r++) if (!wr[r] && cnt[r] >= s_X64RCacheMin && (best < 0 || cnt[r] > cnt[best])) best = r;
-                    if (best > 0) { a.MovRM(R.R14, Gm(best)); rcReg = best; }
-                }
+                if (ptd && s_X64RCache) RcPick(i0, segEnd);
                 int start = i0;
                 for (int ci = 0; ci <= checks.Count; ci++) {
                     int cEnd = ci < checks.Count ? checks[ci] - 1 : tail >= 0 ? tail - 1 : segEnd; // chunk start..cEnd
@@ -1578,7 +1586,7 @@ namespace cor64.Mips.R4300I
                     if (ci < checks.Count) start = checks[ci];
                 }
                 if (tail >= 0) a.Jmp(step[tail]); else if (!br) a.Jmp(step[segEnd + 1]);
-                rcReg = -1; fwdReg = -1;
+                rcReg = -1; rcReg2 = -1; rcReg3 = -1; fwdReg = -1;
             }
 
             bool inDelay = false;
