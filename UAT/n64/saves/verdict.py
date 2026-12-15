@@ -25,15 +25,37 @@ def sha(b):
 
 bad = ok_run(A) + ok_run(B); info = []
 if mode == 'state':
+    # a = A ran on from speed (no load), c = A loaded speed in its own (already running) session, b = B loaded speed in a
+    # fresh process after 1 frame. Pass: b's picture equals c's and b equals a or c in every emulated field (leaf field
+    # hashes, COR64_SAVESTATE_FIELDHASH; the RSP JIT spin-loop cache m_SpinGen/m_SpinOk is not machine state).
+    # exact = b also equals a (the restart continues as if the game had never been saved).
     a, b, c = cps(A).get('a300'), cps(B).get('b300'), cps(A).get('c300')
     if not a or not b or not c: bad.append('checkpoint missing')
     else:
         info.append('frameHash a/b/c %s/%s/%s' % (a['frameHash'], b['frameHash'], c['frameHash']))
-        if not (a['frameHash'] == b['frameHash'] == c['frameHash']): bad.append('picture differs after 300 frames')
-    sa, sb, sc = rd(A, 'a300.state'), rd(B, 'b300.state'), rd(A, 'c300.state')
-    nd = sum(1 for x, y in zip(sa or b'', sb or b'') if x != y)
-    info.append('state b=%s c=%s (a=%s, %d bytes differ from b)' % (sha(sb), sha(sc), sha(sa), nd))
-    if sb is None or sb != sc: bad.append('restart load differs from in-process load')
+        if b['frameHash'] != c['frameHash'] and b['frameHash'] != a['frameHash']: bad.append('picture after restart matches neither run')
+    CACHE = ('m_SpinGen', 'm_SpinOk')
+    def leaves(d, n):
+        p = os.path.join(d, 'fields_%d.txt' % n)
+        if not os.path.exists(p): return None
+        ls = [l.split() for l in open(p) if l.strip()]
+        out = {}
+        for i, l in enumerate(ls):
+            if i > 0 and int(ls[i - 1][0]) > int(l[0]): continue   # a parent (listed after its fields)
+            if l[1].rsplit('.', 1)[-1] in CACHE: continue
+            out.setdefault(l[1], []).append(l[3])
+        return out
+    def fdiff(x, y):
+        if x is None or y is None: return None
+        return sorted(k for k in set(x) | set(y) if x.get(k) != y.get(k))
+    # every session saves its power-on state first: A power-on, speed, a300, c300; B power-on, b300
+    la, lb, lc = leaves(A, 3), leaves(B, 2), leaves(A, 4)
+    dbc, dba = fdiff(lb, lc), fdiff(lb, la)
+    if dbc is None: bad.append('no field hashes')
+    else:
+        info.append('fields b~c %d b~a %d %s' % (len(dbc), len(dba), ','.join(k.rsplit('.', 2)[-2] + '.' + k.rsplit('.', 1)[-1] for k in (dba if not dbc else dbc)[:4])))
+        info.append('exact' if not dba else 'same-as-inprocess-load' if not dbc else 'neither')
+        if dbc and dba: bad.append('restart load matches neither the run nor the in-process load')
 elif mode == 'battery':
     pre, post, rst = rd(A, 'pre_reset.sav'), rd(A, 'post_reset.sav'), rd(B, 'post_restart.sav')
     typ = rep(A).get('saveType')

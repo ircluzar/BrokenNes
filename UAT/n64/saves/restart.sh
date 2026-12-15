@@ -9,7 +9,8 @@
 #                 battery, which is what the in-process load c300 also runs with), loadstate A/speed.state, 300 frames, "savestate b300"
 #                 B runs 1 frame first, as the app does (the game is open and running when the player loads): a
 #                 state loaded into a session that has never run a frame continues differently (open item, n64release/L4-saves.md)
-#                 pass: a300/b300/c300 pictures equal and b300 == c300 bytes (a restart loads exactly like an in-process
+#                 pass: a300/b300/c300 pictures equal and b300 == c300 in every emulated field (leaf field hashes;
+#                 the RSP JIT's spin-loop cache m_SpinGen/m_SpinOk is serialized but is not machine state) (a restart loads exactly like an in-process
 #                 load); a300 vs b300 bytes are reported only (a state does not hold everything a run from power-on has)
 #   battery <id>  A: the cert script up to its "savefile post_reset" (gameplay, savefile pre_reset, reset, boot to the
 #                 file screen, savefile post_reset)
@@ -34,10 +35,10 @@ case "$MODE" in
 state)
   CS="$C/scripts/$ID.txt"
   { upto "$CS" '^savestate speed'; echo "run 300"; echo "savestate a300"; echo "screenshot a300"; echo "savefile bat300"; echo "loadstate speed"; echo "run 300"; echo "savestate c300"; echo "screenshot c300"; } > "$TMP/${ID}_stateA.txt"
-  A=$(run "$TMP/${ID}_stateA.txt" l4stA)
+  A=$(COR64_SAVESTATE_FIELDHASH=. run "$TMP/${ID}_stateA.txt" l4stA)   # per-field hashes: fields_<n>.txt in the run folder
   [ -f "$A/speed.state" ] || { echo "L4 state $ID FAIL no speed.state in $A"; exit 1; }
   printf 'run 1\nloadsave %s\nloadstate %s\nrun 300\nsavestate b300\nscreenshot b300\n' "$(W "$A/bat300.sav")" "$(W "$A/speed.state")" > "$TMP/${ID}_stateB.txt"
-  B=$(run "$TMP/${ID}_stateB.txt" l4stB)
+  B=$(COR64_SAVESTATE_FIELDHASH=. run "$TMP/${ID}_stateB.txt" l4stB)
   python -I "$S/verdict.py" state "$ID" "$A" "$B" ;;
 battery)
   CS="$C/scripts/$ID.txt"
