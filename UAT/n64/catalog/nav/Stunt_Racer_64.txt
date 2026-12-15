@@ -1,4 +1,4 @@
-# nav2 Stunt_Racer_64: START/A to Contest > New Game > character > name (A types A, cursor ends on DONE) > welcome/rumble; qualify menu: D-pad down x2 from HINTS = QUALIFY; hold A = drive
+# nav3 Stunt_Racer_64 (L2b 2026-12-15): START/A to Contest > New Game > character > name > Hints; 10 x A pages the hints until the HINTS/VIEW DEMO/QUALIFY/QUIT menu shows; D-pad down x2 = QUALIFY; 6 x A through the intro; hold A = drive (race reached on CORAL)
 run 600
 run 300
 screenshot p1
@@ -40,34 +40,43 @@ press A 8 120
 screenshot p19
 press A 8 120
 screenshot p20
+press A 8 200
+press A 8 200
+press A 8 200
+press A 8 200
+press A 8 200
+press A 8 200
+press A 8 200
+press A 8 200
+press A 8 200
+press A 8 200
+screenshot menu
 press DD 8 40
 press DD 8 40
 screenshot qualify
-press A 8 120
+press A 8 150
+screenshot q1
+press A 8 150
 screenshot q2
-press A 8 120
+press A 8 150
 screenshot q3
-press A 8 120
+press A 8 150
 screenshot q4
-press A 8 120
+press A 8 150
 screenshot q5
-press A 8 120
+press A 8 150
 screenshot q6
-press A 8 120
-screenshot q7
-press A 8 120
-screenshot q8
 hold A
-run 200
+run 300
 screenshot g1
-run 200
+run 300
 screenshot g2
-run 200
+run 300
 screenshot g3
-run 200
+run 300
 screenshot g4
-run 200
+run 300
 screenshot g5
-run 200
+run 300
 screenshot g6
 release

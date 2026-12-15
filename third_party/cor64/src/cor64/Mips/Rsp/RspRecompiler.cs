@@ -199,12 +199,12 @@ namespace cor64.Mips.Rsp
                     case "sh": CallStubArg.Ld(il, 0); Addr(); LdGpr(rt); il.Emit(OpCodes.Conv_U2); il.Emit(OpCodes.Call, s_WrU16); return true;
                     case "sw": CallStubArg.Ld(il, 0); Addr(); LdGpr(rt); il.Emit(OpCodes.Call, s_WrU32); return true;
                 }
-                // [climb4 rsp_gen3_flags] CFC2 inline: TransferReg's Cp2Ctl read (VCO / VCC / VCE, zero-extended)
+                // [climb4 rsp_gen3_flags] CFC2 inline: TransferReg's Cp2Ctl read (VCO / VCC sign-extended from 16 bits; VCE 8 bits)
                 if (op == "cfc2" && s_RecCfc2 && d.Op.XferSource == RegBoundType.Cp2Ctl && d.Op.XferTarget == RegBoundType.Gpr) {
                     RegTransferGprHelper(d, out _, out int gd);
                     string rd2 = (d.Destination & 3) switch { 0 => nameof(ReadVCO), 1 => nameof(ReadVCC), _ => nameof(ReadVCE) };
                     var mi = typeof(RspInterpreter).GetMethod(rd2, BindingFlags.Instance | BindingFlags.Public);
-                    Wr(gd, () => { CallStubArg.Ld(il, 0); il.Emit(OpCodes.Call, mi); });
+                    Wr(gd, () => { CallStubArg.Ld(il, 0); il.Emit(OpCodes.Call, mi); il.Emit(OpCodes.Conv_I2); il.Emit(OpCodes.Conv_U4); }); // [L2b] sign-extended, as TransferReg
                     return true;
                 }
                 // [climb4 rsp_speed1] COR64_RSPSPD1_C0: SP register mfc0 ($c0-$c7) / mtc0 of the DMA address registers ($c0/$c1)
