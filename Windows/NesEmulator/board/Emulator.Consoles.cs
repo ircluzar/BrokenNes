@@ -176,9 +176,9 @@ namespace BrokenNes
             }
             catch { return false; }
             var kind = RomDetect.Detect(rom, inner);
-            if (kind == null && RomDetect.UnsupportedSegaHardware(rom, inner) is { } addOn)
+            if (kind == null && RomDetect.UnsupportedHardware(rom, inner) is { } addOn)
             {
-                // a 32X cartridge or a Sega CD disc: said on the page, never handed to the NES loader (release 3, no silent fallback)
+                // a 32X cartridge, a Sega CD disc or a 64DD disk: said on the page, never handed to the NES loader (release 3, no silent fallback)
                 nesController.ErrorMessage = addOn; Status.Set(addOn); StateHasChanged();
                 return true;
             }

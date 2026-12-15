@@ -53,6 +53,8 @@ namespace cor64.Session
 
         /// <summary>True when this session's ROM had its stale header CRC rewritten before boot.</summary>
         public bool HeaderCrcFixed { get; }
+        /// <summary>[n64_l6] What the game uses that cor64 does not emulate, in words fit for a message; "" when nothing.</summary>
+        public string UnsupportedNotice { get; } = "";
 
         public N64Session(byte[] rom, N64SessionOptions options = null)
         {
@@ -74,6 +76,8 @@ namespace cor64.Session
 
             // Reset restores this snapshot (a power cycle), keeping the battery save.
             m_Batch = m_Options.Batch > 0 ? m_Options.Batch : BatchFor(cor64.IO.SaveDb.GameCode(rom));
+            // [n64_l6] unsupported peripherals the game uses (VRU, Transfer Pak, Bio Sensor): said by the app at load, never silent
+            UnsupportedNotice = cor64.PIF.UnsupportedPeripherals.For(cor64.IO.SaveDb.GameCode(rom), Title, Environment.GetEnvironmentVariable("COR64_PIF_PAK"));
             { var vm = Environment.GetEnvironmentVariable("COR64_REVIVE1_VIMOD"); cor64.RCP.Video.ViMod = vm == "1" || (vm != "0" && s_LastFromDefault); } // [n64-revive]
             m_PowerOnState = SaveState();
             UpdateFrame();

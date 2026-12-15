@@ -85,6 +85,23 @@ internal static class N64SessionCli
             $"not x64: N64 not offered, its ROM still recognised, opening it says: {refusal}");
         Consoles.N64UnavailableWhy = why;
         Check(Consoles.IsAvailable(ConsoleKind.N64), "NEGATIVE: on this x64 PC it is offered again (the check can fail)");
+        // [n64_l6 2026-12-15] unsupported peripherals are said, never silent: the Lite path (core lookup while the N64 is not offered) does not throw first
+        Consoles.N64UnavailableWhy = "N64 needs an x64 PC (simulated)";
+        string liteCore = ""; try { liteCore = CoreCatalog.Resolve(ConsoleKind.N64, CoreSlot.Cpu, null); } catch (Exception e) { liteCore = "threw " + e.GetType().Name; }
+        Consoles.N64UnavailableWhy = why;
+        Check(!liteCore.StartsWith("threw"), $"Lite path: the N64 core lookup works while the N64 is not offered ({liteCore}), so the x64 refusal is what is said");
+        Check(s.LoadNotice == cor64.PIF.UnsupportedPeripherals.For(cor64.IO.SaveDb.GameCode(data), s.Core.Title, Environment.GetEnvironmentVariable("COR64_PIF_PAK")), $"this game's load notice: \"{s.LoadNotice}\"");
+        Check(cor64.PIF.UnsupportedPeripherals.For("NPGE", "hey you, pikachu", null).Contains("Voice Recognition Unit")
+            && cor64.PIF.UnsupportedPeripherals.For("ND6J", "", null).Contains("VRU"), "VRU games (Hey You Pikachu NPGE, Densha de Go 64 ND6J) are told");
+        Check(cor64.PIF.UnsupportedPeripherals.For("NPOE", "POKEMON STADIUM", null).Contains("Transfer Pak") && cor64.PIF.UnsupportedPeripherals.For("NM8E", "MarioTennis", "none").Contains("Transfer Pak"),
+            "Transfer Pak games (Pokemon Stadium, Mario Tennis) are told");
+        Check(cor64.PIF.UnsupportedPeripherals.For("NPOE", "POKEMON STADIUM", "transfer").Length == 0 == cor64.PIF.TransferPak.Enabled, "COR64_PIF_PAK=transfer: the Transfer Pak is the user's choice, nothing is said");
+        Check(cor64.PIF.UnsupportedPeripherals.For("NXXJ", "TETRIS 64", null).Contains("Bio Sensor"), "Bio Sensor (Tetris 64) is told");
+        Check(cor64.PIF.UnsupportedPeripherals.For("NSME", "SUPER MARIO 64", null).Length == 0 && cor64.PIF.UnsupportedPeripherals.For("NFZE", "F-ZERO X", null).Length == 0,
+            "NEGATIVE: SM64 and F-Zero X (only probes for the 64DD) say nothing");
+        Check(RomDetect.UnsupportedN64Hardware(1000, "MarioArtist.ndd")?.Contains("64DD") == true && RomDetect.UnsupportedN64Hardware(0x3DEC800, "disk.bin")?.Contains("Mouse") == true
+            && RomDetect.UnrecognisedMessage("x.ndd", 1000, new byte[1000]).StartsWith("Unsupported: this is a Nintendo 64DD disk") && RomDetect.UnsupportedN64Hardware(data.Length, name) == null,
+            "a 64DD disk (.ndd or its image size) is refused with the 64DD / Mouse message; this cartridge is not");
         Console.WriteLine(fail == 0 ? "  n64session: ok" : $"  n64session: {fail} FAILED");
         return fail == 0 ? 0 : 1;
     }

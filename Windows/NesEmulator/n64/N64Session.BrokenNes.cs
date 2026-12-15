@@ -48,6 +48,7 @@ public sealed class N64ConsoleSession : IConsoleSession
     public ConsoleKind Console => ConsoleKind.N64;
     public string Title { get; }
     public string Description => _s.Description;
+    public string LoadNotice => _s.UnsupportedNotice;   // [n64_l6] VRU / Transfer Pak / Bio Sensor: said at load, never silent
     public double FramesPerSecond => _s.FramesPerSecond;
     public string GameId => _s.GameId;   // SHA-1 of the ROM image as given, lower-case hex (same as ConsoleSessions.Sha1)
 
