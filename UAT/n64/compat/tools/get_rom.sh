@@ -8,7 +8,7 @@ C=$(cd "$(dirname "$0")/.." && pwd); ID="$1"
 . "$C/../lib/n64env.sh"
 [ -n "$ID" ] || { echo "usage: get_rom.sh <id>" >&2; exit 2; }
 ROMDIR=${ROMDIR:-$N64_LIBRARY_DIR}; SEVENZ=${SEVENZ:-"/c/Program Files/7-Zip/7z.exe"}
-ARCH=$(awk -F'\t' -v id="$ID" '$1==id {print $3}' "$C/games.tsv")
+ARCH=$(awk -F'\t' -v id="$ID" '$1==id {print $3}' "${GAMES_TSV:-$C/games.tsv}")
 [ -n "$ARCH" ] || { echo "unknown id $ID (see compat/games.tsv)" >&2; exit 2; }
 RD="$N64_WORK/roms"; [ -n "$N64_ROM_DIR" ] && [ -s "$N64_ROM_DIR/$ID.z64" ] && RD="$N64_ROM_DIR"
 OUT="$RD/$ID.z64"; mkdir -p "$RD"
