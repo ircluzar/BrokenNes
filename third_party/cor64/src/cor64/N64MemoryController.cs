@@ -163,6 +163,8 @@ namespace cor64
         // [dbg_mem] debugger memory watches; null = none armed (then the access paths pay one not-taken branch).
         // Set through cor64.Debug.MemoryWatchSet only. off by default; COR64_DBG_WATCH=1 enables watches.
         [NonSerialized] private cor64.Debug.MemoryWatchSet m_Watches;
+        // [n64-batch] set while a CPU superbatch runs (N64System.TrySuperBatch): accesses above RDRAM catch the devices up first
+        [NonSerialized] public cor64.Mips.R4300I.Interpreter SbCpu;
         public static readonly bool s_DbgWatch = Environment.GetEnvironmentVariable("COR64_DBG_WATCH") == "1"; // default off
         public cor64.Debug.MemoryWatchSet Watches { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => s_DbgWatch ? m_Watches : null; internal set => m_Watches = value; }
 
@@ -380,6 +382,7 @@ namespace cor64
         private const long PiLatchTicks = 200; // ~400 PI-bus cycles (ares queue PI_BUS_Write) in CPU steps
         [NonSerialized] private long m_PiLatchUntil = long.MinValue; [NonSerialized] private uint m_PiLatch;
         private static bool IsCartRom(long address) => (ulong)(address - 0x10000000) < 0x0FC00000UL;
+        public bool PiLatchActive => m_PiLatchUntil != long.MinValue; // [n64-batch]
         private void PiLatchWrite(long address, uint wordValue) { if (s_PiLatch && IsCartRom(address)) { m_PiLatch = wordValue; m_PiLatchUntil = cor64.Telemetry.Ticks + PiLatchTicks; } }
         private bool PiLatchRead(long address, out uint v) {
             v = m_PiLatch;
@@ -505,6 +508,7 @@ namespace cor64
 
         public byte U8(long address)
         {
+            if (SbCpu != null && (ulong)address >= 0x03F00000UL) SbCpu.SbHook(); // [n64-batch] superbatch device catch-up
             if (Watches != null) Watches.OnAccess(address, 1, false, 0); // [dbg_mem] COR64_DBG_WATCH
             cor64.Rdp.RdpGuard.Read((uint)address, 1); // [rdp_readback] in-flight RDP pages
             if (IsDom2(address)) return Dom2.Read8((uint)address);
@@ -514,6 +518,7 @@ namespace cor64
 
         public ushort U16(long address)
         {
+            if (SbCpu != null && (ulong)address >= 0x03F00000UL) SbCpu.SbHook(); // [n64-batch] superbatch device catch-up
             if (Watches != null) Watches.OnAccess(address, 2, false, 0); // [dbg_mem] COR64_DBG_WATCH
             cor64.Rdp.RdpGuard.Read((uint)address, 2); // [rdp_readback] in-flight RDP pages
             if (IsDom2(address)) return Dom2.Read16((uint)address);
@@ -532,6 +537,7 @@ namespace cor64
 
         public uint U32(long address)
         {
+            if (SbCpu != null && (ulong)address >= 0x03F00000UL) SbCpu.SbHook(); // [n64-batch] superbatch device catch-up
             if (Watches != null) Watches.OnAccess(address, 4, false, 0); // [dbg_mem] COR64_DBG_WATCH
             cor64.Rdp.RdpGuard.Read((uint)address, 4); // [rdp_readback] in-flight RDP pages
             if (IsDom2(address)) return Dom2.Read32((uint)address);
@@ -550,6 +556,7 @@ namespace cor64
 
         public ulong U64(long address)
         {
+            if (SbCpu != null && (ulong)address >= 0x03F00000UL) SbCpu.SbHook(); // [n64-batch] superbatch device catch-up
             if (Watches != null) Watches.OnAccess(address, 8, false, 0); // [dbg_mem] COR64_DBG_WATCH
             cor64.Rdp.RdpGuard.Read((uint)address, 8); // [rdp_readback] in-flight RDP pages
             if (IsDom2(address)) return Dom2.Read64((uint)address);
@@ -573,6 +580,7 @@ namespace cor64
 
         public void U8(long address, byte value)
         {
+            if (SbCpu != null && (ulong)address >= 0x03F00000UL) SbCpu.SbHook(); // [n64-batch] superbatch device catch-up
             if (Watches != null) Watches.OnAccess(address, 1, true, value); // [dbg_mem] COR64_DBG_WATCH
             cor64.Rdp.RdpGuard.Write((uint)address, 1); // [rdp_readback] in-flight RDP pages
             if (IsDom2(address)) { Dom2.Write8((uint)address, value); return; }
@@ -582,6 +590,7 @@ namespace cor64
 
         public void U16(long address, ushort value)
         {
+            if (SbCpu != null && (ulong)address >= 0x03F00000UL) SbCpu.SbHook(); // [n64-batch] superbatch device catch-up
             if (Watches != null) Watches.OnAccess(address, 2, true, value); // [dbg_mem] COR64_DBG_WATCH
             cor64.Rdp.RdpGuard.Write((uint)address, 2); // [rdp_readback] in-flight RDP pages
             if (IsDom2(address)) { Dom2.Write16((uint)address, value); return; }
@@ -603,6 +612,7 @@ namespace cor64
 
         public void U32(long address, uint value)
         {
+            if (SbCpu != null && (ulong)address >= 0x03F00000UL) SbCpu.SbHook(); // [n64-batch] superbatch device catch-up
             if (Watches != null) Watches.OnAccess(address, 4, true, value); // [dbg_mem] COR64_DBG_WATCH
             cor64.Rdp.RdpGuard.Write((uint)address, 4); // [rdp_readback] in-flight RDP pages
             if (IsDom2(address)) { Dom2.Write32((uint)address, value); return; }
@@ -625,6 +635,7 @@ namespace cor64
 
         public void U64(long address, ulong value)
         {
+            if (SbCpu != null && (ulong)address >= 0x03F00000UL) SbCpu.SbHook(); // [n64-batch] superbatch device catch-up
             if (Watches != null) Watches.OnAccess(address, 8, true, value); // [dbg_mem] COR64_DBG_WATCH
             cor64.Rdp.RdpGuard.Write((uint)address, 8); // [rdp_readback] in-flight RDP pages
             if (IsDom2(address)) { Dom2.Write64((uint)address, value); return; }

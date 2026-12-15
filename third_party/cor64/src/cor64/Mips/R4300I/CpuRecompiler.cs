@@ -207,6 +207,59 @@ namespace cor64.Mips.R4300I
             }
         }
 
+        // [n64-batch] superbatch (COR64_SB, see N64System.TrySuperBatch): runs the CPU part of L batches of n steps in one go.
+        // Device ticks are owed per batch; the memory controller calls SbHook before any access above RDRAM, which ticks the
+        // devices up to the batch the accessing step belongs to and ends the superbatch at the end of that batch. Native
+        // blocks run across batch boundaries (their budget exits are exact); IL blocks and interpreter steps never cross one,
+        // so their step's batch is known. Returns the number of batches whose CPU part ran (0 = not possible, nothing ran).
+        [NonSerialized] public Action<int> SbCatchUp;
+        [NonSerialized] private int m_SbN, m_SbBase, m_SbOff = -1, m_SbStop; [NonSerialized] private bool m_SbHit;
+        public static long SbUnknown, SbHooks;
+        public int RunStepsSuper(int n, int L)
+        {
+            if (!s_CpuRec || !s_Guards || PhysicalMemory.Watches != null || s_StepTiming) return 0;
+            if (s_ClearTest > 0) X64ClearTest();
+            if (X64.ExecMem.RetiredCount != 0) { X64.ExecMem.Reclaim(); XIdReclaim(); }
+            m_SbN = n; m_SbStop = n * L; m_SbHit = false;
+            int done = 0;
+            while (done < m_SbStop) {
+                m_SbBase = done; m_SbOff = 0;
+                var b = RecEntry(out int start);
+                if (b != null) {
+                    if (m_XPendLink != 0) X64TryLink(b, start);
+                    int k;
+                    if (b.Native != IntPtr.Zero) { m_SbOff = -1; k = RunX64(b, m_SbStop - done, start); m_SbOff = 0; }
+                    else k = b.Fn(this, b.Insts, Math.Min(m_SbStop, (done / n + 1) * n) - done, b.Handlers, start);
+                    m_SbHit = false;
+                    if (k < 0) { m_RecStale = true; continue; }
+                    if (s_X64Resume && b.Native != IntPtr.Zero) X64NoteResume(b);
+                    done += k;
+                    CpuRecSteps += k; CpuRecCalls++;
+                    m_DelayFromRec = true;
+                    if (k > 0) continue;
+                }
+                bool keepQ = s_QuietKeep && m_QuietValid;
+                m_QuietValid = false; m_DelayFromRec = false; m_XPendLink = 0;
+                Step(); CpuRecInterp++; m_SbHit = false;
+                if (s_X64Exits) { QKeep[keepQ ? 1 : 0]++; if (keepQ && !QuietSafeWord(m_StepWord)) QKeep[2]++; }
+                if (keepQ && QuietSafeWord(m_StepWord) && !Cop0.ExceptionPending && !m_ExceptionReturn && !Cop0.ServicingRequred && !Cop0.IsNonMaskablePending) m_QuietValid = true;
+                done++;
+            }
+            m_SbN = 0; m_SbOff = -1;
+            return m_SbStop / n;
+        }
+        // called by the memory controller (superbatch running) before an access above RDRAM
+        internal void SbHook()
+        {
+            if (m_SbN == 0) return;
+            SbHooks++;
+            if (m_SbOff < 0) { SbUnknown++; return; }
+            int j = (m_SbBase + m_SbOff) / m_SbN;
+            SbCatchUp(j);
+            int stop = (j + 1) * m_SbN; if (stop < m_SbStop) m_SbStop = stop;
+            m_SbHit = true;
+        }
+
         // [jit_cost1] COR64_QUIET_KEEP: an interpreter step between blocks keeps the carried quiet window when its op cannot
         // change interrupt state: an integer op (no syscall/break) or a load (Count is re-read at the next entry, MI is
         // compared there, and an exception or pending servicing still drops it). Naboo's page-crossing delay slot (an lbu)

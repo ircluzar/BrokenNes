@@ -169,10 +169,12 @@ namespace cor64.Session
             long vi = Cpu.ViCount;
             long budget = m_System.Ticks + 50_000_000; // guard: a game that never enables the VI still returns
             int batch = Math.Max(1, s_BatchOverride > 0 ? s_BatchOverride : m_Batch);
+            m_System.SbTickLimit = budget; // [n64-batch] superbatches stop at the frame guard
             while (Cpu.ViCount == vi && m_System.Ticks < budget) {
                 Cpu.RunBatch(batch);
                 if (cor64.Debug.DebugHooks.Active && cor64.Debug.DebugHooks.Paused) break; // [dbg_exec] stopped mid-frame
             }
+            m_System.SbTickLimit = 0;
             UpdateFrame();
         }
 

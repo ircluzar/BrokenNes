@@ -199,7 +199,7 @@ namespace cor64
                 if (cor64.Mips.R4300I.Interpreter.ViWaitPc != 0 && ip.TryViWaitBatch(n, DeviceRcp.VideoInterface.Line)) { } // [speed_cat9]
                 else if (cor64.Mips.R4300I.Interpreter.s_OneProbe && s_IdleFF && ip.IdleProbeNotLoop) {
                     if (s_PhaseTiming) { s_BusyBatches++; if (DeviceRcp.DeviceRsp.IsHalted) s_BusyHaltedBatches++; }
-                    if (s_Poll && ip.PollWantRecord()) ip.PollRecordBatch(n); else ip.RunSteps(n);
+                    if (s_Poll && ip.PollWantRecord()) ip.PollRecordBatch(n); else if (SbTickLimit > 0 && TrySuperBatch(ip, n)) return; else ip.RunSteps(n);
                 }
                 else if (ip.TryIdleSkip(n)) idleBatch = true;
                 else {
@@ -212,7 +212,7 @@ namespace cor64
                         else if (s_Cat14IdleDs) { if (s_Cat16IdStat) Cat16IdSteps += n - 1; ip.RunSteps(n - 1); } // [climb4 speed_cat14]
                         else for (int i = 1; i < n; i++) cpu.Step();
                     }
-                    else { if (s_PhaseTiming) { s_BusyBatches++; if (DeviceRcp.DeviceRsp.IsHalted) s_BusyHaltedBatches++; } if (s_Poll && ip.PollWantRecord()) ip.PollRecordBatch(n); else ip.RunSteps(n); }
+                    else { if (s_PhaseTiming) { s_BusyBatches++; if (DeviceRcp.DeviceRsp.IsHalted) s_BusyHaltedBatches++; } if (s_Poll && ip.PollWantRecord()) ip.PollRecordBatch(n); else if (SbTickLimit > 0 && TrySuperBatch(ip, n)) return; else ip.RunSteps(n); }
                 }
             }
             else for (int i = 0; i < n; i++) cpu.Step();
@@ -228,6 +228,59 @@ namespace cor64
             DeviceRcp.AudioInterface.Tick(n);
             if (s_PhaseTiming) { s_TMark = System.Diagnostics.Stopwatch.GetTimestamp(); s_TIo += s_TMark - tB; if (idleBatch) { s_TIdle += s_TMark - tIdle0; s_IdleBatches++; s_TIdleRsp += tB - tA; } }
         }
+        // [n64-batch] COR64_SB (default on; =0 off): superbatch for busy batches. With the RSP halted, no PI/SI/DP completion
+        // pending and no PI latch, nothing outside the CPU changes until the next VI/AI event (vi.BatchesUntilEvent,
+        // ai.BatchesUntilSample), so the CPU runs the steps of up to that many batches in one RunStepsSuper call and the
+        // device ticks follow. Any CPU access above RDRAM first ticks the devices up to its own batch (SbCatchUp) and ends
+        // the superbatch at the end of that batch, so every access sees the devices as batch-by-batch stepping would.
+        // COR64_SB_MAX = most batches per superbatch (default 64). COR64_SB_STAT=1 prints counters at exit.
+        // SbTickLimit: set by N64Session.RunFrame (its frame guard); 0 = no superbatches (other hosts).
+        public static readonly bool s_Sb = Environment.GetEnvironmentVariable("COR64_SB") != "0";
+        static readonly int s_SbMax = int.TryParse(Environment.GetEnvironmentVariable("COR64_SB_MAX"), out var sbm) && sbm >= 2 ? sbm : 64;
+        static readonly bool s_SbStat = Environment.GetEnvironmentVariable("COR64_SB_STAT") == "1";
+        public static long SbCalls, SbBatches, SbTry, SbStat2;
+        [NonSerialized] public long SbTickLimit;
+        [NonSerialized] private int m_SbTicked, m_SbN;
+        [NonSerialized] private Action<int> m_SbCatch;
+        static readonly bool s_SbStatReg = SbStatReg();
+        static bool SbStatReg() { if (s_SbStat) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"SB try={SbTry} calls={SbCalls} batches={SbBatches} perCall={SbBatches / (double)Math.Max(1, SbCalls):F2} hooks={cor64.Mips.R4300I.Interpreter.SbHooks} unknown={cor64.Mips.R4300I.Interpreter.SbUnknown}"); return s_SbStat; }
+        private void SbTickOne(int n)
+        {
+            Telemetry.Ticks += n; Ticks += n;
+            var rsp = DeviceRcp.DeviceRsp;
+            if (rsp is cor64.Mips.Rsp.RspInterpreter ri) ri.RunCredit(n); else for (int i = 0; i < n; i++) rsp.Step();
+            DeviceRcp.VideoInterface.Tick(n);
+            DeviceRcp.AudioInterface.Tick(n);
+        }
+        private void SbCatchUp(int j)
+        {
+            var mem = SystemMemory; var c = mem.SbCpu; mem.SbCpu = null; // device work below must not re-enter the hook
+            while (m_SbTicked < j) { SbTickOne(m_SbN); m_SbTicked++; }
+            mem.SbCpu = c;
+        }
+        private bool TrySuperBatch(cor64.Mips.R4300I.Interpreter ip, int n)
+        {
+            if (!s_Sb || s_PhaseTiming || s_SplitTiming) return false;
+            if (DeviceRcp.DeviceRsp is not cor64.Mips.Rsp.RspInterpreter ri || !ri.IsHalted) return false;
+            var mi = DeviceRcp.RcpInterface; if (mi.DmaPending) return false;
+            if (SystemMemory.PiLatchActive) return false;
+            SbTry++;
+            long L = s_SbMax, t = DeviceRcp.VideoInterface.BatchesUntilEvent(n); if (t < L) L = t;
+            t = DeviceRcp.AudioInterface.BatchesUntilSample(n); if (t < L) L = t;
+            t = (SbTickLimit - Ticks + n - 1) / n; if (t < L) L = t; // RunFrame's guard checks Ticks after every batch
+            if (L < 2) return false;
+            m_SbTicked = 0; m_SbN = n;
+            ip.SbCatchUp = m_SbCatch ??= SbCatchUp;
+            SystemMemory.SbCpu = ip;
+            int B;
+            try { B = ip.RunStepsSuper(n, (int)L); }
+            finally { SystemMemory.SbCpu = null; }
+            if (B == 0) return false;
+            while (m_SbTicked < B) { SbTickOne(n); m_SbTicked++; }
+            SbCalls++; SbBatches += B;
+            return true;
+        }
+
         // [cer64plus] Idle fast-forward (COR64_IDLE_FF=0 disables). While the CPU sits in its idle loop, its part of a
         // batch changes nothing but counters until the VI or AI raises an interrupt or the timer comes due. So
         // whole batches are run as their RSP credit and VI and AI ticks only, up to and including the first batch that changes the MI
