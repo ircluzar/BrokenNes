@@ -294,6 +294,7 @@ namespace cor64.Mips.R4300I
         // added per chunk and an inline check at exactly the steps the per-step copy would check. A real check leaves through
         // checkStub as StepTicks would; anything the variant cannot cover (budget short, br/ds on a check step) takes the old copy.
         public static readonly bool s_R3SegCut = Environment.GetEnvironmentVariable("COR64_R3_SEGCUT") == "1";
+        static readonly int s_R3SegDbg = int.TryParse(Environment.GetEnvironmentVariable("COR64_R3_SEGCUT_DBG"), out var sd) ? sd : 0; // bisect aid: 1 no br segs, 2 no cuts, 4 no tail, 8 no FPU/mem segs
         // per-step steps by kind:op (br = a branch, ds = a branch delay slot, ps = any other step outside a segment's hot path)
         public static readonly unsafe long* s_R3Hist = (long*)System.Runtime.InteropServices.NativeMemory.AllocZeroed(512 * 8);
         public static readonly System.Collections.Generic.List<string> s_R3Keys = new();
@@ -1496,6 +1497,7 @@ namespace cor64.Mips.R4300I
                         var vl = new XLabel[every];
                         for (int v = 0; v < every; v++) vl[v] = a.NewLabel();
                         var cL = a.NewLabel();
+                        if ((s_R3SegDbg & 2) != 0) { a.MovRM(R.Rax, C(CEnd), false); a.AluRI(X64Asm.Alu8.Sub, R.Rax, i0, false); a.AluRI(X64Asm.Alu8.Cmp, R.Rax, m, false); a.Jcc(Cc.B, oldL); }
                         a.AluRI(X64Asm.Alu8.Cmp, CAD, every, false); a.Jcc(Cc.AE, s_R3Stat ? cL : oldL);
                         if (s_R3Stat) cold.Add(() => { a.Bind(cL); a.MovRI(R.Rax, (long)(s_R3Hist + 504)); a.IncM(new M(R.Rax, 0), true); a.Jmp(oldL); });
                         for (int v = 0; v < every - 1; v++) { a.AluRI(X64Asm.Alu8.Cmp, CAD, v, false); a.Jcc(Cc.E, vl[v]); }
@@ -1520,10 +1522,21 @@ namespace cor64.Mips.R4300I
                 var checks = new System.Collections.Generic.List<int>();
                 for (int c = i0 + every - 1 - v; c <= segEnd; c += every) checks.Add(c);
                 a.Bind(lab);
+                bool hasMem = false; for (int j = i0; j <= segEnd; j++) if (!X64Inline(b.Insts[j])) hasMem = true;
+                bool dsMem = br && !X64Inline(b.Insts[segEnd]); bool bodyMem = false; for (int j = i0; j <= (br ? segEnd - 2 : segEnd); j++) if (!X64Inline(b.Insts[j])) bodyMem = true;
+                bool lik = br && b.Insts[segEnd - 1].IsLikely(); bool bFpu = false, bIMem = false;
+                for (int j = i0; j <= (br ? segEnd - 2 : segEnd); j++) { var dj = b.Insts[j]; if (!X64Inline(dj)) { if (X64Mem(dj)) bIMem = true; else bFpu = true; } }
+                if (((s_R3SegDbg & 256) != 0 && br && bFpu) || ((s_R3SegDbg & 512) != 0 && br && bIMem)) { a.Jmp(oldL); return; }
+                if (((s_R3SegDbg & 1) != 0 && br) || ((s_R3SegDbg & 8) != 0 && hasMem) || ((s_R3SegDbg & 16) != 0 && dsMem) || ((s_R3SegDbg & 32) != 0 && br && bodyMem)
+                    || ((s_R3SegDbg & 64) != 0 && lik) || ((s_R3SegDbg & 128) != 0 && !br && hasMem)) { a.Jmp(oldL); return; }
                 // a check on a closing branch / its delay slot: run fast up to it, then the per-step copy from that step
                 int tail = -1;
-                if (br && checks.Count > 0 && checks[checks.Count - 1] >= segEnd - 1) { tail = checks[checks.Count - 1]; checks.RemoveAt(checks.Count - 1); tail = segEnd - 1; } // enter the per-step copy at the branch
-                if (tail == i0) { a.Jmp(oldL); return; }
+                if (br && checks.Count > 0 && checks[checks.Count - 1] >= segEnd - 1) { if ((s_R3SegDbg & 4) != 0) { a.Jmp(oldL); return; } tail = checks[checks.Count - 1]; checks.RemoveAt(checks.Count - 1); tail = segEnd - 1; } // enter the per-step copy at the branch
+                // a branch-closed segment with a load / store before the branch and a check inside it diverged in Perfect Dark
+                // (hashes at 3600 frames; root cause not found yet): it keeps the per-step copy. COR64_R3_SEGCUT_DBG=8192 lifts this.
+                if (tail == i0 || ((s_R3SegDbg & 8192) == 0 && br && bIMem && checks.Count > 0)) { a.Jmp(oldL); return; }
+                bool hasLd = false; for (int j = i0; j <= segEnd - 2 && br; j++) if (X64Mem(b.Insts[j]) && X64LoadKind(b.Insts[j]) >= 0) hasLd = true;
+                if (((s_R3SegDbg & 1024) != 0 && br && hasLd) || ((s_R3SegDbg & 2048) != 0 && br && bIMem && !hasLd)) { a.Jmp(oldL); return; }
                 if (s_R3Stat && tail >= 0) { a.MovRI(R.Rax, (long)(s_R3Hist + 506)); a.IncM(new M(R.Rax, 0), true); }
                 if (s_R3Stat) { a.MovRI(R.Rax, (long)(s_R3Hist + 502)); a.IncM(new M(R.Rax, 0), true); } // segcut variant entries
                 fwdReg = -1; fwdOn = false; srOn = false; srValid = false; rcReg = -1;
