@@ -48,8 +48,12 @@ if mode == 'state':
     def fdiff(x, y):
         if x is None or y is None: return None
         return sorted(k for k in set(x) | set(y) if x.get(k) != y.get(k))
-    # every session saves its power-on state first: A power-on, speed, a300, c300; B power-on, b300
-    la, lb, lc = leaves(A, 3), leaves(B, 2), leaves(A, 4)
+    # every session saves its power-on state first
+    # fields_<n>: n = 1 + the save's place among the script's savestate lines (cert scripts may save states before speed)
+    def fidx(d, name):
+        ss = [l.split()[1] for l in open(os.path.join(d, 'script.txt')) if l.split()[:1] == ['savestate'] and len(l.split()) > 1]
+        return 2 + ss.index(name) if name in ss else -1
+    la, lb, lc = leaves(A, fidx(A, 'a300')), leaves(B, fidx(B, 'b300')), leaves(A, fidx(A, 'c300'))
     dbc, dba = fdiff(lb, lc), fdiff(lb, la)
     if dbc is None: bad.append('no field hashes')
     else:
