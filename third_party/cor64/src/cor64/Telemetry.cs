@@ -28,8 +28,11 @@ namespace cor64
         // stalls) it queues more libaudio events per audio frame than the param pool holds; __allocParam returns 0 and
         // 8006D7E4 stores through it (TLB refill at va 8, then the corridor freezes). VI_SPEEDUP 2 still fails, 3 plays
         // (space stage). Hardware's effective CPU rate sits between 1 and 3, so raise the floor to 3 for this cart only.
+        // [n64release L3-audio] floor 4: at 3 the game still dies on PAUSE > PLAY A MISSION (script interpreter 8003E848 ->
+        // 80049588 reads 0x24(NULL), TLB load refill never returned; gfx tasks stop, the audio thread runs on and outputs
+        // silence = the old "audio dies ~f6300-7100"). 4, 6 and 11 reach the mission with no fault. Hashes at 4+ unchanged.
         // COR64_INGFIX2_ROBOTECH=0 disables it.
-        public static int ViSpeedupFor(uint crc1) => s_IngFix2Robotech && crc1 == 0x75A0B893u && ViSpeedupBase < 3 ? 3 : ViSpeedupBase;
+        public static int ViSpeedupFor(uint crc1) => s_IngFix2Robotech && crc1 == 0x75A0B893u && ViSpeedupBase < 4 ? 4 : ViSpeedupBase;
         // [visp_fix1] COR64_VISPFIX1_CAP (default on; =0 off): per-game VI speed-up ceiling for games that still stall at the
         // default 11 after the Count fix (COR64_VISPFIX1_COUNT). Swept with the catalog/nav scripts: Monster Truck Madness
         // and Doom 64 are black at 11 and play at 6 (Count 3); Toukon Road Brave Spirits is black at 11 and 6, menus at 3;
