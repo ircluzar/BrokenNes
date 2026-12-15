@@ -236,12 +236,18 @@ public sealed class DosboxMixer : IPcSoundOutput
             _mixL.Add(Math.Clamp(_bufL[i] >> VolShift, -32768, 32767));
             _mixR.Add(Math.Clamp(_bufR[i] >> VolShift, -32768, 32767));
         }
-        int carry = 0;
-        foreach (var c in _chans) { c.Done = c.Done > n ? c.Done - n : 0; carry = Math.Max(carry, c.Done); }
-        // shift the carried-over samples down
-        int len = _bufL.Length;
-        Array.Copy(_bufL, n, _bufL, 0, len - n); Array.Clear(_bufL, len - n, n);
-        Array.Copy(_bufR, n, _bufR, 0, len - n); Array.Clear(_bufR, len - n, n);
+        // Every channel writes only at its own Done (Put), so nothing past the largest Done is ever non-zero. Shift down just the
+        // carried-over samples [n, hi) and clear what they leave behind, instead of moving the whole 4096-entry buffer every ms tick
+        // (a full memmove of both buffers was ~2.3% of an AoE frame). Same buffer contents as the full shift.
+        int len = _bufL.Length, hi = 0;
+        foreach (var c in _chans) { hi = Math.Max(hi, Math.Min(c.Done, len)); c.Done = c.Done > n ? c.Done - n : 0; }
+        if (hi > n)
+        {
+            int carry = hi - n;
+            Array.Copy(_bufL, n, _bufL, 0, carry); Array.Clear(_bufL, carry, n);
+            Array.Copy(_bufR, n, _bufR, 0, carry); Array.Clear(_bufR, carry, n);
+        }
+        else if (hi > 0) { Array.Clear(_bufL, 0, hi); Array.Clear(_bufR, 0, hi); }
         _mixCount += n;
         _tick++;
         NextNeeded();
