@@ -1,4 +1,5 @@
-# nav1 Pokemon_Stadium_2: smoke2 prefix to "Choose from which entry?", Rental Only, A-walk the rental picks, battle order B/A/C-up, A to fight
+# nav2 Pokemon_Stadium_2: smoke2 prefix to the title carousel, D-left to BATTLE NOW!, A = 1P Battle, A = COM Normal (random teams);
+# battle order: B, C-left, C-up, A = Yes, then no input; then A held with the stick for the battle
 run 600
 screenshot v010
 pulse START 120 30
@@ -11,104 +12,52 @@ press B 5 40
 press B 5 40
 pulse A 240 40
 screenshot v030
-press DR 6 30
-press DR 6 30
+run 120
+screenshot r0a
 press A 8 60
-run 120
+run 200
 screenshot r00
-press A 8 40
-run 120
+press DL 6 40
+run 90
+press A 8 60
+run 300
+screenshot r00a
+press A 8 60
+run 200
 screenshot r01
-press A 8 40
-run 120
+press A 8 60
+run 500
 screenshot r02
-press A 8 40
-run 120
-screenshot r03
-press A 8 40
-run 120
-screenshot r04
-press A 8 40
-run 120
-screenshot r05
-press A 8 40
-run 120
-screenshot r06
-press A 8 40
-run 120
-screenshot r07
-press A 8 40
-run 120
-screenshot r08
-press A 8 40
-run 120
-screenshot r09
-press A 8 40
-run 120
-screenshot r10
-press A 8 40
-run 120
-screenshot r11
-press A 8 40
-run 120
-screenshot r12
-press A 8 40
-run 120
-screenshot r13
-press A 8 40
-run 120
-screenshot r14
-press A 8 40
-run 120
-screenshot r15
-press A 8 40
-run 120
-screenshot r16
-press START 8 40
 run 200
-screenshot s0
-press B 8 40
-run 60
-press A 8 40
-run 60
-press CU 8 40
+screenshot p0
+run 400
+screenshot p0b
+press B 10 60
 run 120
-screenshot s1
-press A 8 40
-run 200
-press A 8 40
-run 200
-press A 8 40
-run 200
-screenshot t1
-press B 8 40
-run 60
-press A 8 40
-run 60
-press CU 8 40
+press CL 10 60
 run 120
-screenshot s2
+press CU 10 60
+run 150
+screenshot p1
 press A 8 40
-run 200
-press A 8 40
-run 200
-press A 8 40
-run 200
-screenshot t2
-press B 8 40
-run 60
-press A 8 40
-run 60
-press CU 8 40
-run 120
-screenshot s3
-press A 8 40
-run 200
-press A 8 40
-run 200
-press A 8 40
-run 200
-screenshot t3
+run 300
+screenshot p2
+run 400
+screenshot n1
+run 400
+screenshot n2
+run 400
+screenshot n3
+run 400
+screenshot n4
+run 400
+screenshot n5
+run 400
+screenshot n6
+run 400
+screenshot n7
+run 400
+screenshot n8
 hold A
 stick 0 80
 run 300
