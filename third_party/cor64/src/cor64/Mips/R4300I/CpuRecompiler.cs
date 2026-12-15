@@ -34,6 +34,7 @@ namespace cor64.Mips.R4300I
         public int Epoch; // [climb4 x64_emit] RecClear generation the block was discovered in
         public bool Retired; // [climb4 x64_emit] native code handed back to ExecMem
         public IntPtr MidEntry; // [f5_speed3] chained jump into step r9 > 0
+        public IntPtr GenSlot; // [l5b PAGEGEN] 2 ulongs: page gens at the last full validation (unmanaged, per block)
         public IntPtr ChainEntry; // [block_link] native entry for a chained jump from another block (validates the words)
         public bool NVal; // [block_link] native code validates its own words at entry (COR64_X64_NVAL)
         public int Len; // Raw.Length, without touching Raw
@@ -838,6 +839,7 @@ namespace cor64.Mips.R4300I
             uint p = a & 0x1FFFFFFF;
             if (p > 0x800000 - (uint)size || (p & (uint)(size - 1)) != 0) return false;
             if (cor64.Rdp.RdpGuard.Enabled && cor64.Rdp.RdpGuard.TableA[p >> cor64.Rdp.RdpGuard.PageShift] != 0) return false; // [rdp_readback]
+            if (CodeGen.Mode != 0) CodeGen.Gen[p >> 12]++; // [l5b PAGEGEN]
             ulong v = g[rt];
             switch (size) {
                 case 1: ram[p ^ 3] = (byte)v; break;
@@ -860,6 +862,7 @@ namespace cor64.Mips.R4300I
             if (cor64.Rdp.RdpGuard.Enabled && (store ? cor64.Rdp.RdpGuard.TableA : cor64.Rdp.RdpGuard.TableW)[p >> cor64.Rdp.RdpGuard.PageShift] != 0) return false; // [rdp_readback]
             byte* ram = (byte*)RdramWords;
             var fpr = StateR4000I.FPR;
+            if (store && CodeGen.Mode != 0) CodeGen.Gen[p >> 12]++; // [l5b PAGEGEN]
             if (store) {
                 if (size == 4) *(uint*)(ram + p) = fpr.ReadScalarWord(ft);
                 else { ulong v = fpr.ReadScalarDword(ft); *(uint*)(ram + p) = (uint)(v >> 32); *(uint*)(ram + p + 4) = (uint)v; }
@@ -914,6 +917,7 @@ namespace cor64.Mips.R4300I
             uint p = a & 0x1FFFFFFF;
             if (p > 0x800000 - (uint)size || (p & (uint)(size - 1)) != 0) return false;
             if (cor64.Rdp.RdpGuard.Enabled && (store ? cor64.Rdp.RdpGuard.TableA : cor64.Rdp.RdpGuard.TableW)[p >> cor64.Rdp.RdpGuard.PageShift] != 0) return false; // [rdp_readback]
+            if (store && CodeGen.Mode != 0) CodeGen.Gen[p >> 12]++; // [l5b PAGEGEN]
             if (store) {
                 if (size == 4) *(uint*)(ram + p) = *(uint*)f;
                 else { ulong v = *(ulong*)f; *(uint*)(ram + p) = (uint)(v >> 32); *(uint*)(ram + p + 4) = (uint)v; }

@@ -580,6 +580,14 @@ namespace cor64.Mips.R4300I
                 a.CmpMI8(new M(R.Rdx, R.Rcx, 1, 0), 0); a.Jcc(Cc.NE, slow);
             }
 
+            // [l5b PAGEGEN] rax = phys of an inline store: bump its page's write generation. Clobbers rcx, rdx.
+            void GenBump()
+            {
+                if (CodeGen.Mode == 0) return;
+                a.MovRR(R.Rcx, R.Rax, false); a.ShiftI(X64Asm.Sh.Shr, R.Rcx, 12, false);
+                a.MovRI(R.Rdx, (long)CodeGen.Gen); a.IncM(new M(R.Rdx, R.Rcx, 8, 0), true);
+            }
+
             // [session_leak] COR64_TLB_INLINE: eax = a mapped virtual address (not KSEG0/1). Probes the TLB translation
             // cache (TLBCache fast cache: the same hit TryTranslate would take) and on a hit continues at `phys` with
             // eax = the physical address; a miss, or a store to a page not cached dirty, takes `slow` as before.
@@ -658,6 +666,7 @@ namespace cor64.Mips.R4300I
                 else { a.AluRI(X64Asm.Alu8.Cmp, R.Rax, 0x800000 - size, false); a.Jcc(Cc.A, slow); }
                 if (size > 1) { a.TestRI(R.Rax, size - 1); a.Jcc(Cc.NE, slow); }
                 GuardPage(lk >= 0, slow);
+                if (lk < 0) GenBump();
                 var m = new M(RAM, R.Rax, 1, 0);
                 if (lk >= 0) {
                     switch (lk) {
@@ -762,6 +771,7 @@ namespace cor64.Mips.R4300I
                     a.AluRI(X64Asm.Alu8.Cmp, R.Rax, 0x800000 - fsz, false); a.Jcc(Cc.A, slow);
                     a.TestRI(R.Rax, fsz - 1); a.Jcc(Cc.NE, slow);
                     GuardPage(d.Op.Op[0] != 's', slow);
+                    if (d.Op.Op[0] == 's') GenBump();
                     var m = new M(RAM, R.Rax, 1, 0); var m4 = new M(RAM, R.Rax, 1, 4); var f = new M(R.R8, fo);
                     bool store = d.Op.Op[0] == 's';
                     if (store) {
@@ -1645,6 +1655,25 @@ namespace cor64.Mips.R4300I
                 if (s_Cat17Cnt || s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.IncM(new M(R.Rax, 0), true); a.AluMI(X64Asm.Alu8.Add, new M(R.Rax, 8), n, true); }
                 a.MovMI32(C(CBlk), xid, true);
                 a.AluMI(X64Asm.Alu8.Cmp, C(CEnd), 0, false); a.Jcc(Cc.LE, budgetStub);
+                // [l5b PAGEGEN] the block's pages unchanged since its last full validation: skip the word compares
+                XLabel pgFull = null, pgShadowBad = null; ulong* pgSlot = null; uint pg0 = b.StartPhys >> 12, pg1 = (b.StartPhys + 4u * (uint)n - 1) >> 12;
+                if (CodeGen.Mode != 0 && pg1 < CodeGen.Pages) {
+                    pgSlot = (ulong*)NativeMemory.Alloc(16); pgSlot[0] = pgSlot[1] = ulong.MaxValue; b.GenSlot = (IntPtr)pgSlot;
+                    pgFull = a.NewLabel();
+                    a.MovRI(R.Rdx, (long)pgSlot);
+                    a.MovRI(R.Rax, (long)(CodeGen.Gen + pg0)); a.MovRM(R.Rcx, new M(R.Rax, 0)); a.AluRM(X64Asm.Alu8.Cmp, R.Rcx, new M(R.Rdx, 0)); a.Jcc(Cc.NE, pgFull);
+                    if (pg1 != pg0) { a.MovRI(R.Rax, (long)(CodeGen.Gen + pg1)); a.MovRM(R.Rcx, new M(R.Rax, 0)); a.AluRM(X64Asm.Alu8.Cmp, R.Rcx, new M(R.Rdx, 8)); a.Jcc(Cc.NE, pgFull); }
+                    if (CodeGen.Mode == 1) a.Jmp(step[0]);
+                    else {
+                        // shadow: gens matched; the words must match too (else count a disagreement and leave as stale)
+                        pgShadowBad = a.NewLabel();
+                        a.MovRI(R.Rax, (long)CodeGen.Cnt); a.IncM(new M(R.Rax, 8), true);
+                        for (int j = 0; j < n; j++) { a.AluMI(X64Asm.Alu8.Cmp, new M(RAM, (int)(b.StartPhys + 4 * j)), (int)b.Raw[j], false); a.Jcc(Cc.NE, pgShadowBad); }
+                        a.Jmp(step[0]);
+                    }
+                    a.Bind(pgFull);
+                    if (CodeGen.Mode == 2) { a.MovRI(R.Rax, (long)CodeGen.Cnt); a.IncM(new M(R.Rax, 16), true); }
+                }
                 if (s_X64Val64) {
                     // [n64 speed r2] COR64_X64_VAL64: two words per compare (one 64-bit load of RAM vs the pair as an immediate;
                     // RAM holds native-endian words, so the low half is word j): the same equality test in half the compares
@@ -1657,8 +1686,16 @@ namespace cor64.Mips.R4300I
                 }
                 else
                 for (int j = 0; j < n; j++) { a.AluMI(X64Asm.Alu8.Cmp, new M(RAM, (int)(b.StartPhys + 4 * j)), (int)b.Raw[j], false); a.Jcc(Cc.NE, bad); }
+                if (pgSlot != null) {
+                    // words match: record the gens they were validated at
+                    a.MovRI(R.Rdx, (long)pgSlot);
+                    a.MovRI(R.Rax, (long)(CodeGen.Gen + pg0)); a.MovRM(R.Rcx, new M(R.Rax, 0)); a.MovMR(new M(R.Rdx, 0), R.Rcx);
+                    if (pg1 != pg0) { a.MovRI(R.Rax, (long)(CodeGen.Gen + pg1)); a.MovRM(R.Rcx, new M(R.Rax, 0)); a.MovMR(new M(R.Rdx, 8), R.Rcx); }
+                }
                 a.Jmp(step[0]);
+                if (pgShadowBad != null) { a.Bind(pgShadowBad); a.MovRI(R.Rax, (long)CodeGen.Cnt); a.IncM(new M(R.Rax, 0), true); }
                 a.Bind(bad);
+                if (pgSlot != null && CodeGen.Mode == 2) { a.MovRI(R.Rax, (long)CodeGen.Cnt); a.IncM(new M(R.Rax, 24), true); }
                 ExitCode(XExit, 0);
                 if (s_X64LinkMid && n > 1) {
                     // [f5_speed3] entered at step r9 (> 0) of this block: basis/lap = r9, end += r9 (end was the budget left)

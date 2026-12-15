@@ -42,7 +42,7 @@ namespace cor64.IO
         }
 
         public void Clear() {
-            m_Ram.Clear();
+            m_Ram.Clear(); cor64.Mips.R4300I.CodeGen.BumpAll(); // [l5b PAGEGEN]
             m_HiddenRam.Clear();
         }
 

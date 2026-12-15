@@ -40,11 +40,11 @@ namespace cor64.Rdp
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Read(uint phys, uint len) { if (Enabled && phys < 0x800000 && (TableW[phys >> PageShift] | TableW[(phys + len - 1) >> PageShift]) != 0) Check(phys, len, false); }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Write(uint phys, uint len) { if (Enabled && phys < 0x800000 && (TableA[phys >> PageShift] | TableA[(phys + len - 1) >> PageShift]) != 0) Check(phys, len, true); }
+        public static void Write(uint phys, uint len) { cor64.Mips.R4300I.CodeGen.Write(phys, len); if (Enabled && phys < 0x800000 && (TableA[phys >> PageShift] | TableA[(phys + len - 1) >> PageShift]) != 0) Check(phys, len, true); }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void ReadDma(uint phys, uint len) { if (Enabled && Armed) CheckDma(phys, len, false); }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteDma(uint phys, uint len) { if (Enabled && Armed) CheckDma(phys, len, true); }
+        public static void WriteDma(uint phys, uint len) { cor64.Mips.R4300I.CodeGen.Write(phys, len); if (Enabled && Armed) CheckDma(phys, len, true); }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void CheckDma(uint phys, uint len, bool write) { if (Overlaps(phys, len, write)) { DmaHits++; if (s_Log) Log(phys, len, write, true); HitAt(phys, len, write); } }

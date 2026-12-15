@@ -80,6 +80,7 @@ namespace cor64
 
         public static void Load(N64System system, Stream stream)
         {
+            cor64.Mips.R4300I.CodeGen.BumpAll(); // [l5b PAGEGEN] RAM replaced
             cor64.Mips.R4300I.SystemController.Boot1End(); // [boot_fix1] savestates keep their game's Count rate
             system.DeviceRcp.DeviceRdp?.Drain(); // [cer64plus] ...or would land in RDRAM after it was restored
             using var r = new BinaryReader(stream, System.Text.Encoding.UTF8, true);

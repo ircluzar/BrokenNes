@@ -208,7 +208,7 @@ namespace cor64.Session
             if (ram == null) cor64.Mips.R4300I.SystemController.Boot1Arm(); // [boot_fix1] cold power cycle boots like power-on
             ImportSave(battery);
             if (ram != null) {
-                global::System.Runtime.InteropServices.Marshal.Copy(ram, 0, m_System.SystemMemory.RDRAM.GetRamPointer(0), ram.Length);
+                global::System.Runtime.InteropServices.Marshal.Copy(ram, 0, m_System.SystemMemory.RDRAM.GetRamPointer(0), ram.Length); cor64.Mips.R4300I.CodeGen.BumpAll(); // [l5b PAGEGEN]
                 m_System.DeviceCPU.State.SetGpr64(21, 1); // s5 = osResetType: NMI
             }
         }
