@@ -499,6 +499,18 @@ namespace cor64.Mips.R4300I
         public uint MiMask => m_Interface != null ? m_Interface.Mask : 0; // [speed_poll1]
         public uint MiPending() => m_Interface != null ? m_Interface.Interrupt & m_Interface.Mask : 0;
 
+        // [l5b QCARRY] true when CheckInterrupts(pc, ds) now would change nothing and signal nothing: no reset flag, no thrown
+        // exception to clear (ClearCe is a no-op), the timer not due, Cause IP2 already equal to the MI line (so the RCP
+        // refresh writes the same bit), and no enabled pending interrupt.
+        public bool CheckWouldBeNoop() {
+            if (m_NMIReset || m_SoftReset || CR.ExceptionThrown || ServicingRequred || IsNonMaskablePending) return false;
+            if (m_EnableTimer && TimerDue) return false;
+            uint pend = CR.InterruptPending;
+            if (m_Interface != null && (((pend >> INTERRUPT_RCP) & 1) != 0) != ((m_Interface.Interrupt & m_Interface.Mask) != 0)) return false;
+            if (InterruptsEnabled && (pend & SR.InterruptMask) != 0) return false;
+            return true;
+        }
+
         public int QuietTicks() {
             if (!m_EnableTimer) return int.MaxValue;
             return (int)Math.Min(TimerRemaining, int.MaxValue);

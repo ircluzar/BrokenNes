@@ -1727,6 +1727,7 @@ namespace cor64.Mips.R4300I
             int n = b.Insts.Length;
             c->Cad = m_IntCheckCounter; c->Pt = 0; c->Pcn = 0;
             c->Quiet = s_RecQuietCarry ? RecQuietAtEntry() : 0;
+            if (c->Quiet == 0 && s_QCarry) c->Quiet = RecQuietDerive(); // [l5b QCARRY]
             if (s_X64Exits && c->Quiet == 0) X64QZero[!m_QuietValid ? 0 : Cop0.MiPending() != m_QuietMi ? 1 : 2]++;
             c->Basis = start; c->LapStart = start; c->LastIdx = -1; c->End = start + max;
             if (b.DelayEntry != null && b.DelayEntry[start]) { c->Tk = RecDelayTaken() ? 1 : 0; c->Tgt = BU_TargetAddress; }

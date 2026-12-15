@@ -699,6 +699,19 @@ namespace cor64.Mips.R4300I
             uint elapsed = Cop0.TimerCount - m_QuietCompare;
             return elapsed >= (uint)m_QuietQ ? 0 : m_QuietQ - (int)elapsed;
         }
+        // [l5b] COR64_R3_QCARRY=1: at a native block entry with no carried window, derive it from the Cop0 state: when a check
+        // now would be a no-op (SystemController.CheckWouldBeNoop), the window is what RecCheckQ would have returned after it.
+        public static readonly bool s_QCarry = Environment.GetEnvironmentVariable("COR64_R3_QCARRY") == "1";
+        public static long QCarryHits, QCarryMiss;
+        internal int RecQuietDerive()
+        {
+            if (!s_RecQuiet || !s_RecQuietCarry || !Cop0.CheckWouldBeNoop()) { QCarryMiss++; return 0; }
+            int q = Cop0.QuietTicks();
+            m_QuietValid = true; m_QuietMi = Cop0.MiPending(); m_QuietNoTimer = q == int.MaxValue;
+            m_QuietCompare = Cop0.TimerCount; m_QuietQ = q;
+            QCarryHits++;
+            return q;
+        }
         [NonSerialized] private bool m_QuietValid;
         [NonSerialized] private bool m_DelayFromRec; // the last step run was a compiled block's (not the interpreter's)
         [NonSerialized] private bool m_QuietNoTimer;
