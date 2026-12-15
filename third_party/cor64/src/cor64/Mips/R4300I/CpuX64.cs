@@ -285,6 +285,14 @@ namespace cor64.Mips.R4300I
         // [speed_cat17] measurement only: COR64_SPDCAT17_CNT=1 counts chained block entries and the words they validate
         public static readonly bool s_Cat17Cnt = Environment.GetEnvironmentVariable("COR64_SPDCAT17_CNT") == "1";
         public static readonly unsafe long* s_Cat17CntBuf = (long*)System.Runtime.InteropServices.NativeMemory.AllocZeroed(64);
+        // [n64 cpu r3] COR64_R3_STAT=1 (measurement only, slows the run; changes no machine state): where guest steps run.
+        // [2] steps run in a batched segment's hot path, [3] steps run per step (StepTicks), [4] segment entries,
+        // [5] segment entries that took the per-step copy (budget / check due / sr alt)
+        public static readonly bool s_R3Stat = Environment.GetEnvironmentVariable("COR64_R3_STAT") == "1";
+        // per-step steps by kind:op (br = a branch, ds = a branch delay slot, ps = any other step outside a segment's hot path)
+        public static readonly unsafe long* s_R3Hist = (long*)System.Runtime.InteropServices.NativeMemory.AllocZeroed(512 * 8);
+        public static readonly System.Collections.Generic.List<string> s_R3Keys = new();
+        static int R3Key(string k) { lock (s_R3Keys) { int x = s_R3Keys.IndexOf(k); if (x >= 0) return x; if (s_R3Keys.Count >= 511) return 511; s_R3Keys.Add(k); return s_R3Keys.Count - 1; } }
         // COR64_SPDCAT17_BRMEM (default on; =0 off): also a load / store delay slot (its slow path stores the branch state
         // and leaves through the delay-slot exit, as the per-step path would)
         internal static readonly bool s_Cat17BrMem = Environment.GetEnvironmentVariable("COR64_SPDCAT17_BRMEM") != "0";
@@ -539,7 +547,9 @@ namespace cor64.Mips.R4300I
                 a.JmpR(R.Rax);
                 a.Bind(miss);
                 a.MovMR(C(CLink), R.Rcx);
+                if (s_R3Stat) { a.MovRI(R.Rdx, (long)s_Cat17CntBuf); a.IncM(new M(R.Rdx, 48), true); a.AluMI(X64Asm.Alu8.Add, new M(R.Rdx, 56), dyn ? 1 : 0, true); }
                 a.Bind(plain);
+                if (s_R3Stat) { a.MovRI(R.Rdx, (long)(s_R3Hist + 500)); a.IncM(new M(R.Rdx, 0), true); if (dyn) a.IncM(new M(R.Rdx, 8), true); }
                 if (xexit) ExitCode(XExit, k); else Done(lastPc, k);
             }
 
@@ -1173,7 +1183,7 @@ namespace cor64.Mips.R4300I
             // [jit_cost1] COR64_X64_BATCH: a run of plain steps (no branch, delay slot, div or block end; no loop target
             // inside) pays its tick bookkeeping once at its head when no budget end or unskipped interrupt check falls
             // inside it; otherwise (and for entries inside the run) it runs the per-step copy (cold).
-            var segLen = new int[n];
+            var segLen = new int[n]; bool r3Copy = false; // [n64 cpu r3] measurement: emitting a segment's per-step copy
             int minLoop = int.MaxValue;
             bool curSegBr = false;
             var segEndBr = new bool[n]; var segHasBr = new bool[n]; // [speed_cat17]
@@ -1214,6 +1224,9 @@ namespace cor64.Mips.R4300I
             void StepTicks(int i)
             {
                 int lb = lazyBr >= 0 && lazyBr == i - 1 ? lazyBr : -1; // [n64_speed] lever 2: the delay slot of a lazy branch
+                if (s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.IncM(new M(R.Rax, 24), true); }
+                if (s_R3Stat) { var dd = b.Insts[i]; string kd = (r3Copy ? "sc-" : "") + (X64Br(dd) ? "br" : i > 0 && X64Br(b.Insts[i - 1]) ? "ds" : "ps");
+                    a.MovRI(R.Rax, (long)(s_R3Hist + R3Key(kd + ":" + dd.Op.Op))); a.IncM(new M(R.Rax, 0), true); }
                 if (lb < 0) { a.AluMI(X64Asm.Alu8.Cmp, C(CEnd), i, false); a.Jcc(Cc.E, budgetStub); }
                 else { var bl = a.NewLabel(); cold.Add(() => { a.Bind(bl); MatBranch(lb); a.Jmp(budgetStub); }); a.AluMI(X64Asm.Alu8.Cmp, C(CEnd), i, false); a.Jcc(Cc.E, bl); }
                 if (!ptd) a.Inc(PT); a.Inc(CAD);
@@ -1440,6 +1453,7 @@ namespace cor64.Mips.R4300I
                 int every = s_IntCheckEvery; bool pow2 = (every & (every - 1)) == 0;
                 var slowL = a.NewLabel(); var ok = a.NewLabel();
                 a.Bind(step[i0]);
+                if (s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.IncM(new M(R.Rax, 32), true); }
                 a.MovRM(R.Rax, C(CEnd), false); a.AluRI(X64Asm.Alu8.Sub, R.Rax, i0, false); a.AluRI(X64Asm.Alu8.Cmp, R.Rax, m, false); a.Jcc(Cc.B, slowL);
                 a.MovRR(R.Rax, CAD, false); a.AluRI(X64Asm.Alu8.Add, R.Rax, m, false); a.AluRI(X64Asm.Alu8.Cmp, R.Rax, every, false);
                 if (pow2) {
@@ -1453,6 +1467,7 @@ namespace cor64.Mips.R4300I
                 else { a.Jcc(Cc.GE, slowL); a.Bind(ok); }
                 a.MovRR(CAD, R.Rax, false); if (!ptd) a.AluRI(X64Asm.Alu8.Add, PT, m, false); a.AluRI(X64Asm.Alu8.Add, PCN, m, false);
                 int segEnd = i0 + m - 1;
+                if (s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.AluMI(X64Asm.Alu8.Add, new M(R.Rax, 16), m, true); }
                 fwdReg = -1;
                 if (ptd && s_X64RCache) {
                     var cnt = new int[32]; var wr = new bool[32]; wr[0] = true; wr[31] = true;
@@ -1470,10 +1485,13 @@ namespace cor64.Mips.R4300I
                 srOn = false; srValid = false;
                 cold.Add(() => {
                     a.Bind(slowL);
-                    if (!br) { for (int j = i0; j <= segEnd; j++) { if (j > i0) a.Bind(step[j]); StepTicks(j); PlainStep(j, segEnd, false); } a.Jmp(step[segEnd + 1]); return; }
+                    if (s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.IncM(new M(R.Rax, 40), true); }
+                    r3Copy = true;
+                    if (!br) { for (int j = i0; j <= segEnd; j++) { if (j > i0) a.Bind(step[j]); StepTicks(j); PlainStep(j, segEnd, false); } a.Jmp(step[segEnd + 1]); r3Copy = false; return; }
                     bool inD = false, ended = false;
                     for (int j = i0; j <= segEnd; j++) { if (j > i0) a.Bind(step[j]); StepTicks(j); ended = StepBody(j, ref inD); }
                     if (!ended) a.Jmp(step[segEnd + 1]);
+                    r3Copy = false;
                 });
             }
 
@@ -1548,7 +1566,7 @@ namespace cor64.Mips.R4300I
                 // [block_link] entered by a jump from another block (ticks, cad, quiet in registers; basis 0, end = budget left)
                 var bad = a.NewLabel();
                 a.Bind(chainEntry);
-                if (s_Cat17Cnt) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.IncM(new M(R.Rax, 0), true); a.AluMI(X64Asm.Alu8.Add, new M(R.Rax, 8), n, true); }
+                if (s_Cat17Cnt || s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.IncM(new M(R.Rax, 0), true); a.AluMI(X64Asm.Alu8.Add, new M(R.Rax, 8), n, true); }
                 a.MovMI32(C(CBlk), xid, true);
                 a.AluMI(X64Asm.Alu8.Cmp, C(CEnd), 0, false); a.Jcc(Cc.LE, budgetStub);
                 if (s_X64Val64) {
