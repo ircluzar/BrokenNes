@@ -1073,13 +1073,15 @@ namespace cor64.Mips.Rsp
                 case RegBoundType.Cp2Ctl:
                     {
                         switch (inst.Destination & 3) {
+                            // [L2b] CFC2 sign-extends the 16-bit VCO / VCC (ares: rt.u32 = s16(...)); VCE is 8 bits. Dezaemon 3D's ucode
+                            // tests ~VCO < 0x1000 for its triangle clip test, so the zero-extended value rejected almost every triangle (Q017).
                             case 0: {
-                                value = ReadVCO();
+                                value = (uint)(short)ReadVCO();
                                 break;
                             }
 
                             case 1: {
-                                value = ReadVCC();
+                                value = (uint)(short)ReadVCC();
                                 break;
                             }
 
