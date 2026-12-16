@@ -247,7 +247,7 @@ namespace cor64
         [NonSerialized] private int m_SbTicked, m_SbN;
         [NonSerialized] private Action<int> m_SbCatch;
         static readonly bool s_SbStatReg = SbStatReg();
-        static bool SbStatReg() { if (s_SbStat) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"SB try={SbTry} calls={SbCalls} batches={SbBatches} perCall={SbBatches / (double)Math.Max(1, SbCalls):F2} hooks={cor64.Mips.R4300I.Interpreter.SbHooks} unknown={cor64.Mips.R4300I.Interpreter.SbUnknown} idleEnds={cor64.Mips.R4300I.Interpreter.SbIdleEnds} staticSkips={cor64.Mips.R4300I.Interpreter.SbStaticSkips} qcarry={cor64.Mips.R4300I.Interpreter.QCarryHits}/{cor64.Mips.R4300I.Interpreter.QCarryMiss}"); return s_SbStat; }
+        static bool SbStatReg() { if (s_SbStat) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"SB try={SbTry} calls={SbCalls} batches={SbBatches} perCall={SbBatches / (double)Math.Max(1, SbCalls):F2} hooks={cor64.Mips.R4300I.Interpreter.SbHooks} unknown={cor64.Mips.R4300I.Interpreter.SbUnknown} idleEnds={cor64.Mips.R4300I.Interpreter.SbIdleEnds} staticSkips={cor64.Mips.R4300I.Interpreter.SbStaticSkips} qcarry={cor64.Mips.R4300I.Interpreter.QCarryHits}/{cor64.Mips.R4300I.Interpreter.QCarryMiss} aiHits={cor64.Rdp.RdpGuard.AiHits}"); return s_SbStat; }
         private void SbTickOne(int n)
         {
             Telemetry.Ticks += n; Ticks += n;
@@ -262,6 +262,36 @@ namespace cor64
             while (m_SbTicked < j) { SbTickOne(m_SbN); m_SbTicked++; }
             mem.SbCpu = c;
         }
+        // [lazy-ai] COR64_SB_VIFIELD=1: the VI bound of a superbatch is the field event only (see Video.BatchesUntilField).
+        // COR64_SB_LAZYAI=1: the AI bound is the next FIFO advance, not the next sample (Audio.BatchesUntilFifoEvent); the
+        // samples before it run in the deferred device ticks. Exact because the RDRAM pages those samples read are marked in
+        // RdpGuard.TableA (AiBit): every CPU store there leaves the inline paths, and the memory controller (RdpGuard.Write)
+        // calls SbHook first, which catches the devices up to the store's batch and ends the superbatch at that batch's end.
+        // Needs the RDP guard tables (COR64_RDP_READBACK_GUARD not 0). Both default off.
+        static readonly bool s_SbViField = Environment.GetEnvironmentVariable("COR64_SB_VIFIELD") == "1";
+        static readonly bool s_SbLazyAi = Environment.GetEnvironmentVariable("COR64_SB_LAZYAI") == "1" && cor64.Rdp.RdpGuard.Enabled;
+        [NonSerialized] private readonly int[] m_SbAiPages = new int[8];
+        [NonSerialized] private int m_SbAiN;
+        [NonSerialized] private Action<uint> m_SbAiHit;
+        private unsafe void SbArmAi(uint lo, uint hi)
+        {
+            if (hi > 0x800000) hi = 0x800000;
+            if (hi <= lo) return;
+            int p0 = (int)(lo >> cor64.Rdp.RdpGuard.PageShift), p1 = (int)((hi - 1) >> cor64.Rdp.RdpGuard.PageShift);
+            byte* ta = cor64.Rdp.RdpGuard.TableA;
+            for (int p = p0; p <= p1 && m_SbAiN < m_SbAiPages.Length; p++) {
+                if ((ta[p] & cor64.Rdp.RdpGuard.AiBit) != 0) continue;
+                ta[p] |= cor64.Rdp.RdpGuard.AiBit; m_SbAiPages[m_SbAiN++] = p;
+            }
+            var mem = SystemMemory;
+            cor64.Rdp.RdpGuard.AiHit = m_SbAiHit ??= (phys => mem.SbCpu?.SbHook(phys, true));
+        }
+        private unsafe void SbDisarmAi()
+        {
+            byte* ta = cor64.Rdp.RdpGuard.TableA;
+            for (int i = 0; i < m_SbAiN; i++) ta[m_SbAiPages[i]] &= unchecked((byte)~cor64.Rdp.RdpGuard.AiBit);
+            m_SbAiN = 0; cor64.Rdp.RdpGuard.AiHit = null;
+        }
         private bool TrySuperBatch(cor64.Mips.R4300I.Interpreter ip, int n)
         {
             if (!s_Sb || n > s_SbMaxN || s_PhaseTiming || s_SplitTiming) return false;
@@ -269,16 +299,19 @@ namespace cor64
             var mi = DeviceRcp.RcpInterface; if (mi.DmaPending) return false;
             if (SystemMemory.PiLatchActive) return false;
             SbTry++;
-            long L = s_SbMax, t = DeviceRcp.VideoInterface.BatchesUntilEvent(n); if (t < L) L = t;
-            t = DeviceRcp.AudioInterface.BatchesUntilSample(n); if (t < L) L = t;
-            t = (SbTickLimit - Ticks + n - 1) / n; if (t < L) L = t; // RunFrame's guard checks Ticks after every batch
+            long L = s_SbMax, t = s_SbViField ? DeviceRcp.VideoInterface.BatchesUntilField(n) : DeviceRcp.VideoInterface.BatchesUntilEvent(n); if (t < L) L = t;
+            long tg = (SbTickLimit - Ticks + n - 1) / n; if (tg < L) L = tg; // RunFrame's guard checks Ticks after every batch
+            uint aiLo = 0, aiHi = 0;
+            if (s_SbLazyAi) { t = DeviceRcp.AudioInterface.BatchesUntilFifoEvent(n, L, out aiLo, out aiHi); if (t < L) L = t; }
+            else { t = DeviceRcp.AudioInterface.BatchesUntilSample(n); if (t < L) L = t; }
             if (L < 2) return false;
+            if (aiHi > aiLo) SbArmAi(aiLo, aiHi);
             m_SbTicked = 0; m_SbN = n;
             ip.SbCatchUp = m_SbCatch ??= SbCatchUp;
             SystemMemory.SbCpu = ip;
             int B;
             try { B = ip.RunStepsSuper(n, (int)L); }
-            finally { SystemMemory.SbCpu = null; }
+            finally { SystemMemory.SbCpu = null; if (m_SbAiN > 0) SbDisarmAi(); }
             if (B == 0) return false;
             while (m_SbTicked < B) { SbTickOne(n); m_SbTicked++; }
             SbCalls++; SbBatches += B;
