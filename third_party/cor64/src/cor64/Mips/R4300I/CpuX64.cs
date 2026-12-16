@@ -372,11 +372,12 @@ namespace cor64.Mips.R4300I
         internal static readonly bool s_Cat4D64 = Environment.GetEnvironmentVariable("COR64_SPDCAT4_D64") != "0";
         private static int X64LoadKind(in DecodedInstruction d) => !s_RecInlineLoad ? -1 : d.Op.Op switch { "lb" => 0, "lbu" => 1, "lh" => 2, "lhu" => 3, "lw" => 4, "lwu" => 5, "ld" => 6, _ => -1 };
         private static int X64StoreSize(in DecodedInstruction d) => !s_RecInlineLoad || s_WatchAddr >= 0 ? -1 : d.Op.Op switch { "sb" => 1, "sh" => 2, "sw" => 4, "sd" => 8, _ => -1 };
-        // [pd-profile] COR64_PD_LWLR=1: lwl / lwr / swl / swr native (one aligned RDRAM word + merge, the same translation,
+        // [pd-profile] COR64_PD_LWLR (default on, =0 off): lwl / lwr / swl / swr native (one aligned RDRAM word + merge, the same translation,
         // bounds and guard checks as lw / sw; anything else takes the step's XSlow exit as before). Perfect Dark ran 6.2 M of
         // its 6.5 M XSlow exits per 1800 frames on these (memcpy of unaligned data), and swl / swr dropped the quiet window.
         // =2: the same, but the ops still split batched segments (as their XSlow exit did), so segment shapes stay as before.
-        internal static readonly bool s_PdLwlr = Environment.GetEnvironmentVariable("COR64_PD_LWLR") is "1" or "2";
+        // Default ON since the pd-profile A/B (PD 65-67 -> 68 %, others neutral, hashes identical); COR64_PD_LWLR=0 = the old XSlow exits.
+        internal static readonly bool s_PdLwlr = Environment.GetEnvironmentVariable("COR64_PD_LWLR") != "0";
         internal static readonly bool s_PdLwlrNoSeg = Environment.GetEnvironmentVariable("COR64_PD_LWLR") == "2";
         private static int X64LR(in DecodedInstruction d) => !s_PdLwlr || !s_RecInlineLoad ? 0 : d.Op.Op switch { "lwl" => 1, "lwr" => 2, "swl" or "swr" when s_WatchAddr < 0 => d.Op.Op == "swl" ? 3 : 4, _ => 0 };
         private static bool X64Mem(in DecodedInstruction d) => X64LoadKind(d) >= 0 || X64StoreSize(d) > 0 || X64LR(d) > 0;
