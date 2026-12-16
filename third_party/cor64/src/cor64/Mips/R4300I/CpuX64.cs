@@ -377,6 +377,10 @@ namespace cor64.Mips.R4300I
         // its 6.5 M XSlow exits per 1800 frames on these (memcpy of unaligned data), and swl / swr dropped the quiet window.
         // =2: the same, but the ops still split batched segments (as their XSlow exit did), so segment shapes stay as before.
         // Default ON since the pd-profile A/B (PD 65-67 -> 68 %, others neutral, hashes identical); COR64_PD_LWLR=0 = the old XSlow exits.
+        // [n64 codegen] COR64_CG_SEGMAX=N (default 0 = off): a batched segment holds at most N steps. A budget end (batch or
+        // superbatch end) inside a segment sends the whole segment, and its resumed remainder, to the per-step copy; shorter
+        // segments bound that waste. Only the partition into segments changes (each step's semantics are the same), so exact.
+        internal static readonly int s_CgSegMax = int.TryParse(Environment.GetEnvironmentVariable("COR64_CG_SEGMAX"), out int cgsm) && cgsm >= 2 ? cgsm : 0;
         internal static readonly bool s_PdLwlr = Environment.GetEnvironmentVariable("COR64_PD_LWLR") != "0";
         internal static readonly bool s_PdLwlrNoSeg = Environment.GetEnvironmentVariable("COR64_PD_LWLR") == "2";
         private static int X64LR(in DecodedInstruction d) => !s_PdLwlr || !s_RecInlineLoad ? 0 : d.Op.Op switch { "lwl" => 1, "lwr" => 2, "swl" or "swr" when s_WatchAddr < 0 => d.Op.Op == "swl" ? 3 : 4, _ => 0 };
@@ -1305,7 +1309,7 @@ namespace cor64.Mips.R4300I
                 for (int i = 0; i < n; i++) if (segBr[i] && !isHead[i + 1]) { bad[i] = false; bad[i + 1] = false; segEndBr[i + 1] = true; }
                 for (int i = 0; i < n; ) {
                     if (bad[i]) { i++; continue; }
-                    int j = i; while (j < n && !bad[j] && (j == i || !isHead[j])) { j++; if (segEndBr[j - 1]) break; }
+                    int j = i; while (j < n && !bad[j] && (j == i || !isHead[j])) { j++; if (segEndBr[j - 1]) break; if (s_CgSegMax > 0 && j - i >= s_CgSegMax && j < n && !segEndBr[j]) break; }
                     if (segEndBr[j - 1] && j - i >= 2 && !segEndBr[i]) segHasBr[i] = true;
                     segLen[i] = j - i; i = j;
                 }
@@ -1543,13 +1547,16 @@ namespace cor64.Mips.R4300I
                 var slowL = a.NewLabel(); var ok = a.NewLabel();
                 a.Bind(step[i0]);
                 if (s_R3Stat) { a.MovRI(R.Rax, (long)s_Cat17CntBuf); a.IncM(new M(R.Rax, 32), true); }
-                a.MovRM(R.Rax, C(CEnd), false); a.AluRI(X64Asm.Alu8.Sub, R.Rax, i0, false); a.AluRI(X64Asm.Alu8.Cmp, R.Rax, m, false); a.Jcc(Cc.B, slowL);
+                XLabel sB = slowL, sC = slowL, sQ = slowL;
+                if (s_R3Stat) { sB = a.NewLabel(); sC = a.NewLabel(); sQ = a.NewLabel(); var lb = new[] { sB, sC, sQ };
+                    for (int z = 0; z < 3; z++) { int zz = z; cold.Add(() => { a.Bind(lb[zz]); a.MovRI(R.Rax, (long)(s_R3Hist + 490 + zz)); a.IncM(new M(R.Rax, 0), true); a.AluMI(X64Asm.Alu8.Add, new M(R.Rax, 24), m, true); a.Jmp(slowL); }); } }
+                a.MovRM(R.Rax, C(CEnd), false); a.AluRI(X64Asm.Alu8.Sub, R.Rax, i0, false); a.AluRI(X64Asm.Alu8.Cmp, R.Rax, m, false); a.Jcc(Cc.B, sB);
                 a.MovRR(R.Rax, CAD, false); a.AluRI(X64Asm.Alu8.Add, R.Rax, m, false); a.AluRI(X64Asm.Alu8.Cmp, R.Rax, every, false);
                 if (pow2) {
                     a.Jcc(Cc.L, ok);
                     // every check inside the run would be skipped (pcn < quiet at each): cad wraps, as checkStub resets it
-                    a.AluRI(X64Asm.Alu8.Cmp, CAD, every, false); a.Jcc(Cc.GE, slowL);
-                    a.MovRR(R.Rdx, PCN, false); a.AluRI(X64Asm.Alu8.Add, R.Rdx, m - 1, false); a.AluRM(X64Asm.Alu8.Cmp, R.Rdx, C(CQuiet), false); a.Jcc(Cc.GE, slowL);
+                    a.AluRI(X64Asm.Alu8.Cmp, CAD, every, false); a.Jcc(Cc.GE, sC);
+                    a.MovRR(R.Rdx, PCN, false); a.AluRI(X64Asm.Alu8.Add, R.Rdx, m - 1, false); a.AluRM(X64Asm.Alu8.Cmp, R.Rdx, C(CQuiet), false); a.Jcc(Cc.GE, sQ);
                     a.Bind(ok);
                     a.AluRI(X64Asm.Alu8.And, R.Rax, every - 1, false);
                 }
