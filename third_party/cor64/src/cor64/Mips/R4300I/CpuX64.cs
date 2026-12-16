@@ -258,7 +258,7 @@ namespace cor64.Mips.R4300I
         // segment would not undo the segment's tick pre-add). Duke Nukem 64's remaining rejects.
         internal static readonly bool s_Cat5Slow = Environment.GetEnvironmentVariable("COR64_SPDCAT5_SLOW") != "0";
         private static bool X64Generic(in DecodedInstruction d) => s_Cat5Slow && (d.Op.Op is "mfc0" or "ddiv" or "ddivu" or "break"
-            or "lwl" or "lwr" or "swl" or "swr" or "ldl" or "ldr" or "sdl" or "sdr" || (s_Cat5Cop && d.Op.Op is "mtc0" or "cfc1" or "ctc1"
+            || (d.Op.Op is "lwl" or "lwr" or "swl" or "swr" && X64LR(d) == 0) || d.Op.Op is "ldl" or "ldr" or "sdl" or "sdr" || (s_Cat5Cop && d.Op.Op is "mtc0" or "cfc1" or "ctc1"
             or "dmtc1" or "dmfc1" or "cvt.l.fmt") || (s_Cat8Gen && d.Op.Op is "cvt.w.fmt" or "tlbp " or "tlbwi ")
             || (s_Cat13CvtW && d.Op.Op == "cvt.w.fmt" && (d.Format == FpuValueType.FSingle || d.Format == FpuValueType.FDouble))
             || (s_Cat13Eret && d.Op.Op == "eret "));
@@ -372,7 +372,12 @@ namespace cor64.Mips.R4300I
         internal static readonly bool s_Cat4D64 = Environment.GetEnvironmentVariable("COR64_SPDCAT4_D64") != "0";
         private static int X64LoadKind(in DecodedInstruction d) => !s_RecInlineLoad ? -1 : d.Op.Op switch { "lb" => 0, "lbu" => 1, "lh" => 2, "lhu" => 3, "lw" => 4, "lwu" => 5, "ld" => 6, _ => -1 };
         private static int X64StoreSize(in DecodedInstruction d) => !s_RecInlineLoad || s_WatchAddr >= 0 ? -1 : d.Op.Op switch { "sb" => 1, "sh" => 2, "sw" => 4, "sd" => 8, _ => -1 };
-        private static bool X64Mem(in DecodedInstruction d) => X64LoadKind(d) >= 0 || X64StoreSize(d) > 0;
+        // [pd-profile] COR64_PD_LWLR=1: lwl / lwr / swl / swr native (one aligned RDRAM word + merge, the same translation,
+        // bounds and guard checks as lw / sw; anything else takes the step's XSlow exit as before). Perfect Dark ran 6.2 M of
+        // its 6.5 M XSlow exits per 1800 frames on these (memcpy of unaligned data), and swl / swr dropped the quiet window.
+        internal static readonly bool s_PdLwlr = Environment.GetEnvironmentVariable("COR64_PD_LWLR") == "1";
+        private static int X64LR(in DecodedInstruction d) => !s_PdLwlr || !s_RecInlineLoad ? 0 : d.Op.Op switch { "lwl" => 1, "lwr" => 2, "swl" or "swr" when s_WatchAddr < 0 => d.Op.Op == "swl" ? 3 : 4, _ => 0 };
+        private static bool X64Mem(in DecodedInstruction d) => X64LoadKind(d) >= 0 || X64StoreSize(d) > 0 || X64LR(d) > 0;
         private static bool X64Branch(in DecodedInstruction d)
         {
             if (d.Op.XferTarget == RegBoundType.Cp1) return false;
@@ -635,6 +640,8 @@ namespace cor64.Mips.R4300I
             // one step's fast path for a load/store: falls through on success, jumps to slow otherwise
             void EmitMem(in DecodedInstruction d, XLabel slow)
             {
+                int lr = X64LR(d);
+                if (lr > 0) { EmitMemLR(d, lr, slow); return; }
                 int lk = X64LoadKind(d), sk = X64StoreSize(d);
                 int size = lk >= 0 ? (lk switch { 0 or 1 => 1, 2 or 3 => 2, 4 or 5 => 4, _ => 8 }) : sk;
                 LdG32(R.Rax, d.Source); fwdReg = -1;
@@ -715,6 +722,52 @@ namespace cor64.Mips.R4300I
                     }
                     if (mi) a.Bind(miJoin);
                 }
+            }
+
+            // [pd-profile] lwl (1) / lwr (2) / swl (3) / swr (4): CTS masks/shifts as in Interpreter.Load/Store, on the aligned
+            // word (RDRAM words are host-endian u32s, as for lw/sw). Every slow jump comes before any register or memory write.
+            void EmitMemLR(in DecodedInstruction d, int lr, XLabel slow)
+            {
+                bool st = lr >= 3;
+                LdG32(R.Rax, d.Source); fwdReg = -1;
+                a.AluRI(X64Asm.Alu8.Add, R.Rax, (int)(short)d.Immediate, false);
+                a.MovRR(R.Rcx, R.Rax, false); a.ShiftI(X64Asm.Sh.Shr, R.Rcx, 30, false);
+                var physL = a.NewLabel();
+                a.AluRI(X64Asm.Alu8.Cmp, R.Rcx, 2, false); a.Jcc(Cc.NE, MappedCold(slow, st, physL));
+                a.AluRI(X64Asm.Alu8.And, R.Rax, 0x1FFFFFFF, false);
+                a.Bind(physL);
+                a.MovRR(R.R8, R.Rax, false); a.AluRI(X64Asm.Alu8.And, R.R8, 3, false);   // r8 = byte index
+                a.AluRI(X64Asm.Alu8.And, R.Rax, unchecked((int)0xFFFFFFFCu), false);     // aligned word
+                a.AluRI(X64Asm.Alu8.Cmp, R.Rax, 0x800000 - 4, false); a.Jcc(Cc.A, slow);
+                GuardPage(!st, slow);
+                // cl = shift: lwl / swl index*8, lwr / swr (3-index)*8
+                if (lr == 1 || lr == 3) { a.MovRR(R.Rcx, R.R8, false); a.ShiftI(X64Asm.Sh.Shl, R.Rcx, 3, false); }
+                else { a.MovRI(R.Rcx, 3); a.Alu(X64Asm.Alu8.Sub, R.Rcx, R.R8, false); a.ShiftI(X64Asm.Sh.Shl, R.Rcx, 3, false); }
+                var m = new M(RAM, R.Rax, 1, 0);
+                a.MovRM(R.Rdx, m, false);                                                  // edx = memory word
+                if (!st) {
+                    if (lr == 1) { a.ShiftCl(X64Asm.Sh.Shl, R.Rdx, false); a.MovRI(R.R8, 1); a.ShiftCl(X64Asm.Sh.Shl, R.R8, false); a.AluRI(X64Asm.Alu8.Sub, R.R8, 1, false); } // r8 = keep mask (1<<sh)-1
+                    else { a.ShiftCl(X64Asm.Sh.Shr, R.Rdx, false); a.MovRI(R.R8, 0xFFFFFFFFL); a.ShiftCl(X64Asm.Sh.Shr, R.R8, false); a.Not(R.R8, false); }               // r8 = ~(ffffffff>>sh)
+                    LdG32(R.R11, d.Target);
+                    a.Alu(X64Asm.Alu8.And, R.R11, R.R8, false); a.Alu(X64Asm.Alu8.Or, R.R11, R.Rdx, false);
+                    a.MovsxdRR(R.R11, R.R11);
+                    StG(d.Target, R.R11);
+                }
+                else {
+                    GenBump0();
+                    LdG32(R.R11, d.Target);
+                    if (lr == 3) { a.ShiftCl(X64Asm.Sh.Shr, R.R11, false); a.MovRI(R.R8, 0xFFFFFFFFL); a.ShiftCl(X64Asm.Sh.Shr, R.R8, false); a.Not(R.R8, false); } // mem keep = ~(ffffffff>>sh)
+                    else { a.ShiftCl(X64Asm.Sh.Shl, R.R11, false); a.MovRI(R.R8, 1); a.ShiftCl(X64Asm.Sh.Shl, R.R8, false); a.AluRI(X64Asm.Alu8.Sub, R.R8, 1, false); }          // mem keep = (1<<sh)-1
+                    a.Alu(X64Asm.Alu8.And, R.Rdx, R.R8, false); a.Alu(X64Asm.Alu8.Or, R.Rdx, R.R11, false);
+                    a.MovMR(m, R.Rdx, false);
+                }
+            }
+            // GenBump without clobbering rcx (the shift) / rdx (the word): uses r10? no: r8 is free before the masks
+            void GenBump0()
+            {
+                if (CodeGen.Mode == 0) return;
+                a.MovRR(R.R8, R.Rax, false); a.ShiftI(X64Asm.Sh.Shr, R.R8, 12, false);
+                a.MovRI(R.R11, (long)CodeGen.Gen); a.IncM(new M(R.R11, R.R8, 8, 0), true);
             }
 
             // FPU ops on the raw FPR path (rbp = &Status): falls through on success, jumps to slow otherwise
