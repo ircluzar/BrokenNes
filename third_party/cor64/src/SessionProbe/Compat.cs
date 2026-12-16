@@ -372,6 +372,20 @@ static class CompatMode
                         if (s_MemRelease && reloaded.Count > 0) { reloaded.Remove(s); try { s.Dispose(); } catch { } s = null; ReleaseSession(); } // [mem_fix] free the previous reload now
                         s = Open(rom); reloaded.Add(s); s.ImportSave(bat); break; }
                     case "clearsave": s.ImportSave(new byte[s.ExportSave().Length]); break; // control: blank battery
+                    // [n64-l4-saves] app-restart proofs across processes: loadsave PATH imports a battery file written by an
+                    // earlier process (as the app does from N64Saves\<id>.sav at open); savepak/loadpak PORT do the same for a
+                    // Controller Pak image; dom2poke/dom2peek OFF (hex, from 0x08000000) touch the cart's SRAM/FlashRAM bus
+                    // directly (Dezaemon 3D's 96 KB banked SRAM: banks at +0, +0x40000, +0x80000). Script tools only.
+                    case "loadsave": s.ImportSave(File.ReadAllBytes(Path.GetFullPath(c.A[0])));
+                        Console.WriteLine($"LOADSAVE {c.A[0]} type={s.SaveType} size={s.ExportSave().Length}"); break;
+                    case "savepak": { int port = Math.Clamp(Arg(0, 1), 1, 4) - 1; var pk = s.ExportControllerPak(port); var nm = c.A.Length > 1 ? c.A[1] : "pak" + (port + 1);
+                        if (primary) File.WriteAllBytes(Path.Combine(outdir, nm + ".mpk"), pk);
+                        Console.WriteLine($"PAK {nm} frame={p.frames} port={port + 1} kind={s.GetPak(port)} sha1={Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(pk))[..12]}"); break; }
+                    case "loadpak": { int port = Math.Clamp(Arg(0, 1), 1, 4) - 1; s.ImportControllerPak(port, File.ReadAllBytes(Path.GetFullPath(c.A[1]))); break; }
+                    case "dom2poke": { var d2 = s.System.SystemMemory.Dom2; if (d2 == null || !d2.IsDomain2) throw new FormatException($"line {c.Line}: no SRAM/FlashRAM on this cart ({s.SaveType})");
+                        d2.Write32(cor64.IO.CartSave.Base + Convert.ToUInt32(c.A[0], 16), Convert.ToUInt32(c.A[1], 16)); break; }
+                    case "dom2peek": { var d2 = s.System.SystemMemory.Dom2; uint v = d2 != null && d2.IsDomain2 ? d2.Read32(cor64.IO.CartSave.Base + Convert.ToUInt32(c.A[0], 16)) : 0;
+                        Console.WriteLine($"DOM2 {c.A[0]} frame={p.frames} {v:X8}"); break; }
                     case "dumpram": unsafe { // script development: raw RDRAM (8 MB, host order words) to NAME.ram
                         byte* r = (byte*)s.System.SystemMemory.RDRAM.GetRamPointer(0);
                         File.WriteAllBytes(Path.Combine(outdir, c.A[0] + ".ram"), new ReadOnlySpan<byte>(r, 0x800000).ToArray()); break;

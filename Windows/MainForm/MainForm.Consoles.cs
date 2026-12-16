@@ -748,6 +748,49 @@ namespace BrokenNes.Windows
             // (a big x86 disk is never held as a whole array: a 2 GB Windows 2000 disk was 2 GB here, and as much again at every periodic save)
             if (s is NesEmulator.X86.PcSession { BigDiskSave: true } big) { big.MarkDiskSaved(); sessionLastSave = null; }
             else sessionLastSave = s.ExportSave();
+            if (s is NesEmulator.N64.N64ConsoleSession) LoadN64Paks();
+        }
+
+        // ---- N64 Controller Paks: N64Saves\<id>_p<port>.mpk beside the cartridge save (lane L4-saves, n64release). cor64 gives a blank pak on
+        // port 1 to most games (its per-game defaults); without these files every pak save (Mario Kart ghosts, Turok, catalog games) was lost when the app closed.
+        private readonly byte[]?[] n64PakLast = new byte[]?[4];
+        private string N64PakPath(IConsoleSession s, int port) => Path.Combine(SaveRoot, "N64Saves", s.GameId + "_p" + (port + 1) + ".mpk");
+        private void LoadN64Paks()
+        {
+            Array.Clear(n64PakLast);
+            if (session is not NesEmulator.N64.N64ConsoleSession n) return;
+            for (int port = 0; port < 4; port++)
+            {
+                if (n.Core.GetPak(port) != cor64.PIF.PakKind.Controller) continue;
+                try
+                {
+                    string path = N64PakPath(n, port);
+                    if (File.Exists(path)) n.ImportControllerPak(port, File.ReadAllBytes(path));
+                    n64PakLast[port] = n.ExportControllerPak(port);
+                }
+                catch (Exception ex) { Console.WriteLine($"[Console] Controller Pak load failed: {ex.Message}"); }
+            }
+        }
+        private void SaveN64Paks()
+        {
+            if (session is not NesEmulator.N64.N64ConsoleSession n || farm.SaveRamTouched) return;
+            for (int port = 0; port < 4; port++)
+            {
+                if (n.Core.GetPak(port) != cor64.PIF.PakKind.Controller) continue;
+                try
+                {
+                    byte[] data;
+                    lock (emulationLock) data = n.ExportControllerPak(port);
+                    // only what the game changed since the open (or the last write): an untouched blank pak leaves no file
+                    if (n64PakLast[port] != null && data.AsSpan().SequenceEqual(n64PakLast[port])) continue;
+                    string path = N64PakPath(n, port);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllBytes(path + ".tmp", data);
+                    File.Move(path + ".tmp", path, overwrite: true);
+                    n64PakLast[port] = data;
+                }
+                catch (Exception ex) { Console.WriteLine($"[Console] Controller Pak write failed: {ex.Message}"); }
+            }
         }
 
         private Task? sessionSaveTask;
@@ -767,6 +810,7 @@ namespace BrokenNes.Windows
             if (session is { } bs && ((bs is NesEmulator.Mix.SegaPictureSession sps ? sps.Inner : bs) as NesEmulator.IButcherHost)?.Butcher?.Settings.Enabled == true) return;
             var s = session;
             if (s == null || !s.HasBattery) return;
+            if (s is NesEmulator.N64.N64ConsoleSession) SaveN64Paks();
             if (farm.SaveRamTouched) return;     // a corruption wrote the game's save RAM, or the machine is a replayed or loaded one: never over the player's save
             if (s is NesEmulator.X86.PcSession pc)
             {   // the x86 disk (1 GB for Win98): the periodic save is built, compared and written on a worker, the shutdown save waits for it

@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Threading;
 using cor64.IO;
 using cor64.Mips;
@@ -501,7 +501,11 @@ namespace cor64.RCP
         // screens one field at a time and showed only the never-drawn field (black) while it read as 0 forever.
         // Progressive modes (SM64) never set the bit. COR64_F5BOOT_VIFIELD=0 restores the old behaviour.
         private static readonly bool s_FieldOn = Environment.GetEnvironmentVariable("COR64_F5BOOT_VIFIELD") != "0";
-        [NonSerialized] private uint m_Field; // not in the state format: restarts at field 0 after a load
+        // [l4b] Saved in states. It was NonSerialized and a load kept the loading session's field, so an interlaced game
+        // (rogue, naboo) continued differently after an in-process load than after a load in a fresh process.
+        // A state from before this field loads with field 0 (BeforeStateLoad).
+        private uint m_Field;
+        public void BeforeStateLoad() => m_Field = 0;
         private uint FieldLine(uint line) {
             if ((m_ControlReg.RegisterValue & 0x40) == 0 || !s_FieldOn) { m_Field = 0; return line; }
             return (line & ~1u) | m_Field;

@@ -1,4 +1,4 @@
-using System.Runtime.ConstrainedExecution;
+﻿using System.Runtime.ConstrainedExecution;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -330,9 +330,11 @@ namespace cor64.Mips.R4300I
         // [audio_fix] COR64_AUDIOFIX_TIMERWRAP=0 restores the old comparison. m_TimerArm: Count when the timer was armed;
         // the interrupt is due once (Count - m_TimerArm) reaches (Compare - m_TimerArm), all mod 2^32.
         public static readonly bool s_TimerWrap = System.Environment.GetEnvironmentVariable("COR64_AUDIOFIX_TIMERWRAP") != "0";
-        // NonSerialized (state format unchanged): after a load it is 0 until the next Compare/Count write, which gives
-        // the old comparison for a Compare below 2^31.
-        [NonSerialized] private uint m_TimerArm;
+        // [l4b] Saved in states (it was NonSerialized: a load kept the loading session's value, so the timer interrupt
+        // came at a different time after an in-process load than after a load in a fresh process). A state from before
+        // this field loads with 0 (BeforeStateLoad), the old comparison for a Compare below 2^31.
+        private uint m_TimerArm;
+        public void BeforeStateLoad() => m_TimerArm = 0;
         private uint TimerDistance => (uint)REGS.Read(CTS.CP0_REG_COMPARE) - m_TimerArm;
         private uint TimerElapsed => (uint)REGS.Read(CTS.CP0_REG_COUNT) - m_TimerArm;
         private bool TimerDue => s_TimerWrap ? TimerElapsed >= TimerDistance : REGS.Read(CTS.CP0_REG_COUNT) >= REGS.Read(CTS.CP0_REG_COMPARE);

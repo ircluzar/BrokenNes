@@ -33,6 +33,7 @@ namespace cor64
             "m_WriteMap", "m_ReadMap", "CallHack", "m_ImemPtr", "m_DmemPtr", "m_RdramPtr", "m_FetchChecks", "m_FetchFastOff", "m_FastFetchChecks", "m_FastFetchOff",
             "m_Checks", "m_FastOff", "m_DmaEngine", "m_Disassembler", "m_Debugger", "m_Cartridge", "m_BootManager",
             "Disassembler", "TraceLog", "m_JitBlocks", "m_TraceLog", "CallTable", "m_CallTable", "m_Scripts",
+            "m_CurrentSlot", // [l4b] an index into the decode cache (not saved, cleared by a load), so it means nothing in another session
         };
 
         // [emu_fix3] COR64_STATE_NORECCACHE=0: the CPU block cache (m_RecPages) is saved and loaded like any other field,
@@ -68,6 +69,11 @@ namespace cor64
         public static void Save(N64System system, Stream stream)
         {
             system.DeviceRcp.RcpInterface?.FlushDmaCompletions(); // [timing] pending PI/SI completions are not saved
+            // [l4b] the branch target is only read while a taken branch is pending; otherwise it holds whatever the last
+            // taken branch left (compiled blocks write it only when taken, the interpreter always), which depends on how warm
+            // the session's block cache is. Saved as 0 then, so a state does not depend on the session that made it.
+            if (system.DeviceCPU is cor64.Mips.R4300I.InterpreterBaseR4300I cpu && !cpu.BU_ConditionalPending && !cpu.BU_UnconditionalPending)
+                cpu.BU_TargetAddress = 0; // (the interpreter jumps to it only while one of these is set)
             system.DeviceRcp.DeviceRdp?.BeforeStateSave(); // [cer64plus] drain GPU work in flight; copy GPU-only memory into saved fields
             using var w = new BinaryWriter(stream, System.Text.Encoding.UTF8, true);
             w.Write(Magic);
@@ -89,10 +95,59 @@ namespace cor64
             if (system.AttachedCartridge != null && crc != system.AttachedCartridge.Crc1)
                 throw new InvalidDataException("Savestate was made with a different ROM");
             ReadTelemetry(r);
+            system.DeviceCPU?.Cop0?.BeforeStateLoad(); system.DeviceRcp.VideoInterface?.BeforeStateLoad(); // [l4b] fields missing from an older state get a fixed value, not the session's
             var objs = new Dictionary<int, object>();
             ReadObjectInto(r, system, objs, 0);
             system.AfterStateLoad();
             system.DeviceRcp.DeviceRdp?.AfterStateLoad();
+            if (s_SkipDumpDir != null) DumpSkipped(system, Path.Combine(s_SkipDumpDir, $"skipped_{System.Threading.Interlocked.Increment(ref s_SkipDumpN)}.txt"));
+        }
+
+        private static readonly string s_SkipDumpDir = Environment.GetEnvironmentVariable("COR64_SAVESTATE_SKIPDUMP");
+        private static int s_SkipDumpN;
+        // [l4b] debug (COR64_SAVESTATE_SKIPDUMP=<dir>): everything a state does NOT hold, right after a load. Two loads of one
+        // state that must continue alike have to list the same values here.
+        private static void DumpSkipped(N64System system, string path)
+        {
+            using var sw = new StreamWriter(path);
+            var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            var q = new Queue<(object, string)>(); q.Enqueue((system, "sys"));
+            while (q.Count > 0) {
+                var (o, at) = q.Dequeue();
+                if (o == null || !seen.Add(o)) continue;
+                var t = o.GetType();
+                if (t.IsArray) { var et = t.GetElementType(); if (!et.IsPrimitive && !et.IsValueType) { int i = 0; foreach (var e in (Array)o) { if (e != null && !SkipType(e.GetType())) q.Enqueue((e, at + "[" + i + "]")); i++; } } continue; }
+                if (o is UnmanagedBuffer) continue;
+                for (var c = t; c != null && c != typeof(object); c = c.BaseType)
+                foreach (var fi in c.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)) {
+                    object v; try { v = fi.GetValue(o); } catch { continue; }
+                    bool skipped = fi.IsDefined(typeof(NonSerializedAttribute)) || s_SkipFieldNames.Contains(fi.Name) || SkipType(fi.FieldType);
+                    if (skipped) sw.WriteLine($"{c.FullName}.{fi.Name} = {Show(v)}");
+                    else if (v != null && !fi.FieldType.IsValueType && !(v is string)) q.Enqueue((v, at + "." + fi.Name));
+                }
+            }
+            foreach (var t in typeof(SaveState).Assembly.GetTypes())
+                foreach (var fi in t.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)) {
+                    if (fi.IsLiteral || fi.IsInitOnly && (fi.FieldType.IsPrimitive || fi.FieldType == typeof(string))) continue;
+                    if (fi.FieldType.IsGenericTypeDefinition || t.ContainsGenericParameters) continue;
+                    object v; try { v = fi.GetValue(null); } catch { continue; }
+                    sw.WriteLine($"static {t.FullName}.{fi.Name} = {Show(v)}");
+                }
+        }
+
+        private static string Show(object v)
+        {
+            if (v == null) return "null";
+            if (v is Array a && a.GetType().GetElementType().IsPrimitive) {
+                var bytes = new byte[Buffer.ByteLength(a)]; Buffer.BlockCopy(a, 0, bytes, 0, bytes.Length);
+                ulong h = 1469598103934665603UL; foreach (byte bb in bytes) { h ^= bb; h *= 1099511628211UL; }
+                return $"{a.GetType().Name}[{a.Length}] {h:X16}";
+            }
+            var t = v.GetType();
+            if (t.IsPrimitive || t.IsEnum || v is string) return v.ToString();
+            if (v is Delegate d) return "delegate " + d.Method.Name;
+            if (v is System.Collections.ICollection col) return t.Name + " count " + col.Count;
+            return t.Name;
         }
 
         // ---------------- telemetry statics ----------------
