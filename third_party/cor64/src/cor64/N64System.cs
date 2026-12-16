@@ -267,9 +267,10 @@ namespace cor64
         // samples before it run in the deferred device ticks. Exact because the RDRAM pages those samples read are marked in
         // RdpGuard.TableA (AiBit): every CPU store there leaves the inline paths, and the memory controller (RdpGuard.Write)
         // calls SbHook first, which catches the devices up to the store's batch and ends the superbatch at that batch's end.
-        // Needs the RDP guard tables (COR64_RDP_READBACK_GUARD not 0). Both default off.
-        static readonly bool s_SbViField = Environment.GetEnvironmentVariable("COR64_SB_VIFIELD") == "1";
-        static readonly bool s_SbLazyAi = Environment.GetEnvironmentVariable("COR64_SB_LAZYAI") == "1" && cor64.Rdp.RdpGuard.Enabled;
+        // Needs the RDP guard tables (COR64_RDP_READBACK_GUARD not 0). Both default ON (=0 off): fleet A/B SM64 +9 %, Tennis +2 %,
+        // PD +1.5 %, every hash identical over 31 titles (n64release/speed_lazyai.md).
+        static readonly bool s_SbViField = Environment.GetEnvironmentVariable("COR64_SB_VIFIELD") != "0";
+        static readonly bool s_SbLazyAi = Environment.GetEnvironmentVariable("COR64_SB_LAZYAI") != "0" && cor64.Rdp.RdpGuard.Enabled;
         [NonSerialized] private readonly int[] m_SbAiPages = new int[8];
         [NonSerialized] private int m_SbAiN;
         [NonSerialized] private Action<uint> m_SbAiHit;
