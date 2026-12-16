@@ -203,12 +203,12 @@ namespace cor64.Mips.Rsp
         private static readonly bool s_SpinPre = Environment.GetEnvironmentVariable("COR64_RSPS1_SPINPRE") == "1";
         public static long DpSpinSkips, DpSpinRuns;
         private long[] m_SpinGen; private bool[] m_SpinOk; private byte[] m_SpinLen;
-        // [rsp_speed] COR64_RSP_DPSPIN4=1: also the 4-instruction RDP wait (Perfect Dark's gfx ucode at IMEM 0x11A4:
+        // [rsp_speed] COR64_RSP_DPSPIN4 (default on, =0 off): also the 4-instruction RDP wait (Perfect Dark's gfx ucode at IMEM 0x11A4:
         // mfc0 rt, $c10 (DPC_CURRENT); lw rx, imm(base); beq/bne rt, rx, self; nop). DPC_CURRENT has no read handler and
         // only changes on START/END writes; DMEM only changes by RSP stores or SP DMA, which the loop does not issue, and
         // nothing else runs inside one RSP credit run. With rx, rt and base distinct, every further run reads the same
         // two words and takes the same branch, so the remaining runs are charged in one go (same steps, credit and PC).
-        private static readonly bool s_DpSpin4 = Environment.GetEnvironmentVariable("COR64_RSP_DPSPIN4") == "1";
+        private static readonly bool s_DpSpin4 = Environment.GetEnvironmentVariable("COR64_RSP_DPSPIN4") != "0"; // default on (=0 off)
         private unsafe bool IsDpSpinLoop4(int pc)
         {
             if (m_ImemPtr == IntPtr.Zero || pc > 0xFF0) return false;
