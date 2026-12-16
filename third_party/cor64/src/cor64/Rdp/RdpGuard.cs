@@ -40,7 +40,14 @@ namespace cor64.Rdp
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Read(uint phys, uint len) { if (Enabled && phys < 0x800000 && (TableW[phys >> PageShift] | TableW[(phys + len - 1) >> PageShift]) != 0) Check(phys, len, false); }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Write(uint phys, uint len) { cor64.Mips.R4300I.CodeGen.Write(phys, len); if (Enabled && phys < 0x800000 && (TableA[phys >> PageShift] | TableA[(phys + len - 1) >> PageShift]) != 0) Check(phys, len, true); }
+        public static void Write(uint phys, uint len) { cor64.Mips.R4300I.CodeGen.Write(phys, len); if (Enabled && phys < 0x800000) { int t = TableA[phys >> PageShift] | TableA[(phys + len - 1) >> PageShift]; if (t != 0) WriteHit(phys, len, t); } }
+        // [lazy-ai] TableA bit AiBit (0x80): pages the deferred AI samples of a running superbatch read (COR64_SB_LAZYAI).
+        // A CPU store there first catches the devices up (AiHit); the RDP bits are the low 7.
+        public const byte AiBit = 0x80;
+        public static Action<uint> AiHit;
+        public static long AiHits;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteHit(uint phys, uint len, int t) { if ((t & AiBit) != 0) { AiHits++; AiHit?.Invoke(phys); } if ((t & 0x7F) != 0) Check(phys, len, true); }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void ReadDma(uint phys, uint len) { if (Enabled && Armed) CheckDma(phys, len, false); }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -68,7 +75,7 @@ namespace cor64.Rdp
             byte* t = write ? TableA : TableW;
             bool wHit = false, rHit = false;
             for (uint p = phys >> PageShift, last = (uint)((end - 1) >> PageShift); p <= last; p++) {
-                if (t[p] == 0) continue;
+                if ((t[p] & 0x7F) == 0) continue;
                 if (!s_Exact) return true;
                 if (write && TableR[p] != 0) { if (!RExact) return true; rHit = true; } // read pages: ranges only with RExact
                 if (TableW[p] != 0) wHit = true;

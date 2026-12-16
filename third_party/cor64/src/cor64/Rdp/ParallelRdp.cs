@@ -218,7 +218,7 @@ namespace cor64.Rdp
         private unsafe void SetLive(int p, byte bits)
         {
             byte* ta = RdpGuard.TableA;
-            if (ta[p] == 0) { m_LiveList[m_LiveN++] = p; ta[p] = 1; }
+            if ((ta[p] & 0x7F) == 0) { m_LiveList[m_LiveN++] = p; ta[p] |= 1; } // [lazy-ai] bit 0x80 = RdpGuard.AiBit
             if ((bits & PW) != 0) RdpGuard.TableW[p] = 1;
             if ((bits & PR) != 0) RdpGuard.TableR[p] = 1;
             RdpGuard.Armed = true;
@@ -227,7 +227,7 @@ namespace cor64.Rdp
         private unsafe void ClearLive()
         {
             byte* ta = RdpGuard.TableA, tw = RdpGuard.TableW;
-            for (int i = 0; i < m_LiveN; i++) { int p = m_LiveList[i]; ta[p] = 0; tw[p] = 0; RdpGuard.TableR[p] = 0; }
+            for (int i = 0; i < m_LiveN; i++) { int p = m_LiveList[i]; ta[p] &= RdpGuard.AiBit; tw[p] = 0; RdpGuard.TableR[p] = 0; }
             m_LiveN = 0; m_LiveRN = 0; m_LiveRAll = false; RdpGuard.RN = 0;
             RdpGuard.Armed = false;
         }

@@ -232,6 +232,18 @@ namespace cor64.RCP
         // [cer64plus] Advance n ticks at once (batched stepping).
         // [climb4 idle_span] batches of n ticks until the first one that raises the VI event or wraps the line (>= 1);
         // Tick(n * k) for k up to this value equals k calls of Tick(n).
+        // [lazy-ai] COR64_SB_VIFIELD: the superbatch bound. Only the field event (SetVideoInterrupt) reaches the CPU without a
+        // bus access; the VI_CURRENT line wrap only changes a register, which the CPU reads through the bus (SbHook catches the
+        // devices up batch by batch first), so it does not have to end a superbatch.
+        public long BatchesUntilField(int n) {
+            #if FASTER_VI
+            long d = (long)n * Telemetry.ViSpeedup;
+            #else
+            long d = n;
+            #endif
+            long b = FastDiv.Div(FieldTicks - (long)m_Ticks + d - 1, d);
+            return b < 1 ? 1 : b;
+        }
         public long BatchesUntilEvent(int n) {
             #if FASTER_VI
             long d = (long)n * Telemetry.ViSpeedup;

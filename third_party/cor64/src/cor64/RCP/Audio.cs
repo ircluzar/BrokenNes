@@ -127,6 +127,32 @@ namespace cor64.RCP
             return b < 1 ? 1 : b;
         }
 
+        // [lazy-ai] COR64_SB_LAZYAI: batches of n ticks until the first sample that changes AI state the CPU can see without
+        // a bus access (the FIFO advance: status, MI interrupt). Samples before it only read one RDRAM word each and lower
+        // AI_LEN (read through the bus, so SbHook catches up first). lo..hi (hi exclusive, hi == lo: none) = the RDRAM bytes
+        // the samples within `cap` batches read; the caller makes CPU stores there end the superbatch.
+        public long BatchesUntilFifoEvent(int n, long cap, out uint lo, out uint hi)
+        {
+            lo = hi = 0;
+            long f = m_Frequency * n;
+            if (f <= 0) return long.MaxValue;
+            long sEnd; // index (1-based) of the sample that changes the FIFO; 0 = none
+            bool reads = m_FifoCount > 0 && m_FifoLen[0] > 0 && m_DmaEnable;
+            if (m_FifoCount == 0) sEnd = 0;
+            else if (m_FifoLen[0] == 0) sEnd = 1;
+            else if (!m_DmaEnable) sEnd = 0;
+            else sEnd = (m_FifoLen[0] + 3) / 4;
+            long b = long.MaxValue;
+            if (sEnd > 0) { b = (sEnd * GuestTicksPerSecond - m_Acc + f - 1) / f; if (b < 1) b = 1; }
+            if (reads) {
+                long lim = Math.Min(b, cap);
+                long cnt = (m_Acc + lim * f) / GuestTicksPerSecond; // samples taken within lim batches
+                if (sEnd > 0 && cnt > sEnd) cnt = sEnd;
+                if (cnt > 0) { lo = m_FifoAddr[0] & 0x7FFFFC; hi = lo + (uint)cnt * 4; }
+            }
+            return b;
+        }
+
         public void Tick(int n)
         {
             m_Acc += m_Frequency * n;
