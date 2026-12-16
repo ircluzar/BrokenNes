@@ -33,7 +33,7 @@ import time
 import uuid
 
 SCHEMA = "brokennes-catalog/v1"
-CONSOLES = ["nes", "snes", "gb", "gbc", "sms", "gg", "md", "wms"]
+CONSOLES = ["nes", "snes", "gb", "gbc", "sms", "gg", "md", "wms", "n64"]
 GRADES = ["Not tested", "Nothing", "Broken", "Jank", "OK", "Certified"]
 TAGS = ["picture", "sound", "timing", "crash", "input", "mapper", "save"]
 TIERS = [0, 1, 2, 3]  # 0 = not played, T1 boot/title, T2 first level TAS, T3 full TAS
