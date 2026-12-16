@@ -188,7 +188,7 @@ namespace cor64.Mips.Rsp
                 ran:
                 m_RspCredit -= k; lastK = k;
                 if (IsHalted || (mip != null ? *mip != raw0 : mi.Interrupt != int0)) return;
-                if (k == 3 && m_RspCredit > 0 && (!s_SpinPre || (int)(PC & 0xFFC) == spc)) DpSpinSkip(spc);
+                if (m_RspCredit > 0 && (k == 3 ? (!s_SpinPre || (int)(PC & 0xFFC) == spc) : k == 4 && s_DpSpin4 && (int)(PC & 0xFFC) == spc)) DpSpinSkip(spc);
             }
         }
 
@@ -202,19 +202,44 @@ namespace cor64.Mips.Rsp
         // [climb4 rsp_speed1] COR64_RSPS1_SPINPRE: test "block ended at its own start" inline before the (not inlined) call
         private static readonly bool s_SpinPre = Environment.GetEnvironmentVariable("COR64_RSPS1_SPINPRE") == "1";
         public static long DpSpinSkips, DpSpinRuns;
-        private long[] m_SpinGen; private bool[] m_SpinOk;
+        private long[] m_SpinGen; private bool[] m_SpinOk; private byte[] m_SpinLen;
+        // [rsp_speed] COR64_RSP_DPSPIN4=1: also the 4-instruction RDP wait (Perfect Dark's gfx ucode at IMEM 0x11A4:
+        // mfc0 rt, $c10 (DPC_CURRENT); lw rx, imm(base); beq/bne rt, rx, self; nop). DPC_CURRENT has no read handler and
+        // only changes on START/END writes; DMEM only changes by RSP stores or SP DMA, which the loop does not issue, and
+        // nothing else runs inside one RSP credit run. With rx, rt and base distinct, every further run reads the same
+        // two words and takes the same branch, so the remaining runs are charged in one go (same steps, credit and PC).
+        private static readonly bool s_DpSpin4 = Environment.GetEnvironmentVariable("COR64_RSP_DPSPIN4") == "1";
+        private unsafe bool IsDpSpinLoop4(int pc)
+        {
+            if (m_ImemPtr == IntPtr.Zero || pc > 0xFF0) return false;
+            byte* im = (byte*)m_ImemPtr;
+            uint w0 = N64Endianess.U32(*(uint*)(im + pc)), w1 = N64Endianess.U32(*(uint*)(im + pc + 4)),
+                 w2 = N64Endianess.U32(*(uint*)(im + pc + 8)), w3 = N64Endianess.U32(*(uint*)(im + pc + 12));
+            if ((w0 >> 26) != 0x10 || ((w0 >> 21) & 31) != 0 || (w0 & 0x7FF) != 0) return false; // mfc0
+            uint rt = (w0 >> 16) & 31, rd = (w0 >> 11) & 31;
+            if (rt == 0 || rd != 10) return false; // DPC_CURRENT only
+            if ((w1 >> 26) != 0x23) return false; // lw
+            uint bas = (w1 >> 21) & 31, rx = (w1 >> 16) & 31;
+            if (rx == 0 || rx == rt || bas == rt || bas == rx) return false;
+            uint op2 = w2 >> 26, a = (w2 >> 21) & 31, b = (w2 >> 16) & 31;
+            if ((op2 != 4 && op2 != 5) || (w2 & 0xFFFF) != 0xFFFD) return false; // beq/bne back to pc
+            if (!((a == rt && b == rx) || (a == rx && b == rt))) return false;
+            return w3 == 0; // nop delay slot
+        }
         private unsafe void DpSpinSkip(int startPc)
         {
             if (!s_DpSpin || !s_IgGen || WillJump || m_InjectedInst.HasValue || CallHack != null || IsHalted) return;
             int pc = (int)(PC & 0xFFC);
             if (pc != startPc) return;
             var iface = Interface; long g = iface.ImemGeneration;
-            m_SpinGen ??= new long[1024]; m_SpinOk ??= new bool[1024];
+            m_SpinGen ??= new long[1024]; m_SpinOk ??= new bool[1024]; m_SpinLen ??= new byte[1024];
             int pi = pc >> 2;
-            if (m_SpinGen[pi] != g + 1) { m_SpinOk[pi] = IsDpSpinLoop(pc); m_SpinGen[pi] = g + 1; }
+            if (m_SpinGen[pi] != g + 1) { int sl = IsDpSpinLoop(pc) ? 3 : s_DpSpin4 && IsDpSpinLoop4(pc) ? 4 : 0; m_SpinOk[pi] = sl != 0; m_SpinLen[pi] = (byte)sl; m_SpinGen[pi] = g + 1; }
             if (!m_SpinOk[pi]) return;
             // The block just ran ended back at its own start, so the branch was taken: the loop condition holds.
-            long n = (m_RspCredit + 2) / 3, st = n * 3;
+            // [rsp_speed] the 4-step form (mfc0 $c10; lw; beq/bne; nop) has length 4, the 3-step form length 3.
+            int len = m_SpinLen[pi];
+            long n = (m_RspCredit + len - 1) / len, st = n * len;
             m_RspCredit -= st; RspSteps += st; StepsLocal += st; JitBlockRuns += n;
             DpSpinSkips++; DpSpinRuns += n;
         }
@@ -272,11 +297,11 @@ namespace cor64.Mips.Rsp
                     if (IsHalted) { m_RspCredit = 0; return; }
                     if (!(WillJump || m_InjectedInst.HasValue || CallHack != null)) {
                         int pi = (int)(PC & 0xFFC) >> 2;
-                        if (flat) { ref var e = ref flatT[pi]; if (e.Gen == iface.ImemGeneration) { JitBlockRuns++; int k = e.Rec(this, e.Insts, e.H); m_RspCredit -= k; RspSteps += k; StepsLocal += k; if (k == 3 && m_RspCredit > 0 && (!s_SpinPre || (int)(PC & 0xFFC) == pi << 2)) DpSpinSkip(pi << 2); continue; } }
+                        if (flat) { ref var e = ref flatT[pi]; if (e.Gen == iface.ImemGeneration) { JitBlockRuns++; int k = e.Rec(this, e.Insts, e.H); m_RspCredit -= k; RspSteps += k; StepsLocal += k; if (m_RspCredit > 0 && (k == 3 ? (!s_SpinPre || (int)(PC & 0xFFC) == pi << 2) : k == 4 && s_DpSpin4 && (int)(PC & 0xFFC) == pi << 2)) DpSpinSkip(pi << 2); continue; } }
                         var c = blocks[pi * Variants];
                         if (c != null && c.Generation == iface.ImemGeneration) {
                             var f = c.Rec;
-                            if (f != null) { if (flat) FlatFill(c, f, c.Generation); JitBlockRuns++; c.Runs++; int k = f(this, c.Insts, c.Handlers); m_RspCredit -= k; RspSteps += k; StepsLocal += k; if (k == 3 && m_RspCredit > 0 && (!s_SpinPre || (int)(PC & 0xFFC) == pi << 2)) DpSpinSkip(pi << 2); continue; }
+                            if (f != null) { if (flat) FlatFill(c, f, c.Generation); JitBlockRuns++; c.Runs++; int k = f(this, c.Insts, c.Handlers); m_RspCredit -= k; RspSteps += k; StepsLocal += k; if (m_RspCredit > 0 && (k == 3 ? (!s_SpinPre || (int)(PC & 0xFFC) == pi << 2) : k == 4 && s_DpSpin4 && (int)(PC & 0xFFC) == pi << 2)) DpSpinSkip(pi << 2); continue; }
                         }
                     }
                     break;
@@ -297,7 +322,7 @@ namespace cor64.Mips.Rsp
                 if (b == null) { Step(); m_RspCredit--; JitFallbackSteps++; if (fastOk) goto fast; continue; }
                 if (s_BeCeil != 0) { var b2 = (s_BeCeil & 1) != 0 ? JitLookup((int)(PC & 0xFFC)) : b; var f = b2.Rec; if ((s_BeCeil & 2) != 0 && f != null) s_BeSink += f(this, null, null); }
                 { int k = RunBlock(b, int.MaxValue); m_RspCredit -= k; RspSteps += k; StepsLocal += k;
-                  if (k == 3 && m_RspCredit > 0 && (!s_SpinPre || (int)(PC & 0xFFC) == pcw)) DpSpinSkip(pcw);
+                  if (m_RspCredit > 0 && (k == 3 ? (!s_SpinPre || (int)(PC & 0xFFC) == pcw) : k == 4 && s_DpSpin4 && (int)(PC & 0xFFC) == pcw)) DpSpinSkip(pcw);
                   if (s_RspTiming) { if ((int)(PC & 0xFFC) == b.StartPc) NSelf++; if (m_RspCredit > 0) NCont++; } }
                 if (fastOk) goto fast;
             }
