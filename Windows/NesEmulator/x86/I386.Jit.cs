@@ -362,7 +362,18 @@ public sealed partial class I386
     /// branch (and the store's not-RAM path, which covers a split store) raises a flag; the after-store check runs its range test only when the
     /// flag is up. 1 = on.</summary>
     internal static readonly bool M6Smc = Environment.GetEnvironmentVariable("X86_M6SMC") == "1";
-    internal static readonly bool M6Lim = Environment.GetEnvironmentVariable("X86_M6LIM") == "1";
+    /// <summary>X86_M6STAT: compile-time counts of limit tests by form (printed at exit): 0 deferred, 1 1-byte flat, 2 not spec, 3 spec not flat, 4 no Xlat after, 5 paging off.</summary>
+    private static class M6Stat
+    {
+        internal static readonly long[] LimN = new long[8];
+        internal static readonly bool On = Environment.GetEnvironmentVariable("X86_M6STAT") != null;
+        internal static readonly Dictionary<(int, uint, uint, uint), int> Spans = new();
+        static M6Stat() { if (Environment.GetEnvironmentVariable("X86_M6STAT") != null) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine("m6stat lim: deferred " + LimN[0] + " byte-flat " + LimN[1] + " not-spec " + LimN[2] + " spec-not-flat " + LimN[3] + " no-xlat " + LimN[4] + " no-paging " + LimN[5] + "\n" + string.Join("\n", Spans.OrderByDescending(x => x.Value).Take(12).Select(x => $"  seg {x.Key.Item1} base {x.Key.Item2:x8} span {x.Key.Item3:x8} lo {x.Key.Item4:x8}: {x.Value}"))); }
+    }
+    /// <summary>X86_M6LIM bits: 1 the deferral above; 2 the fault site's two constants are stored before the compare, which then branches
+    /// straight to the shared fault exit (no per-site stub block). Both exact.</summary>
+    internal static readonly int M6LimBits = int.TryParse(Environment.GetEnvironmentVariable("X86_M6LIM"), out int m6l) ? m6l : 0;
+    internal static readonly bool M6Lim = (M6LimBits & 1) != 0;
     private static readonly bool NoRamRange = Environment.GetEnvironmentVariable("X86_NORAMRANGE") != null;
     /// <summary>X86_SHAREDEXIT: one shared budget-out exit per block (opt-in: A/B 2026-11-20 +5.9% ns/retired, no gain).</summary>
     private static readonly bool NoSharedExit = Environment.GetEnvironmentVariable("X86_SHAREDEXIT") == null;
@@ -1433,6 +1444,8 @@ public sealed partial class I386
         (int seg, LocalBuilder off, int size)? pendLim = null;
         void LimitCheck(int k, int seg, LocalBuilder off, int size, bool xlatFollows = false)
         {
+            if (M6Stat.On && pg && IsSpec(seg)) lock (M6Stat.Spans) { var kk = (seg, spec!.Base[seg], spec.Span[seg], spec.Lo[seg]); M6Stat.Spans[kk] = M6Stat.Spans.GetValueOrDefault(kk) + 1; }
+            System.Threading.Interlocked.Increment(ref M6Stat.LimN[!pg ? 5 : !xlatFollows ? 4 : !IsSpec(seg) ? 2 : !(spec!.Lo[seg] == 0 && spec.Span[seg] == 0xffffffffu && (spec.Base[seg] & 0xfff) == 0) ? 3 : size > 1 ? 0 : 1]);
             if (M6Lim && xlatFollows && pg && IsSpec(seg) && spec!.Lo[seg] == 0 && spec.Span[seg] == 0xffffffffu && (spec.Base[seg] & 0xfff) == 0)
             {   // (M6-3: checked in Xlat's slow path, see M6Lim)
                 if (size > 1) pendLim = (seg, off, size);
@@ -1444,6 +1457,14 @@ public sealed partial class I386
         {
             // one compare inline; the fault exit is shared by the whole region (a per-site exit made the bench region ~2.5x slower)
             if ((M6Ceil & 1) != 0) return;
+            if ((M6LimBits & 2) != 0 && !UsePend)
+            {
+                U4(pas[k] + curD); Stl(lfOff); I4(seg); Stl(lfSeg);
+                if (IsSpec(seg)) { Ld(off); if (spec!.Lo[seg] != 0) { U4(spec.Lo[seg]); Op(OpCodes.Sub); } U4(unchecked(spec.Span[seg] - (uint)(size - 1))); }
+                else { Ld(off); Ld(slo[seg]!); Op(OpCodes.Sub); Ld(sl[seg]!); U4((uint)(size - 1)); Op(OpCodes.Sub); }
+                il.Emit(OpCodes.Bgt_Un, limFail);
+                return;
+            }
             var okL = il.DefineLabel();
             if (IsSpec(seg)) { Ld(off); if (spec!.Lo[seg] != 0) { U4(spec.Lo[seg]); Op(OpCodes.Sub); } U4(unchecked(spec.Span[seg] - (uint)(size - 1))); }
             else { Ld(off); Ld(slo[seg]!); Op(OpCodes.Sub); Ld(sl[seg]!); U4((uint)(size - 1)); Op(OpCodes.Sub); }
