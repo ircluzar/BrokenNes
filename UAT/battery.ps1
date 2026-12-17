@@ -177,7 +177,11 @@ if ($runN64 -and $Skip -notcontains 'n64') {
         $log = Join-Path $nd ($r.BaseName + '.txt')
         # the Workshop is a WinExe: "& $exe" returns at once with no exit code (empty logs counted as passes until 2026-12-11), so start it, wait, and require its "ok" line
         $p = Start-Process -FilePath $exe -ArgumentList @('--n64session', ('"' + $r.FullName + '"'), '--frames', '2000', '--ppu', 'MADCAT') -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError (Join-Path $nd ($r.BaseName + '.err.txt'))
-        $null = $p.Handle; $p | Wait-Process
+        $null = $p.Handle
+        # per-ROM timeout (BROKENNES_N64_TIMEOUT seconds, default 900): a ROM that hangs (oot.z64 ran 28+ min on 2026-12-16) is stopped and FAILs, the rest still run
+        $n64To = if ($env:BROKENNES_N64_TIMEOUT -as [int]) { [int]$env:BROKENNES_N64_TIMEOUT } else { 900 }
+        $p | Wait-Process -Timeout $n64To -ErrorAction SilentlyContinue
+        if (-not $p.HasExited) { try { $p.Kill($true) } catch { }; $p | Wait-Process -ErrorAction SilentlyContinue; $det += "$($r.Name): TIMEOUT after $n64To s (stopped)"; continue }
         $txt = @(Get-Content $log -ErrorAction SilentlyContinue)
         if ($p.ExitCode -ne 0 -or @($txt -cmatch 'FAIL').Count -gt 0 -or @($txt -match 'n64session: ok').Count -eq 0) { $det += "$($r.Name): exit $($p.ExitCode)$(if ($txt.Count -eq 0) { ', empty log' })"; $det += @($txt | Where-Object { $_ -cmatch 'FAIL' } | Select-Object -First 8 | ForEach-Object { "  $_" }) } else { $okN++ }
     }
