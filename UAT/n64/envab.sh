@@ -1,6 +1,7 @@
 #!/bin/bash
 # [UAT/n64] envab: interleaved speed A/B of env settings on one game (cold-boot bench, hashes printed so a change in behaviour shows).
 # usage: UAT/n64/envab.sh "<archive in N64_LIBRARY_DIR | sm64>" "<arm env A>" "<arm env B>" ...   (arm "-" = no extra env)
+# Arm env is applied last, so an arm can override the defaults (e.g. COR64_VI_SPEEDUP=11).
 # REPS (default 3) rounds of every arm in turn, FR frames (default 3600). One line per run: AB <game> <arm> realtime=% video= audio=
 . "$(dirname "$0")/lib/n64env.sh"
 . "$N64_UAT/lib/probe_lock.sh"; probe_lock
@@ -18,7 +19,7 @@ cd "$N64_BIN" || exit 2
 for r in $(seq 1 ${REPS:-3}); do
   for arm in "$@"; do
     e=""; [ "$arm" = "-" ] || e="$arm"
-    o=$(env $e COR64_VI_SPEEDUP=1 COR64_PIF_PAK=controller PROBE_LOWEND=1 DOTNET_EnableAVX512F=0 timeout 900 ./SessionProbe.exe "$(cygpath -m "$ROM")" bench boot ${FR:-3600} 2>/dev/null)
+    o=$(env COR64_VI_SPEEDUP=1 COR64_PIF_PAK=controller PROBE_LOWEND=1 DOTNET_EnableAVX512F=0 $e timeout 900 ./SessionProbe.exe "$(cygpath -m "$ROM")" bench boot ${FR:-3600} 2>/dev/null)
     echo "AB $ID [$arm] r$r $(echo "$o" | grep -aoE 'realtime=[0-9]+%' | head -1) $(echo "$o" | grep -aoE 'video=[0-9A-F]+ audio=[0-9A-F]+' | head -1)"
   done
 done
