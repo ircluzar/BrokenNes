@@ -372,7 +372,8 @@ public sealed partial class I386
     }
     /// <summary>X86_M6LIM bits: 1 the deferral above; 2 the fault site's two constants are stored before the compare, which then branches
     /// straight to the shared fault exit (no per-site stub block). Both exact.</summary>
-    internal static readonly int M6LimBits = int.TryParse(Environment.GetEnvironmentVariable("X86_M6LIM"), out int m6l) ? m6l : 0;
+    /// Default 2 (round 3, DIAMOND 10 interleaved pairs: StarCraft -2.0 / -6.4%, AoE -4.0 / +0.7% (noise), hashes identical); X86_M6LIM=0 = the old form.
+    internal static readonly int M6LimBits = int.TryParse(Environment.GetEnvironmentVariable("X86_M6LIM"), out int m6l) ? m6l : 2;
     internal static readonly bool M6Lim = (M6LimBits & 1) != 0;
     private static readonly bool NoRamRange = Environment.GetEnvironmentVariable("X86_NORAMRANGE") != null;
     /// <summary>X86_SHAREDEXIT: one shared budget-out exit per block (opt-in: A/B 2026-11-20 +5.9% ns/retired, no gain).</summary>
