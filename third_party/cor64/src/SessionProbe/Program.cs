@@ -106,6 +106,23 @@ static class Program
         Console.WriteLine($"title='{s.Title}' id={s.GameId} fps={s.FramesPerSecond} {s.Description}");
         if (s.HeaderCrcFixed) Console.WriteLine("CRCFIX header CRC was stale: rewritten before boot (COR64_SPDCAT6_CRCFIX)");
 
+        if (mode == "present") { // [n64-video] SessionProbe <rom> present <state|boot> <frames>: picture changes vs VI origin changes
+            if (args[2] != "boot") s.LoadState(File.ReadAllBytes(args[2]));
+            int n = int.Parse(args[3]); ulong last = 0; uint lastOrg = 0; int pc = 0, oc = 0, both = 0, orgOnly = 0;
+            var sw = Stopwatch.StartNew(); var line = new System.Text.StringBuilder();
+            for (int i = 0; i < n; i++) {
+                s.SetPad(0, new N64Pad((i / 30) % 4 == 0 ? JoyController.ButtonPress.Start : JoyController.ButtonPress.None, 0, 0));
+                s.RunFrame();
+                ulong h = Hash(s.Frame, s.FrameWidth * s.FrameHeight); uint org = s.System.VI.Origin;
+                bool p = h != last, o = org != lastOrg; if (p) pc++; if (o) oc++; if (p && o) both++; if (o && !p) orgOnly++;
+                line.Append(p ? (o ? 'B' : 'p') : (o ? 'o' : '.')); if (line.Length == 100) { Console.WriteLine("PRES " + line); line.Clear(); }
+                if (("," + Environment.GetEnvironmentVariable("PROBE_SHOTAT") + ",").Contains("," + i + ",")) WriteBmp($"telemetry/present_{i}.bmp", s.Frame, s.FrameWidth, s.FrameHeight);
+                last = h; lastOrg = org;
+            }
+            Console.WriteLine($"PRESENT frames={n} pictureChanges={pc} originChanges={oc} both={both} originOnly={orgOnly} ms={sw.ElapsedMilliseconds} ppu={s.System.DeviceRcp.DeviceRdp?.GetType().Name}");
+            return 0;
+        }
+
         if (mode == "cpumicro") {
             s.LoadState(File.ReadAllBytes(args[2]));
             var cpu = (cor64.Mips.R4300I.Interpreter)s.System.DeviceCPU;

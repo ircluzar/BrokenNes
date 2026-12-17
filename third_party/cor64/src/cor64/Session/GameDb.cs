@@ -126,6 +126,7 @@ namespace cor64.Session
             R(ViCap, "FR", 1, "COR64_TITLE1_CAP", "F1 Racing Championship: Select Driver ignores A at 11; race at 1"),
             R(ViCap, "DZ", 1, "COR64_TITLE1_CAP", "Dezaemon 3D: stage black/dialogue only at 11; stage plays at 1"),
             R(ViCap, "KK", 1, "COR64_ACC2_KKCAP", "Knockout Kings 2000: garbage-stripe frames (menus, fight intro, replays) at 11 and 6; clean at 1, ~260% [accuracy1/accuracy2]"),
+            R(ViCap, "FU", 1, "COR64_VIDEO1_CAP", "Conker's Bad Fur Day: video slideshow at 11 (gameplay swaps its framebuffer every ~12-25 VIs, 2-5 fps; sound and pace fine), 30 fps at 1; 129-131% realtime at 1 on an i3-7100T [n64-video]"),
             // ---- Poll-loop skip [speed_poll1/2, speed_cat4] (COR64_SPDPOLL1=0 off / =all every cart) ----
             R(PollSkip, "DM", 0, null, "Doom 64 [speed_poll1]"), R(PollSkip, "SK", 0, null, "Snowboard Kids [speed_poll1]"),
             R(PollSkip, "QK", 0, null, "Quake 64 [speed_poll1]"),
