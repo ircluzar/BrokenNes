@@ -354,6 +354,15 @@ public sealed partial class I386
     /// <summary>X86_M6CEIL (ticket M6, round 3): MEASUREMENT ONLY, NOT EXACT. Bits drop one part of every compiled body to price it:
     /// 1 segment limit checks, 2 the after-store code check (SmcCheck), 4 the per-instruction clock add, 8 the code-line test of inline stores.</summary>
     internal static readonly int M6Ceil = int.TryParse(Environment.GetEnvironmentVariable("X86_M6CEIL"), out int m6c) ? m6c : 0;
+    /// <summary>X86_M6LIM (stage M6-3, exact): with paging on, a flat segment (expand-up, limit 4 GB, base on a page boundary) can only fail
+    /// the limit test for an access that also splits the last page of the 4 GB, which the inline TLB test already sends to its slow path:
+    /// the limit test moves into that slow path (a 1-byte access cannot fail it at all). 1 = on.</summary>
+    /// <summary>X86_M6SMC (stage M6-1, exact): paging on, outside superblocks: a compiled block's bytes are always on marked code lines
+    /// (JitStamp marks them, nothing unmarks), so a store into the block's own bytes in RAM always takes the store's code-line branch. That
+    /// branch (and the store's not-RAM path, which covers a split store) raises a flag; the after-store check runs its range test only when the
+    /// flag is up. 1 = on.</summary>
+    internal static readonly bool M6Smc = Environment.GetEnvironmentVariable("X86_M6SMC") == "1";
+    internal static readonly bool M6Lim = Environment.GetEnvironmentVariable("X86_M6LIM") == "1";
     private static readonly bool NoRamRange = Environment.GetEnvironmentVariable("X86_NORAMRANGE") != null;
     /// <summary>X86_SHAREDEXIT: one shared budget-out exit per block (opt-in: A/B 2026-11-20 +5.9% ns/retired, no gain).</summary>
     private static readonly bool NoSharedExit = Environment.GetEnvironmentVariable("X86_SHAREDEXIT") == null;
@@ -1033,7 +1042,7 @@ public sealed partial class I386
         var pax = il.DeclareLocal(typeof(uint));   // paging on: the physical address of `la` (FFFFFFFF: split over two pages)
         var lpn = il.DeclareLocal(typeof(uint));
         var te = il.DeclareLocal(typeof(nuint));
-        var smc = sup != null ? il.DeclareLocal(typeof(int)) : null;   // superblock: a store hit a marked code line (see I386.Super.cs)
+        var smc = sup != null || (M6Smc && pg) ? il.DeclareLocal(typeof(int)) : null;   // superblock: a store hit a marked code line (see I386.Super.cs)
         uint curD = 0u - start;   // the Ip offset of the instruction being compiled = its physical address + curD
         var tlbL = il.DeclareLocal(typeof(uint).MakeByRefType()); var tlbX = il.DeclareLocal(typeof(uint).MakeByRefType());
         var permR = il.DeclareLocal(typeof(nuint));   // the _tlbTag half for this CPL
@@ -1140,6 +1149,7 @@ public sealed partial class I386
             il.Emit(OpCodes.Br, done);
             il.MarkLabel(slow);
             Ld0(); I4(bits); Ld(addr); Ld(val); Call(pg ? "JWrLin" : "JWrSlow");
+            if (smc != null && sup == null) { I4(1); Stl(smc); }   // (M6-1: not RAM or split: the full after-store check)
             il.MarkLabel(done);
         }
         // Alu(op, bits, A, B) -> D, with the same lazy-flag fields (ADC / SBB read CF: through Alu itself)
@@ -1420,7 +1430,17 @@ public sealed partial class I386
         }
         // the interpreter's segment limit check (LimitOk, expand-up only: a region with an expand-down segment is declined):
         // past the limit = leave before this instruction with the fault, as the interpreter would
-        void LimitCheck(int k, int seg, LocalBuilder off, int size)
+        (int seg, LocalBuilder off, int size)? pendLim = null;
+        void LimitCheck(int k, int seg, LocalBuilder off, int size, bool xlatFollows = false)
+        {
+            if (M6Lim && xlatFollows && pg && IsSpec(seg) && spec!.Lo[seg] == 0 && spec.Span[seg] == 0xffffffffu && (spec.Base[seg] & 0xfff) == 0)
+            {   // (M6-3: checked in Xlat's slow path, see M6Lim)
+                if (size > 1) pendLim = (seg, off, size);
+                return;
+            }
+            LimitCheckNow(k, seg, off, size);
+        }
+        void LimitCheckNow(int k, int seg, LocalBuilder off, int size)
         {
             // one compare inline; the fault exit is shared by the whole region (a per-site exit made the bench region ~2.5x slower)
             if ((M6Ceil & 1) != 0) return;
@@ -1440,6 +1460,7 @@ public sealed partial class I386
         void Xlat(int k, int size, bool write)
         {
             if (!pg) return;
+            if (pendLim is var (_, _, pz) && pz != size) throw new InvalidOperationException("M6LIM: pending limit size");
             var slow = il.DefineLabel(); var done = il.DefineLabel();
             // (_tlbTag: one compare = a TLB hit allowed at this CPL, a write's dirty bit already set; the arrays through refs taken once in
             // the prologue, no bounds checks: the index < 4 * TlbSize)
@@ -1450,6 +1471,7 @@ public sealed partial class I386
             if (size > 1) { Ld(la); I4(0xfff); Op(OpCodes.And); I4(4096 - size); il.Emit(OpCodes.Bgt_Un, slow); }
             Ld(tlbX); Ld(te); I4(4); Op(OpCodes.Mul); Op(OpCodes.Add); Op(OpCodes.Ldind_U4); Ld(la); Op(OpCodes.Xor); Stl(pax); il.Emit(OpCodes.Br, done);
             il.MarkLabel(slow);
+            if (pendLim is var (pls, plo, plz)) { pendLim = null; LimitCheckNow(k, pls, plo, plz); }
             var ok = il.DefineLabel();
             Ld0(); Ld(la); I4(write ? 3 : 1); I4(size); Call("JXlat"); il.Emit(OpCodes.Brtrue, ok);
             ExitFail(k);
@@ -1540,10 +1562,10 @@ public sealed partial class I386
                 il.Emit(OpCodes.Stloc, ea);
                 if (e.Kind is not (DK_LEA or DK_FPU or DK_MMX))   // (an ESC: the helper checks the limit after #NM, as the interpreter)
                 {
-                    LimitCheck(k, e.Seg, ea, Math.Max(1, bits / 8));
-                    LdBase(e.Seg); il.Emit(OpCodes.Ldloc, ea); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, la);
                     // (the forms that run through a helper translate there themselves)
                     bool helper = e.Kind is DK_GRP3 || (e.Kind == DK_GRP5 && !Grp5Inline(e)) || (e.Kind == DK_GRP2 && e.Reg is not (4 or 5 or 6 or 7));
+                    LimitCheck(k, e.Seg, ea, Math.Max(1, bits / 8), !helper);
+                    LdBase(e.Seg); il.Emit(OpCodes.Ldloc, ea); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, la);
                     bool write = e.Kind is DK_MOVEG or DK_MOVSR or DK_MOVEI or DK_SETCC or DK_GRP2 or DK_XCHG ||
                                  (e.Kind == DK_ALUEG && e.Op != 7) || (e.Kind == DK_GRP1 && e.Reg != 7);
                     if (!helper) Xlat(k, Math.Max(1, bits / 8), write);
@@ -1576,6 +1598,11 @@ public sealed partial class I386
                     LeaveAfterDec(k, () => IpAt(pe));
                     il.MarkLabel(fine);
                     return;
+                }
+                if (pg && smc != null && ReferenceEquals(addr, pax))
+                {   // M6-1: only after a store that hit a code line or went the slow way (see M6Smc)
+                    Ld(smc); il.Emit(OpCodes.Brfalse, fine);
+                    I4(0); Stl(smc);
                 }
                 if (pg)
                 {   // the physical address (a split store, FFFFFFFF: leave, it may have touched the code)
@@ -1815,7 +1842,7 @@ public sealed partial class I386
                     int pb = e.O16 ? 16 : 32;
                     if (op == 8) U4(e.Imm); else LdReg(pb, op); Stl(t);   // (Op 8: PUSH imm)
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
-                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8);
+                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
                     Xlat(k, pb / 8, true);
                     StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
@@ -1832,7 +1859,7 @@ public sealed partial class I386
                     bool leave = e.Kind == DK_LEAVE;
                     if (leave) op = 5;
                     LdReg(32, leave ? 5 : 4); Stl(A);
-                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8);
+                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
                     Xlat(k, pb / 8, false);
                     LdMem(pb, la);
@@ -1847,7 +1874,7 @@ public sealed partial class I386
                     int pb = e.O16 ? 16 : 32;
                     IpAt(pe); Stl(t);
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
-                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8);
+                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
                     Xlat(k, pb / 8, true);
                     StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
@@ -1870,7 +1897,7 @@ public sealed partial class I386
                     // Ret(0) inline: NextIp = [SS base + (sp & spm)], SetSp(sp + n); a 32-bit return past the CS limit through JRet (its #GP)
                     int pb = e.O16 ? 16 : 32;
                     LdReg(32, 4); Stl(A);
-                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8);
+                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
                     Xlat(k, pb / 8, false);
                     LdMem(pb, la);
@@ -1955,7 +1982,7 @@ public sealed partial class I386
                     if (e.Reg == 2) IpAt(pe); else Ld(B);
                     Stl(t);
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
-                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8);
+                    Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
                     Xlat(k, pb / 8, true);
                     StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
@@ -1985,7 +2012,7 @@ public sealed partial class I386
                     // Stos(bits) without REP: [ES:eDI] = AL / eAX, eDI += (DF ? -n : n) (address size); the video card's memory through JWrSlow / JWrLin
                     int n1 = bits / 8, asz = e.A16 ? 16 : 32;
                     LdReg(asz, 7); Stl(ea);
-                    LimitCheck(k, SEG_ES, ea, n1);
+                    LimitCheck(k, SEG_ES, ea, n1, true);
                     LdBase(SEG_ES); Ld(ea); Op(OpCodes.Add); Stl(la);
                     Xlat(k, n1, true);
                     LdReg(bits, 0); Stl(t);
@@ -2036,7 +2063,7 @@ public sealed partial class I386
                     void At(int seg, int reg, bool write)
                     {
                         LdReg(asz, reg); Stl(ea);
-                        LimitCheck(k, seg, ea, n1);
+                        LimitCheck(k, seg, ea, n1, true);
                         LdBase(seg); Ld(ea); Op(OpCodes.Add); Stl(la);
                         Xlat(k, n1, write);
                     }
