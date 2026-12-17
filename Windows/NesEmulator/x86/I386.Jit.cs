@@ -351,6 +351,9 @@ public sealed partial class I386
     /// <summary>X86_PEND: pending clock / step counts in compiled blocks (see Emit). Opt-in: A/B 2026-11-20 in StarCraft MEASURED SLOWER
     /// (+38% ns per retired instruction in the hot blocks: the per-exit constants grow the code more than the per-instruction adds cost).</summary>
     private static readonly bool UsePend = Environment.GetEnvironmentVariable("X86_PEND") != null;
+    /// <summary>X86_M6CEIL (ticket M6, round 3): MEASUREMENT ONLY, NOT EXACT. Bits drop one part of every compiled body to price it:
+    /// 1 segment limit checks, 2 the after-store code check (SmcCheck), 4 the per-instruction clock add, 8 the code-line test of inline stores.</summary>
+    internal static readonly int M6Ceil = int.TryParse(Environment.GetEnvironmentVariable("X86_M6CEIL"), out int m6c) ? m6c : 0;
     private static readonly bool NoRamRange = Environment.GetEnvironmentVariable("X86_NORAMRANGE") != null;
     /// <summary>X86_SHAREDEXIT: one shared budget-out exit per block (opt-in: A/B 2026-11-20 +5.9% ns/retired, no gain).</summary>
     private static readonly bool NoSharedExit = Environment.GetEnvironmentVariable("X86_SHAREDEXIT") == null;
@@ -1118,6 +1121,7 @@ public sealed partial class I386
             if (bits != 8) il.Emit(OpCodes.Unaligned, (byte)1);
             Op(bits == 8 ? OpCodes.Stind_I1 : bits == 16 ? OpCodes.Stind_I2 : OpCodes.Stind_I4);
             // a code line (I386.cs CodeWr): the page moves on
+            if ((M6Ceil & 8) != 0) { il.Emit(OpCodes.Br, done); il.MarkLabel(slow); Ld0(); I4(bits); Ld(addr); Ld(val); Call(pg ? "JWrLin" : "JWrSlow"); il.MarkLabel(done); return; }
             Ld(cmref); Ld(phys); I4(6); Op(OpCodes.Shr_Un); Op(OpCodes.Conv_U); Op(OpCodes.Add); Op(OpCodes.Ldind_U1);
             if (bits != 8 && !CmOne) { Ld(cmref); Ld(phys); I4(bits / 8 - 1); Op(OpCodes.Add); I4(6); Op(OpCodes.Shr_Un); Op(OpCodes.Conv_U); Op(OpCodes.Add); Op(OpCodes.Ldind_U1); Op(OpCodes.Or); }
             if (bits != 8 && CmOne)
@@ -1419,6 +1423,7 @@ public sealed partial class I386
         void LimitCheck(int k, int seg, LocalBuilder off, int size)
         {
             // one compare inline; the fault exit is shared by the whole region (a per-site exit made the bench region ~2.5x slower)
+            if ((M6Ceil & 1) != 0) return;
             var okL = il.DefineLabel();
             if (IsSpec(seg)) { Ld(off); if (spec!.Lo[seg] != 0) { U4(spec.Lo[seg]); Op(OpCodes.Sub); } U4(unchecked(spec.Span[seg] - (uint)(size - 1))); }
             else { Ld(off); Ld(slo[seg]!); Op(OpCodes.Sub); Ld(sl[seg]!); U4((uint)(size - 1)); Op(OpCodes.Sub); }
@@ -1523,7 +1528,7 @@ public sealed partial class I386
                 if (anyLazy) { I4(1); Stl(ran); }
             }
             if (UsePend) pc += cost[k];
-            else { il.Emit(OpCodes.Ldloc, cyc); il.Emit(OpCodes.Ldc_I4, cost[k]); il.Emit(OpCodes.Conv_I8); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, cyc); }
+            else if ((M6Ceil & 4) == 0) { il.Emit(OpCodes.Ldloc, cyc); il.Emit(OpCodes.Ldc_I4, cost[k]); il.Emit(OpCodes.Conv_I8); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, cyc); }
 
             // effective address and linear address of a memory operand
             if (mem)
@@ -1555,6 +1560,7 @@ public sealed partial class I386
             // a store that touched [lo, hi): leave right after this instruction (the code may have changed)
             void SmcCheck(LocalBuilder addr, int size)
             {
+                if ((M6Ceil & 2) != 0) return;
                 var fine = il.DefineLabel();
                 if (sup != null)
                 {   // superblock: a marked line was hit (a helper's store: always, a split store: always) -> compare the region's bytes
