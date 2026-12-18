@@ -7,6 +7,11 @@
 # (but run one emulator at a time: see wait_free.sh). Output: $N64_WORK/gate/.
 . "$(dirname "$0")/lib/n64env.sh"
 . "$N64_UAT/lib/probe_lock.sh"; probe_lock
+# The SM64 goldens were recorded at speed-up 11 with no ViCap row. SM64 now has a GameDb ViCap row (cap 1, gate
+# COR64_SLIDE1_CAP), which changes its picture/audio hashes on purpose, so the gate turns the slideshow rows off and keeps
+# testing the core at its recorded settings. An explicit COR64_SLIDE1_CAP in the environment (or in the "env" arg) wins.
+# (Conker's COR64_VIDEO1_CAP row does not touch SM64 or krom, so it is left alone.)
+export COR64_SLIDE1_CAP=${COR64_SLIDE1_CAP:-0}
 E=${1:-X=1}; FAIL=0; G="$N64_WORK/gate"; mkdir -p "$G"
 [ "$BUILD" = "1" ] && { "$N64_UAT/build.sh" || exit 2; }
 [ -f "$N64_SM64_ROM" ] || { echo "no SM64 ROM: set N64_SM64_ROM or sm64Rom in UAT/n64/n64.local.json ($N64_SM64_ROM)"; exit 2; }

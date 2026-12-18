@@ -5,6 +5,7 @@
 # Arm "app" = the app default: COR64_VI_SPEEDUP left unset (speed-up 11 with the GameDb ViCap/ViFloor rows applied),
 #   e.g. envab.sh 'Perfect Dark.7z' app 'COR64_VI_SPEEDUP=1'. Arms are "app" or "-" (plain) followed by env, e.g. "app COR64_SLIDE1_CAP=0".
 # ENVAB_VI (default 1, the historic bench base) sets the base speed-up for every non-"app" arm; ENVAB_VI=app makes the app default the base.
+# ENVAB_STATE=<.state> benches from that savestate (gameplay speed) instead of a cold boot; the state must be of the same ROM.
 # REPS (default 3) rounds of every arm in turn, FR frames (default 3600). One line per run: AB <game> <arm> realtime=% video= audio=
 . "$(dirname "$0")/lib/n64env.sh"
 . "$N64_UAT/lib/probe_lock.sh"; probe_lock
@@ -24,7 +25,7 @@ for r in $(seq 1 ${REPS:-3}); do
     e="$arm"; vi="${ENVAB_VI:-1}"
     case "$arm" in -) e="";; app) e=""; vi=app;; "app "*) e="${arm#app }"; vi=app;; "- "*) e="${arm#- }";; esac
     if [ "$vi" = app ]; then base="-u COR64_VI_SPEEDUP"; else base="COR64_VI_SPEEDUP=$vi"; fi
-    o=$(env $base COR64_PIF_PAK=controller PROBE_LOWEND=1 DOTNET_EnableAVX512F=0 $e timeout 900 ./SessionProbe.exe "$(cygpath -m "$ROM")" bench boot ${FR:-3600} 2>/dev/null)
+    o=$(env $base COR64_PIF_PAK=controller PROBE_LOWEND=1 DOTNET_EnableAVX512F=0 $e timeout 900 ./SessionProbe.exe "$(cygpath -m "$ROM")" bench "${ENVAB_STATE:+$(cygpath -m "$ENVAB_STATE")}${ENVAB_STATE:-boot}" ${FR:-3600} 2>/dev/null)
     echo "AB $ID [$arm] r$r $(echo "$o" | grep -aoE 'realtime=[0-9]+%' | head -1) $(echo "$o" | grep -aoE 'video=[0-9A-F]+ audio=[0-9A-F]+' | head -1)"
   done
 done
