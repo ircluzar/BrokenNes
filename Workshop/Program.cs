@@ -84,6 +84,7 @@ internal static class Program
         if (args.Length > 0 && args[0].Equals("--x86speed", StringComparison.OrdinalIgnoreCase)) return X86.X86SpeedCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--n64session", StringComparison.OrdinalIgnoreCase)) return N64.N64SessionCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86session", StringComparison.OrdinalIgnoreCase)) return X86.X86SessionCli.Run(args);
+        if (args.Length > 0 && args[0].Equals("--x86bugring", StringComparison.OrdinalIgnoreCase)) return X86.X86BugRingCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86bugrt", StringComparison.OrdinalIgnoreCase)) return Bugs.PcBugRoundTrip.Run(args);
         if (args.Length > 0 && args[0].Equals("--bugringmem", StringComparison.OrdinalIgnoreCase)) return Bugs.BugRingMemCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86opl", StringComparison.OrdinalIgnoreCase)) return X86.X86OplCli.Run(args);
