@@ -105,6 +105,25 @@ Rebuilt from the donors' sources, which were read, not copied: each is a schedul
 | x86 CPU I386_D074 | DOSBox 0.74 (C) 2002-2010 The DOSBox Team, GPL-2+ (FA-1): `core_simple.cpp` one cycle per instruction, default cycles=3000 ([source](https://sourceforge.net/p/dosbox/code-0/HEAD/tree/dosbox/tags/RELEASE_0_74/src/cpu/core_simple.cpp)), `x86/PcSession.cs` IpsOf |
 | Genesis CPU M68K_MUSA | Musashi (C) 1998-2002 Karl Stenerud, MIT (readme.txt), kstenerud/Musashi @313ebf1 ([source](https://github.com/kstenerud/Musashi/blob/313ebf1bd9f4/m68k_in.c)): the BRA/JMP busy-wait rule (`if(REG_PC == REG_PPC) USE_ALL_CYCLES();`) rebuilt over the stock 68000, no Musashi code copied, `md/M68k.cs` MusashiBusyWait |
 
+### 2d. Conflicting licences: future optional modules (separate licence)
+
+Decision of 2026-12-18 (user): merge the harvest ports, record every component whose licence conflicts with the Digital Lifeform License here, and later
+turn each into an **optional module shipped under its own licence**. Nothing is componentized yet; this list is notes only. Each entry below is marked
+"future optional module, separate licence".
+
+| Component | Files (in `Windows/NesEmulator/`) | Licence | Status |
+|---|---|---|---|
+| GWEN: Gwenesis sound (YM2612 + SN76489), retro-go @a0f857bf | `sega/GwenYm2612.cs`, `sega/GwenSn76489.cs`, `md/MdSoundUnitGwen.cs`, `sega/SmsSoundGwen.cs` | **AGPL-3.0** (strongest copyleft in the tree; network clause) | future optional module, separate licence |
+| FSID: VICE 3.7 FastSID | `apus/ViceFastSid.cs` (translator `apus/APU_FSID.cs` is new code) | GPL-2.0+ | future optional module, separate licence |
+| RSID16: reSID 0.16 | `apus/Resid016.cs`, `apus/Resid016Tables.cs` | GPL-2.0+ | future optional module, separate licence |
+| POKY: atari800 0.9.8a PokeySound 2.4 | `apus/AtariPokeySnd.cs` | LGPL-2 | future optional module, separate licence |
+| NOFR: nofrendo APU (retro-go @05e97e8) | `apus/NofrendoApu.cs` | LGPL-2 | future optional module, separate licence |
+| AY124: MAME 0.124 ay8910.c | `apus/Mame0124Ay8910.cs` | MAME licence (non-commercial) | future optional module, separate licence |
+| The other foreign APU cores of section 2a (GPL, LGPL, non-commercial, unlicensed) | see section 2a | as listed there | future optional module, separate licence |
+| PPU harvest cores of section 2b and CPU harvest rules of section 2c under GPL / LGPL / non-commercial terms | see sections 2b, 2c | as listed there | future optional module, separate licence |
+| S-DSP from blargg's `snes_spc` | `snes/DSP_SFC.cs` | LGPL-2.1+ | future optional module, separate licence (or the planned clean-room replacement) |
+| Capcom Cx4 HLE from bsnes v063 | `snes/CX4_SFC.cs`, `CX4_SFC.State.cs` | GPL-2 | future optional module, separate licence (or a clean-room replacement) |
+
 ## 3. Test material in the repository; ## 3. Test material in the repository
 ; 
 | What | Where | License |; | What | Where | License |
