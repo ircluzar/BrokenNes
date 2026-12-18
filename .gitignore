@@ -30,3 +30,9 @@ scripts/ftp_credentials.conf
 SubProjects/65-o-borked/epoch_models/
 SubProjects/65-o-borked/*.pt
 SubProjects/65-o-borked/onnx_export/
+
+# tidy 2026-12-18: build logs, crash dumps, Python bytecode
+/*.err
+*.stackdump
+__pycache__/
+*.pyc
