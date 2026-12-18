@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "id": "snes-album",
+  "title": "SNES album on a ROM (album player)",
+  "family": "snes-album",
+  "kind": "snes",
+  "console": "snes",
+  "description": "An album on a SNES ROM: the SNES port of VRUN CTW NES's AudioPlayer screen (song list, now-playing panel with time / loop length / loop count, per-voice mute and solo) on Super VRUN's SNES sound driver (SNESMOD + spcpatch.py + the music test's mute mask). Tracks come from album.json: ready SNESMOD modules or VRUN-layout MIDIs converted by Super VRUN's sf2it.py + MNES.sf2. Today it holds the 11 Super VRUN songs as a test album; the user's 22-track MIDINES + MT-32 album is next.",
+  "source": {
+    "folder": "{live:SNES_Album_dev}"
+  },
+  "requires": {
+    "tools": [
+      "python"
+    ],
+    "projects": [],
+    "inputs": [],
+    "toolchain": [
+      "PVSnesLib 4.6.0 in C:/BrokenNes-tools/supervrun/snes-stub/toolchain/pvsneslib (816-tcc, 816-opt, wla-65816, wlalink, smconv)",
+      "SuperVRUN_dev beside the repository (its audio/*.it, tools/spcpatch.py, tools/music/*, musictest/mtpatch.py, read in place)",
+      "py -3.10 with mido + numpy (sf2it.py for MIDI tracks); MNES.sf2 (BrokenNes/Windows/Data/MNES.sf2 or MNES_SF2)"
+    ]
+  },
+  "build": {
+    "steps": [
+      {
+        "name": "build",
+        "shell": "ps5",
+        "cwd": "{src}",
+        "file": "{src}/build.ps1",
+        "args": [],
+        "timeoutSec": 600,
+        "note": "tools/build_album.py: tracks -> checks -> smconv -> album_data.h -> album.c -> spcpatch + mtpatch -> release/<album>.sfc + .sha256 + .tracks.json"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "rom",
+        "path": "{src}/release/super_vrun_ost.sfc",
+        "publishAs": "super_vrun_ost.sfc",
+        "kind": "snes"
+      },
+      {
+        "id": "sym",
+        "path": "{src}/release/super_vrun_ost.sym",
+        "publishAs": "super_vrun_ost.sym",
+        "kind": "symbols"
+      }
+    ]
+  },
+  "run": {
+    "console": "snes",
+    "note": "Up/Down choose (hold to scroll), L/R page, A play from the start, Start play or pause/resume, B stop, Left/Right voice, Select or X mute, Y solo."
+  },
+  "verify": {
+    "timeoutSec": 300,
+    "scenarios": [
+      {
+        "id": "list-and-play",
+        "frames": 700,
+        "input": "320:Down,326:,340:A,346:",
+        "checkpoints": [
+          300,
+          700
+        ],
+        "expect": {
+          "minDistinctColors": 3,
+          "pictureDiffers": [
+            300,
+            700
+          ],
+          "audio": {
+            "fromFrame": 60,
+            "minPeak": 0.05,
+            "minNonSilentFrames": 500
+          }
+        },
+        "why": "the list draws, track 1 plays at power-on, the pad reaches and plays track 2 (the screen changes, the music never stops). BrokenDev's expect.memory reads the NES and the Game Boy only; the player's state (al_playing, al_state, ...) is checked from work RAM by tests/run-tests.ps1"
+      }
+    ]
+  },
+  "knownIssues": [
+    "No hardware test yet.",
+    "No echo/reverb: Super VRUN's driver patch assumes no module enables echo (README, Reverb).",
+    "Full test suite (state checks, WAVs, 22-track stress, Mesen): tests/run-tests.ps1 in the project."
+  ]
+}
