@@ -36,3 +36,4 @@ SubProjects/65-o-borked/onnx_export/
 *.stackdump
 __pycache__/
 *.pyc
+/tools/butcher-replay/obj/
