@@ -428,7 +428,7 @@
       "song": "vrun_fl_test",
       "toolchain": "Open Watcom 2.0 (C:/BrokenNes-tools/dos/open-watcom)",
       "build": "BrokenDev/tools/music/flp/build-vaults-adlib.ps1 -Engine dos",
-      "sha256": "0525cc7af0a9b5705447c92a92ee62759d82169a3dcad4e91282616bbd6b3cfe"
+      "sha256": "8468389b123a70f39e4b5b2605da2245605f798d10bf8713310408fcbb566b4a"
     }
   }
 }
