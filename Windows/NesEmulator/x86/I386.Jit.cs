@@ -629,7 +629,7 @@ public sealed partial class I386
     public readonly long[] DeclineWhy = new long[64];
     /// <summary>Block linking: on by default since X86-02 round 4 (A/B Win98 boot: mean 36.7 -> 34.3 ms/frame, p99 170 -> 148 ms; on dhry it had
     /// measured no faster). X86_NOLINK turns it off.</summary>
-    private static readonly bool JitLink = Environment.GetEnvironmentVariable("X86_NOLINK") == null;
+    private static readonly bool JitLink = Environment.GetEnvironmentVariable("X86_NOLINK") == "0";   // (x86c-m8-gate: linking OFF by default; X86_NOLINK=0 = linking on, the old default)
     [MethodImpl(MethodImplOptions.NoInlining)] private int JExitOk(uint ip, uint nextIp, long cyc, int st) { if (Census) CenS(CS_EXITOK); Ip = ip; NextIp = nextIp; Cycle = cyc; _steps = st + 1; return OK; }
     [MethodImpl(MethodImplOptions.NoInlining)] private int JExitFail(uint ip, long cyc, int st) { if (Census) CenS(CS_EXITFAIL); Ip = ip; Cycle = cyc; _steps = st; return FAIL; }
     [MethodImpl(MethodImplOptions.NoInlining)] private bool JLimitFault(int seg) { if (Census) CenH(CH_LIMFAULT); return LimitFault(seg); }

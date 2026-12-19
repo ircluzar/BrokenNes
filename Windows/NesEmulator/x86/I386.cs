@@ -211,10 +211,10 @@ public sealed partial class I386
     private readonly byte[] _pgCode;
     /// <summary>X86_M8RAM=1 (lane x86r-memory, opt-in): compiled-code TLB tags only for pages of plain RAM ([0, MemSize) less A0000-BFFFF with
     /// I/O memory), so a compiled access that hit the tag skips the RAM range test; device / ROM-hole pages always take JXlat.</summary>
-    internal static readonly bool M8Ram = Environment.GetEnvironmentVariable("X86_M8RAM") == "1";
+    internal static readonly bool M8Ram = Environment.GetEnvironmentVariable("X86_M8RAM") != "0";
     /// <summary>X86_M8SPL=1 (lane x86r-memory, opt-in): the page-split test folds into the tag compare (the tag is compared with the page of the
     /// LAST byte; the slot is the first byte's, and adjacent pages never share a slot without X86_TLBHASH).</summary>
-    internal static readonly bool M8Spl = Environment.GetEnvironmentVariable("X86_M8SPL") == "1" && !TlbHash;
+    internal static readonly bool M8Spl = Environment.GetEnvironmentVariable("X86_M8SPL") != "0" && !TlbHash;
     private bool M8RamPg(uint pa) => pa < MemSize && !(_ioMem && pa - 0xa0000u < 0x20000u);
     internal static readonly bool M7Cpg = Environment.GetEnvironmentVariable("X86_M7CPG") == "1";
     /// <summary>A physical page became a code page: no TLB entry may keep a write tag for it.</summary>
