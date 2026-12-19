@@ -209,6 +209,13 @@ public sealed partial class I386
     /// A TLB entry that maps such a page gets no write tag, so the compiled code's stores to it take the inline TLB test's slow branch,
     /// which raises a flag; an inline store tests the code lines only under that flag (I386.Jit.cs StMem).</summary>
     private readonly byte[] _pgCode;
+    /// <summary>X86_M8RAM=1 (lane x86r-memory, opt-in): compiled-code TLB tags only for pages of plain RAM ([0, MemSize) less A0000-BFFFF with
+    /// I/O memory), so a compiled access that hit the tag skips the RAM range test; device / ROM-hole pages always take JXlat.</summary>
+    internal static readonly bool M8Ram = Environment.GetEnvironmentVariable("X86_M8RAM") == "1";
+    /// <summary>X86_M8SPL=1 (lane x86r-memory, opt-in): the page-split test folds into the tag compare (the tag is compared with the page of the
+    /// LAST byte; the slot is the first byte's, and adjacent pages never share a slot without X86_TLBHASH).</summary>
+    internal static readonly bool M8Spl = Environment.GetEnvironmentVariable("X86_M8SPL") == "1" && !TlbHash;
+    private bool M8RamPg(uint pa) => pa < MemSize && !(_ioMem && pa - 0xa0000u < 0x20000u);
     internal static readonly bool M7Cpg = Environment.GetEnvironmentVariable("X86_M7CPG") == "1";
     /// <summary>A physical page became a code page: no TLB entry may keep a write tag for it.</summary>
     private void CodePageNew(uint pg)
@@ -424,8 +431,9 @@ public sealed partial class I386
         RefillDone(true);
         paddr = _tlbXaddr[e] ^ laddr;
         int tg = (cpl == 3 ? 2 * TlbSize : 0) + e;
-        TagSet(tg, lpgno);
-        if ((rwm & 2) != 0) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0) TagSet(tg + TlbSize, lpgno); } // dirty (M7-1: never on a code page)
+        bool m8ok = !M8Ram || M8RamPg(paddr);   // (X86_M8RAM: only plain-RAM pages get compiled-code tags: a hit then needs no RAM test)
+        if (m8ok) TagSet(tg, lpgno);
+        if ((rwm & 2) != 0) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (m8ok && (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0)) TagSet(tg + TlbSize, lpgno); } // dirty (M7-1: never on a code page)
         return true;
     }
 
