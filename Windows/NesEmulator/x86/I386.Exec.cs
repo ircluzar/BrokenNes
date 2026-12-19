@@ -563,7 +563,7 @@ public sealed partial class I386
             {
                 uint y0 = b & 0x1f;   // the 386 masks the count to 5 bits first: ROL/ROR by 32/64/... leave CF/OF alone (tiny386 tested the unmasked count)
                 int y = (int)(y0 & (uint)(bits - 1));
-                uint res = x;
+                uint res = AccRot ? Sext(bits, x) : x;   // (X86_ACCFIX: a count that is a nonzero multiple of the width still sets OF = MSB ^ CF from the sign-extended operand; SST D2.0/D3.0)
                 if (y != 0)
                 {
                     res = op == 0 ? Sext(bits, (x << y) | (x >> (bits - y))) : Sext(bits, (x >> y) | (x << (bits - y)));
@@ -583,6 +583,12 @@ public sealed partial class I386
             case 2:
             {
                 int y = (int)((b & 0x1f) % (uint)(bits + 1));
+                if (y == 0 && AccRot && (b & 0x1f) != 0)
+                {   // X86_ACCFIX: RCL by a nonzero multiple of width+1: value and CF stay, OF = MSB ^ CF (386EX, SST D2.2/D3.2)
+                    Flags = SetBit(Flags, (((x >> (bits - 1)) & 1) ^ (uint)GetCF()) != 0, OF);
+                    Flags = SetBit(Flags, GetCF() != 0, CF);
+                    _ccMask &= ~(CF | OF);
+                }
                 if (y != 0)
                 {
                     uint cf = (uint)GetCF();
@@ -599,6 +605,12 @@ public sealed partial class I386
             case 3:
             {
                 int y = (int)((b & 0x1f) % (uint)(bits + 1));
+                if (y == 0 && AccRot && (b & 0x1f) != 0)
+                {   // X86_ACCFIX: RCR by a nonzero multiple of width+1: value and CF stay, OF = the top two bits XORed
+                    Flags = SetBit(Flags, (((x ^ (x << 1)) >> (bits - 1)) & 1) != 0, OF);
+                    Flags = SetBit(Flags, GetCF() != 0, CF);
+                    _ccMask &= ~(CF | OF);
+                }
                 if (y != 0)
                 {
                     uint cf = (uint)GetCF();
@@ -622,7 +634,8 @@ public sealed partial class I386
                 if (y != 0)
                 {
                     _ccDst = Sext(bits, x << y);
-                    _ccDst2 = (x >> (bits - y)) & 1;
+                    _ccDst2 = AccShb && bits == 8 && (y == 16 || y == 24) ? x & 1   // X86_ACCFIX: a byte SHL by 16 / 24 leaves CF = the old bit 0 (other counts 9-31: 0; 386EX, SST D2.4)
+                        : (x >> (bits - y)) & 1;
                     _ccOp = (int)Cc.SHL; _ccMask = LOGIC;
                     WriteE(bits, _ccDst);
                 }
@@ -635,7 +648,8 @@ public sealed partial class I386
                 {
                     _ccSrc1 = Sext(bits, (x >> y) << 1);   // OF = the result's bit (width-2), for every count (= the old MSB at count 1; 386EX hardware, SingleStepTests D2.5)
                     _ccDst = Sext(bits, x >> y);
-                    _ccDst2 = (x >> (y - 1)) & 1;
+                    _ccDst2 = AccShb && bits == 8 && (y == 16 || y == 24) ? (x >> 7) & 1   // X86_ACCFIX: a byte SHR by 16 / 24 leaves CF = the old bit 7 (SST D2.5)
+                        : (x >> (y - 1)) & 1;
                     _ccOp = (int)Cc.SHR; _ccMask = LOGIC;
                     WriteE(bits, _ccDst);
                 }
@@ -688,14 +702,14 @@ public sealed partial class I386
         if (left)
         {
             _ccSrc1 = Sext(bits, x);
-            if (bits < count) { (x, y) = (y, x); count -= bits; }
+            if (bits < count) { if (AccShd) x = y; else (x, y) = (y, x); count -= bits; }   // X86_ACCFIX: 16-bit count 17-31 shifts dst:src:src (386EX, SST 0FA4/0FA5)
             _ccDst = Sext(bits, (x << count) | (y >> (bits - count)));
             _ccDst2 = count == 1 ? Sext(bits, x) : Sext(bits, (x << (count - 1)) | (y >> (bits - (count - 1))));
             _ccOp = (int)Cc.SHLD;
         }
         else
         {
-            if (bits < count) { (x, y) = (y, x); count -= bits; }
+            if (bits < count) { if (AccShd) x = y; else (x, y) = (y, x); count -= bits; }   // X86_ACCFIX: src:src:dst (SST 0FAC/0FAD)
             _ccSrc1 = Sext(bits, x);
             _ccDst = Sext(bits, (x >> count) | (y << (bits - count)));
             _ccDst2 = count == 1 ? Sext(bits, x) : Sext(bits, (x >> (count - 1)) | (y << (bits - (count - 1))));
@@ -931,6 +945,7 @@ public sealed partial class I386
         var m1 = new OptAddr();
         if (!Fetch8(out uint modrm)) return false;
         _mod = (int)(modrm >> 6); _rm = (int)(modrm & 7);
+        if (AccUd && ((modrm >> 3) & 7) != 0 && !_old) { Throw0(EX_UD); return false; }   // X86_ACCFIX: 8F /1-7: #UD on the 386 (SST 8F)
         if (_mod != 3) Cycle += _memCost;
         uint sp = R[4];
         if (!Translate(ref m1, 1, SEG_SS, sp & _spm, bits / 8)) return false;
@@ -1757,6 +1772,7 @@ public sealed partial class I386
             {
                 int bits = b1 == 0xc6 ? 8 : V;
                 if (!DecodeModrm()) return FAIL;
+                if (AccUd && _reg != 0 && !_old) return K(Throw0(EX_UD));   // X86_ACCFIX: C6 / C7 /1-7: #UD on the 386 (SST C6, C7)
                 if (!Fetch(bits, out imm)) return FAIL;
                 if (!TranslateE(bits, 2)) return FAIL;
                 WriteE(bits, imm);
