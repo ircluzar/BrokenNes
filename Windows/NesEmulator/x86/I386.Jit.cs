@@ -369,7 +369,7 @@ public sealed partial class I386
         internal static readonly long[] LimN = new long[8];
         internal static readonly bool On = Environment.GetEnvironmentVariable("X86_M6STAT") != null;
         internal static readonly Dictionary<(int, uint, uint, uint), int> Spans = new();
-        static M6Stat() { if (Environment.GetEnvironmentVariable("X86_M6STAT") != null) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine("m6stat lim: deferred " + LimN[0] + " byte-flat " + LimN[1] + " not-spec " + LimN[2] + " spec-not-flat " + LimN[3] + " no-xlat " + LimN[4] + " no-paging " + LimN[5] + "\n" + string.Join("\n", Spans.OrderByDescending(x => x.Value).Take(12).Select(x => $"  seg {x.Key.Item1} base {x.Key.Item2:x8} span {x.Key.Item3:x8} lo {x.Key.Item4:x8}: {x.Value}"))); }
+        static M6Stat() { if (Environment.GetEnvironmentVariable("X86_M6STAT") != null) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine("m6stat lim: deferred " + LimN[0] + " byte-flat " + LimN[1] + " not-spec " + LimN[2] + " spec-not-flat " + LimN[3] + " no-xlat " + LimN[4] + " no-paging " + LimN[5] + " prf-proven " + LimN[6] + " prf-not " + LimN[7] + "\n" + string.Join("\n", Spans.OrderByDescending(x => x.Value).Take(12).Select(x => $"  seg {x.Key.Item1} base {x.Key.Item2:x8} span {x.Key.Item3:x8} lo {x.Key.Item4:x8}: {x.Value}"))); }
     }
     /// <summary>X86_M6LIM bits: 1 the deferral above; 2 the fault site's two constants are stored before the compare, which then branches
     /// straight to the shared fault exit (no per-site stub block). Both exact.</summary>
@@ -1059,8 +1059,11 @@ public sealed partial class I386
         var lpn = il.DeclareLocal(typeof(uint));
         var te = il.DeclareLocal(typeof(nuint));
         var smc = sup != null || ((M6Smc || M7Cpg) && pg) ? il.DeclareLocal(typeof(int)) : null;
+        var tlbRH = M7Lo && pg ? il.DeclareLocal(typeof(uint).MakeByRefType()) : null; var tlbWH = tlbRH != null ? il.DeclareLocal(typeof(uint).MakeByRefType()) : null;   // M7-3: the 64 KB-and-up tags
+        bool xlatHi = false;   // (compile time: the next Xlat uses them, its limit test waits in pendLim)
         var xs = M7Cpg && pg ? il.DeclareLocal(typeof(int)) : null;   // M7-1: the last write translation went the slow way (maybe a code page)
-        bool xsW = false;   // (compile time: the last Xlat was a write's, so StMem may rely on xs)   // superblock: a store hit a marked code line (see I386.Super.cs)
+        bool xsW = false;
+        var prf = new List<(int seg, int b, int ix, int sc, uint d, int sz)>();   // (compile time: the last Xlat was a write's, so StMem may rely on xs)   // superblock: a store hit a marked code line (see I386.Super.cs)
         uint curD = 0u - start;   // the Ip offset of the instruction being compiled = its physical address + curD
         var tlbL = il.DeclareLocal(typeof(uint).MakeByRefType()); var tlbX = il.DeclareLocal(typeof(uint).MakeByRefType());
         var permR = il.DeclareLocal(typeof(nuint));   // the _tlbTag half for this CPL
@@ -1070,6 +1073,7 @@ public sealed partial class I386
             Ld0(); il.Emit(OpCodes.Ldfld, FCpl); I4(3); Op(OpCodes.Ceq); I4(2 * TlbSize); Op(OpCodes.Mul); Op(OpCodes.Conv_U); Stl(permR);
             Ld(tlbL); Ld(permR); I4(4); Op(OpCodes.Conv_U); Op(OpCodes.Mul); Op(OpCodes.Add); Stl(tlbR);
             Ld(tlbR); I4(4 * TlbSize); Op(OpCodes.Conv_U); Op(OpCodes.Add); Stl(tlbW);
+            if (tlbRH != null) { Ld(tlbR); I4(16 * TlbSize); Op(OpCodes.Conv_U); Op(OpCodes.Add); Stl(tlbRH); Ld(tlbW); I4(16 * TlbSize); Op(OpCodes.Conv_U); Op(OpCodes.Add); Stl(tlbWH!); }
         }
 
         void Call(string name) => il.Emit(OpCodes.Call, mm[name]);
@@ -1457,6 +1461,12 @@ public sealed partial class I386
         {
             if (M6Stat.On && pg && IsSpec(seg)) lock (M6Stat.Spans) { var kk = (seg, spec!.Base[seg], spec.Span[seg], spec.Lo[seg]); M6Stat.Spans[kk] = M6Stat.Spans.GetValueOrDefault(kk) + 1; }
             System.Threading.Interlocked.Increment(ref M6Stat.LimN[!pg ? 5 : !xlatFollows ? 4 : !IsSpec(seg) ? 2 : !(spec!.Lo[seg] == 0 && spec.Span[seg] == 0xffffffffu && (spec.Base[seg] & 0xfff) == 0) ? 3 : size > 1 ? 0 : 1]);
+            if (M7Lo && xlatFollows && pg && IsSpec(seg) && spec!.Base[seg] == 0 && spec.Lo[seg] != 0 && spec.Lo[seg] <= LoPages << 12 && spec.Lo[seg] + spec.Span[seg] == 0xffffffffu)
+            {   // (M7-3: base 0, valid from lo < 64 KB to the top: below 64 KB the 64 KB-and-up tags miss, at the top the page-split test does: the test waits for the slow path)
+                pendLim = (seg, off, size); xlatHi = true;
+                System.Threading.Interlocked.Increment(ref M6Stat.LimN[0]);
+                return;
+            }
             if (M6Lim && xlatFollows && pg && IsSpec(seg) && spec!.Lo[seg] == 0 && spec.Span[seg] == 0xffffffffu && (spec.Base[seg] & 0xfff) == 0)
             {   // (M6-3: checked in Xlat's slow path, see M6Lim)
                 if (size > 1) pendLim = (seg, off, size);
@@ -1489,6 +1499,29 @@ public sealed partial class I386
         }
         // paging on: la -> pax, as the interpreter's TranslateLaddr (rwm 1 read, 3 read + write): a TLB hit that allows the access at
         // this CPL inline (a write sets the PTE's dirty bit, as the interpreter's hit does), else JXlat (a page fault: leave with it)
+        // X86_M6CEIL bit 32 (M7 pricing, NOT exact: ignores entries in the middle of the region): a limit test whose range lies inside
+        // an earlier passed test of the same segment and base / index registers (unchanged since) is dropped. X86_M6STAT counts them.
+        bool PrfHas(in DEntry ed, int size)
+        {
+            if (ed.A16) return false;
+            int sz = size;
+            foreach (var q in prf) if (q.seg == ed.Seg && q.b == ed.Base && q.ix == ed.Index && q.sc == ed.Scale)
+            {   long dd = (long)(int)ed.Disp - (int)q.d; if (dd >= 0 && dd <= q.sz - sz) { System.Threading.Interlocked.Increment(ref M6Stat.LimN[6]); return true; } }
+            if (prf.Count < 16) prf.Add((ed.Seg, ed.Base, ed.Index, ed.Scale, ed.Disp, sz));
+            System.Threading.Interlocked.Increment(ref M6Stat.LimN[7]);
+            return false;
+        }
+        void PrfStep(in DEntry ed)
+        {
+            int w1 = -1, w2 = -1;
+            switch (ed.Kind)
+            {
+                case DK_MOVGE or DK_ALUGE or DK_MOVX or DK_LEA or DK_CMOV or DK_IMUL: if (!(ed.Kind == DK_ALUGE && ed.Op == 7)) w1 = ed.Reg; if (ed.Mod == 3) w2 = ed.Rm; break;
+                case DK_MOVEG or DK_ALUEG or DK_MOVEI or DK_GRP1 or DK_TESTEG: if (ed.Mod == 3) w1 = ed.Rm; break;
+                default: prf.Clear(); return;
+            }
+            prf.RemoveAll(q => q.b >= 0 && q.b < 8 && ((q.b & 3) == (w1 & 3) && w1 >= 0 || (q.b & 3) == (w2 & 3) && w2 >= 0) || q.ix >= 0 && q.ix < 8 && ((q.ix & 3) == (w1 & 3) && w1 >= 0 || (q.ix & 3) == (w2 & 3) && w2 >= 0));
+        }
         void Xlat(int k, int size, bool write)
         {
             if (!pg) return;
@@ -1499,7 +1532,8 @@ public sealed partial class I386
             // the prologue, no bounds checks: the index < 4 * TlbSize)
             Ld(la); I4(12); Op(OpCodes.Shr_Un); Stl(lpn);
             Ld(lpn); if (TlbHash) { Ld(lpn); I4(9); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); Ld(lpn); I4(18); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); } I4(TlbSize - 1); Op(OpCodes.And); Op(OpCodes.Conv_U); Stl(te);
-            Ld(write ? tlbW : tlbR); Ld(te); I4(4); Op(OpCodes.Mul); Op(OpCodes.Add); Op(OpCodes.Ldind_U4);
+            bool hi = xlatHi; xlatHi = false;
+            Ld(hi ? (write ? tlbWH! : tlbRH!) : write ? tlbW : tlbR); Ld(te); I4(4); Op(OpCodes.Mul); Op(OpCodes.Add); Op(OpCodes.Ldind_U4);
             Ld(lpn); il.Emit(OpCodes.Bne_Un, slow);
             if (size > 1) { Ld(la); I4(0xfff); Op(OpCodes.And); I4(4096 - size); il.Emit(OpCodes.Bgt_Un, slow); }
             Ld(tlbX); Ld(te); I4(4); Op(OpCodes.Mul); Op(OpCodes.Add); Op(OpCodes.Ldind_U4); Ld(la); Op(OpCodes.Xor); Stl(pax); il.Emit(OpCodes.Br, done);
@@ -1524,6 +1558,7 @@ public sealed partial class I386
             bool mem = DcHasModrm(e.Kind) && e.Mod != 3;
             il.MarkLabel(body[k]);
             pc = P[k]; ps = Q[k];
+            if ((M6Ceil & 32) != 0 || M6Stat.On) PrfStep(e);
             if (sup != null) curD = sup.D[k];
             if (e.Kind == DK_INTERP)
             {   // out of line, through the interpreter's own loop body (it counts the instruction clock itself)
@@ -1584,6 +1619,7 @@ public sealed partial class I386
                 if (anyLazy) { I4(1); Stl(ran); }
             }
             if (UsePend) pc += cost[k];
+            else if ((M6Ceil & 16) != 0) { if (k == 0) { long sum = 0; for (int q = 0; q < n; q++) sum += cost[q]; il.Emit(OpCodes.Ldloc, cyc); il.Emit(OpCodes.Ldc_I8, sum); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, cyc); } }   // (M7 pricing, NOT exact: the clock once per region at instruction 0)
             else if ((M6Ceil & 4) == 0) { il.Emit(OpCodes.Ldloc, cyc); il.Emit(OpCodes.Ldc_I4, cost[k]); il.Emit(OpCodes.Conv_I8); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, cyc); }
 
             // effective address and linear address of a memory operand
@@ -1598,7 +1634,7 @@ public sealed partial class I386
                 {
                     // (the forms that run through a helper translate there themselves)
                     bool helper = e.Kind is DK_GRP3 || (e.Kind == DK_GRP5 && !Grp5Inline(e)) || (e.Kind == DK_GRP2 && e.Reg is not (4 or 5 or 6 or 7));
-                    LimitCheck(k, e.Seg, ea, Math.Max(1, bits / 8), !helper);
+                    if (!((M6Ceil & 32) != 0 || M6Stat.On) || !PrfHas(e, Math.Max(1, bits / 8)) || (M6Ceil & 32) == 0) LimitCheck(k, e.Seg, ea, Math.Max(1, bits / 8), !helper);
                     LdBase(e.Seg); il.Emit(OpCodes.Ldloc, ea); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, la);
                     bool write = e.Kind is DK_MOVEG or DK_MOVSR or DK_MOVEI or DK_SETCC or DK_GRP2 or DK_XCHG ||
                                  (e.Kind == DK_ALUEG && e.Op != 7) || (e.Kind == DK_GRP1 && e.Reg != 7);

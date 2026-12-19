@@ -101,8 +101,16 @@ public sealed partial class I386
     private readonly int[] _tlbPpte = new int[TlbSize];      // physical address of the PTE's low byte
     /// <summary>The compiled code's TLB hit test (I386.Jit.cs Xlat): [(user * 2 + write) * TlbSize + entry] = the entry's page number once a translation
     /// at that privilege (and a write: its dirty bit set) passed, else FFFFFFFF; cleared with the entry.</summary>
-    private readonly uint[] _tlbTag = new uint[4 * TlbSize];
-    private void TagClear(int e) { _tlbTag[e] = _tlbTag[e + TlbSize] = _tlbTag[e + 2 * TlbSize] = _tlbTag[e + 3 * TlbSize] = 0xffffffff; }
+    /// [4 * TlbSize + the same]: the same tags for pages at 64 KB and up only (X86_M7LO, stage M7-3: the compiled code's test for an expand-down
+    /// segment with base 0 whose limit is under 64 KB, as Win98's SS / DS; an access below 64 KB misses and is limit-checked in the slow path).</summary>
+    private readonly uint[] _tlbTag = new uint[8 * TlbSize];
+    internal const uint LoPages = 16;
+    internal static readonly bool M7Lo = Environment.GetEnvironmentVariable("X86_M7LO") == "1";
+    private void TagClear(int e) { for (int h = 0; h < 8; h++) _tlbTag[e + h * TlbSize] = 0xffffffff; }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void TagSet(int tg, uint lp) { _tlbTag[tg] = lp; if (lp >= LoPages || M7LoMut) _tlbTag[tg + 4 * TlbSize] = lp; }
+    /// <summary>X86_M7LOMUT=1: a planted bug for the fuzz twin's sanity (the 64 KB-and-up tags take low pages too). Never in use.</summary>
+    private static readonly bool M7LoMut = Environment.GetEnvironmentVariable("X86_M7LOMUT") == "1";
 
     public const int SEG_ES = 0, SEG_CS = 1, SEG_SS = 2, SEG_DS = 3, SEG_FS = 4, SEG_GS = 5, SEG_LDT = 6, SEG_TR = 7;
     public const int EX_DE = 0, EX_DB = 1, EX_NMI = 2, EX_BP = 3, EX_OF = 4, EX_BR = 5, EX_UD = 6, EX_NM = 7, EX_DF = 8, EX_INT9 = 9,
@@ -206,7 +214,7 @@ public sealed partial class I386
     {
         _pgCode[pg] = 1;
         for (int e = 0; e < TlbSize; e++)
-            if (_tlbLpgno[e] != 0xffffffff && ((_tlbXaddr[e] ^ (_tlbLpgno[e] << 12)) >> 12) == pg) _tlbTag[e + TlbSize] = _tlbTag[e + 3 * TlbSize] = 0xffffffff;
+            if (_tlbLpgno[e] != 0xffffffff && ((_tlbXaddr[e] ^ (_tlbLpgno[e] << 12)) >> 12) == pg) _tlbTag[e + TlbSize] = _tlbTag[e + 3 * TlbSize] = _tlbTag[e + 5 * TlbSize] = _tlbTag[e + 7 * TlbSize] = 0xffffffff;
     }
     private uint _memEpoch;
     /// <summary>Memory was written by something other than the CPU's own stores (the BIOS, DMA, a disk load, a tool): compiled blocks check their bytes.</summary>
@@ -415,8 +423,8 @@ public sealed partial class I386
         RefillDone(true);
         paddr = _tlbXaddr[e] ^ laddr;
         int tg = (cpl == 3 ? 2 * TlbSize : 0) + e;
-        _tlbTag[tg] = lpgno;
-        if ((rwm & 2) != 0) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0) _tlbTag[tg + TlbSize] = lpgno; } // dirty (M7-1: never on a code page)
+        TagSet(tg, lpgno);
+        if ((rwm & 2) != 0) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0) TagSet(tg + TlbSize, lpgno); } // dirty (M7-1: never on a code page)
         return true;
     }
 

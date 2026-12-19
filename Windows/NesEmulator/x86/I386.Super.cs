@@ -64,7 +64,7 @@ public sealed partial class I386
     private bool JCross(uint la)
     {
         if (SuperPhys(la) == 0xffffffff) return false;
-        _tlbTag[(Cpl == 3 ? 2 * TlbSize : 0) + TlbIdx(la >> 12)] = la >> 12;
+        TagSet((Cpl == 3 ? 2 * TlbSize : 0) + TlbIdx(la >> 12), la >> 12);
         return true;
     }
 

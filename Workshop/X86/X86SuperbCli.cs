@@ -158,6 +158,7 @@ internal static class X86SuperbCli
         // (M7) data-segment limits like Win98's: an expand-down DS whose limit lies inside the data pages (a #GP flattens DS, the code reloads it)
         // and an expand-down SS; ring 0 seeds only, not with the CS-limit rounds (they own #GP). X86_SUPERDLIM=0 turns it off, =1 on every such seed.
         string? dlEnv = Environment.GetEnvironmentVariable("X86_SUPERDLIM");
+        dlLow = false;
         bool dlim = !ring3 && !limit && dlEnv != "0" && (dlEnv == "1" || seed % 3 != 1 && seed % 2 == 0);
         void P32(uint at, uint v) => BitConverter.GetBytes(v).CopyTo(m, (int)at);
         // identity map; user pages everywhere (the handlers are entered through gates)
@@ -175,8 +176,10 @@ internal static class X86SuperbCli
         Desc(6, 0, limit ? limPage - 1 : 0xfffff, 0x9b, 0xc);
         if (dlim)
         {   // 38: expand-down DS (byte or page granular), valid above a limit inside the data pages; 40: expand-down SS, valid above 0x1000
-            bool gran = rng.Next(2) == 0;
-            uint dl = gran ? (Data >> 12) + (uint)rng.Next(1, 7) : Data + (uint)rng.Next(0x800, 0x6000);
+            // (or, as Win98's: valid from under 64 KB up, the code also reads / writes the free bytes around that limit at B000-FFFF)
+            bool gran = rng.Next(3) == 0; dlLow = !gran && rng.Next(2) == 0;
+            dlLo = 0xB100 + (uint)rng.Next(0x4e00);
+            uint dl = gran ? (Data >> 12) + (uint)rng.Next(1, 7) : dlLow ? dlLo - 1 : Data + (uint)rng.Next(0x800, 0x6000);
             Desc(7, 0, dl, 0x97, gran ? 0xc : 0x4);
             Desc(8, 0, rng.Next(2) == 0 ? 0x1000u : 0x0u, 0x97, 0x4);
         }
@@ -304,6 +307,13 @@ internal static class X86SuperbCli
         {
             int r = rng.Next(4), s = rng.Next(4);
             if (dlim && rng.Next(10) == 0) { f.Db(0x50, 0xB8).D32(0x38).Db(0x8E, 0xD8, 0x58); return; }   // push eax; mov eax,38; mov ds,ax; pop eax
+            if (dlLow && rng.Next(5) == 0)
+            {   // an absolute access near the low limit: mov r,[d] / mov [d],r / mov [d],r8 / mov [d],r16 / movzx r,byte [d]
+                uint d = (uint)Math.Clamp((int)dlLo - 8 + rng.Next(-0x40, 0x48), 0xB000, 0xFFF0); int w = rng.Next(5);
+                if (w == 0) f.Db(0x8B, 0x05 | r << 3).D32(d); else if (w == 1) f.Db(0x89, 0x05 | r << 3).D32(d); else if (w == 2) f.Db(0x88, 0x05 | r << 3).D32(d);
+                else if (w == 3) f.Db(0x66, 0x89, 0x05 | r << 3).D32(d); else f.Db(0x0F, 0xB6, 0x05 | r << 3).D32(d);
+                return;
+            }
             uint Off() => (uint)(rng.Next(4) == 0 ? rng.Next(DataPages - 2) * 0x1000 + 0xffd + rng.Next(6) : rng.Next((DataPages - 1) * 0x1000));
             switch (rng.Next(22))
             {
@@ -373,4 +383,5 @@ internal static class X86SuperbCli
         Array.Clear(stubN);
     }
     private static readonly int[] stubN = new int[CodePages];
+    [ThreadStatic] private static bool dlLow; [ThreadStatic] private static uint dlLo;
 }
