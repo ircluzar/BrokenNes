@@ -521,6 +521,7 @@ public sealed partial class I386
 
     // ---- paging on: the compiled code translates a linear address inline on a TLB hit (_tlbTag: allowed at this CPL), else here
     private uint _jpa;
+    internal static int M8Fails;   // (x86r-memory: compiles refused by an M8RAM check)
     /// <summary>The interpreter's translation of a data access (the same faults, accessed / dirty bits): false = a page fault (raised).
     /// _jpa = the physical address, or FFFFFFFF for an access split over two pages (it then goes through JRdLin / JWrLin).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -812,7 +813,7 @@ public sealed partial class I386
         if (!JitAsync)
         {
             try { code.Fn = jc?.Hit ?? EmitFit(code, order, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc, sup); code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }   // (entry -1: only compiles it, the .NET JIT, and declines)
-            catch (Exception) { if (!up) en.Failed = true; return; }
+            catch (Exception ex) { if (ex.Message.StartsWith("M8RAM") && System.Threading.Interlocked.Increment(ref M8Fails) <= 5) Console.Error.WriteLine("x86r-memory: " + ex.Message); if (!up) en.Failed = true; return; }
             JitInstall(code, key);
             return;
         }
