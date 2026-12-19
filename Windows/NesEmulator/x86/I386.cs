@@ -100,12 +100,13 @@ public sealed partial class I386
     private readonly int[] _tlbLookup = new int[TlbSize];    // index into PteLookup: wp*4 + ((pte >> 1) & 3)
     private readonly int[] _tlbPpte = new int[TlbSize];      // physical address of the PTE's low byte
     /// <summary>The compiled code's TLB hit test (I386.Jit.cs Xlat): [(user * 2 + write) * TlbSize + entry] = the entry's page number once a translation
-    /// at that privilege (and a write: its dirty bit set) passed, else FFFFFFFF; cleared with the entry.</summary>
+    /// at that privilege (and a write: its dirty bit set) passed, else FFFFFFFF; cleared with the entry.
     /// [4 * TlbSize + the same]: the same tags for pages at 64 KB and up only (X86_M7LO, stage M7-3: the compiled code's test for an expand-down
     /// segment with base 0 whose limit is under 64 KB, as Win98's SS / DS; an access below 64 KB misses and is limit-checked in the slow path).</summary>
     private readonly uint[] _tlbTag = new uint[8 * TlbSize];
     internal const uint LoPages = 16;
-    internal static readonly bool M7Lo = Environment.GetEnvironmentVariable("X86_M7LO") == "1";
+    /// <remarks>Default ON (round 4, DIAMOND 6 interleaved rounds: AoE -1.8%, StarCraft -0.1% (noise), hashes identical); X86_M7LO=0 = the old form.</remarks>
+    internal static readonly bool M7Lo = Environment.GetEnvironmentVariable("X86_M7LO") != "0";
     private void TagClear(int e) { for (int h = 0; h < 8; h++) _tlbTag[e + h * TlbSize] = 0xffffffff; }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private void TagSet(int tg, uint lp) { _tlbTag[tg] = lp; if (lp >= LoPages || M7LoMut) _tlbTag[tg + 4 * TlbSize] = lp; }
