@@ -1940,9 +1940,17 @@ public sealed partial class I386
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, true);
-                    StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
-                    StMem(pb, la, t);
+                    if (M8Ram && pg)
+                    {   // (X86_M8RAM: the store right after its translation, then ESP: StMem cannot fault once translated)
+                        Xlat(k, pb / 8, true, true); StMem(pb, la, t);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                    }
+                    else
+                    {
+                        Xlat(k, pb / 8, true);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                        StMem(pb, la, t);
+                    }
                     SmcCheck(pg ? pax : la, pb / 8);
                     break;
                 }
@@ -1957,7 +1965,7 @@ public sealed partial class I386
                     LdReg(32, leave ? 5 : 4); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, false);
+                    Xlat(k, pb / 8, false, true);
                     LdMem(pb, la);
                     StReg(32, 4, () => { Ld(A); I4(pb / 8); Op(OpCodes.Add); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
                     StReg(pb, op, () => Ld(V));
@@ -1972,9 +1980,17 @@ public sealed partial class I386
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, true);
-                    StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
-                    StMem(pb, la, t);
+                    if (M8Ram && pg)
+                    {   // (X86_M8RAM: the store right after its translation, then ESP: StMem cannot fault once translated)
+                        Xlat(k, pb / 8, true, true); StMem(pb, la, t);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                    }
+                    else
+                    {
+                        Xlat(k, pb / 8, true);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                        StMem(pb, la, t);
+                    }
                     StDec();
                     if (sup != null && sup.CallTo[k] >= 0)
                     {   // followed: on at the target (a push onto code, or split over two pages: leave)
@@ -1995,7 +2011,7 @@ public sealed partial class I386
                     LdReg(32, 4); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, false);
+                    Xlat(k, pb / 8, false, true);
                     LdMem(pb, la);
                     if (pb == 32)
                     {
@@ -2080,9 +2096,17 @@ public sealed partial class I386
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, true);
-                    StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
-                    StMem(pb, la, t);
+                    if (M8Ram && pg)
+                    {   // (X86_M8RAM: the store right after its translation, then ESP: StMem cannot fault once translated)
+                        Xlat(k, pb / 8, true, true); StMem(pb, la, t);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                    }
+                    else
+                    {
+                        Xlat(k, pb / 8, true);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                        StMem(pb, la, t);
+                    }
                     if (e.Reg == 2) { StDec(); LeaveAfter(k, () => Ld(B)); ends = true; }
                     else SmcCheck(pg ? pax : la, pb / 8);
                     break;
