@@ -78,7 +78,7 @@ internal static class X86OracleCli
     private static string Cov(PcMachine a, long cy0, long ji0, out double pct)
     {
         long cy = a.Cpu.Cycle - cy0, ji = a.Cpu.JitInstrsTotal - ji0; pct = 100.0 * ji / Math.Max(1, cy);
-        return I386.JitStats ? $"jit-coverage {pct:F1}% ({ji} of {cy} instr compiled)" : "jit-coverage n/a (set X86_JITSTAT=1)";
+        return I386.JitStats ? $"jit-coverage {pct:F1}% ({ji} of {cy} instr compiled; A: jit-runs {a.Cpu.JitRuns} step1 {a.Cpu.Step1Calls} step1-jit {a.Cpu.Step1Jit} compiled {a.Cpu.JitCompiled} invalid {a.Cpu.JitInvalid} declines {a.Cpu.JitDeclines})" : "jit-coverage n/a (set X86_JITSTAT=1)";
     }
 
     private static ulong VHash(PcMachine m) => MemHash(m.Vga.Ram, (uint)m.Vga.Ram.Length);

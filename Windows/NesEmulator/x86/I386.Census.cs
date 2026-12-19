@@ -16,7 +16,7 @@ public sealed partial class I386
     /// <summary>JitTry records its decline path in _jtWhy (X86_TIMEPROBE or the census).</summary>
     private static readonly bool JtWhyOn = PcMachine.TimeProbe || Census;
     /// <summary>A compiled block entered from Exec1 goes through a counting wrapper (X86_JITSTAT or the census).</summary>
-    private static readonly bool JitRunSlow = JitStats || Census;
+    private static bool JitRunSlow => JitStats || Census;   // (a property: as a field initializer in this partial file it could run before JitStats / Census were set (partial-file init order), leaving it false: JITSTAT block counts read 0 since d55a8b7e)
 
     // exits through JExitLink: kind of the exiting instruction x outcome x target page x target has code x target stability
     public const int CK_JMP = 0, CK_JCC = 1, CK_CALL = 2, CK_RET = 3, CK_ICALL = 4, CK_IJMP = 5, CK_FALL = 6, CK_OTHER = 7, CK_N = 8;
