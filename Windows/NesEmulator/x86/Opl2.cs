@@ -53,7 +53,7 @@ public sealed partial class Opl2
     private byte _status, _irqMask = StatusTimerA | StatusTimerB, _irqState;
     private readonly byte[] _timerRunning = new byte[2];
     private readonly long[] _timerEnd = { long.MaxValue, long.MaxValue };   // the chip clock at which each timer expires
-    private static readonly bool OplLoadExact = System.Environment.GetEnvironmentVariable("X86_OPLLOADX") == "1";
+    private static readonly bool OplLoadExact = System.Environment.GetEnvironmentVariable("X86_OPLLOADX") != "0";   // default ON since x86c-accuracy (X86_OPLLOADX=0 = the old save)
     private uint _activeChannels = 0x1ff, _modifiedChannels = 0x1ff, _prepareCount;
     private ushort _lfoAmCounter, _lfoPmCounter;
     private uint _noiseLfsr = 1;

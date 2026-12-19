@@ -1227,6 +1227,9 @@ public sealed partial class I386
         return true;
     }
 
+    /// <summary>X86_ACCFIX part 20: the second part of a m16:16 / m16:32 / BOUND pair is at offset+n modulo 64 KB with 16-bit addressing (386EX, SST C4/C5/0FB2/62/FF.3/FF.5 at offset FFFE).</summary>
+    private uint AccNx(uint a, int n) => AccWrp && _adsz16 ? (a + (uint)n) & 0xffff : a + (uint)n;
+
     private bool LoadFarPtr(int seg, int reg)
     {
         // tiny386 __LSEGw_helper / __LSEGd_helper
@@ -1235,7 +1238,7 @@ public sealed partial class I386
         var m1 = new OptAddr(); var m2 = new OptAddr();
         int bits = V, n = bits / 8;
         if (!Translate(ref m1, 1, _curSeg, addr, n)) return false;
-        if (!Translate(ref m2, 1, _curSeg, addr + (uint)n, 2)) return false;
+        if (!Translate(ref m2, 1, _curSeg, AccNx(addr, n), 2)) return false;
         uint r = Load(bits, ref m1), s = Load16(ref m2);
         if (!LoadSegChecked(seg, s)) return false;
         SReg(bits, reg, r);
@@ -1621,7 +1624,7 @@ public sealed partial class I386
                 int bits = V; int n = bits / 8;
                 var m1 = new OptAddr(); var m2 = new OptAddr();
                 int idx = (int)Sext(bits, LReg(bits, _reg));
-                if (!Translate(ref m1, 3, _curSeg, _addr, n) || !Translate(ref m2, 3, _curSeg, _addr + (uint)n, n)) return FAIL;
+                if (!Translate(ref m1, 3, _curSeg, _addr, n) || !Translate(ref m2, 3, _curSeg, AccNx(_addr, n), n)) return FAIL;
                 int lo = (int)Sext(bits, Load(bits, ref m1)), hi = (int)Sext(bits, Load(bits, ref m2));
                 if (idx < lo || idx > hi) return K(Throw0(EX_BR));
                 return OK;
@@ -1898,7 +1901,7 @@ public sealed partial class I386
                 if (_mod == 3) return K(Throw0(EX_UD));
                 var mo = new OptAddr(); var ms = new OptAddr();
                 int n = bits / 8;
-                if (!Translate(ref mo, 1, _curSeg, _addr, n) || !Translate(ref ms, 1, _curSeg, _addr + (uint)n, 2)) return FAIL;
+                if (!Translate(ref mo, 1, _curSeg, _addr, n) || !Translate(ref ms, 1, _curSeg, AccNx(_addr, n), 2)) return FAIL;
                 uint off = Load(bits, ref mo), seg = Load16(ref ms);
                 return K(_reg == 3 ? CallFar(off, seg) : JmpFar(off, seg));
             }
