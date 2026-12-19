@@ -8,7 +8,7 @@ using NesEmulator.X86;
 namespace BrokenNes.Workshop.X86;
 
 /// <summary>
-/// <c>--x86oracle --machine M [--apu A] --hdd C [--hdd2 D] [--cd ISO] --loadstate ST [--instr N] [--chunk K] [--memevery E] [--log FILE] [--mutant]</c>:
+/// <c>--x86oracle --machine M [--apu A] --hdd C [--hdd2 D] [--cd ISO] [--mem MB] [--cpu C] [--video V] [--voodoo] --loadstate ST [--instr N] [--chunk K] [--memevery E] [--log FILE] [--mutant]</c>:
 /// the lockstep differential oracle (x86wall lane "oracle"). Two whole PCs are built from the same state: A runs the normal core
 /// (compiled blocks), B is <see cref="I386.InterpretOnly"/>. They advance in lockstep chunks of K machine-clock instructions; after every chunk the
 /// architectural state (registers, materialised EFLAGS, segments, CR0/2/3, cycle, exception) is compared, and every E chunks a hash of all of RAM
@@ -24,8 +24,12 @@ internal static class X86OracleCli
     private static PcMachine Build(string[] args, byte[] state, bool interp)
     {
         var cfg = Arg(args, "--machine") is string mp ? PcConfig.Preset(mp) : PcConfig.Default;
+        if (Arg(args, "--mem") is string mem) cfg = cfg with { MemoryMB = int.Parse(mem) };   // (as --x86boot: the x86bench presets need --mem / --cpu / --video / --voodoo)
+        if (args.Contains("--voodoo")) cfg = cfg with { Voodoo = true };
         var preset = Arg(args, "--machine") is string mk && PcMachinePreset.Known(mk) ? PcMachinePreset.Find(mk) : null;
-        var m = cfg == PcConfig.Default ? new PcMachine(PcMachine.DefaultMemory, preset?.Cpu, preset?.Video ?? PcVideo.Vga) : new PcMachine(cfg, preset?.Cpu, preset?.Video ?? PcVideo.Vga);
+        var model = Arg(args, "--cpu") is string cs ? CpuModel.Parse(cs) ?? throw new ArgumentException($"no CPU model {cs}") : preset?.Cpu;
+        var video = Arg(args, "--video") is string vs ? (vs.ToLowerInvariant() switch { "s3" or "s3trio64" => PcVideo.S3Trio64, "virge" or "s3virge" => PcVideo.S3Virge, "geforce" or "nv10" => PcVideo.GeForce256, "fx5200" or "nv34" => PcVideo.GeForceFx5200, _ => PcVideo.Vga }) : preset?.Video ?? PcVideo.Vga;
+        var m = cfg == PcConfig.Default ? new PcMachine(PcMachine.DefaultMemory, model, video) : new PcMachine(cfg, model, video);
         if (Arg(args, "--apu") is string apu) PcSound.Apply(m, apu);
         if (Arg(args, "--hdd") is string h) m.Hdd[0] = DiskImage.OpenHdd(h);
         if (Arg(args, "--hdd2") is string h2) m.Hdd[1] = DiskImage.OpenHdd(h2);
@@ -58,6 +62,25 @@ internal static class X86OracleCli
     private static ulong ArchHash(PcMachine m) { ulong h = 14695981039346656037UL; foreach (var (_, v) in Arch(m)) { h = Fnv(h, (uint)v); h = Fnv(h, (uint)(v >> 32)); } return h; }
     private static ulong FullHash(PcMachine m) => ArchHash(m) ^ MemHash(m.Cpu.Mem, m.Cpu.MemSize) * 31 ^ VHash(m);
 
+    /// <summary>Linear -> physical through CR3 (2-level, 4 KB + CR4.PSE 4 MB pages); 0xffffffff = not present / outside RAM.</summary>
+    private static uint Phys(I386 c, ulong lin)
+    {
+        uint l = (uint)lin; if ((c.Cr0 & 0x80000000u) == 0) return l < c.MemSize ? l : 0xffffffffu;
+        uint pda = (c.Cr3 & 0xfffff000u) + (l >> 22) * 4; if (pda + 4 > c.MemSize) return 0xffffffffu;
+        uint pde = BitConverter.ToUInt32(c.Mem, (int)pda); if ((pde & 1) == 0) return 0xffffffffu;
+        uint p;
+        if ((pde & 0x80) != 0 && (c.Cr4 & 0x10) != 0) p = (pde & 0xffc00000u) | (l & 0x3fffff);
+        else { uint pta = (pde & 0xfffff000u) + ((l >> 12) & 0x3ff) * 4; if (pta + 4 > c.MemSize) return 0xffffffffu; uint pte = BitConverter.ToUInt32(c.Mem, (int)pta); if ((pte & 1) == 0) return 0xffffffffu; p = (pte & 0xfffff000u) | (l & 0xfff); }
+        return p < c.MemSize ? p : 0xffffffffu;
+    }
+
+    /// <summary>JIT coverage of arm A since the given base: compiled-block instructions / all instructions (needs X86_JITSTAT for the counted wrapper).</summary>
+    private static string Cov(PcMachine a, long cy0, long ji0, out double pct)
+    {
+        long cy = a.Cpu.Cycle - cy0, ji = a.Cpu.JitInstrsTotal - ji0; pct = 100.0 * ji / Math.Max(1, cy);
+        return I386.JitStats ? $"jit-coverage {pct:F1}% ({ji} of {cy} instr compiled)" : "jit-coverage n/a (set X86_JITSTAT=1)";
+    }
+
     private static ulong VHash(PcMachine m) => MemHash(m.Vga.Ram, (uint)m.Vga.Ram.Length);
 
     public static int Run(string[] args)
@@ -74,6 +97,8 @@ internal static class X86OracleCli
         if (FullHash(a) != FullHash(b)) { Say("FAIL: the two machines differ right after the load"); return 2; }
         long start = a.Clock, mutAt = start + total / 2; bool mutDone = false;
         byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0;
+        long cy0 = a.Cpu.Cycle, ji0 = a.Cpu.JitInstrsTotal, cyW = cy0, jiW = ji0; double minWin = 101;
+        Say($"env JITSTAT {(I386.JitStats ? 1 : 0)} JITHOT {Environment.GetEnvironmentVariable("X86_JITHOT") ?? "default"} JITSYNC {Environment.GetEnvironmentVariable("X86_JITSYNC") ?? "-"} JITCACHE {Environment.GetEnvironmentVariable("X86_JITCACHE") ?? "-"}");
         void Mut(PcMachine m) { if (mutant && !mutDone && m.Clock >= mutAt) { m.Cpu.R[3] ^= 0x100; mutDone = true; } }
         while (a.Clock - start < total)
         {
@@ -82,9 +107,15 @@ internal static class X86OracleCli
             bool eq = ArchHash(a) == ArchHash(b) && (!full || FullHash(a) == FullHash(b));
             if (!eq) return Bisect(args, ckpt, ckClock, a, b, chunk, Say, sw, mutant ? mutAt : -1);
             if (full) { ckpt = a.SaveState(); ckClock = a.Clock; }
-            if (n % 512 == 0) Say($"progress {a.Clock - start} instr, {sw.Elapsed.TotalSeconds:F0} s, equal");
+            if (n % 512 == 0)
+            {
+                string w = Cov(a, cyW, jiW, out double wp); if (n > 512) minWin = Math.Min(minWin, wp); cyW = a.Cpu.Cycle; jiW = a.Cpu.JitInstrsTotal;
+                Say($"progress {a.Clock - start} instr, {sw.Elapsed.TotalSeconds:F0} s, equal | window {w}");
+            }
             if (a.Stopped != null || b.Stopped != null) { Say($"stopped: A {a.Stopped} B {b.Stopped}"); break; }
         }
+        Say($"COVERAGE whole run {Cov(a, cy0, ji0, out _)}; lowest window after the first {(minWin > 100 ? "n/a" : minWin.ToString("F1") + "%")}");
+        if (I386.JitStats) Say(a.Cpu.JitPipeStat());
         Say($"PASS {a.Clock - start} instructions, {checks} checks, {sw.Elapsed.TotalSeconds:F1} s ({(a.Clock - start) / sw.Elapsed.TotalSeconds / 1e6:F2} M instr/s for the pair)");
         return mutant ? 3 : 0;   // a mutant run that never diverges is a broken net
     }
@@ -118,10 +149,10 @@ internal static class X86OracleCli
         // report: one instruction from lastClock on both
         a = Build(args, ckpt, false); b = Build(args, ckpt, true);
         var c = a.Cpu; uint ip = c.Ip; ulong lin = c.SegBase[1] + ip;
-        string bytes = string.Join(" ", Enumerable.Range(0, 12).Select(i => { uint p = (uint)(lin + (ulong)i); return p < c.MemSize ? c.Mem[p].ToString("X2") : "??"; }));
+        string bytes = string.Join(" ", Enumerable.Range(0, 12).Select(i => { uint p = Phys(c, lin + (ulong)i); return p != 0xffffffffu ? c.Mem[p].ToString("X2") : "??"; }));
         a.Batch = b.Batch = 1; a.RunClock(1); if (mutAt >= 0 && a.Clock >= mutAt) a.Cpu.R[3] ^= 0x100; b.RunClock(1);
         var fa = Arch(a); var fb = Arch(b);
-        Say($"FIRST DIVERGENT INSTRUCTION at clock {a.Clock - 1} -> EIP {ip:X8} (CS base {c.SegBase[1]:X8}, bytes {bytes} - linear, unpaged view)");
+        Say($"FIRST DIVERGENT INSTRUCTION at clock {a.Clock - 1} -> EIP {ip:X8} (CS base {c.SegBase[1]:X8}, bytes {bytes}, through CR3 {c.Cr3:X8}, phys {Phys(c, lin):X8})");
         for (int i = 0; i < fa.Count; i++) if (fa[i].Item2 != fb[i].Item2) Say($"  {fa[i].Item1}: JIT {fa[i].Item2:X} interp {fb[i].Item2:X}");
         var ma = a.Cpu.Mem; var mb = b.Cpu.Mem; int shown = 0;
         for (uint p = 0; p < a.Cpu.MemSize && shown < 16; p++) if (ma[p] != mb[p]) { Say($"  MEM {p:X8}: JIT {ma[p]:X2} interp {mb[p]:X2}"); shown++; }
