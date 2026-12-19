@@ -700,7 +700,7 @@ public sealed partial class I386
             {
                 uint a = (uint)code.RunAt[i], e = a + (uint)code.RunLen[i] - 1;
                 for (uint l = a >> 6; l <= e >> 6; l++) _codeMark[l] = 1;
-                for (uint pg = a >> 12; pg <= e >> 12; pg++) pages.Add(pg);
+                for (uint pg = a >> 12; pg <= e >> 12; pg++) { pages.Add(pg); if (M7Cpg && _pgCode[pg] == 0) CodePageNew(pg); }
             }
             code.Pages = pages.ToArray(); code.Gens = new uint[code.Pages.Length];
         }
@@ -1058,7 +1058,9 @@ public sealed partial class I386
         var pax = il.DeclareLocal(typeof(uint));   // paging on: the physical address of `la` (FFFFFFFF: split over two pages)
         var lpn = il.DeclareLocal(typeof(uint));
         var te = il.DeclareLocal(typeof(nuint));
-        var smc = sup != null || (M6Smc && pg) ? il.DeclareLocal(typeof(int)) : null;   // superblock: a store hit a marked code line (see I386.Super.cs)
+        var smc = sup != null || ((M6Smc || M7Cpg) && pg) ? il.DeclareLocal(typeof(int)) : null;
+        var xs = M7Cpg && pg ? il.DeclareLocal(typeof(int)) : null;   // M7-1: the last write translation went the slow way (maybe a code page)
+        bool xsW = false;   // (compile time: the last Xlat was a write's, so StMem may rely on xs)   // superblock: a store hit a marked code line (see I386.Super.cs)
         uint curD = 0u - start;   // the Ip offset of the instruction being compiled = its physical address + curD
         var tlbL = il.DeclareLocal(typeof(uint).MakeByRefType()); var tlbX = il.DeclareLocal(typeof(uint).MakeByRefType());
         var permR = il.DeclareLocal(typeof(nuint));   // the _tlbTag half for this CPL
@@ -1146,6 +1148,10 @@ public sealed partial class I386
             if (bits != 8) il.Emit(OpCodes.Unaligned, (byte)1);
             Op(bits == 8 ? OpCodes.Stind_I1 : bits == 16 ? OpCodes.Stind_I2 : OpCodes.Stind_I4);
             // a code line (I386.cs CodeWr): the page moves on
+            if (xs != null && xsW)
+            {   // M7-1: a fast write translation means a page without code: test the lines only after a slow one
+                Ld(xs); il.Emit(OpCodes.Brfalse, done); I4(0); Stl(xs);
+            }
             if ((M6Ceil & 8) != 0) { il.Emit(OpCodes.Br, done); il.MarkLabel(slow); Ld0(); I4(bits); Ld(addr); Ld(val); Call(pg ? "JWrLin" : "JWrSlow"); il.MarkLabel(done); return; }
             Ld(cmref); Ld(phys); I4(6); Op(OpCodes.Shr_Un); Op(OpCodes.Conv_U); Op(OpCodes.Add); Op(OpCodes.Ldind_U1);
             if (bits != 8 && !CmOne) { Ld(cmref); Ld(phys); I4(bits / 8 - 1); Op(OpCodes.Add); I4(6); Op(OpCodes.Shr_Un); Op(OpCodes.Conv_U); Op(OpCodes.Add); Op(OpCodes.Ldind_U1); Op(OpCodes.Or); }
@@ -1486,6 +1492,7 @@ public sealed partial class I386
         void Xlat(int k, int size, bool write)
         {
             if (!pg) return;
+            xsW = write;
             if (pendLim is var (_, _, pz) && pz != size) throw new InvalidOperationException("M6LIM: pending limit size");
             var slow = il.DefineLabel(); var done = il.DefineLabel();
             // (_tlbTag: one compare = a TLB hit allowed at this CPL, a write's dirty bit already set; the arrays through refs taken once in
@@ -1503,6 +1510,7 @@ public sealed partial class I386
             ExitFail(k);
             il.MarkLabel(ok);
             Ld0(); Call("JPa"); Stl(pax);
+            if (write && xs != null) { I4(1); Stl(xs); }
             il.MarkLabel(done);
         }
 

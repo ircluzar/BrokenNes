@@ -99,7 +99,7 @@ internal static class X86SuperbCli
             for (int i = 0; i < 8; i++) svc[i] += BitConverter.ToUInt32(cpu.Mem, (int)Vars + 4 * i);
             limRounds += BitConverter.ToUInt32(cpu.Mem, (int)Vars + 0x64);
         }
-        Console.WriteLine($"superbfuzz: seeds {first}..{first + seeds - 1} batches {batches} each, bad {bad}; clock {instr}, regions compiled {compiled}, superblocks {regions} (pages {pages}, calls {calls}, return edges {rets}), invalidated {inval}; guest events: page faults {svc[0]}, unmaps {svc[1]}, twin swaps {svc[2]}, write-protects {svc[3]}, patches {svc[4]}, irqs {svc[5]}, #GP {svc[6]}, CS-limit rounds {limRounds}");
+        Console.WriteLine($"superbfuzz: seeds {first}..{first + seeds - 1} batches {batches} each, bad {bad}; clock {instr}, regions compiled {compiled}, superblocks {regions} (pages {pages}, calls {calls}, return edges {rets}), invalidated {inval}; guest events: page faults {svc[0]}, unmaps {svc[1]}, twin swaps {svc[2]}, write-protects {svc[3]}, patches {svc[4]}, irqs {svc[5]}, #GP {svc[6]}, data-limit #GP {svc[7]}, CS-limit rounds {limRounds}");
         bool on = Environment.GetEnvironmentVariable("X86_SUPERB") == "1";
         if (on && (regions == 0 || calls == 0 || rets == 0)) { Console.WriteLine("superbfuzz: DIFF no superblock was made"); bad++; }
         if (Ahead) { Console.WriteLine($"superbfuzz: hot lists: {AhStat.loads} loads, {AhStat.posted} regions compiled ahead, {AhStat.late} at a later visit, {AhStat.waiting} without their bytes at the load"); if (AhStat.posted == 0) { Console.WriteLine("superbfuzz: DIFF no region was compiled ahead"); bad++; } }
@@ -155,6 +155,10 @@ internal static class X86SuperbCli
     {
         byte[] m = cpu.Mem;
         bool quiet = seed % 2 == 1, ring3 = seed % 3 == 1, stackOnCode = seed % 4 == 2, limit = !ring3 && seed % 5 == 0;
+        // (M7) data-segment limits like Win98's: an expand-down DS whose limit lies inside the data pages (a #GP flattens DS, the code reloads it)
+        // and an expand-down SS; ring 0 seeds only, not with the CS-limit rounds (they own #GP). X86_SUPERDLIM=0 turns it off, =1 on every such seed.
+        string? dlEnv = Environment.GetEnvironmentVariable("X86_SUPERDLIM");
+        bool dlim = !ring3 && !limit && dlEnv != "0" && (dlEnv == "1" || seed % 3 != 1 && seed % 2 == 0);
         void P32(uint at, uint v) => BitConverter.GetBytes(v).CopyTo(m, (int)at);
         // identity map; user pages everywhere (the handlers are entered through gates)
         P32(Pd, Pt | 7);
@@ -169,6 +173,13 @@ internal static class X86SuperbCli
         Desc(1, 0, 0xfffff, 0x9b, 0xc); Desc(2, 0, 0xfffff, 0x93, 0xc); Desc(3, 0, 0xfffff, 0xfb, 0xc); Desc(4, 0, 0xfffff, 0xf3, 0xc); Desc(5, Tss, 0x67, 0x89, 0);
         uint limPage = 0x400 + (uint)rng.Next(6, CodePages);
         Desc(6, 0, limit ? limPage - 1 : 0xfffff, 0x9b, 0xc);
+        if (dlim)
+        {   // 38: expand-down DS (byte or page granular), valid above a limit inside the data pages; 40: expand-down SS, valid above 0x1000
+            bool gran = rng.Next(2) == 0;
+            uint dl = gran ? (Data >> 12) + (uint)rng.Next(1, 7) : Data + (uint)rng.Next(0x800, 0x6000);
+            Desc(7, 0, dl, 0x97, gran ? 0xc : 0x4);
+            Desc(8, 0, rng.Next(2) == 0 ? 0x1000u : 0x0u, 0x97, 0x4);
+        }
         P32(Tss + 4, KStack); P32(Tss + 8, 0x10);
         int csel = ring3 ? 0x1b : 0x30, dsel = ring3 ? 0x23 : 0x10;
         // handlers
@@ -201,8 +212,12 @@ internal static class X86SuperbCli
         Gate(0x83); uint patchFix = h.Here + 1 + 6 + 2;   // patch an immediate through the identity map
         h.Db(0x60); IncVar(4); h.Db(0x83, 0x05).D32(0).Db(0x11, 0x61, 0xCF);
         Gate(0x20); IncVar(5); h.Db(0xCF);
-        Gate(0x0d);   // #GP at a call target past the CS limit (ring 0: no stack switch): act as the target's RET. [esp] err eip cs eflags ret
-        IncVar(6); h.Db(0x83, 0xC4, 0x0C, 0x9D, 0x8F, 0x05).D32(Vars + 0x60).Db(0x6A, 0x30, 0xFF, 0x35).D32(Vars + 0x60).Db(0xCB);   // (back to the limited CS)
+        if (dlim)
+        {   // #GP from the expand-down DS: flat DS first (the handler's own stores), count, drop the error code, retry
+            Gate(0x0d); h.Db(0x50, 0xB8).D32(0x10).Db(0x8E, 0xD8, 0x58); IncVar(7); h.Db(0x83, 0xC4, 0x04, 0xCF);
+        }
+        else { Gate(0x0d);   // #GP at a call target past the CS limit (ring 0: no stack switch): act as the target's RET. [esp] err eip cs eflags ret
+        IncVar(6); h.Db(0x83, 0xC4, 0x0C, 0x9D, 0x8F, 0x05).D32(Vars + 0x60).Db(0x6A, 0x30, 0xFF, 0x35).D32(Vars + 0x60).Db(0xCB); }   // (back to the limited CS)
         // IDT
         foreach (var (v, at) in gates) { P32(Idt + (uint)v * 8, at & 0xffff | 0x08u << 16); P32(Idt + (uint)v * 8 + 4, at & 0xffff0000 | 0xEE00); }
 
@@ -288,6 +303,7 @@ internal static class X86SuperbCli
         void Plain(Asm f)
         {
             int r = rng.Next(4), s = rng.Next(4);
+            if (dlim && rng.Next(10) == 0) { f.Db(0x50, 0xB8).D32(0x38).Db(0x8E, 0xD8, 0x58); return; }   // push eax; mov eax,38; mov ds,ax; pop eax
             uint Off() => (uint)(rng.Next(4) == 0 ? rng.Next(DataPages - 2) * 0x1000 + 0xffd + rng.Next(6) : rng.Next((DataPages - 1) * 0x1000));
             switch (rng.Next(22))
             {
@@ -324,7 +340,7 @@ internal static class X86SuperbCli
         // ---- start: tables, paging + WP, then the loop in the test's ring: call random functions, an unmap now and then
         uint sp = stackOnCode ? 0x400000 + (uint)stkPg * 0x1000 + 0xA90 : Stack - (uint)rng.Next(3) * 4;   // (its line is marked when that function compiles)
         P32(Vars + 0x40, 0x7ff | Idt << 16); P32(Vars + 0x44, Idt >> 16);
-        P32(Vars + 0x48, 0x3f | Gdt << 16); P32(Vars + 0x4c, Gdt >> 16);
+        P32(Vars + 0x48, 0x4f | Gdt << 16); P32(Vars + 0x4c, Gdt >> 16);
         var x = new Asm(Main);
         x.Db(0x0F, 0x01, 0x1D).D32(Vars + 0x40).Db(0x0F, 0x01, 0x15).D32(Vars + 0x48);
         x.Db(0xB8).D32(Pd).Db(0x0F, 0x22, 0xD8, 0x0F, 0x20, 0xC0, 0x0D).D32(0x80010000).Db(0x0F, 0x22, 0xC0, 0xEB, 0x00);
@@ -332,7 +348,7 @@ internal static class X86SuperbCli
         foreach (int op in new[] { 0xD8, 0xC0, 0xE0, 0xE8 }) x.Db(0xB8).D32((uint)dsel).Db(0x8E, op);
         uint user = Main + 0x200;
         if (ring3) x.Db(0xBC).D32(KStack).Db(0x68).D32(0x23).Db(0x68).D32(sp).Db(0x68).D32(0x202).Db(0x68).D32((uint)csel).Db(0x68).D32(user).Db(0xCF);
-        else { x.Db(0xB8).D32(0x10).Db(0x8E, 0xD0, 0xBC).D32(sp).Db(0xFB, 0xEA).D32(user).Db(csel, 0); }
+        else { x.Db(0xB8).D32(dlim ? 0x40u : 0x10u).Db(0x8E, 0xD0, 0xBC).D32(sp).Db(0xFB, 0xEA).D32(user).Db(csel, 0); }
         x.Put(m);
         var u = new Asm(user);
         u.Db(0xBE).D32(Data).Db(0xBF).D32(Data).Db(0xB8).D32(1).Db(0xBB).D32(2).Db(0xB9).D32(3).Db(0xBA).D32(4).Db(0xBD).D32(Data + 0x100);
@@ -340,7 +356,7 @@ internal static class X86SuperbCli
         for (int k = 0; k < 10; k++)
         {
             int j = rng.Next(Math.Min(nf, 8));
-            u.Db(0xBE).D32(Data); CallOp(u, j);
+            u.Db(0xBE).D32(Data); if (dlim && rng.Next(2) == 0) u.Db(0xB8).D32(0x38).Db(0x8E, 0xD8); CallOp(u, j);
             if (rng.Next(quiet ? 12 : 4) == 0) u.Db(0xCD, 0x80 + rng.Next(4));
         }
         if (limit)

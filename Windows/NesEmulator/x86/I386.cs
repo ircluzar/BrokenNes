@@ -154,6 +154,7 @@ public sealed partial class I386
         MemSize = (uint)memSize;
         _codeMark = new byte[(memSize >> 6) + 2];
         _pgGen = new uint[(memSize >> 12) + 2];
+        _pgCode = new byte[(memSize >> 12) + 2];
         _bus = bus;
         _bulk = NoBulk ? null : bus as IX86BulkBus;
         _ioMem = bus.MapsIoMem;
@@ -195,6 +196,18 @@ public sealed partial class I386
     // Writes to memory from outside the CPU (the BIOS, DMA, disk loads, save states, tools) bump _memEpoch: every block compares once.
     private readonly byte[] _codeMark;   // per 64-byte line of RAM: 1 = a compiled block's bytes are there
     private readonly uint[] _pgGen;      // per 4 KB page: the code write generation
+    /// <summary>X86_M7CPG (stage M7-1, exact): per physical 4 KB page, 1 = a compiled block's bytes were ever there (never cleared, as _codeMark).
+    /// A TLB entry that maps such a page gets no write tag, so the compiled code's stores to it take the inline TLB test's slow branch,
+    /// which raises a flag; an inline store tests the code lines only under that flag (I386.Jit.cs StMem).</summary>
+    private readonly byte[] _pgCode;
+    internal static readonly bool M7Cpg = Environment.GetEnvironmentVariable("X86_M7CPG") == "1";
+    /// <summary>A physical page became a code page: no TLB entry may keep a write tag for it.</summary>
+    private void CodePageNew(uint pg)
+    {
+        _pgCode[pg] = 1;
+        for (int e = 0; e < TlbSize; e++)
+            if (_tlbLpgno[e] != 0xffffffff && ((_tlbXaddr[e] ^ (_tlbLpgno[e] << 12)) >> 12) == pg) _tlbTag[e + TlbSize] = _tlbTag[e + 3 * TlbSize] = 0xffffffff;
+    }
     private uint _memEpoch;
     /// <summary>Memory was written by something other than the CPU's own stores (the BIOS, DMA, a disk load, a tool): compiled blocks check their bytes.</summary>
     public void MemTouched() => _memEpoch++;
@@ -403,7 +416,7 @@ public sealed partial class I386
         paddr = _tlbXaddr[e] ^ laddr;
         int tg = (cpl == 3 ? 2 * TlbSize : 0) + e;
         _tlbTag[tg] = lpgno;
-        if ((rwm & 2) != 0) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); _tlbTag[tg + TlbSize] = lpgno; } // dirty
+        if ((rwm & 2) != 0) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0) _tlbTag[tg + TlbSize] = lpgno; } // dirty (M7-1: never on a code page)
         return true;
     }
 
