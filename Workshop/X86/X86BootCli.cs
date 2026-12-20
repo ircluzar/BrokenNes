@@ -217,6 +217,8 @@ internal static class X86BootCli
                         for (long q = Math.Max(0, dbg.TrCount - L + 1); q < dbg.TrCount; q++) { int t = (int)(q % L); bool e2 = dbg.TrEsp[t] >= elo && dbg.TrEsp[t] < ehi; if (e2 != inE && shown < 400) { excRing.Enqueue($"   esp {(e2 ? "IN " : "OUT")} #{q - dbg.TrCount} {dbg.TrCs[t]:X4}:{dbg.TrEip[t]:X8} ESP {dbg.TrEsp[t]:X8} | {LinBytes(m, dbg.TrLin[t], 8)}"); shown++; } inE = e2; if (e2) last = q; }
                         if (last >= 0) for (long q = Math.Max(0, last - 400); q <= last; q++) { int t = (int)(q % L); excRing.Enqueue($"   espl {dbg.TrCs[t]:X4}:{dbg.TrEip[t]:X8} ESP {dbg.TrEsp[t]:X8} | {LinBytes(m, dbg.TrLin[t], 8)}"); } }
                     for (long q = Math.Max(0, q0 - int.Parse(Environment.GetEnvironmentVariable("X86_DBGBACK") ?? "120")); q < q0 + 3; q++) { int t = (int)(q % L); excRing.Enqueue($"   tr {dbg.TrCs[t]:X4}:{dbg.TrEip[t]:X8} | {LinBytes(m, dbg.TrLin[t], 8)}"); } }
+                if (v == 14 && PfTally) { var c = m.Cpu; uint cr2 = c.Cr2, pde = m.Phys32((c.Cr3 & 0xfffff000) + (cr2 >> 22) * 4), pte = (pde & 1) != 0 ? m.Phys32((pde & 0xfffff000) + ((cr2 >> 12) & 0x3ff) * 4) : 0xffffffff;
+                    string k = $"{c.SegSel[1]:X4}:{c.Ip:X8} err {e:X} cr2 {cr2:X8} pde {pde & 0xfff:X3} pte {pte:X8} esi {c.R[6]:X8} edi {c.R[7]:X8} ecx {c.R[1]:X8} | {LinBytes(m, c.SegBase[1] + c.Ip, 12)}"; _pfTally[k] = _pfTally.GetValueOrDefault(k) + 1; }   // X86_PFTALLY (diagnostic)
                 if ((v == 14 && !pf0) || (((m.Cpu.Flags >> 17) & 1) != 0 && v is 6 or 13 && !(v == 13 && m.Cpu.SegSel[1] == 0xf000 && m.Cpu.Ip < 0xe800))) return;   // (V86 monitor traps: the usual traffic)
                 excRing.Enqueue($"#{v} err {e:X} at {m.Cpu.SegSel[1]:X4}:{m.Cpu.Ip:X8} CR0 {m.Cpu.Cr0:X} VM {(m.Cpu.Flags >> 17) & 1} EAX {m.Cpu.R[0]:X8} ESI {m.Cpu.R[6]:X8} EDI {m.Cpu.R[7]:X8} EBX {m.Cpu.R[3]:X8} DS {m.Cpu.SegSel[3]:X4}/{m.Cpu.SegBase[3]:X}/{m.Cpu.SegLimit[3]:X} ES {m.Cpu.SegSel[0]:X4}/{m.Cpu.SegLimit[0]:X} CSbase {m.Cpu.SegBase[1]:X} cyc {m.Cpu.Cycle} | " + LinBytes(m, m.Cpu.SegBase[1] + m.Cpu.Ip, 10));
                 if (excRing.Count > excKeep) excRing.Dequeue();
@@ -624,6 +626,7 @@ internal static class X86BootCli
         {
             Console.WriteLine("exceptions: " + string.Join(" ", Enumerable.Range(0, 32).Where(i => excCount[i] > 0).Select(i => $"#{i}={excCount[i]}")));
             foreach (var l in excRing) Console.WriteLine("  " + l);
+            if (PfTally) { Console.WriteLine($"pftally: {_pfTally.Count} distinct (eip, err, cr2 page, pde flags, pte)"); foreach (var kv in _pfTally.OrderByDescending(kv => kv.Value).Take(30)) Console.WriteLine($"  pf {kv.Value} {kv.Key}"); }
         }
         if (Arg(args, "--save") is string save && m.Hdd[0] != null) SaveDisk(m.Hdd[0]!, save);
         if (Arg(args, "--save2") is string save2 && m.Hdd[1] != null) SaveDisk(m.Hdd[1]!, save2);   // the second disk (primary slave)
@@ -726,6 +729,10 @@ internal static class X86BootCli
     }
 
     /// <summary>X86_SLOWFRAMES=ms (diagnostic): one line per frame slower than that: GC collections / pause and JIT pipeline moves since the last frame.</summary>
+    /// <summary>X86_PFTALLY=1 (diagnostic, with --exclog N): every page fault counted by (CS:EIP, error code, CR2 page, PDE flags, PTE), top 30 printed at the end
+    /// (sc-stalls lane: the AoE late-game livelock is millions of ring-3 page faults).</summary>
+    private static readonly bool PfTally = Environment.GetEnvironmentVariable("X86_PFTALLY") == "1";
+    private static readonly Dictionary<string, long> _pfTally = new();
     private static readonly int SlowMs = int.TryParse(Environment.GetEnvironmentVariable("X86_SLOWFRAMES"), out int sm) ? sm : 0;
     private static (int g0, int g1, int g2, double pause, long posted, int done, long clears, long alloc) _sfPrev;
     private static void SlowFrame(PcMachine m, double ms)
