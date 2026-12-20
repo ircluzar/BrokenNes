@@ -174,6 +174,7 @@ internal static class X86BootCli
             Console.WriteLine($"pair: second PC {(pairSpec == "cold" ? "cold boots" : "from " + pairSpec)}, both on an in-process hub");
         }
         // --exclog N: the last N CPU exceptions other than page faults (printed at the end), with a count per vector
+        if (S3Trio64.LogCr) S3Trio64.LogWhere = () => $"{m.Cpu.SegSel[1]:X4}:{m.Cpu.Ip:X8} (lin {m.Cpu.SegBase[1] + m.Cpu.Ip:X8}) vm{(m.Cpu.Flags >> 17) & 1} frame {m.Vga.FrameCount}";
         var excRing = new Queue<string>(); var excCount = new long[32]; int excKeep = int.Parse(Arg(args, "--exclog") ?? "0");
         string biosIn = "";
         // --portlog: I/O accesses per port and direction (printed at the end, the busiest first)
@@ -532,6 +533,8 @@ internal static class X86BootCli
         Console.WriteLine($"x86boot: guest clock {m.InstructionsPerSecond:N0} instruction clocks / s (CPU model {m.Cpu.Model.Name}, CPI {m.Cpu.Model.Cpi})");   // a loaded state carries its own
         if (Environment.GetEnvironmentVariable("X86_VGADUMP") == "1")   // the VGA's register state at the end (text vs graphics decisions)
             Console.WriteLine($"vgadump: misc {m.Vga.Msr:X2} SR {Convert.ToHexString(m.Vga.Sr)} GR {Convert.ToHexString(m.Vga.Gr)} AR {Convert.ToHexString(m.Vga.Ar)} CR {Convert.ToHexString(m.Vga.Cr.AsSpan(0, 0x19))} S3 enh {m.S3?.Enhanced} BDA mode {m.Phys8(0x449):X2}");
+        if (m.S3 != null && Environment.GetEnvironmentVariable("X86_S3DUMP") == "1")   // the S3 extension registers at the end (LFB / banking decisions)
+            Console.WriteLine($"s3dump: CR30-6F {Convert.ToHexString(m.Vga.Cr.AsSpan(0x30, 0x40))} SR08-1F {Convert.ToHexString(m.S3.SrExt.AsSpan(8, 0x18))} linear {m.S3.LinearOn} lfb {m.S3.LfbBase:X8}/{m.S3.LfbSize:X} bank {m.S3.Bank} vbe {m.S3.VbeMode:X} PCI cmd {m.S3.PciConfig[4]:X2} BAR0 {BitConverter.ToUInt32(m.S3.PciConfig, 0x10):X8} BDA mode {m.Phys8(0x449):X2}");
         Console.WriteLine($"vga: DAC writes {m.Vga.DacWrites}, above 3Fh {m.Vga.DacWritesOver63}; S3 CR55 {(m.S3 != null ? m.Vga.Cr[0x55] : 0):X2} CR67 {(m.S3 != null ? m.Vga.Cr[0x67] : 0):X2} SR18 {(m.S3 != null ? m.S3.SrRead(0x18) : 0):X2}; VGA-by-MMIO writes {m.S3?.VgaMmioWrites}, CR53 {(m.S3 != null ? m.Vga.Cr[0x53] : 0):X2}");
         if (args.Contains("--frametimes")) { var gi = GC.GetGCMemoryInfo(GCKind.Ephemeral); Console.WriteLine($"gc last ephemeral: gen {gi.Generation}, pause {(gi.PauseDurations.Length > 0 ? gi.PauseDurations[0].TotalMilliseconds : 0):F1} ms, promoted {gi.PromotedBytes / 1048576} MB, heap {gi.HeapSizeBytes / 1048576} MB, fragmented {gi.FragmentedBytes / 1048576} MB; gen0 budget? total committed {gi.TotalCommittedBytes / 1048576} MB"); }
         if (Environment.GetEnvironmentVariable("X86_SAVEBENCH") == "1")
