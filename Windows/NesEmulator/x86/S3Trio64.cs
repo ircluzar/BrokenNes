@@ -100,7 +100,10 @@ public sealed class S3Trio64
         for (int i = 0x2d; i < 0x100; i++) cr[i] = 0;
         cr[0x2d] = 0x88; cr[0x2e] = 0x11; cr[0x2f] = 0x00; cr[0x30] = 0xe1;
         if (IsVirge) { cr[0x2d] = 0x56; cr[0x2e] = 0x31; cr[0x2f] = 0x06; PciConfig[0x08] = 0x06; }
-        cr[0x36] = 0x19;                                  // 4 MB, PCI
+        // CR36 bits 1-0 = the system bus (Trio32/64 data book, Configuration 1: 01 = VL-bus, 10 = PCI). 19h said VL-bus, so Win98's
+        // s3.drv (it maps CR36 & 3 = 2 to its PCI case) never offered the linear framebuffer and ran DirectDraw through VFLATD's 64 KB
+        // bank window, where a 4-byte read straddling two banks page-faults forever (AoE, 2026-12-19). X86_S3PCIBUS=1: 1Ah (PCI).
+        cr[0x36] = PciBus ? (byte)0x1a : (byte)0x19;      // 4 MB
         cr[0x37] = 0xff;
         cr[0x59] = (byte)(LfbBase >> 24); cr[0x5a] = (byte)(LfbBase >> 16);
         ResetEngine();
@@ -112,10 +115,12 @@ public sealed class S3Trio64
 
     // ================= PCI configuration space =================
 
-    public uint PciRead(int reg) => (uint)(PciConfig[reg & 0xfc] | PciConfig[(reg & 0xfc) + 1] << 8 | PciConfig[(reg & 0xfc) + 2] << 16 | PciConfig[(reg & 0xfc) + 3] << 24);
+    public uint PciRead(int reg) { if (LogCr && (reg & 0xfc) == 0x10 && S3LogLeft-- > 0) Console.Error.WriteLine($"s3log: PCI read BAR0 = {PciRead0(reg):X8}"); return PciRead0(reg); }
+    private uint PciRead0(int reg) => (uint)(PciConfig[reg & 0xfc] | PciConfig[(reg & 0xfc) + 1] << 8 | PciConfig[(reg & 0xfc) + 2] << 16 | PciConfig[(reg & 0xfc) + 3] << 24);
     public void PciWrite(int reg, uint v)
     {
         reg &= 0xfc;
+        if (LogCr && reg is 0x04 or 0x10 && S3LogLeft-- > 0) Console.Error.WriteLine($"s3log: PCI write {reg:X2} = {v:X8}");
         switch (reg)
         {
             case 0x04: W16(0x04, (int)(v & 0x0023)); break;
@@ -150,6 +155,7 @@ public sealed class S3Trio64
         if (i < 0x40) { if (!S3Unlocked) return true; }
         else if (!SysUnlocked) return true;
         cr[i] = v;
+        if (LogCr && i is 0x31 or 0x53 or 0x58 or 0x59 or 0x5a or 0x67 && S3LogLeft-- > 0) Console.Error.WriteLine($"s3log: CR{i:X2}={v:X2} at {LogWhere?.Invoke()}");
         switch (i)
         {
             // CR6A (when non-zero) overrides the old CR35 / CR51 bank fields; a zero CR6A leaves them in charge
@@ -252,8 +258,15 @@ public sealed class S3Trio64
     }
 
     /// <summary>Back to plain VGA (a standard BIOS mode set).</summary>
+    /// <summary>Diagnostics (X86_S3LOG=1, stderr): the LFB / MMIO / mode CR writes and the BIOS mode sets, the first 2000.</summary>
+    /// <summary>X86_S3PCIBUS=1: CR36 reports the PCI bus (1Ah) instead of VL-bus (19h). Opt-in (it changes what Win98's driver picks at boot).</summary>
+    public static readonly bool PciBus = Environment.GetEnvironmentVariable("X86_S3PCIBUS") == "1";
+    public static readonly bool LogCr = Environment.GetEnvironmentVariable("X86_S3LOG") == "1";
+    public static Func<string>? LogWhere;
+    public static int S3LogLeft = int.TryParse(Environment.GetEnvironmentVariable("X86_S3LOGN"), out var n) ? n : 2000;
     public void LeaveEnhanced()
     {
+        if (LogCr && S3LogLeft-- > 0) Console.Error.WriteLine($"s3log: LeaveEnhanced (BIOS mode set), CR58 was {_v.Cr[0x58]:X2}");
         Dispi[4] = 0; SyncDac8();                         // a BIOS mode set also turns the DISPI mode off (as the Bochs VGA BIOS does)
         var cr = _v.Cr;
         cr[0x31] = 0; cr[0x35] = 0; cr[0x51] = 0; cr[0x53] = 0; cr[0x58] = 0; cr[0x5d] = 0; cr[0x5e] = 0; cr[0x67] = 0; cr[0x69] = 0; cr[0x6a] = 0;
