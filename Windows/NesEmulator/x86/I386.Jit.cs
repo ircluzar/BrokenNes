@@ -850,6 +850,9 @@ public sealed partial class I386
     /// <summary>The .NET JIT gives up its optimiser for a method over one of its limits. The one that bites here is 2000 basic blocks (X86_JITOPT, I386.JitOpt.cs,
     /// AoE + StarCraft 2026-12-11: every method up to 37.7 KB of IL was optimised, every one from 37.9 KB on was not: twice the native bytes per guest instruction).
     /// X86_JITILMAX: the IL bytes a region may have (0 = any); one over it loses the instructions found last until it fits.</summary>
+    /// <summary>X86_COLDTAIL=1 (layout lane x86c2, opt-in, exact: only the IL order changes): the not-RAM slow paths of compiled loads and stores
+    /// are emitted after the method's last block instead of inline, so the hot path falls straight through and RyuJIT lays the calls out cold.</summary>
+    private static readonly bool ColdTail = Environment.GetEnvironmentVariable("X86_COLDTAIL") == "1";
     private static readonly int JitIlMax = int.TryParse(Environment.GetEnvironmentVariable("X86_JITILMAX"), out int jim) ? jim : 36000;
     public static long JitShrunk;
     private JitFn EmitFit(JitCode code, uint[] order, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, int[]? xc, SuperInfo? sup)
@@ -1079,6 +1082,7 @@ public sealed partial class I386
             if (tlbRH != null) { Ld(tlbR); I4(16 * TlbSize); Op(OpCodes.Conv_U); Op(OpCodes.Add); Stl(tlbRH); Ld(tlbW); I4(16 * TlbSize); Op(OpCodes.Conv_U); Op(OpCodes.Add); Stl(tlbWH!); }
         }
 
+        var coldTail = ColdTail ? new List<Action>() : null;   // X86_COLDTAIL: deferred slow paths (each ends with its own Br back)
         void Call(string name) => il.Emit(OpCodes.Call, mm[name]);
         void Ld0() => il.Emit(OpCodes.Ldarg_0);
         void I4(int v) => il.Emit(OpCodes.Ldc_I4, v);
@@ -1151,6 +1155,12 @@ public sealed partial class I386
             if (bits != 8) il.Emit(OpCodes.Unaligned, (byte)1);
             Op(bits == 8 ? OpCodes.Ldind_U1 : bits == 16 ? OpCodes.Ldind_U2 : OpCodes.Ldind_U4);
             Stl(V); il.Emit(OpCodes.Br, done);
+            if (coldTail != null)
+            {
+                var a0 = addr; bool p0 = pg;
+                coldTail.Add(() => { il.MarkLabel(slow); Ld0(); I4(bits); Ld(a0); Call(p0 ? "JRdLin" : "JRdSlow"); Stl(V); il.Emit(OpCodes.Br, done); });
+                il.MarkLabel(done); return;
+            }
             il.MarkLabel(slow);
             Ld0(); I4(bits); Ld(addr); Call(pg ? "JRdLin" : "JRdSlow"); Stl(V);
             il.MarkLabel(done);
@@ -1187,6 +1197,12 @@ public sealed partial class I386
             else il.Emit(OpCodes.Brfalse, done);
             Ld0(); Ld(phys); I4(bits / 8); Call("CodeWrite"); if (smc != null) { I4(1); Stl(smc); }
             il.Emit(OpCodes.Br, done);
+            if (coldTail != null)
+            {
+                var a0 = addr; var v0 = val; var s0 = smc; bool p0 = pg, n0 = sup == null;
+                coldTail.Add(() => { il.MarkLabel(slow); Ld0(); I4(bits); Ld(a0); Ld(v0); Call(p0 ? "JWrLin" : "JWrSlow"); if (s0 != null && n0) { I4(1); Stl(s0); } il.Emit(OpCodes.Br, done); });
+                il.MarkLabel(done); return;
+            }
             il.MarkLabel(slow);
             Ld0(); I4(bits); Ld(addr); Ld(val); Call(pg ? "JWrLin" : "JWrSlow");
             if (smc != null && sup == null) { I4(1); Stl(smc); }   // (M6-1: not RAM or split: the full after-store check)
@@ -2283,6 +2299,7 @@ public sealed partial class I386
             il.MarkLabel(sharedLeave);
             Ld0(); Ld(ip0); Ld(xOff); Op(OpCodes.Add); Ld(ip0); Ld(xNext!); Op(OpCodes.Add); Ld(cyc); Ld(st); Call("JExitLink"); il.Emit(OpCodes.Ret);
         }
+        if (coldTail != null) foreach (var ct in coldTail) ct();   // (after every Ret / Br: never fallen into)
         if (n > 0) { System.Threading.Interlocked.Add(ref JitIlKind[62], il.ILOffset - ilK0); System.Threading.Interlocked.Increment(ref JitIlKindN[62]); }
         ilBytes = il.ILOffset;
         System.Threading.Interlocked.Add(ref JitIlBytes, il.ILOffset);
