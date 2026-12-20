@@ -25,17 +25,30 @@ internal static class X86SuperbCli
         Code = 0x40000, Twin = 0x80000, Data = 0xC0000, Main = 0x30000, Stack = 0x38000;
     private const int CodePages = 14, DataPages = 12;
 
+    /// <summary>X86_SUPERDEV=1 (WALL item 1, the device-page twin arm): two data pages are mapped under paging onto device memory, one in the VGA
+    /// window (0xA0000) and one in the high LFB range (0xE0000000). The device keeps its own bytes and counts every access; a read returns its
+    /// byte mixed with the access count, so a JIT that drops, repeats, reorders or splits a device access differently from the interpreter shows.</summary>
+    private static readonly bool Dev = Environment.GetEnvironmentVariable("X86_SUPERDEV") == "1";
     private sealed class Bus : IX86Bus
     {
         public byte In8(int port) => 0xff; public void Out8(int port, byte v) { }
         public ushort In16(int port) => 0xffff; public void Out16(int port, ushort v) { }
         public uint In32(int port) => 0xffffffff; public void Out32(int port, uint v) { }
-        public bool MapsIoMem => false;
-        public byte MemRead8(uint a) => 0; public void MemWrite8(uint a, byte v) { }
-        public ushort MemRead16(uint a) => 0; public void MemWrite16(uint a, ushort v) { }
-        public uint MemRead32(uint a) => 0; public void MemWrite32(uint a, uint v) { }
+        public bool MapsIoMem => Dev;
+        public readonly byte[] D = new byte[0x2000]; public long N; public ulong H = 1469598103934665603;
+        private int Ix(uint a) => (a >= 0xe0000000 ? 0x1000 : 0) + (int)(a & 0xfff);
+        private void Mix(uint a, uint v, int k) { N++; H = (H ^ a ^ (ulong)v << 32 ^ (ulong)k << 60) * 1099511628211; }
+        public byte MemRead8(uint a) { Mix(a, 0, 1); return (byte)(D[Ix(a)] ^ (byte)N); }
+        public void MemWrite8(uint a, byte v) { Mix(a, v, 2); D[Ix(a)] = v; }
+        public ushort MemRead16(uint a) => (ushort)(MemRead8(a) | MemRead8(a + 1) << 8);
+        public void MemWrite16(uint a, ushort v) { MemWrite8(a, (byte)v); MemWrite8(a + 1, (byte)(v >> 8)); }
+        public uint MemRead32(uint a) => (uint)(MemRead16(a) | MemRead16(a + 2) << 16);
+        public void MemWrite32(uint a, uint v) { MemWrite16(a, (ushort)v); MemWrite16(a + 2, (ushort)(v >> 16)); }
         public int AckIrq() => 0x20;
     }
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<I386, Bus> Buses = new();
+    private static I386 NewCpu(Bus? bus = null) { bus ??= new Bus(); var c = new I386(CpuModel.PentiumMmx, Mem, bus); Buses.Add(c, bus); return c; }
+    internal static long DevAccesses;
 
     private sealed class Asm
     {
@@ -103,6 +116,7 @@ internal static class X86SuperbCli
         bool on = Environment.GetEnvironmentVariable("X86_SUPERB") == "1";
         if (on && (regions == 0 || calls == 0 || rets == 0)) { Console.WriteLine("superbfuzz: DIFF no superblock was made"); bad++; }
         if (Ahead) { Console.WriteLine($"superbfuzz: hot lists: {AhStat.loads} loads, {AhStat.posted} regions compiled ahead, {AhStat.late} at a later visit, {AhStat.waiting} without their bytes at the load"); if (AhStat.posted == 0) { Console.WriteLine("superbfuzz: DIFF no region was compiled ahead"); bad++; } }
+        if (Dev) { Console.WriteLine($"superbfuzz: device pages on, device accesses {DevAccesses}"); if (DevAccesses == 0) { Console.WriteLine("superbfuzz: DIFF no device access"); bad++; } }
         return bad == 0 ? 0 : 1;
     }
     private static readonly bool Ahead = Environment.GetEnvironmentVariable("X86_AHEAD") is { Length: > 0 };
@@ -110,7 +124,7 @@ internal static class X86SuperbCli
     /// <summary>The same machine in a new core, from its saved state (both cores: a load drops the TLB).</summary>
     private static I386 Reload(I386 from, byte[] buf, int len, bool interp)
     {
-        var c = new I386(CpuModel.PentiumMmx, Mem, new Bus()); if (interp) c.InterpretOnly();
+        var c = NewCpu(Buses.TryGetValue(from, out var fb) ? fb : null); if (interp) c.InterpretOnly();
         using (var r = new BinaryReader(new MemoryStream(buf, 0, len))) c.LoadState(r);
         if (interp) return c;
         from.AheadSaved(); I386.AheadFlush(); c.AheadLoaded();
@@ -120,7 +134,7 @@ internal static class X86SuperbCli
 
     private static (bool ok, I386 cpu) Case(int seed, int batches)
     {
-        var a = new I386(CpuModel.PentiumMmx, Mem, new Bus()); var b = new I386(CpuModel.PentiumMmx, Mem, new Bus());
+        var a = NewCpu(); var b = NewCpu();
         b.InterpretOnly();
         var rng = new Random(7000 + seed);
         Build(rng, seed, a); 
@@ -136,14 +150,18 @@ internal static class X86SuperbCli
             try { a.Step(len); } catch (Exception e) { ea = e.GetType().Name + " " + e.Message; }
             try { b.Step(len); } catch (Exception e) { eb = e.GetType().Name + " " + e.Message; }
             int la = Save(a, sa), lb = Save(b, sb);
-            if (ea != eb || la != lb || !sa.AsSpan(0, la).SequenceEqual(sb.AsSpan(0, lb)))
+            Buses.TryGetValue(a, out var ba); Buses.TryGetValue(b, out var bb);
+            bool devDiff = Dev && (ba!.N != bb!.N || ba.H != bb.H);
+            if (ea != eb || la != lb || devDiff || !sa.AsSpan(0, la).SequenceEqual(sb.AsSpan(0, lb)))
             {
                 Console.WriteLine($"DIFF seed {seed} batch {n} len {len}: {ea} | {eb} ip {a.Ip:X8}/{b.Ip:X8} next {a.NextIp:X8}/{b.NextIp:X8} clock {a.Cycle}/{b.Cycle} cr2 {a.Cr2:X8}/{b.Cr2:X8} exc {a.Excno}/{b.Excno} regs {string.Join(",", a.R.Select(x => x.ToString("X8")))} / {string.Join(",", b.R.Select(x => x.ToString("X8")))} mem {FirstDiff(a.Mem, b.Mem):X}");
+                if (devDiff) Console.WriteLine($"DIFF seed {seed} batch {n}: device accesses {ba!.N}/{bb!.N} hash {ba.H:X16}/{bb.H:X16}");
                 return (false, a);
             }
             if (ea != null || a.Halt) { Console.WriteLine($"DIFF seed {seed} batch {n}: the guest stopped ({ea ?? "halt"}) ip {a.Ip:X8}"); return (false, a); }
             if (Ahead && n % (batches / 4) == batches / 4 - 1 && n + 1 < batches) { a = Reload(a, sa, la, false); b = Reload(b, sb, lb, true); }
         }
+        if (Dev && Buses.TryGetValue(a, out var bd)) DevAccesses += bd.N;
         return (true, a);
     }
     private static int FirstDiff(byte[] x, byte[] y) { for (int i = 0; i < x.Length; i++) if (x[i] != y[i]) return i; return -1; }
@@ -346,6 +364,7 @@ internal static class X86SuperbCli
         h.Put(m);
         P32(patchFix, PhysOf(pf));
         for (uint i = 0; i < DataPages * 0x1000 / 4; i++) P32(Data + i * 4, (uint)rng.Next());
+        if (Dev) { P32(Pt + ((Data >> 12) + DataPages - 3) * 4, 0xA0000 | 7); P32(Pt + ((Data >> 12) + DataPages - 2) * 4, 0xE0000000 | 7); }   // (X86_SUPERDEV: the PTE address is kept by every service, they only flip bits)
 
         // ---- start: tables, paging + WP, then the loop in the test's ring: call random functions, an unmap now and then
         uint sp = stackOnCode ? 0x400000 + (uint)stkPg * 0x1000 + 0xA90 : Stack - (uint)rng.Next(3) * 4;   // (its line is marked when that function compiles)
