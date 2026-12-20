@@ -1220,3 +1220,43 @@ public interface IConsoleSession : IDisposable
     /// </summary>
     byte[] SaveStatePayload() => ConsoleStateFile.PayloadOf(SaveState());
 }
+
+/// <summary>
+/// One-click core presets for the three slots (2026-12-20, the Lite low-power lane; the desktop has the same entries, Lite aligns to it).
+/// Full = every console's stock cores. Low-power = the NES's cheap set from the Lite core matrix (C:/BrokenNes-work/litecores/REPORT.md): CPU BAT_NOFR + PPU NOFR + APU FIX,
+/// about 1.9x faster than FIX/FIX/FIX (SMB1 and Battletoads identical, Kirby 1.85% of pixels off); every other console keeps its stock cores (nothing cheaper is good enough there).
+/// </summary>
+public static class CorePresets
+{
+    public const string Full = "Full", LowPower = "Low-power";
+    public static readonly string[] All = { Full, LowPower };
+
+    public static string Tip(string preset) => preset == LowPower
+        ? "NES: CPU BAT_NOFR + PPU NOFR + APU FIX (about 1.9x faster than FIX, small mid-frame differences). Other consoles: their stock cores."
+        : "Every console's stock cores (NES: FIX / FIX / FIX).";
+
+    /// <summary>The (cpu, ppu, apu) a preset picks for a console.</summary>
+    public static (string Cpu, string Ppu, string Apu) Cores(ConsoleKind console, string preset)
+    {
+        if (preset == LowPower && console == ConsoleKind.Nes) return ("BAT_NOFR", "NOFR", "FIX");
+        return (CoreCatalog.Default(console, CoreSlot.Cpu), CoreCatalog.Default(console, CoreSlot.Ppu), CoreCatalog.Default(console, CoreSlot.Apu));
+    }
+
+    public static string Core(ConsoleKind console, string preset, CoreSlot slot)
+    {
+        var c = Cores(console, preset);
+        return slot switch { CoreSlot.Cpu => c.Cpu, CoreSlot.Ppu => c.Ppu, _ => c.Apu };
+    }
+
+    /// <summary>The preset the three current cores match (off the NES both presets are the stock cores: Full), or null.</summary>
+    public static string? Match(ConsoleKind console, string cpu, string ppu, string apu)
+    {
+        foreach (var p in console == ConsoleKind.Nes ? All : new[] { Full })
+        {
+            var c = Cores(console, p);
+            if (string.Equals(c.Cpu, cpu, StringComparison.OrdinalIgnoreCase) && string.Equals(c.Ppu, ppu, StringComparison.OrdinalIgnoreCase) && string.Equals(c.Apu, apu, StringComparison.OrdinalIgnoreCase))
+                return p;
+        }
+        return null;
+    }
+}

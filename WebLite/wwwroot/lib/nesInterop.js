@@ -1081,6 +1081,7 @@ window.nesInterop = {
         this._skipsThisBurst = 0;
         this._frameAccumMs = 0;
         const token = this._loopToken;
+        if (this.fastLoopWanted()) this._armFastLoop(dotNetRef, token);
         const step = async (ts) => {
             // Abort if loop stopped or a newer loop superseded this one
             if (!this._loopActive || token !== this._loopToken) return;
@@ -1108,7 +1109,10 @@ window.nesInterop = {
             this._frameAccumMs -= targetMs;
             const behind = this._frameAccumMs > targetMs * 0.5;
 
-            if (this._dotNetRef) {
+            if (this._dotNetRef && this._fast && this._fast.ready && this._fast.token === token) {
+                // the fast loop (Emulator.FastLoop.cs): one synchronous wasm call, picture and sound read in place from the heap
+                try { this._fastStep(behind); } catch (e) { console.warn('[fast loop] off:', e); this._fast = null; }
+            } else if (this._dotNetRef) {
                 try {
                     // Single-crossing per frame: get payload from .NET and present locally
                     const r = await this._dotNetRef.invokeMethodAsync('FrameTick');
@@ -1139,6 +1143,47 @@ window.nesInterop = {
             this._rafId = requestAnimationFrame(step);
         };
         this._rafId = requestAnimationFrame(step);
+    },
+
+    // ---- the fast loop switch (2026-12-20, lane lite-lowpower): ?loop=fast or localStorage bn_fastLoop=1 (setFastLoop) ----
+    _fast: null,
+    fastLoopWanted: function () {
+        try {
+            const q = new URLSearchParams(location.search).get('loop');
+            if (q === 'fast') return true; if (q === 'classic') return false;
+            return localStorage.getItem('bn_fastLoop') === '1';
+        } catch { return false; }
+    },
+    setFastLoop: function (on) { try { localStorage.setItem('bn_fastLoop', on ? '1' : '0'); } catch {} return on ? 1 : 0; },
+    _armFastLoop: async function (dotNetRef, token) {
+        try {
+            const rt = (globalThis.Blazor && Blazor.runtime) || (globalThis.getDotnetRuntime && await globalThis.getDotnetRuntime(0));
+            if (!rt || !rt.getAssemblyExports) throw new Error('no dotnet runtime API');
+            const ex = await rt.getAssemblyExports('BrokenNesLite.dll');
+            const L = ex.BrokenNes.LiteFastLoop;
+            await dotNetRef.invokeMethodAsync('ArmFastLoop');
+            if (token !== this._loopToken) return;
+            this._fast = { ready: true, token, tick: L.Tick, info: L.Info, rt, skips: 0 };
+            console.log('[NES] fast frame loop on');
+        } catch (e) { console.warn('[fast loop] unavailable, classic loop kept:', e); this._fast = null; }
+    },
+    _fastStep: function (behind) {
+        const f = this._fast;
+        const flags = f.tick();
+        if (flags <= 0) return;
+        const heap = f.rt.localHeapViewU8();
+        let audio = null, sr = 0;
+        if (flags & 2) {
+            const p = f.info(4), n = f.info(5); sr = f.info(6) || 44100;
+            audio = new Float32Array(heap.buffer, p, n).slice();   // small (one frame), copied: playback keeps it past the next tick
+        }
+        const canSkip = this._frameSkipEnabled && behind && (f.skips < this._maxFrameSkips);
+        if (audio) this.presentFrame('nes-canvas', null, audio, sr);
+        if ((flags & 1) && !canSkip) {
+            const w = f.info(1), h = f.info(2), aw = f.info(3);
+            this.drawFrame('nes-canvas', new Uint8Array(heap.buffer, f.info(0), w * h * 4), w, h, aw);   // drawn now, while the view is valid
+        }
+        if (canSkip) f.skips++; else f.skips = 0;
     },
 
     stopEmulationLoop: function () {

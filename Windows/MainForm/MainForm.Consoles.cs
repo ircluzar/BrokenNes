@@ -42,6 +42,21 @@ namespace BrokenNes.Windows
             return CoreCatalog.Resolve(console, slot, stored);
         }
 
+        /// <summary>Sets all three slots to a <see cref="CorePresets"/> preset (the core menus' "Preset" rows).</summary>
+        private void ApplyCorePreset(ConsoleKind console, string preset)
+        {
+            var c = CorePresets.Cores(console, preset);
+            if (console != ConsoleKind.Nes)
+            {
+                foreach (var (slot, id) in new[] { (CoreSlot.Cpu, c.Cpu), (CoreSlot.Ppu, c.Ppu), (CoreSlot.Apu, c.Apu) })
+                    if (!SelectedCore(console, slot).Equals(id, StringComparison.OrdinalIgnoreCase)) SetConsoleCore(console, slot, id);
+                return;
+            }
+            if (!config.SelectedCpuCore.Equals(c.Cpu, StringComparison.OrdinalIgnoreCase)) SetCpuCore(c.Cpu);
+            if (!config.SelectedPpuCore.Equals(c.Ppu, StringComparison.OrdinalIgnoreCase)) SetPpuCore(c.Ppu);
+            if (!config.SelectedApuCore.Equals(c.Apu, StringComparison.OrdinalIgnoreCase)) SetApuCore(c.Apu);
+        }
+
         /// <summary>A SNES / Game Boy core pick: stored for that console and hot-swapped into the running game, like the
         /// NES's (the session carries memory, picture and sound state over).</summary>
         private void SetConsoleCore(ConsoleKind console, CoreSlot slot, string id)
@@ -1149,6 +1164,21 @@ namespace BrokenNes.Windows
             var head = new ToolStripMenuItem("Current: " + (now != null ? Short(now) + Where(now) : current)) { Font = bold, Enabled = false };
             if (now != null) head.ToolTipText = console != ConsoleKind.Nes ? CoreCatalog.Tip(console, slot, now) : now.Label;
             menu.DropDownItems.Add(head);
+
+            // core presets (2026-12-20): all three slots in one click. Low-power = the NES's cheap set (BAT_NOFR / NOFR / FIX); other consoles keep their stock cores. Lite has the same rows.
+            var presets = new ToolStripMenuItem("Preset");
+            string cpuNow = console == ConsoleKind.Nes ? config.SelectedCpuCore : SelectedCore(console, CoreSlot.Cpu);
+            string ppuNow = console == ConsoleKind.Nes ? config.SelectedPpuCore : SelectedCore(console, CoreSlot.Ppu);
+            string apuNow = console == ConsoleKind.Nes ? config.SelectedApuCore : SelectedCore(console, CoreSlot.Apu);
+            string? presetNow = CorePresets.Match(console, cpuNow, ppuNow, apuNow);
+            foreach (var p in CorePresets.All)
+            {
+                string preset = p;
+                var c = CorePresets.Cores(console, preset);
+                bool ok = console != ConsoleKind.Nes || (IsCpuCoreUnlocked(c.Cpu, progressionSave) && IsPpuCoreUnlocked(c.Ppu, progressionSave) && IsApuCoreUnlocked(c.Apu, progressionSave));
+                presets.DropDownItems.Add(new ToolStripMenuItem(ok ? preset : preset + " [Locked]", null, (s, e) => ApplyCorePreset(console, preset)) { Checked = preset == presetNow, Enabled = ok, ToolTipText = CorePresets.Tip(preset) });
+            }
+            menu.DropDownItems.Add(presets);
 
             // its enhancements: the current chip's enhanced chips (off = the stock chip), greyed out when it has none
             var enhancements = new ToolStripMenuItem("Enhancements");
