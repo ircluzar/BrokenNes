@@ -48,6 +48,7 @@ namespace cor64.Mips.R4300I
             if (gameCode == null || gameCode.Length < 3) return false;
             var id = gameCode.Substring(1, 2);
             if (s_Cat7Rt && id == "RT") return true; // [climb4 speed_cat7] opt-in
+            if (SlowPollFor(id)) return true; // [n64slow] opt-in
             return cor64.Session.GameDb.Has(cor64.Session.GameDb.Setting.PollSkip, id); // rows gated by COR64_* flags (GameDb.cs)
         }
         static readonly bool s_PollDbg = Environment.GetEnvironmentVariable("COR64_POLL_DEBUG") == "1"; static readonly int s_PollDbgMax = int.TryParse(Environment.GetEnvironmentVariable("COR64_POLL_DEBUG_MAX"), out var pdm) ? pdm : 6;
@@ -64,8 +65,15 @@ namespace cor64.Mips.R4300I
             if (s_Spd2LongEnv == "all") return true;
             var id = gameCode.Substring(1, 2);
             if (s_Cat7Rt && id == "RT") return true; // [climb4 speed_cat7]
+            if (SlowPollFor(id)) return true; // [n64slow] opt-in
             return cor64.Session.GameDb.Has(cor64.Session.GameDb.Setting.PollLong, id);
         }
+        // [n64slow] COR64_SLOWPOLL=1 (opt-in, default off): the SPDPOLL1 skip with the SPDPOLL2_LONG limits for the carts the
+        // 2026-12-19 slow-game profile (C:/BrokenNes-work/n64slow/CAUSES.md, cause 3) found spinning in poll loops the idle
+        // detector misses. The skip is exact (video/audio hashes must match stepping); IDs measured in n64slow/fx.
+        static readonly bool s_SlowPoll = Environment.GetEnvironmentVariable("COR64_SLOWPOLL") == "1";
+        static readonly string[] s_SlowPollIds = { "BQ", "TS" }; // SAPPHIRE 1800 VI: BattleTanx GA 266->328% (+23%), Centre Court Tennis 206->263% (+27%), hashes identical; Virtual Chess 64 was noise (+4%/-2%)
+        static bool SlowPollFor(string id) => s_SlowPoll && Array.IndexOf(s_SlowPollIds, id) >= 0;
         static readonly int s_Spd2KMaxE = int.TryParse(Environment.GetEnvironmentVariable("COR64_SPDPOLL2_KMAX"), out var km) ? km : 0;
         static readonly int s_Spd2SMaxE = int.TryParse(Environment.GetEnvironmentVariable("COR64_SPDPOLL2_SMAX"), out var sm) ? sm : 0;
         static readonly int s_Spd2WMaxE = int.TryParse(Environment.GetEnvironmentVariable("COR64_SPDPOLL2_WMAX"), out var wm) ? wm : 0;
