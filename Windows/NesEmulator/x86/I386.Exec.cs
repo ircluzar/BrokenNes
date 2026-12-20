@@ -79,11 +79,11 @@ public sealed partial class I386
             uint b1;
             uint laddr = SegBase[SEG_CS] + Ip;
             if (IPageLink && ((ulong)laddr ^ _ifLaddr) >= 4096 - 16) LinkPage(laddr, Ip);   // X86_IPAGE=1: a TLB hit caches the fetch page without the full translation
-            if (((ulong)laddr ^ _ifLaddr) < 4096 - 16)
+            if (((ulong)laddr ^ _ifLaddr) < 4096 - 16 && !LimNear(Ip))
             {
                 uint paddr = _ifXaddr ^ laddr;
                 if (IdleProf) _profPa = paddr;
-                if (jit && JitOn && !_interp && !(_seqArm && paddr == _ifPaddr && JitSeqSkip))
+                if (jit && JitOn && !_interp && !(_seqArm && paddr == _ifPaddr && JitSeqSkip) && !LimPage(Ip, laddr))
                 {
                     // a compiled block from here (I386.Jit.cs), else interpret this instruction
                     _seqArm = false;
@@ -106,11 +106,11 @@ public sealed partial class I386
                 // from here can run now (before, the target's first instruction was always interpreted and its block never entered)
                 // and the rest of this instruction fetches from the cached page like the fast path (also without the JIT, so the
                 // interpreter folds CMP + Jcc here exactly as a compiled block entered here does: JIT and X86_NOJIT stay step-for-step equal)
-                if (!NoPageMissJit && ((ulong)laddr ^ _ifLaddr) < 4096 - 16)
+                if (!NoPageMissJit && ((ulong)laddr ^ _ifLaddr) < 4096 - 16 && !LimNear(Ip))
                 {
                     uint paddr = _ifXaddr ^ laddr;
                     if (IdleProf) _profPa = paddr;
-                    if (jit && JitOn && !_interp)
+                    if (jit && JitOn && !_interp && !LimPage(Ip, laddr))
                     {
                         _seqArm = false;
                         int rc = JitTry(paddr);
