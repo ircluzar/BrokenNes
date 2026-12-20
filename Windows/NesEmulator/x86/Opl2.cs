@@ -735,7 +735,8 @@ public sealed partial class Opl2
         // X86_OPLLOADX (x86wall stability, 2026-12-19): Prepare() is not a pure cache rebuild: it clocks the key state (an attack starts) and clears the CSM
         // key-on, which the live machine only does at its next prepare. A loaded run then keyed different operators than the live one (AoE st_a23 3000+3000 vs
         // 6000: 12 bytes of operator state differ). With the switch the state carries the active mask and the load rebuilds only the operator caches.
-        if (exact && _alt == null) { foreach (var o in _ops) CacheOperator(o); _activeChannels = (pc >> 25 & 0x7f) | (pc >> 13 & 3) << 7; }
+        // (2026-12-20 r4: the saved mask is restored with an alternative engine too: its ymfm core stays as saved, and dropping the mask failed --x86engines)
+        if (exact) { if (_alt == null) foreach (var o in _ops) CacheOperator(o); _activeChannels = (pc >> 25 & 0x7f) | (pc >> 13 & 3) << 7; }
         else if (_alt == null) for (int c = 0; c < 9; c++) { bool a = Prepare(_ch[c].Op0); a |= Prepare(_ch[c].Op1); if (a) _activeChannels |= 1u << c; }   // (an alternative engine draws the sound: the ymfm core stays as saved)
         _modifiedChannels = modified;
         _out.Clear();
