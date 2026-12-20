@@ -27,6 +27,15 @@
             }
             <div class="cm-current" id="cm-current" title="@(now != null ? Tip(now) : current)">Current: @(now != null ? CoreCatalog.MenuLabel(now) + Where(now) : current)</div>
 
+            @* core presets (2026-12-20, as the desktop's "Preset" rows): all three slots at once. Low-power = the NES's cheap set (BAT_NOFR / NOFR / FIX), stock cores elsewhere *@
+            <div class="cm-h">Preset</div>
+            @{ var presetNow = CorePresets.Match(console, Now(CoreSlot.Cpu), Now(CoreSlot.Ppu), Now(CoreSlot.Apu)); }
+            @foreach (var p in CorePresets.All)
+            {
+                string preset = p;
+                <button type="button" class="cm-row @(preset == presetNow ? "cm-on" : "")" title="@CorePresets.Tip(preset)" data-preset="@preset" @onclick="(() => ApplyPreset(preset))">@preset</button>
+            }
+
             <details class="cm-fold" id="cm-enh" open="@(hasEnh && enhOpen)">
                 <summary class="@(hasEnh ? "" : "cm-disabled")" @onclick:preventDefault="@(!hasEnh)">@(hasEnh ? "Enhancements" : "Enhancements (none for this chip)")</summary>
                 @if (baseOpt != null && variants.Count > 0)
@@ -145,6 +154,27 @@
             case CoreSlot.Cpu: await Emu.SetCpuCorePublic(id); break;
             case CoreSlot.Ppu: await Emu.SetPpuCorePublic(id); break;
             default: await Emu.SetApuCorePublic(id); break;
+        }
+        await Close();
+    }
+
+    private string Now(CoreSlot slot) => console == ConsoleKind.Nes
+        ? (slot switch { CoreSlot.Cpu => Emu.Controller.CpuCoreSel, CoreSlot.Ppu => Emu.Controller.PpuCoreSel, _ => Emu.Controller.ApuCoreSel }) ?? "FIX"
+        : Emu.ConsoleCore(console, slot);
+
+    private async Task ApplyPreset(string preset)
+    {
+        var c = CorePresets.Cores(console, preset);
+        foreach (var (slot, id) in new[] { (CoreSlot.Cpu, c.Cpu), (CoreSlot.Ppu, c.Ppu), (CoreSlot.Apu, c.Apu) })
+        {
+            if (Is(Now(slot), id)) continue;
+            if (console != ConsoleKind.Nes) await Emu.SetConsoleCoreAsync(slot, id);
+            else switch (slot)
+            {
+                case CoreSlot.Cpu: await Emu.SetCpuCorePublic(id); break;
+                case CoreSlot.Ppu: await Emu.SetPpuCorePublic(id); break;
+                default: await Emu.SetApuCorePublic(id); break;
+            }
         }
         await Close();
     }
