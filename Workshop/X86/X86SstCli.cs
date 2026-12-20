@@ -97,7 +97,8 @@ internal static class X86SstCli
                 failsByKind[kind] = failsByKind.GetValueOrDefault(kind) + 1;
                 if (shown++ < show) report.AppendLine($"    {id} #{n - 1} [{t.Name}] bytes {Convert.ToHexString(t.Bytes)}{(t.Excp >= 0 ? $" exc {t.Excp}" : "")}: {why}"
                     + (detail ? "  init " + string.Join(" ", t.Init.Regs.Select(kv => $"{kv.Key}={kv.Value:X}")) + "  final " + string.Join(" ", t.Fina.Regs.Select(kv => $"{kv.Key}={kv.Value:X}"))
-                        + "  ram " + string.Join(" ", t.Fina.Ram.Select(r => $"{r.Item1:X}:{t.Init.Ram.FirstOrDefault(q => q.Item1 == r.Item1).Item2:X2}>{r.Item2:X2}")) : ""));
+                        + "  ram " + string.Join(" ", t.Fina.Ram.Select(r => $"{r.Item1:X}:{t.Init.Ram.FirstOrDefault(q => q.Item1 == r.Item1).Item2:X2}>{r.Item2:X2}"))
+                        + $"  ours cs={cpu.SegSel[I386.SEG_CS]:X} eip={cpu.NextIp:X} esp={cpu.R[4]:X} halt={cpu.Halt}" : ""));
             }
             total += n; pass += ok;
             if (ok != n) filesFail++;

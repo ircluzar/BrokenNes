@@ -108,9 +108,9 @@ public sealed partial class I386
     /// <remarks>Default ON (round 4, DIAMOND 6 interleaved rounds: AoE -1.8%, StarCraft -0.1% (noise), hashes identical); X86_M7LO=0 = the old form.</remarks>
     /// <summary>X86_ACCFIX=1 (x86r-accuracy, default off): 386EX-measured corner cases from SingleStepTests (rotate OF at count = k*width, 16-bit SHLD/SHRD count 17-31, ...).</summary>
     internal static readonly bool AccFix = Environment.GetEnvironmentVariable("X86_ACCFIX") != "0";   // default ON since x86c-accuracy (X86_ACCFIX=0 = the old behaviour)
-    /// <summary>X86_ACCFIXMASK (hex, default 2F): which X86_ACCFIX parts - 20 m16:16 pair wraps at 64 KB, 1 rotates, 2 SHLD/SHRD 16-bit, 4 #UD forms, 8 byte SHL/SHR CF, 10 CS-limit fetch cache (opt-in: it changes the AoE 300-frame savestate, cause not yet proven benign).</summary>
+    /// <summary>X86_ACCFIXMASK (hex, default 2F): which X86_ACCFIX parts - 40 IDIV byte negative-overflow alias (opt-in), 20 m16:16 pair wraps at 64 KB, 1 rotates, 2 SHLD/SHRD 16-bit, 4 #UD forms, 8 byte SHL/SHR CF, 10 CS-limit fetch cache (opt-in: it changes the AoE 300-frame savestate, cause not yet proven benign), 80 CS-limit check at the boundary only (x86r4-pushesp: the timing-keeping form of 10, see LimNear).</summary>
     private static readonly int AccMask = AccFix ? Convert.ToInt32(Environment.GetEnvironmentVariable("X86_ACCFIXMASK") ?? "2F", 16) : 0;
-    internal static readonly bool AccRot = (AccMask & 1) != 0, AccShd = (AccMask & 2) != 0, AccUd = (AccMask & 4) != 0, AccShb = (AccMask & 8) != 0, AccLim = (AccMask & 0x10) != 0, AccWrp = (AccMask & 0x20) != 0;
+    internal static readonly bool AccRot = (AccMask & 1) != 0, AccShd = (AccMask & 2) != 0, AccUd = (AccMask & 4) != 0, AccShb = (AccMask & 8) != 0, AccLim = (AccMask & 0x10) != 0, AccWrp = (AccMask & 0x20) != 0, AccIdv = (AccMask & 0x40) != 0, AccLimX = (AccMask & 0x80) != 0;
     internal static readonly bool M7Lo = Environment.GetEnvironmentVariable("X86_M7LO") != "0";
     private void TagClear(int e) { for (int h = 0; h < 8; h++) _tlbTag[e + h * TlbSize] = 0xffffffff; }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -666,10 +666,20 @@ public sealed partial class I386
 
     // ================= instruction fetch =================
 
+    /// <summary>X86_ACCFIXMASK part 80: the instruction at <paramref name="ip"/> starts within 15 bytes of the CS limit, so its bytes may run past it:
+    /// it is fetched byte by byte through Peek8's limit check (no cached fetch pointer, so no CMP/Jcc fold for it) and #GP comes before it runs.
+    /// Unlike part 10 the fetch page stays cached, so every other instruction on it steps (and folds) exactly as without the switch.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool LimNear(uint ip) => AccLimX && (ulong)ip + 15 > SegLimit[SEG_CS];
+    /// <summary>Part 80: the fetch page of <paramref name="laddr"/> (offset <paramref name="ip"/>) runs past the CS limit: no compiled block from it
+    /// (blocks do not check the CS limit; the compiled code steps exactly as the interpreter, so this costs speed only).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool LimPage(uint ip, uint laddr) => AccLimX && (ulong)ip + (4095 - (laddr & 4095)) > SegLimit[SEG_CS];
+
     private bool Peek8(out uint val)
     {
         uint laddr = SegBase[SEG_CS] + NextIp;
-        if (((ulong)laddr ^ _ifLaddr) < 4096) { val = U8(_ifXaddr ^ laddr); return true; }
+        if (((ulong)laddr ^ _ifLaddr) < 4096 && !(AccLimX && NextIp > SegLimit[SEG_CS])) { val = U8(_ifXaddr ^ laddr); return true; }
         val = 0;
         var res = new OptAddr();
         if (!Translate8r(ref res, SEG_CS, NextIp)) return false;
@@ -704,7 +714,7 @@ public sealed partial class I386
     private bool Fetch8pf(out uint val)
     {
         uint laddr = SegBase[SEG_CS] + NextIp;
-        if (((ulong)laddr ^ _ifLaddr) < 4096 - 16)
+        if (((ulong)laddr ^ _ifLaddr) < 4096 - 16 && !LimNear(NextIp))
         {
             uint paddr = _ifXaddr ^ laddr;
             val = U8(paddr);
@@ -729,7 +739,7 @@ public sealed partial class I386
     private bool Fetch16Slow(out uint val)
     {
         uint laddr = SegBase[SEG_CS] + NextIp;
-        if (((ulong)laddr ^ _ifLaddr) < 4095) val = U16(_ifXaddr ^ laddr);
+        if (((ulong)laddr ^ _ifLaddr) < 4095 && !(AccLimX && (ulong)NextIp + 1 > SegLimit[SEG_CS])) val = U16(_ifXaddr ^ laddr);
         else
         {
             var res = new OptAddr(); val = 0;
@@ -751,7 +761,7 @@ public sealed partial class I386
     private bool Fetch32Slow(out uint val)
     {
         uint laddr = SegBase[SEG_CS] + NextIp;
-        if (((ulong)laddr ^ _ifLaddr) < 4093) val = U32(_ifXaddr ^ laddr);
+        if (((ulong)laddr ^ _ifLaddr) < 4093 && !(AccLimX && (ulong)NextIp + 3 > SegLimit[SEG_CS])) val = U32(_ifXaddr ^ laddr);
         else
         {
             var res = new OptAddr(); val = 0;
