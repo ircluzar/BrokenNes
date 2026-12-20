@@ -818,6 +818,9 @@ public sealed partial class I386
 
     // ================= descriptors and segments =================
 
+    /// <summary>X86_FPDESC=1 (fast-paths lane, default off): a descriptor read translates its 8 bytes once instead of twice.</summary>
+    internal static readonly bool FpDesc = Environment.GetEnvironmentVariable("X86_FPDESC") == "1";
+
     private bool ReadDesc(uint sel, out uint w1, out uint w2, bool wantW1 = true)
     {
         w1 = w2 = 0;
@@ -828,6 +831,16 @@ public sealed partial class I386
         else { bas = GdtBase; limit = GdtLimit; }
         if (off + 7 > limit) return Throw(EX_GP, sel & ~3u);
         var m = new OptAddr();
+        uint la = bas + off;
+        if (FpDesc && !_dbData && (la & 0xfff) <= 0xff8)
+        {
+            // X86_FPDESC: both words sit on one page, so one translation covers them (the second one could only repeat it)
+            if (!TranslateLaddr(ref m, 1, la, 8, 0)) return false;
+            var m2 = m; m2.A1 = m.A1 + 4;
+            if (wantW1) w1 = Load32(ref m);
+            w2 = Load32(ref m2);
+            return true;
+        }
         if (wantW1)
         {
             if (!TranslateLaddr(ref m, 1, bas + off, 4, 0)) return false;
