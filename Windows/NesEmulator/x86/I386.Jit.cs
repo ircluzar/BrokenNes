@@ -580,7 +580,7 @@ public sealed partial class I386
     private void LPW(int i) { if (JitStats) LinkPageWhy[i]++; }
     private void LinkPage(uint laddr, uint ip)
     {
-        if ((Cr0 & CR0_PG) == 0) { LPW(0); return; } if ((laddr & 0xfff) >= 4096 - 16) { LPW(1); return; } if ((ulong)ip + 16 > SegLimit[SEG_CS]) { LPW(2); return; }
+        if ((Cr0 & CR0_PG) == 0) { LPW(0); return; } if ((laddr & 0xfff) >= 4096 - 16) { LPW(1); return; } if ((ulong)ip + 16 > SegLimit[SEG_CS] || (AccLim && (ulong)ip + (4095 - (laddr & 4095)) > SegLimit[SEG_CS])) { LPW(2); return; }
         uint lpg = laddr >> 12; int e = TlbIdx(lpg);
         if (_tlbLpgno[e] != lpg) { LPW(3); return; } if (PteLookup[_tlbLookup[e] * 4 + (Cpl == 3 ? 2 : 0)] != 0) { LPW(4); return; }   // (a read at this CPL: the page walk's own check)
         uint pa = _tlbXaddr[e] ^ laddr;

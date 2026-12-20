@@ -55,6 +55,7 @@ internal static class X86SstCli
         int max = int.Parse(Arg(args, "--max") ?? "0"), show = int.Parse(Arg(args, "--show") ?? "3");
         var only = Arg(args, "--only")?.Split(',').Select(s => s.ToUpperInvariant()).ToHashSet();
         string? outPath = Arg(args, "--out");
+        bool detail = args.Contains("--detail");   // failure lines also list the test's initial and final registers
 
         string testDir = Directory.Exists(Path.Combine(dir, "v1_ex_real_mode")) ? Path.Combine(dir, "v1_ex_real_mode")
             : Directory.Exists(Path.Combine(dir, "v2_binary")) ? Path.Combine(dir, "v2_binary") : dir;
@@ -94,7 +95,9 @@ internal static class X86SstCli
                 string kind = why.Split(' ')[0];
                 kinds[kind] = kinds.GetValueOrDefault(kind) + 1;
                 failsByKind[kind] = failsByKind.GetValueOrDefault(kind) + 1;
-                if (shown++ < show) report.AppendLine($"    {id} #{n - 1} [{t.Name}] bytes {Convert.ToHexString(t.Bytes)}{(t.Excp >= 0 ? $" exc {t.Excp}" : "")}: {why}");
+                if (shown++ < show) report.AppendLine($"    {id} #{n - 1} [{t.Name}] bytes {Convert.ToHexString(t.Bytes)}{(t.Excp >= 0 ? $" exc {t.Excp}" : "")}: {why}"
+                    + (detail ? "  init " + string.Join(" ", t.Init.Regs.Select(kv => $"{kv.Key}={kv.Value:X}")) + "  final " + string.Join(" ", t.Fina.Regs.Select(kv => $"{kv.Key}={kv.Value:X}"))
+                        + "  ram " + string.Join(" ", t.Fina.Ram.Select(r => $"{r.Item1:X}:{t.Init.Ram.FirstOrDefault(q => q.Item1 == r.Item1).Item2:X2}>{r.Item2:X2}")) : ""));
             }
             total += n; pass += ok;
             if (ok != n) filesFail++;
@@ -142,6 +145,11 @@ internal static class X86SstCli
         cpu.Step(1);
         string? why = null;
         uint ip = cpu.NextIp;
+        bool hltFetch = false;
+        if (!is8088 && !cpu.Halt && cpu.NextIp > cpu.SegLimit[I386.SEG_CS])
+        {   // the test's closing HLT lies past the CS limit (an instruction ending at FFFF): the 386 takes #GP fetching it, so run that fetch too
+            cpu.Step(1); ip = cpu.NextIp; hltFetch = true;
+        }
         if (!is8088 && !cpu.Halt) ip += 1;               // the HLT that ends every 386 test (already run when it sat in a MOV/POP SS shadow)
 
         // registers
@@ -173,7 +181,7 @@ internal static class X86SstCli
                     m = (byte)((a == t.ExcpFlagAddr ? fm : fm >> 8) & 0xff);
                 if ((ours & m) != (v & m)) { why = $"mem [{a:X}] {ours:X2} expected {v:X2}" + (t.Excp >= 0 && (a == t.ExcpFlagAddr || a == t.ExcpFlagAddr + 1) ? " (pushed flags)" : ""); break; }
             }
-        if (why == null && cpu.Model.Legacy && cpu.Cycle - c0 != (cpu.Halt ? 2 : 1))   // (a CPU model's Cycle counts its timing units: no one-step check) why = $"steps ran {cpu.Cycle - c0} instructions";
+        if (why == null && !hltFetch && cpu.Model.Legacy && cpu.Cycle - c0 != (cpu.Halt ? 2 : 1))   // (a CPU model's Cycle counts its timing units: no one-step check) why = $"steps ran {cpu.Cycle - c0} instructions";
 
         // clear what the test touched (the next test writes its own bytes; RAM is otherwise left as is to stay fast)
         foreach (var (a, _) in t.Init.Ram) cpu.Mem[a] = 0;

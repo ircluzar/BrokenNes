@@ -404,7 +404,8 @@ public sealed partial class I386
             if (a16) { e.Disp = U16(paddr + (uint)p); p += 2; } else { e.Disp = U32(paddr + (uint)p); p += 4; }
             e.Seg = (sbyte)(seg == -1 ? SEG_DS : seg);
         }
-        if (kind == DK_GRP5 && (e.Reg is 3 or 5 or 7 || (bits == 8 && e.Reg > 1))) return;   // far CALL / JMP, #UD: the ordinary path
+        if (kind == DK_GRP5 && (e.Reg is 3 or 5 or 7 || (bits == 8 && e.Reg > 1))) return;
+        if (AccUd && kind == DK_MOVEI && e.Reg != 0 && !_old) return;   // X86_ACCFIX: C6 / C7 /1-7 is #UD on the 386: the ordinary path   // far CALL / JMP, #UD: the ordinary path
         uint imm = 0;
         if (immBits == 8) { imm = U8(paddr + (uint)p); p++; }
         else if (immBits == 16) { imm = U16(paddr + (uint)p); p += 2; }

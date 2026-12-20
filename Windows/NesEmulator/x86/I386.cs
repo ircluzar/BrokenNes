@@ -106,6 +106,11 @@ public sealed partial class I386
     private readonly uint[] _tlbTag = new uint[8 * TlbSize];
     internal const uint LoPages = 16;
     /// <remarks>Default ON (round 4, DIAMOND 6 interleaved rounds: AoE -1.8%, StarCraft -0.1% (noise), hashes identical); X86_M7LO=0 = the old form.</remarks>
+    /// <summary>X86_ACCFIX=1 (x86r-accuracy, default off): 386EX-measured corner cases from SingleStepTests (rotate OF at count = k*width, 16-bit SHLD/SHRD count 17-31, ...).</summary>
+    internal static readonly bool AccFix = Environment.GetEnvironmentVariable("X86_ACCFIX") != "0";   // default ON since x86c-accuracy (X86_ACCFIX=0 = the old behaviour)
+    /// <summary>X86_ACCFIXMASK (hex, default 2F): which X86_ACCFIX parts - 20 m16:16 pair wraps at 64 KB, 1 rotates, 2 SHLD/SHRD 16-bit, 4 #UD forms, 8 byte SHL/SHR CF, 10 CS-limit fetch cache (opt-in: it changes the AoE 300-frame savestate, cause not yet proven benign).</summary>
+    private static readonly int AccMask = AccFix ? Convert.ToInt32(Environment.GetEnvironmentVariable("X86_ACCFIXMASK") ?? "2F", 16) : 0;
+    internal static readonly bool AccRot = (AccMask & 1) != 0, AccShd = (AccMask & 2) != 0, AccUd = (AccMask & 4) != 0, AccShb = (AccMask & 8) != 0, AccLim = (AccMask & 0x10) != 0, AccWrp = (AccMask & 0x20) != 0;
     internal static readonly bool M7Lo = Environment.GetEnvironmentVariable("X86_M7LO") != "0";
     private void TagClear(int e) { for (int h = 0; h < 8; h++) _tlbTag[e + h * TlbSize] = 0xffffffff; }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -664,7 +669,8 @@ public sealed partial class I386
         if (_ioMem && InIoMem(paddr)) { val = _bus.MemRead8(paddr); return true; }
         if (paddr >= MemSize) { val = 0; return true; }
         val = P8(paddr);
-        if (MemSize > 4096 && paddr < MemSize - 4096 && !InIoMem(paddr + 16))
+        if (MemSize > 4096 && paddr < MemSize - 4096 && !InIoMem(paddr + 16)
+            && (!AccLim || (ulong)NextIp + (4095 - (laddr & 4095)) <= SegLimit[SEG_CS]))   // X86_ACCFIX: never cache a fetch page that runs past the CS limit (the fast fetch path skips the limit check: an instruction crossing offset FFFF must #GP; SST, 223 tests)
         {
             _ifLaddr = laddr & ~4095ul;
             _ifXaddr = paddr ^ laddr;
@@ -872,6 +878,7 @@ public sealed partial class I386
         {
             uint s0 = SegSel[seg], b0 = SegBase[seg], f0 = SegFlags[seg], l0 = SegLimit[seg];
             SegSel[seg] = sel; SegBase[seg] = sel << 4; SegFlags[seg] = 0; if ((Flags & VM) != 0) SegLimit[seg] = 0xffff;
+            if (AccLim && seg == SEG_CS && b0 != SegBase[seg]) { _ifLaddr = ulong.MaxValue; _ifPaddr = 0; }   // X86_ACCFIX: the cached fetch page was checked against the old CS's limit
             if (s0 != SegSel[seg] || b0 != SegBase[seg] || f0 != SegFlags[seg] || l0 != SegLimit[seg]) SegGen++;   // (only a real change: Win98 reloads the same segments on every ring transition)   // a real-mode load keeps the cached limit, as a 386 does ("unreal mode"); V86 = 64 KB
             if (seg == SEG_CS) { Cpl = (Flags & VM) != 0 ? 3 : 0; Code16 = true; }
             if (seg == SEG_SS) SpMask = 0xffff;
@@ -898,6 +905,7 @@ public sealed partial class I386
         SegLimit[seg] = (w2 & 0xf0000) | (w1 & 0xffff);
         if ((w2 & 0x00800000) != 0) SegLimit[seg] = (SegLimit[seg] << 12) | 0xfff;
         SegFlags[seg] = (w2 >> 8) & 0xffff;
+        if (AccLim && seg == SEG_CS && (b0 != SegBase[seg] || l0 != SegLimit[seg])) { _ifLaddr = ulong.MaxValue; _ifPaddr = 0; }   // X86_ACCFIX: as the real-mode path
         if (s0 != sel || b0 != SegBase[seg] || f0 != SegFlags[seg] || l0 != SegLimit[seg]) SegGen++;
         if (seg == SEG_CS) { Cpl = (int)(sel & 3); Code16 = (SegFlags[SEG_CS] & SEG_D_BIT) == 0; }
         if (seg == SEG_SS) SpMask = (SegFlags[SEG_SS] & SEG_B_BIT) != 0 ? 0xffffffff : 0xffff;
