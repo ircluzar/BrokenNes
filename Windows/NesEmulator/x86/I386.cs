@@ -832,8 +832,8 @@ public sealed partial class I386
 
     // ================= descriptors and segments =================
 
-    /// <summary>X86_FPDESC=1 (fast-paths lane, default off): a descriptor read translates its 8 bytes once instead of twice.</summary>
-    internal static readonly bool FpDesc = Environment.GetEnvironmentVariable("X86_FPDESC") == "1";
+    /// <summary>X86_FPDESC (default ON since r3 fpdesc-gate; X86_FPDESC=0 = old two-translation path): a descriptor read translates its 8 bytes once instead of twice.</summary>
+    internal static readonly bool FpDesc = Environment.GetEnvironmentVariable("X86_FPDESC") != "0";
 
     private bool ReadDesc(uint sel, out uint w1, out uint w2, bool wantW1 = true)
     {
