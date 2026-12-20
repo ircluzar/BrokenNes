@@ -521,6 +521,7 @@ public sealed partial class I386
 
     // ---- paging on: the compiled code translates a linear address inline on a TLB hit (_tlbTag: allowed at this CPL), else here
     private uint _jpa;
+    internal static int M8Fails;   // (x86r-memory: compiles refused by an M8RAM check)
     /// <summary>The interpreter's translation of a data access (the same faults, accessed / dirty bits): false = a page fault (raised).
     /// _jpa = the physical address, or FFFFFFFF for an access split over two pages (it then goes through JRdLin / JWrLin).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -628,7 +629,7 @@ public sealed partial class I386
     public readonly long[] DeclineWhy = new long[64];
     /// <summary>Block linking: on by default since X86-02 round 4 (A/B Win98 boot: mean 36.7 -> 34.3 ms/frame, p99 170 -> 148 ms; on dhry it had
     /// measured no faster). X86_NOLINK turns it off.</summary>
-    private static readonly bool JitLink = Environment.GetEnvironmentVariable("X86_NOLINK") == null;
+    private static readonly bool JitLink = Environment.GetEnvironmentVariable("X86_NOLINK") == null;   // (x86c-m8-gate: kept ON; OPAL 6 rounds on top of M8: AoE -0.2%, SC +0.1% = noise)
     [MethodImpl(MethodImplOptions.NoInlining)] private int JExitOk(uint ip, uint nextIp, long cyc, int st) { if (Census) CenS(CS_EXITOK); Ip = ip; NextIp = nextIp; Cycle = cyc; _steps = st + 1; return OK; }
     [MethodImpl(MethodImplOptions.NoInlining)] private int JExitFail(uint ip, long cyc, int st) { if (Census) CenS(CS_EXITFAIL); Ip = ip; Cycle = cyc; _steps = st; return FAIL; }
     [MethodImpl(MethodImplOptions.NoInlining)] private bool JLimitFault(int seg) { if (Census) CenH(CH_LIMFAULT); return LimitFault(seg); }
@@ -812,7 +813,7 @@ public sealed partial class I386
         if (!JitAsync)
         {
             try { code.Fn = jc?.Hit ?? EmitFit(code, order, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, xc, sup); code.Fn(this, -1); if (jc != null) JcCompiled(jc, code.Fn); }   // (entry -1: only compiles it, the .NET JIT, and declines)
-            catch (Exception) { if (!up) en.Failed = true; return; }
+            catch (Exception ex) { if (ex.Message.StartsWith("M8RAM") && System.Threading.Interlocked.Increment(ref M8Fails) <= 5) Console.Error.WriteLine("x86r-memory: " + ex.Message); if (!up) en.Failed = true; return; }
             JitInstall(code, key);
             return;
         }
@@ -1063,6 +1064,7 @@ public sealed partial class I386
         bool xlatHi = false;   // (compile time: the next Xlat uses them, its limit test waits in pendLim)
         var xs = M7Cpg && pg ? il.DeclareLocal(typeof(int)) : null;   // M7-1: the last write translation went the slow way (maybe a code page)
         bool xsW = false;
+        Label? m8Hit = null; int m8Il = -1;   // (X86_M8RAM, compile time: the pending fused hit label and the IL offset its access must start at)
         var prf = new List<(int seg, int b, int ix, int sc, uint d, int sz)>();   // (compile time: the last Xlat was a write's, so StMem may rely on xs)   // superblock: a store hit a marked code line (see I386.Super.cs)
         uint curD = 0u - start;   // the Ip offset of the instruction being compiled = its physical address + curD
         var tlbL = il.DeclareLocal(typeof(uint).MakeByRefType()); var tlbX = il.DeclareLocal(typeof(uint).MakeByRefType());
@@ -1117,6 +1119,13 @@ public sealed partial class I386
             else { RegAddr(i > 3 ? 4 * (i - 4) + 1 : 4 * i); v(); Op(OpCodes.Stind_I1); }
         }
         // memory at physical address `la` (paging off: = linear; paging on: pax, translated by Xlat): plain RAM inline, the rest through Load*Slow / Store*Slow
+        // X86_M8RAM: a fused Xlat's tag hit (only plain-RAM pages carry tags) jumps past the next access's RAM test; that access must follow at once
+        Label? M8Take()
+        {
+            if (m8Hit == null) return null;
+            if (il.ILOffset != m8Il) throw new InvalidOperationException("M8RAM: code between the fused Xlat and its access");
+            var h = m8Hit; m8Hit = null; return h;
+        }
         void IfRam(LocalBuilder addr, Label notRam)
         {
             if (ioMem && memSize > 0xc0000 && !NoRamRange)
@@ -1134,7 +1143,9 @@ public sealed partial class I386
         {
             var slow = il.DefineLabel(); var done = il.DefineLabel();
             var phys = pg ? pax : addr;   // (paging on: `addr` is linear, translated to pax)
+            var m8 = M8Take();
             IfRam(phys, slow);
+            if (m8 != null) il.MarkLabel(m8.Value);
             Ld(mref); Ld(phys); Op(OpCodes.Conv_U); Op(OpCodes.Add);
             if (bits != 8) il.Emit(OpCodes.Unaligned, (byte)1);
             Op(bits == 8 ? OpCodes.Ldind_U1 : bits == 16 ? OpCodes.Ldind_U2 : OpCodes.Ldind_U4);
@@ -1147,7 +1158,9 @@ public sealed partial class I386
         {
             var slow = il.DefineLabel(); var done = il.DefineLabel();
             var phys = pg ? pax : addr;
+            var m8 = M8Take();
             IfRam(phys, slow);
+            if (m8 != null) il.MarkLabel(m8.Value);
             Ld(mref); Ld(phys); Op(OpCodes.Conv_U); Op(OpCodes.Add); Ld(val);
             if (bits != 8) il.Emit(OpCodes.Unaligned, (byte)1);
             Op(bits == 8 ? OpCodes.Stind_I1 : bits == 16 ? OpCodes.Stind_I2 : OpCodes.Stind_I4);
@@ -1522,9 +1535,11 @@ public sealed partial class I386
             }
             prf.RemoveAll(q => q.b >= 0 && q.b < 8 && ((q.b & 3) == (w1 & 3) && w1 >= 0 || (q.b & 3) == (w2 & 3) && w2 >= 0) || q.ix >= 0 && q.ix < 8 && ((q.ix & 3) == (w1 & 3) && w1 >= 0 || (q.ix & 3) == (w2 & 3) && w2 >= 0));
         }
-        void Xlat(int k, int size, bool write)
+        void Xlat(int k, int size, bool write, bool fuse = false)
         {
             if (!pg) return;
+            if (m8Hit != null) throw new InvalidOperationException("M8RAM: unconsumed hit");
+            bool m8 = fuse && M8Ram;
             xsW = write;
             if (pendLim is var (_, _, pz) && pz != size) throw new InvalidOperationException("M6LIM: pending limit size");
             var slow = il.DefineLabel(); var done = il.DefineLabel();
@@ -1534,9 +1549,14 @@ public sealed partial class I386
             Ld(lpn); if (TlbHash) { Ld(lpn); I4(9); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); Ld(lpn); I4(18); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); } I4(TlbSize - 1); Op(OpCodes.And); Op(OpCodes.Conv_U); Stl(te);
             bool hi = xlatHi; xlatHi = false;
             Ld(hi ? (write ? tlbWH! : tlbRH!) : write ? tlbW : tlbR); Ld(te); I4(4); Op(OpCodes.Mul); Op(OpCodes.Add); Op(OpCodes.Ldind_U4);
-            Ld(lpn); il.Emit(OpCodes.Bne_Un, slow);
-            if (size > 1) { Ld(la); I4(0xfff); Op(OpCodes.And); I4(4096 - size); il.Emit(OpCodes.Bgt_Un, slow); }
-            Ld(tlbX); Ld(te); I4(4); Op(OpCodes.Mul); Op(OpCodes.Add); Op(OpCodes.Ldind_U4); Ld(la); Op(OpCodes.Xor); Stl(pax); il.Emit(OpCodes.Br, done);
+            if (size > 1 && M8Spl) { Ld(la); I4(size - 1); Op(OpCodes.Add); I4(12); Op(OpCodes.Shr_Un); il.Emit(OpCodes.Bne_Un, slow); }   // (M8SPL: the last byte's page)
+            else
+            {
+                Ld(lpn); il.Emit(OpCodes.Bne_Un, slow);
+                if (size > 1) { Ld(la); I4(0xfff); Op(OpCodes.And); I4(4096 - size); il.Emit(OpCodes.Bgt_Un, slow); }
+            }
+            Ld(tlbX); Ld(te); I4(4); Op(OpCodes.Mul); Op(OpCodes.Add); Op(OpCodes.Ldind_U4); Ld(la); Op(OpCodes.Xor); Stl(pax);
+            if (m8) { m8Hit = il.DefineLabel(); il.Emit(OpCodes.Br, m8Hit.Value); } else il.Emit(OpCodes.Br, done);
             il.MarkLabel(slow);
             if (pendLim is var (pls, plo, plz)) { pendLim = null; LimitCheckNow(k, pls, plo, plz); }
             var ok = il.DefineLabel();
@@ -1546,6 +1566,7 @@ public sealed partial class I386
             Ld0(); Call("JPa"); Stl(pax);
             if (write && xs != null) { I4(1); Stl(xs); }
             il.MarkLabel(done);
+            if (m8) m8Il = il.ILOffset;
         }
 
         int ilK0 = il.ILOffset; System.Threading.Interlocked.Add(ref JitIlKind[63], ilK0); System.Threading.Interlocked.Increment(ref JitIlKindN[63]);
@@ -1638,7 +1659,10 @@ public sealed partial class I386
                     LdBase(e.Seg); il.Emit(OpCodes.Ldloc, ea); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, la);
                     bool write = e.Kind is DK_MOVEG or DK_MOVSR or DK_MOVEI or DK_SETCC or DK_GRP2 or DK_XCHG ||
                                  (e.Kind == DK_ALUEG && e.Op != 7) || (e.Kind == DK_GRP1 && e.Reg != 7);
-                    if (!helper) Xlat(k, Math.Max(1, bits / 8), write);
+                    bool fz = M8Ram && pg && !helper && (e.Kind is DK_MOVGE or DK_ALUEG or DK_GRP1 or DK_TESTEG or DK_MOVX or DK_CMOV or DK_MOVEG or DK_MOVEI || (e.Kind == DK_IMUL && e.Op != 0));
+                    if (fz && e.Kind == DK_MOVEG) { LdReg(bits, e.Reg); Stl(t); }   // (the stored value first: the store then follows the translation at once)
+                    else if (fz && e.Kind == DK_MOVEI) { U4(e.Imm); Stl(t); }
+                    if (!helper) Xlat(k, Math.Max(1, bits / 8), write, fz);
                 }
             }
 
@@ -1762,10 +1786,12 @@ public sealed partial class I386
                     StReg(bits, e.Reg, () => Ld(t));
                     break;
                 case DK_MOVEG:
-                    LdReg(bits, e.Reg); Stl(t); WriteET();
+                    if (!(M8Ram && pg && mem)) { LdReg(bits, e.Reg); Stl(t); }
+                    WriteET();
                     break;
                 case DK_MOVEI:
-                    U4(e.Imm); Stl(t); WriteET();
+                    if (!(M8Ram && pg && mem)) { U4(e.Imm); Stl(t); }
+                    WriteET();
                     break;
                 case DK_MOVRI:
                     if (e.Live) { uint ia = pas[k] + e.Len - 4; StReg(32, op, () => { Ld(mref); U4(ia); Op(OpCodes.Conv_U); Op(OpCodes.Add); il.Emit(OpCodes.Unaligned, (byte)1); Op(OpCodes.Ldind_U4); }); break; }
@@ -1914,9 +1940,17 @@ public sealed partial class I386
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, true);
-                    StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
-                    StMem(pb, la, t);
+                    if (M8Ram && pg)
+                    {   // (X86_M8RAM: the store right after its translation, then ESP: StMem cannot fault once translated)
+                        Xlat(k, pb / 8, true, true); StMem(pb, la, t);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                    }
+                    else
+                    {
+                        Xlat(k, pb / 8, true);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                        StMem(pb, la, t);
+                    }
                     SmcCheck(pg ? pax : la, pb / 8);
                     break;
                 }
@@ -1931,7 +1965,7 @@ public sealed partial class I386
                     LdReg(32, leave ? 5 : 4); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, false);
+                    Xlat(k, pb / 8, false, true);
                     LdMem(pb, la);
                     StReg(32, 4, () => { Ld(A); I4(pb / 8); Op(OpCodes.Add); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
                     StReg(pb, op, () => Ld(V));
@@ -1946,9 +1980,17 @@ public sealed partial class I386
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, true);
-                    StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
-                    StMem(pb, la, t);
+                    if (M8Ram && pg)
+                    {   // (X86_M8RAM: the store right after its translation, then ESP: StMem cannot fault once translated)
+                        Xlat(k, pb / 8, true, true); StMem(pb, la, t);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                    }
+                    else
+                    {
+                        Xlat(k, pb / 8, true);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                        StMem(pb, la, t);
+                    }
                     StDec();
                     if (sup != null && sup.CallTo[k] >= 0)
                     {   // followed: on at the target (a push onto code, or split over two pages: leave)
@@ -1969,7 +2011,7 @@ public sealed partial class I386
                     LdReg(32, 4); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, false);
+                    Xlat(k, pb / 8, false, true);
                     LdMem(pb, la);
                     if (pb == 32)
                     {
@@ -2054,9 +2096,17 @@ public sealed partial class I386
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
                     Ld(A); LdSpm(); Op(OpCodes.And); Stl(ea); LimitCheck(k, SEG_SS, ea, pb / 8, true);
                     LdBase(SEG_SS); Ld(A); LdSpm(); Op(OpCodes.And); Op(OpCodes.Add); Stl(la);
-                    Xlat(k, pb / 8, true);
-                    StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
-                    StMem(pb, la, t);
+                    if (M8Ram && pg)
+                    {   // (X86_M8RAM: the store right after its translation, then ESP: StMem cannot fault once translated)
+                        Xlat(k, pb / 8, true, true); StMem(pb, la, t);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                    }
+                    else
+                    {
+                        Xlat(k, pb / 8, true);
+                        StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
+                        StMem(pb, la, t);
+                    }
                     if (e.Reg == 2) { StDec(); LeaveAfter(k, () => Ld(B)); ends = true; }
                     else SmcCheck(pg ? pax : la, pb / 8);
                     break;
