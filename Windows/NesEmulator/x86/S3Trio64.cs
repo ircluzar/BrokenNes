@@ -102,7 +102,7 @@ public sealed class S3Trio64
         if (IsVirge) { cr[0x2d] = 0x56; cr[0x2e] = 0x31; cr[0x2f] = 0x06; PciConfig[0x08] = 0x06; }
         // CR36 bits 1-0 = the system bus (Trio32/64 data book, Configuration 1: 01 = VL-bus, 10 = PCI). 19h said VL-bus, so Win98's
         // s3.drv (it maps CR36 & 3 = 2 to its PCI case) never offered the linear framebuffer and ran DirectDraw through VFLATD's 64 KB
-        // bank window, where a 4-byte read straddling two banks page-faults forever (AoE, 2026-12-19). X86_S3PCIBUS=1: 1Ah (PCI).
+        // bank window, where a 4-byte read straddling two banks page-faults forever (AoE, 2026-12-19). Default 1Ah (PCI); X86_S3PCIBUS=0: 19h.
         cr[0x36] = PciBus ? (byte)0x1a : (byte)0x19;      // 4 MB
         cr[0x37] = 0xff;
         cr[0x59] = (byte)(LfbBase >> 24); cr[0x5a] = (byte)(LfbBase >> 16);
@@ -259,8 +259,9 @@ public sealed class S3Trio64
 
     /// <summary>Back to plain VGA (a standard BIOS mode set).</summary>
     /// <summary>Diagnostics (X86_S3LOG=1, stderr): the LFB / MMIO / mode CR writes and the BIOS mode sets, the first 2000.</summary>
-    /// <summary>X86_S3PCIBUS=1: CR36 reports the PCI bus (1Ah) instead of VL-bus (19h). Opt-in (it changes what Win98's driver picks at boot).</summary>
-    public static readonly bool PciBus = Environment.GetEnvironmentVariable("X86_S3PCIBUS") == "1";
+    /// <summary>CR36 reports the PCI bus (1Ah) by default (since x86r4: Win98's s3.drv then uses the linear framebuffer). X86_S3PCIBUS=0: VL-bus (19h),
+    /// for Win98 states whose driver chose the banked VFLATD path at boot (every state built before the flip).</summary>
+    public static readonly bool PciBus = Environment.GetEnvironmentVariable("X86_S3PCIBUS") != "0";
     public static readonly bool LogCr = Environment.GetEnvironmentVariable("X86_S3LOG") == "1";
     public static Func<string>? LogWhere;
     public static int S3LogLeft = int.TryParse(Environment.GetEnvironmentVariable("X86_S3LOGN"), out var n) ? n : 2000;
