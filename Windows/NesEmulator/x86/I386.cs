@@ -108,9 +108,9 @@ public sealed partial class I386
     /// <remarks>Default ON (round 4, DIAMOND 6 interleaved rounds: AoE -1.8%, StarCraft -0.1% (noise), hashes identical); X86_M7LO=0 = the old form.</remarks>
     /// <summary>X86_ACCFIX=1 (x86r-accuracy, default off): 386EX-measured corner cases from SingleStepTests (rotate OF at count = k*width, 16-bit SHLD/SHRD count 17-31, ...).</summary>
     internal static readonly bool AccFix = Environment.GetEnvironmentVariable("X86_ACCFIX") != "0";   // default ON since x86c-accuracy (X86_ACCFIX=0 = the old behaviour)
-    /// <summary>X86_ACCFIXMASK (hex, default 2F): which X86_ACCFIX parts - 20 m16:16 pair wraps at 64 KB, 1 rotates, 2 SHLD/SHRD 16-bit, 4 #UD forms, 8 byte SHL/SHR CF, 10 CS-limit fetch cache (opt-in: it changes the AoE 300-frame savestate, cause not yet proven benign).</summary>
+    /// <summary>X86_ACCFIXMASK (hex, default 2F): which X86_ACCFIX parts - 40 IDIV byte negative-overflow alias (opt-in), 20 m16:16 pair wraps at 64 KB, 1 rotates, 2 SHLD/SHRD 16-bit, 4 #UD forms, 8 byte SHL/SHR CF, 10 CS-limit fetch cache (opt-in: it changes the AoE 300-frame savestate, cause not yet proven benign).</summary>
     private static readonly int AccMask = AccFix ? Convert.ToInt32(Environment.GetEnvironmentVariable("X86_ACCFIXMASK") ?? "2F", 16) : 0;
-    internal static readonly bool AccRot = (AccMask & 1) != 0, AccShd = (AccMask & 2) != 0, AccUd = (AccMask & 4) != 0, AccShb = (AccMask & 8) != 0, AccLim = (AccMask & 0x10) != 0, AccWrp = (AccMask & 0x20) != 0;
+    internal static readonly bool AccRot = (AccMask & 1) != 0, AccShd = (AccMask & 2) != 0, AccUd = (AccMask & 4) != 0, AccShb = (AccMask & 8) != 0, AccLim = (AccMask & 0x10) != 0, AccWrp = (AccMask & 0x20) != 0, AccIdv = (AccMask & 0x40) != 0;
     internal static readonly bool M7Lo = Environment.GetEnvironmentVariable("X86_M7LO") != "0";
     private void TagClear(int e) { for (int h = 0; h < 8; h++) _tlbTag[e + h * TlbSize] = 0xffffffff; }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
