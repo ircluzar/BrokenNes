@@ -817,8 +817,13 @@ public sealed partial class I386
                     int s1 = (int)Sext16(L16(0)), s2 = (int)Sext8(v);
                     if (s2 == 0) return DivErr();
                     int res = s1 / s2;
-                    if (res > 127 || res < -128) return DivErr();
-                    S8(0, (uint)res); S8(4, (uint)(s1 % s2));
+                    if (res > 127 || res < -128)
+                    {   // X86_ACCFIX part 40: the 386EX overflow check compares (|AX| >> 7) - |divisor| in 8 bits, so a negative quotient with
+                        // (|AX| >> 7) - |divisor| == 80h slips through: no #DE, AL = 80h (-128), AH = AX + 128 * divisor truncated (SST F6.7, 6 tests)
+                        if (!(AccIdv && !_old && (s1 < 0) != (s2 < 0) && (Math.Abs(s1) >> 7) - Math.Abs(s2) == 0x80)) return DivErr();
+                        res = -128;
+                    }
+                    S8(0, (uint)res); S8(4, (uint)(s1 - res * s2));
                 }
                 else if (bits == 16)
                 {
