@@ -161,7 +161,7 @@ public sealed partial class I386
                     if (SuperTier && code.Want) { SuperAsk(code, en.K); code = _jcd[ji]!; }   // (X86_JITSYNC: the superblock may be here already)
                     _jitCur = code;
                     if (PcMachine.TimeProbe) return JitRunTimed(code, en.K);
-                    if (!JitRunSlow) return code.Fn(this, en.K);
+                    if (!JitRunSlow) return Flat ? JitFlatRun(code, en.K) : code.Fn(this, en.K);
                     return JitStats ? JitRunCounted(code, en.K) : JitRunCensus(code, en.K);
                 }
                 if (JtWhyOn) _jtWhy = 1;
@@ -203,7 +203,7 @@ public sealed partial class I386
     private int JitRunTimed(JitCode code, int k)
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        int rc = code.Fn(this, k);
+        int rc = Flat ? JitFlatRun(code, k) : code.Fn(this, k);
         TicksJit += System.Diagnostics.Stopwatch.GetTimestamp() - t0; JitTimedRuns++;
         return rc;
     }
@@ -211,7 +211,7 @@ public sealed partial class I386
     private int JitRunCounted(JitCode code, int k)
     {
         long c0 = Cycle, s0 = _steps, t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        int rc = code.Fn(this, k);
+        int rc = Flat && !Census ? JitFlatRun(code, k) : code.Fn(this, k);
         if (rc == OK) code.Retired += s0 - _steps + 1;   // (steps the block and the blocks it linked to retired; a skipped spin counts once)
         code.Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         JitRuns++; code.Runs++; code.Instrs += Cycle - c0;
@@ -647,6 +647,7 @@ public sealed partial class I386
             {
                 Ip = nextIp;
                 _jitCur = code;
+                if (_flatArm) { _flatNext = code; _flatK = en.K; _flatIp = ip; _flatCyc = cyc; _flatSt = st; return OK; }   // X86_FLAT: the trampoline runs it
                 _linkDepth++;
                 int rc = code.Fn(this, en.K);
                 _linkDepth--;
@@ -662,6 +663,37 @@ public sealed partial class I386
         return OK;
     }
     private int _linkDepth;
+    /// <summary>X86_FLAT=1 (flat dispatch, variant A; default off): a link no longer nests the successor's call inside JExitLink. JExitLink
+    /// leaves the successor here and returns OK; the trampoline in JitFlatRun runs it, so the managed stack stays one block deep. The same
+    /// blocks run in the same order with the same state: _linkDepth is the chain position (the same 64 cap), and a successor that declines
+    /// in its prologue restores what the nested JExitLink restored (Ip, Cycle, the step budget) and ends the chain with OK.</summary>
+    private static readonly bool Flat = Environment.GetEnvironmentVariable("X86_FLAT") == "1";
+    private bool _flatArm;
+    private JitCode? _flatNext;
+    private int _flatK, _flatSt;
+    private uint _flatIp;
+    private long _flatCyc;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int JitFlatRun(JitCode code, int k)
+    {
+        _flatArm = true;
+        int rc = code.Fn(this, k);
+        int d = 0;
+        while (_flatNext is JitCode nx)
+        {
+            _flatNext = null;
+            _linkDepth = ++d;
+            rc = nx.Fn(this, _flatK);
+            if (JitStats) LinkWhy[2]++;
+            if (rc == JIT_DECLINE)
+            {
+                Ip = _flatIp; Cycle = _flatCyc; _steps = _flatSt + 1; rc = OK;
+                _flatNext = null; break;
+            }
+        }
+        _linkDepth = 0; _flatArm = false;
+        return rc;
+    }
     /// <summary>JITSTAT: why the last compiled block declined (2 entry index, 1x segment at the prologue, 3x segment at the entry instruction).</summary>
     private int _declWhy;
     public readonly long[] DeclineWhy = new long[64];
