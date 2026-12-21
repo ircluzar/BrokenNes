@@ -108,7 +108,7 @@ public sealed partial class I386
     /// <remarks>Default ON (round 4, DIAMOND 6 interleaved rounds: AoE -1.8%, StarCraft -0.1% (noise), hashes identical); X86_M7LO=0 = the old form.</remarks>
     /// <summary>X86_ACCFIX=1 (x86r-accuracy, default off): 386EX-measured corner cases from SingleStepTests (rotate OF at count = k*width, 16-bit SHLD/SHRD count 17-31, ...).</summary>
     internal static readonly bool AccFix = Environment.GetEnvironmentVariable("X86_ACCFIX") != "0";   // default ON since x86c-accuracy (X86_ACCFIX=0 = the old behaviour)
-    /// <summary>X86_ACCFIXMASK (hex, default 2F): which X86_ACCFIX parts - 40 IDIV byte negative-overflow alias (opt-in), 20 m16:16 pair wraps at 64 KB, 1 rotates, 2 SHLD/SHRD 16-bit, 4 #UD forms, 8 byte SHL/SHR CF, 10 CS-limit fetch cache (opt-in: it changes the AoE 300-frame savestate, cause not yet proven benign), 80 CS-limit check at the boundary only (x86r4-pushesp: the timing-keeping form of 10, see LimNear).</summary>
+    /// <summary>X86_ACCFIXMASK (hex, default AF since x86r5-cslimit = 2F + 80; X86_ACCFIXMASK=2F = the old default): which X86_ACCFIX parts - 40 IDIV byte negative-overflow alias (opt-in), 20 m16:16 pair wraps at 64 KB, 1 rotates, 2 SHLD/SHRD 16-bit, 4 #UD forms, 8 byte SHL/SHR CF, 10 CS-limit fetch cache (opt-in: it changes the AoE 300-frame savestate, cause not yet proven benign), 80 CS-limit check at the boundary only (x86r4-pushesp: the timing-keeping form of 10, see LimNear; default ON since x86r5-cslimit with the per-page flag _ifLim).</summary>
     private static readonly int AccMask = AccFix ? Convert.ToInt32(Environment.GetEnvironmentVariable("X86_ACCFIXMASK") ?? "2F", 16) : 0;
     internal static readonly bool AccRot = (AccMask & 1) != 0, AccShd = (AccMask & 2) != 0, AccUd = (AccMask & 4) != 0, AccShb = (AccMask & 8) != 0, AccLim = (AccMask & 0x10) != 0, AccWrp = (AccMask & 0x20) != 0, AccIdv = (AccMask & 0x40) != 0, AccLimX = (AccMask & 0x80) != 0;
     internal static readonly bool M7Lo = Environment.GetEnvironmentVariable("X86_M7LO") != "0";
@@ -670,16 +670,23 @@ public sealed partial class I386
     /// it is fetched byte by byte through Peek8's limit check (no cached fetch pointer, so no CMP/Jcc fold for it) and #GP comes before it runs.
     /// Unlike part 10 the fetch page stays cached, so every other instruction on it steps (and folds) exactly as without the switch.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool LimNear(uint ip) => AccLimX && (ulong)ip + 15 > SegLimit[SEG_CS];
+    private bool LimNear(uint ip) => AccLimX && _ifLim && (ulong)ip + 15 > SegLimit[SEG_CS];
     /// <summary>Part 80: the fetch page of <paramref name="laddr"/> (offset <paramref name="ip"/>) runs past the CS limit: no compiled block from it
     /// (blocks do not check the CS limit; the compiled code steps exactly as the interpreter, so this costs speed only).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool LimPage(uint ip, uint laddr) => AccLimX && (ulong)ip + (4095 - (laddr & 4095)) > SegLimit[SEG_CS];
+    private bool LimPage(uint ip, uint laddr) => AccLimX && _ifLim && LimPageX(ip, laddr);
+    /// <summary>Part 80, unfiltered (for a page that is not, or not yet, the cached fetch page).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool LimPageX(uint ip, uint laddr) => (ulong)ip + (4095 - (laddr & 4095)) > SegLimit[SEG_CS];
+    /// <summary>Part 80 per-page flag (x86r5-cslimit): false only when the cached fetch page was found, as it was cached, to end inside the CS limit
+    /// and CS has not been loaded since. Every part-80 check on the cached page is skipped while it is false, so only code on a page that runs
+    /// past the CS limit pays for the compare. True (conservative) after a reset, a state load and any CS load; recomputed when the page is cached.</summary>
+    private bool _ifLim = true;
 
     private bool Peek8(out uint val)
     {
         uint laddr = SegBase[SEG_CS] + NextIp;
-        if (((ulong)laddr ^ _ifLaddr) < 4096 && !(AccLimX && NextIp > SegLimit[SEG_CS])) { val = U8(_ifXaddr ^ laddr); return true; }
+        if (((ulong)laddr ^ _ifLaddr) < 4096 && !(AccLimX && _ifLim && NextIp > SegLimit[SEG_CS])) { val = U8(_ifXaddr ^ laddr); return true; }
         val = 0;
         var res = new OptAddr();
         if (!Translate8r(ref res, SEG_CS, NextIp)) return false;
@@ -692,6 +699,7 @@ public sealed partial class I386
         {
             _ifLaddr = laddr & ~4095ul;
             _ifXaddr = paddr ^ laddr;
+            if (AccLimX) _ifLim = LimPageX(NextIp, laddr);
         }
         return true;
     }
@@ -739,7 +747,7 @@ public sealed partial class I386
     private bool Fetch16Slow(out uint val)
     {
         uint laddr = SegBase[SEG_CS] + NextIp;
-        if (((ulong)laddr ^ _ifLaddr) < 4095 && !(AccLimX && (ulong)NextIp + 1 > SegLimit[SEG_CS])) val = U16(_ifXaddr ^ laddr);
+        if (((ulong)laddr ^ _ifLaddr) < 4095 && !(AccLimX && _ifLim && (ulong)NextIp + 1 > SegLimit[SEG_CS])) val = U16(_ifXaddr ^ laddr);
         else
         {
             var res = new OptAddr(); val = 0;
@@ -761,7 +769,7 @@ public sealed partial class I386
     private bool Fetch32Slow(out uint val)
     {
         uint laddr = SegBase[SEG_CS] + NextIp;
-        if (((ulong)laddr ^ _ifLaddr) < 4093 && !(AccLimX && (ulong)NextIp + 3 > SegLimit[SEG_CS])) val = U32(_ifXaddr ^ laddr);
+        if (((ulong)laddr ^ _ifLaddr) < 4093 && !(AccLimX && _ifLim && (ulong)NextIp + 3 > SegLimit[SEG_CS])) val = U32(_ifXaddr ^ laddr);
         else
         {
             var res = new OptAddr(); val = 0;
@@ -911,7 +919,7 @@ public sealed partial class I386
             SegSel[seg] = sel; SegBase[seg] = sel << 4; SegFlags[seg] = 0; if ((Flags & VM) != 0) SegLimit[seg] = 0xffff;
             if (AccLim && seg == SEG_CS && b0 != SegBase[seg]) { _ifLaddr = ulong.MaxValue; _ifPaddr = 0; }   // X86_ACCFIX: the cached fetch page was checked against the old CS's limit
             if (s0 != SegSel[seg] || b0 != SegBase[seg] || f0 != SegFlags[seg] || l0 != SegLimit[seg]) SegGen++;   // (only a real change: Win98 reloads the same segments on every ring transition)   // a real-mode load keeps the cached limit, as a 386 does ("unreal mode"); V86 = 64 KB
-            if (seg == SEG_CS) { Cpl = (Flags & VM) != 0 ? 3 : 0; Code16 = true; }
+            if (seg == SEG_CS) { _ifLim = true; Cpl = (Flags & VM) != 0 ? 3 : 0; Code16 = true; }
             if (seg == SEG_SS) SpMask = 0xffff;
             return true;
         }
@@ -938,7 +946,7 @@ public sealed partial class I386
         SegFlags[seg] = (w2 >> 8) & 0xffff;
         if (AccLim && seg == SEG_CS && (b0 != SegBase[seg] || l0 != SegLimit[seg])) { _ifLaddr = ulong.MaxValue; _ifPaddr = 0; }   // X86_ACCFIX: as the real-mode path
         if (s0 != sel || b0 != SegBase[seg] || f0 != SegFlags[seg] || l0 != SegLimit[seg]) SegGen++;
-        if (seg == SEG_CS) { Cpl = (int)(sel & 3); Code16 = (SegFlags[SEG_CS] & SEG_D_BIT) == 0; }
+        if (seg == SEG_CS) { _ifLim = true; Cpl = (int)(sel & 3); Code16 = (SegFlags[SEG_CS] & SEG_D_BIT) == 0; }
         if (seg == SEG_SS) SpMask = (SegFlags[SEG_SS] & SEG_B_BIT) != 0 ? 0xffffffff : 0xffff;
         return true;
     }
@@ -968,7 +976,7 @@ public sealed partial class I386
         for (int i = 0; i < 8; i++) { SegSel[i] = 0; SegBase[i] = 0; SegLimit[i] = i < 6 ? 0xffffu : 0; SegFlags[i] = 0; }
         SegFlags[2] = 1 << 22; SegFlags[1] = 1 << 22;
         Ip = 0xfff0; NextIp = Ip;
-        SegSel[SEG_CS] = 0xf000; SegBase[SEG_CS] = 0xf0000;
+        SegSel[SEG_CS] = 0xf000; SegBase[SEG_CS] = 0xf0000; _ifLim = true;
         IdtBase = 0; IdtLimit = 0x3ff; GdtBase = 0; GdtLimit = 0;
         Cr0 = 0; Cr2 = 0; Cr3 = 0;
         if (!_legacy) { Cr4 = 0; if (_hasFpu) Cr0 = 0x10; FpuInit(); }   // ET: a 387-class FPU is there
@@ -986,7 +994,7 @@ public sealed partial class I386
     {
         Reset();
         Cr0 = 1;
-        SegSel[SEG_CS] = 0x8; SegBase[SEG_CS] = 0; SegLimit[SEG_CS] = 0xffffffff; SegFlags[SEG_CS] = SEG_D_BIT;
+        SegSel[SEG_CS] = 0x8; SegBase[SEG_CS] = 0; SegLimit[SEG_CS] = 0xffffffff; SegFlags[SEG_CS] = SEG_D_BIT; _ifLim = true;
         NextIp = startAddr; Cpl = 0; Code16 = false; SpMask = 0xffffffff;
         SegSel[SEG_SS] = 0x10; SegBase[SEG_SS] = 0; SegLimit[SEG_SS] = 0xffffffff; SegFlags[SEG_SS] = SEG_B_BIT;
         foreach (int s in new[] { SEG_DS, SEG_ES })

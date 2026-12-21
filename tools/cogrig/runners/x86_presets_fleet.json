@@ -47,5 +47,53 @@
    "sc98/starcraft_xp_cd1.iso": "EC60D43DCAA3A3393CE07233624D4EAADC543138179BE0C2CF244CEAF682B5D0"
   },
   "state": "C:\\brokennes\\x86\\data\\sc98\\st_sbingame2.bin"
+ },
+ "aoe_lfb": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--apu",
+   "SB16_D072",
+   "--hdd",
+   "C:\\brokennes\\x86\\data\\aoe\\hd_aoeC.img",
+   "--hdd2",
+   "C:\\brokennes\\x86\\data\\aoe\\hd_aoeD.img",
+   "--cd",
+   "C:\\brokennes\\x86\\data\\aoe\\age_of_empires.iso"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "files": {
+   "aoe/age_of_empires.iso": "386AFF273297FA759752AC0D3D14E936BC3CF08EC008BC4F4501711E20F8FB75",
+   "aoe/hd_aoeC.img": "4C88E753C967B3BDA203E103013EC182DF48492E4B35C4E2518ED52D26639331",
+   "aoe/hd_aoeD.img": "34A4E38BE8A7DB8A337AB3B6E3FEF24B0E4FBBB6753A57D74CB74D18C929E68D",
+   "aoe/aoe_lfb_rmpm.bin": "824F95D6D12BE97C9C2BB97E3F9E62566CB758123F5DAC4E707EDF1F6BE83B65"
+  },
+  "state": "C:\\brokennes\\x86\\data\\aoe\\aoe_lfb_rmpm.bin"
+ },
+ "sc98_lfb": {
+  "args": [
+   "--machine",
+   "WIN98-P166",
+   "--apu",
+   "SB16_D072",
+   "--hdd",
+   "C:\\brokennes\\x86\\data\\sc98\\hd_scpairC_256.img",
+   "--hdd2",
+   "C:\\brokennes\\x86\\data\\sc98\\hd_scpairD.img",
+   "--cd",
+   "C:\\brokennes\\x86\\data\\sc98\\starcraft_xp_cd1.iso"
+  ],
+  "env": {
+   "X86_NONIC": "1"
+  },
+  "files": {
+   "sc98/hd_scpairC_256.img": "4C88E753C967B3BDA203E103013EC182DF48492E4B35C4E2518ED52D26639331",
+   "sc98/hd_scpairD.img": "34A4E38BE8A7DB8A337AB3B6E3FEF24B0E4FBBB6753A57D74CB74D18C929E68D",
+   "sc98/starcraft_xp_cd1.iso": "EC60D43DCAA3A3393CE07233624D4EAADC543138179BE0C2CF244CEAF682B5D0",
+   "sc98/sc_lfb_ingame.bin": "7EC7802AF90F55FCD29AB174DD969C07C6150F4FA308FAED6D66C222753809AE"
+  },
+  "state": "C:\\brokennes\\x86\\data\\sc98\\sc_lfb_ingame.bin"
  }
 }

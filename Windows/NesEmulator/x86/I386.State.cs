@@ -45,6 +45,6 @@ public sealed partial class I386
         if (!_legacy) LoadModelState(r);
         _memEpoch++;
         TlbClear();
-        _ifLaddr = ulong.MaxValue; _ifPaddr = 0;
+        _ifLaddr = ulong.MaxValue; _ifPaddr = 0; _ifLim = true;
     }
 }
