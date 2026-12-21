@@ -663,7 +663,7 @@ public sealed partial class I386
     }
     /// <summary>X86_ICLINK (r6 icall, opt-in): the exit of an indirect near CALL / JMP Ev links across fetch pages. LinkPage's tests (TLB hit at this CPL,
     /// CS limit, plain RAM) then the code check as in JExitLink. (A per-site target cache was dropped: the I/O-memory test must still run, so it saved nothing.)</summary>
-    private static readonly bool IcLink = Environment.GetEnvironmentVariable("X86_ICLINK") != null;
+    private static readonly bool IcLink = Environment.GetEnvironmentVariable("X86_ICLINK") is string icl && icl != "0";
     /// <summary>JITSTAT (X86_ICLINK): 0 same page, 2 LinkPage ok, 3 LinkPage refused, 4 linked, 5 no code, 6 budget/depth.</summary>
     public readonly long[] IcWhy = new long[7];
     [MethodImpl(MethodImplOptions.NoInlining)]
