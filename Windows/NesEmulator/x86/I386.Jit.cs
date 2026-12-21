@@ -250,7 +250,7 @@ public sealed partial class I386
             JitRegister(v);
             int j2 = JitIndex(en.Start);
             ref var e2 = ref _je[j2];
-            if (e2.Used && _jcd[j2] == v) { _jitCur = v; if (Census) CenS(CS_INVVARIANT); return v.Fn(this, e2.K); }
+            if (e2.Used && _jcd[j2] == v) { _jitCur = v; if (Census) CenS(CS_INVVARIANT); return Flat && !Census ? JitFlatRun(v, e2.K) : v.Fn(this, e2.K); }
         }
         _jcd[ji] = null; en.Visits = 0; en.Failed = false; en.Pending = false;
         return JIT_DECLINE;
@@ -717,22 +717,30 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.NoInlining)]
     private int JitFlatRun(JitCode code, int k)
     {
-        _flatArm = true;
+        // (r8 hardening: an exception that unwound an earlier run (I386AbortException, StrictFault) could leave _flatArm / _flatNext set;
+        // clearing the successor here means a stale one is never run, and every non-census caller of a block's Fn comes through here when Flat)
+        _flatNext = null; _flatArm = true;
         int rc = code.Fn(this, k);
-        int d = 0;
-        while (_flatNext is JitCode nx)
+        JitCode? nx = _flatNext;
+        if (nx != null)
         {
-            _flatNext = null;
-            _linkDepth = ++d;
-            rc = nx.Fn(this, _flatK);
-            if (JitStats) LinkWhy[2]++;
-            if (rc == JIT_DECLINE)
+            int d = 0;
+            do
             {
-                Ip = _flatIp; Cycle = _flatCyc; _steps = _flatSt + 1; rc = OK;
-                _flatNext = null; break;
-            }
+                _flatNext = null;
+                _linkDepth = ++d;
+                rc = nx.Fn(this, _flatK);
+                if (JitStats) LinkWhy[2]++;
+                if (rc == JIT_DECLINE)
+                {
+                    Ip = _flatIp; Cycle = _flatCyc; _steps = _flatSt + 1; rc = OK;
+                    _flatNext = null; break;
+                }
+                nx = _flatNext;
+            } while (nx != null);
+            _linkDepth = 0;
         }
-        _linkDepth = 0; _flatArm = false;
+        _flatArm = false;
         return rc;
     }
     /// <summary>JITSTAT: why the last compiled block declined (2 entry index, 1x segment at the prologue, 3x segment at the entry instruction).</summary>
