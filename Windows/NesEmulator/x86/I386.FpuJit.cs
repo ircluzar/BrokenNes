@@ -148,11 +148,11 @@ public sealed partial class I386
         return true;
     }
 
-    /// <summary>X86_FPUFAST2=1 (x86 r6 twin-x87, default off): the cheaper fast path. The commonest memory forms get one small helper each,
+    /// <summary>X86_FPUFAST2 (x86 r6 twin-x87; default ON since r7, X86_FPUFAST2=0 turns it off): the cheaper fast path. The commonest memory forms get one small helper each,
     /// so the operand size, store-or-load and the operation are constants (no switch on the code, no FxMemSize / FxMemStore at run time) and
     /// the compiled code passes the instruction's FOP as one constant instead of the ModR/M; FNSTSW AX gets its own helper too. Same checks in the
     /// same order as JFxMem / JFxReg, so it declines (changing nothing) exactly when they do and the guest sees the same thing.</summary>
-    private static readonly bool FpuFast2 = !NoFpuFast && Environment.GetEnvironmentVariable("X86_FPUFAST2") == "1";
+    private static readonly bool FpuFast2 = !NoFpuFast && Environment.GetEnvironmentVariable("X86_FPUFAST2") != "0";
     internal static readonly int[] Fx2Codes = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 13, 15, 24, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39, 40, 42, 43, 63 };
     /// <summary>The prologue of a specialised memory helper: FFFFFFFF = declined (nothing changed), else the operand's physical address,
     /// with the stats and the FPU instruction / operand pointers done as JFxMem does them.</summary>
