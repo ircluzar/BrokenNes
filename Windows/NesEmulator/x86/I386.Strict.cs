@@ -196,7 +196,7 @@ public sealed partial class I386
         s.R.CopyTo(R, 0); s.Sel.CopyTo(SegSel, 0); s.Base.CopyTo(SegBase, 0); s.Lim.CopyTo(SegLimit, 0); s.Fl.CopyTo(SegFlags, 0);
         Flags = s.Flags; Ip = s.Ip; NextIp = s.NextIp; Cr0 = s.Cr0; Cpl = s.Cpl; Code16 = s.Code16; SpMask = s.SpMask;
         if (Cr3 != s.Cr3) { Cr3 = s.Cr3; TlbClear(); }
-        SegGen++; _ccMask = 0;
+        SegGen++; _ccMask = 0; _ifLim = true;   // (part 80: CS may have changed)
     }
 
     /// <summary>One delivery attempt; false = it faulted (Excno / Excerr = the new fault) and the CPU is as before the attempt.</summary>
