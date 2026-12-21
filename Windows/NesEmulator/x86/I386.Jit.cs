@@ -1404,7 +1404,7 @@ public sealed partial class I386
         {
             Ld0(); I4(SEG_CS); Call("JSegLim"); Op(OpCodes.Conv_U8); IpOf(j); Op(OpCodes.Conv_U8); I4(16); Op(OpCodes.Conv_U8); Op(OpCodes.Add); il.Emit(OpCodes.Blt_Un, leave);
             Ld0(); I4(SEG_CS); Call("JSegBase"); IpOf(j); Op(OpCodes.Add); Stl(la);
-            if (AccLimX) { Ld0(); IpOf(j); Ld(la); Call("JLimPage"); il.Emit(OpCodes.Brtrue, leave); }   // (X86_ACCFIXMASK part 80: not onto a page that runs past the CS limit)
+            if (AccLimX) { Ld0(); I4(SEG_CS); Call("JSegLim"); Op(OpCodes.Conv_U8); IpOf(j); Op(OpCodes.Conv_U8); U4(4095); Ld(la); U4(4095); Op(OpCodes.And); Op(OpCodes.Sub); Op(OpCodes.Conv_U8); Op(OpCodes.Add); il.Emit(OpCodes.Blt_Un, leave); }   // (X86_ACCFIXMASK part 80: not onto a page that runs past the CS limit)
             Ld(la); I4(12); Op(OpCodes.Shr_Un); Stl(lpn);
             Ld(lpn); if (TlbHash) { Ld(lpn); I4(9); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); Ld(lpn); I4(18); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); } I4(TlbSize - 1); Op(OpCodes.And); Op(OpCodes.Conv_U); Stl(te);
             var hit = il.DefineLabel();
