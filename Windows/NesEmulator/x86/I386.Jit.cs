@@ -887,9 +887,9 @@ public sealed partial class I386
     /// <summary>The .NET JIT gives up its optimiser for a method over one of its limits. The one that bites here is 2000 basic blocks (X86_JITOPT, I386.JitOpt.cs,
     /// AoE + StarCraft 2026-12-11: every method up to 37.7 KB of IL was optimised, every one from 37.9 KB on was not: twice the native bytes per guest instruction).
     /// X86_JITILMAX: the IL bytes a region may have (0 = any); one over it loses the instructions found last until it fits.</summary>
-    /// <summary>X86_COLDTAIL=1 (layout lane x86c2, opt-in, exact: only the IL order changes): the not-RAM slow paths of compiled loads and stores
+    /// <summary>X86_COLDTAIL (layout lane x86c2, default ON since r6, X86_COLDTAIL=0 turns it off; exact: only the IL order changes): the not-RAM slow paths of compiled loads and stores
     /// are emitted after the method's last block instead of inline, so the hot path falls straight through and RyuJIT lays the calls out cold.</summary>
-    private static readonly bool ColdTail = Environment.GetEnvironmentVariable("X86_COLDTAIL") == "1";
+    private static readonly bool ColdTail = Environment.GetEnvironmentVariable("X86_COLDTAIL") != "0";
     private static readonly int JitIlMax = int.TryParse(Environment.GetEnvironmentVariable("X86_JITILMAX"), out int jim) ? jim : 36000;
     public static long JitShrunk;
     private JitFn EmitFit(JitCode code, uint[] order, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, int[]? xc, SuperInfo? sup)
