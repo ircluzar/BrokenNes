@@ -687,6 +687,9 @@ public sealed partial class I386
 
     private static MethodInfo M(string name) => typeof(I386).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
         ?? throw new MissingMethodException(nameof(I386), name);
+    private static readonly MethodInfo?[] Fx2Methods = new MethodInfo?[65];
+    /// <summary>X86_FPUFAST2's helper for ESC code (op &lt;&lt; 3 | reg), or FNSTSW AX's for -1.</summary>
+    private static MethodInfo Fx2Method(int code) => Fx2Methods[code + 1] ??= M(code < 0 ? "JFx2Sw" : "JFx2_" + code);
     private static readonly Lazy<Dictionary<string, MethodInfo>> JitMethods = new(() =>
     {
         var d = new Dictionary<string, MethodInfo>();
@@ -2297,7 +2300,10 @@ public sealed partial class I386
                     if (fx)
                     {
                         var fxSlow = il.DefineLabel();
-                        if (mem) { Ld0(); I4(op << 3 | e.Reg); I4(e.Mod << 6 | e.Reg << 3 | e.Rm); I4(e.Seg); Bool(e.A16); IpAt(pa); il.Emit(OpCodes.Ldloc, ea); Call("JFxMem"); }
+                        if (mem && FpuFast2 && Array.IndexOf(Fx2Codes, op << 3 | e.Reg) >= 0)
+                        { Ld0(); I4(op << 8 | e.Mod << 6 | e.Reg << 3 | e.Rm); I4(e.Seg); Bool(e.A16); IpAt(pa); il.Emit(OpCodes.Ldloc, ea); il.Emit(OpCodes.Call, Fx2Method(op << 3 | e.Reg)); }
+                        else if (!mem && FpuFast2 && op == 7 && e.Reg == 4 && e.Rm == 0) { Ld0(); il.Emit(OpCodes.Call, Fx2Method(-1)); }
+                        else if (mem) { Ld0(); I4(op << 3 | e.Reg); I4(e.Mod << 6 | e.Reg << 3 | e.Rm); I4(e.Seg); Bool(e.A16); IpAt(pa); il.Emit(OpCodes.Ldloc, ea); Call("JFxMem"); }
                         else { Ld0(); I4(op << 6 | e.Reg << 3 | e.Rm); IpAt(pa); Call("JFxReg"); }
                         il.Emit(OpCodes.Brfalse, fxSlow);
                         il.Emit(OpCodes.Br, fxDone);
