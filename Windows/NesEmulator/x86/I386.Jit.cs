@@ -406,7 +406,7 @@ public sealed partial class I386
         return sp.Mask == 0 ? null : sp;
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSegBase(int seg) => SegBase[seg];
-    private bool JLimPage(uint ip, uint laddr) => LimPage(ip, laddr);
+    private bool JLimPage(uint ip, uint laddr) => AccLimX && LimPageX(ip, laddr);   // (another page: unfiltered)
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private bool JCond(uint c) { if (Census) CenH(CH_COND); if (JitStats) { JCondOps[(_ccOp & 31) * 16 + (c & 15)]++; if (_jitCur != null) _jitCur.NCond++; } return Cond(c); }
     /// <summary>JITSTAT: the condition tests compiled code made through Cond, by lazy-flag op and condition.</summary>
     public readonly long[] JCondOps = new long[32 * 16];
@@ -624,7 +624,7 @@ public sealed partial class I386
         if (_tlbLpgno[e] != lpg) { LPW(3); return; } if (PteLookup[_tlbLookup[e] * 4 + (Cpl == 3 ? 2 : 0)] != 0) { LPW(4); return; }   // (a read at this CPL: the page walk's own check)
         uint pa = _tlbXaddr[e] ^ laddr;
         if (MemSize <= 4096 || pa >= MemSize - 4096 || InIoMem(pa) || InIoMem(pa + 16)) { LPW(5); return; } LPW(6);
-        _ifLaddr = laddr & ~4095ul; _ifXaddr = pa ^ laddr;
+        _ifLaddr = laddr & ~4095ul; _ifXaddr = pa ^ laddr; if (AccLimX) _ifLim = LimPageX(ip, laddr);
     }
     /// <summary>JITSTAT: block exits - 0 step budget out, 1 link depth, 2 linked, 3 no compiled block at the target, 4 target on another fetch page.</summary>
     public readonly long[] LinkWhy = new long[5];
@@ -1460,7 +1460,7 @@ public sealed partial class I386
         {
             Ld0(); I4(SEG_CS); Call("JSegLim"); Op(OpCodes.Conv_U8); IpOf(j); Op(OpCodes.Conv_U8); I4(16); Op(OpCodes.Conv_U8); Op(OpCodes.Add); il.Emit(OpCodes.Blt_Un, leave);
             Ld0(); I4(SEG_CS); Call("JSegBase"); IpOf(j); Op(OpCodes.Add); Stl(la);
-            if (AccLimX) { Ld0(); IpOf(j); Ld(la); Call("JLimPage"); il.Emit(OpCodes.Brtrue, leave); }   // (X86_ACCFIXMASK part 80: not onto a page that runs past the CS limit)
+            if (AccLimX) { Ld0(); I4(SEG_CS); Call("JSegLim"); Op(OpCodes.Conv_U8); IpOf(j); Op(OpCodes.Conv_U8); U4(4095); Ld(la); U4(4095); Op(OpCodes.And); Op(OpCodes.Sub); Op(OpCodes.Conv_U8); Op(OpCodes.Add); il.Emit(OpCodes.Blt_Un, leave); }   // (X86_ACCFIXMASK part 80: not onto a page that runs past the CS limit)
             Ld(la); I4(12); Op(OpCodes.Shr_Un); Stl(lpn);
             Ld(lpn); if (TlbHash) { Ld(lpn); I4(9); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); Ld(lpn); I4(18); Op(OpCodes.Shr_Un); Op(OpCodes.Xor); } I4(TlbSize - 1); Op(OpCodes.And); Op(OpCodes.Conv_U); Stl(te);
             var hit = il.DefineLabel();
