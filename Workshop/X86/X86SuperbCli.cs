@@ -29,7 +29,8 @@ internal static class X86SuperbCli
     /// window (0xA0000) and one in the high LFB range (0xE0000000). The device keeps its own bytes and counts every access; a read returns its
     /// byte mixed with the access count, so a JIT that drops, repeats, reorders or splits a device access differently from the interpreter shows.</summary>
     private static readonly bool Dev = Environment.GetEnvironmentVariable("X86_SUPERDEV") == "1";
-    private static readonly bool DevW = Dev && Environment.GetEnvironmentVariable("X86_SUPERDEVW") == "1";
+    // r7: width logging is the DEFAULT of the device twin (catches split 32-bit accesses, planted faults 3/13); X86_SUPERDEVW=0 = the old byte-only device
+    private static readonly bool DevW = Dev && Environment.GetEnvironmentVariable("X86_SUPERDEVW") != "0";
     private sealed class Bus : IX86Bus
     {
         public byte In8(int port) => 0xff; public void Out8(int port, byte v) { }
@@ -41,7 +42,7 @@ internal static class X86SuperbCli
         private void Mix(uint a, uint v, int k) { N++; H = (H ^ a ^ (ulong)v << 32 ^ (ulong)k << 60) * 1099511628211; }
         public byte MemRead8(uint a) { Mix(a, 0, 1); return (byte)(D[Ix(a)] ^ (byte)N); }
         public void MemWrite8(uint a, byte v) { Mix(a, v, 2); D[Ix(a)] = v; }
-        // X86_SUPERDEVW=1 (r4 twinfault): the device also logs the WIDTH of each bus call (a real card sees one 32-bit cycle, not two 16-bit ones),
+        // width logging (r4 twinfault, default since r7; X86_SUPERDEVW=0 turns it off): the device also logs the WIDTH of each bus call (a real card sees one 32-bit cycle, not two 16-bit ones),
         // so a compiled access split or merged differently from the interpreter shows too (without it, widths fold into the same byte stream)
         public ushort MemRead16(uint a) { if (DevW) Mix(a, 16, 3); return (ushort)(MemRead8(a) | MemRead8(a + 1) << 8); }
         public void MemWrite16(uint a, ushort v) { if (DevW) Mix(a, 16, 4); MemWrite8(a, (byte)v); MemWrite8(a + 1, (byte)(v >> 8)); }
