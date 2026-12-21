@@ -147,4 +147,88 @@ public sealed partial class I386
         FpuReg(esc, reg, i);
         return true;
     }
+
+    /// <summary>X86_FPUFAST2=1 (x86 r6 twin-x87, default off): the cheaper fast path. The commonest memory forms get one small helper each,
+    /// so the operand size, store-or-load and the operation are constants (no switch on the code, no FxMemSize / FxMemStore at run time) and
+    /// the compiled code passes the instruction's FOP as one constant instead of the ModR/M; FNSTSW AX gets its own helper too. Same checks in the
+    /// same order as JFxMem / JFxReg, so it declines (changing nothing) exactly when they do and the guest sees the same thing.</summary>
+    private static readonly bool FpuFast2 = !NoFpuFast && Environment.GetEnvironmentVariable("X86_FPUFAST2") == "1";
+    internal static readonly int[] Fx2Codes = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 13, 15, 24, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39, 40, 42, 43, 63 };
+    /// <summary>The prologue of a specialised memory helper: FFFFFFFF = declined (nothing changed), else the operand's physical address,
+    /// with the stats and the FPU instruction / operand pointers done as JFxMem does them.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private uint Fx2Pa(int code, int size, bool store, bool ctl, int fop, int seg, bool a16, uint ip0, uint ea)
+    { if (Census) CenH(CH_FXMEM);
+        if ((Cr0 & 0xc) != 0 || (_fsw & FSW_ES) != 0) { if (JitStats) FpuFastBack++; return 0xffffffff; }
+        if (size == 8 && a16 && ea > 0xfff8) { if (JitStats) FpuFastBack++; return 0xffffffff; }
+        uint pa = FxPa(seg, ea, size, store);
+        if (pa == 0xffffffff || !IsRam(pa) || (size == 8 && !IsRam(pa + 4))) { if (JitStats) FpuFastBack++; return 0xffffffff; }
+        if (JitStats) { FpuFastRan++; FpuOps[128 | code]++; }
+        if (!ctl) { _fip = ip0; _fcs = SegSel[SEG_CS]; _fop = (uint)fop; _fdp = ea; _fds = SegSel[seg]; }
+        return pa;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_0(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(0, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(0, BitConverter.Int32BitsToSingle((int)U32(pa))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_1(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(1, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(1, BitConverter.Int32BitsToSingle((int)U32(pa))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_2(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(2, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(2, BitConverter.Int32BitsToSingle((int)U32(pa))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_3(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(3, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(3, BitConverter.Int32BitsToSingle((int)U32(pa))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_4(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(4, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(4, BitConverter.Int32BitsToSingle((int)U32(pa))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_5(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(5, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(5, BitConverter.Int32BitsToSingle((int)U32(pa))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_6(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(6, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(6, BitConverter.Int32BitsToSingle((int)U32(pa))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_7(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(7, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(7, BitConverter.Int32BitsToSingle((int)U32(pa))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_8(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(8, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FPush(BitConverter.Int32BitsToSingle((int)U32(pa))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_10(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(10, 4, true, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; if (!FStVal32(out uint bits)) return true; US32(pa, bits); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_11(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(11, 4, true, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; if (!FStVal32(out uint bits)) return true; US32(pa, bits); FPop(); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_13(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(13, 2, false, true, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; _fcw = U16(pa) | 0x40; FRecheck(); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_15(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(15, 2, true, true, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; US16(pa, _fcw); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_24(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(24, 4, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; LongToExt((int)U32(pa), out ulong m, out ushort se); FPushRaw(m, se); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_26(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(26, 4, true, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; if (!FIntVal(32, out long v)) return true; US32(pa, (uint)v); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_27(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(27, 4, true, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; if (!FIntVal(32, out long v)) return true; US32(pa, (uint)v); FPop(); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_32(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(32, 8, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(0, BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_33(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(33, 8, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(1, BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_34(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(34, 8, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(2, BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_35(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(35, 8, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(3, BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_36(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(36, 8, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(4, BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_37(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(37, 8, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(5, BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_38(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(38, 8, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(6, BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_39(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(39, 8, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FxArith(7, BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_40(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(40, 8, false, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; FPush(BitConverter.Int64BitsToDouble((long)(U32(pa) | (ulong)U32(pa + 4) << 32))); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_42(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(42, 8, true, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; if (!FStVal64(out ulong q)) return true; US32(pa, (uint)q); US32(pa + 4, (uint)(q >> 32)); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_43(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(43, 8, true, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; if (!FStVal64(out ulong q)) return true; US32(pa, (uint)q); US32(pa + 4, (uint)(q >> 32)); FPop(); return true; }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JFx2_63(int fop, int seg, bool a16, uint ip0, uint ea)
+    { uint pa = Fx2Pa(63, 8, true, false, fop, seg, a16, ip0, ea); if (pa == 0xffffffff) return false; if (!FIntVal(64, out long v)) return true; US32(pa, (uint)v); US32(pa + 4, (uint)((ulong)v >> 32)); FPop(); return true; }
+    /// <summary>FNSTSW AX (DF E0) under X86_FPUFAST2: as JFxReg(7 &lt;&lt; 6 | 4 &lt;&lt; 3) + FpuReg.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool JFx2Sw()
+    { if (Census) CenH(CH_FXREG);
+        if ((Cr0 & 0xc) != 0 || (_fsw & FSW_ES) != 0) { if (JitStats) FpuFastBack++; return false; }
+        if (JitStats) { FpuFastRan++; FpuOps[128 | 64 | 7 << 3 | 4]++; }
+        S16(0, FpuStatus); return true;
+    }
 }
