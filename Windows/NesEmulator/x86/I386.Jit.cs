@@ -543,6 +543,7 @@ public sealed partial class I386
         if (JitStats && _jitCur != null) _jitCur.NSlow++;
         var r = new OptAddr();
         if (!TranslateLaddr(ref r, 1, la, bits / 8, Cpl)) return 0;
+        if (TwinMut != 0 && _ioMem && InIoMem(r.A1)) return JMutRd(bits, ref r);
         return bits == 8 ? Load8Slow(ref r) : bits == 16 ? Load16Slow(ref r) : Load32Slow(ref r);
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -551,6 +552,42 @@ public sealed partial class I386
         if (JitStats && _jitCur != null) _jitCur.NSlow++;
         var r = new OptAddr();
         if (!TranslateLaddr(ref r, 2, la, bits / 8, Cpl)) return;
+        if (TwinMut != 0 && _ioMem && InIoMem(r.A1)) { JMutWr(bits, ref r, v); return; }
+        if (bits == 8) Store8Slow(ref r, v); else if (bits == 16) Store16Slow(ref r, v); else Store32Slow(ref r, v);
+    }
+    /// <summary>X86_TWINMUT=n (lane r4 twinfault, Workshop proof only, default 0): a planted fault in the COMPILED code's device-memory access
+    /// (the interpreter never comes here), to show the --x86superb X86_SUPERDEV twin catches it. 1 read twice, 2 read address ^1, 3 32-bit read
+    /// as two 16-bit, 4 16-bit read high byte first, 5 read skips the device (0), 6 write dropped, 7 write twice, 8 32-bit write value ^80h,
+    /// 9 one write in 1000 dropped, 10 one read in 1000 skips the device, 11 (M8RamPg) the VGA window gets RAM tags, 12 32-bit write high byte
+    /// first, 13 32-bit write as two 16-bit.</summary>
+    internal static readonly int TwinMut = int.TryParse(Environment.GetEnvironmentVariable("X86_TWINMUT"), out var tm) ? tm : 0;
+    private long _mutN;
+    private uint JMutRd(int bits, ref OptAddr r)
+    {
+        uint a = r.A1; _mutN++;
+        switch (TwinMut)
+        {
+            case 1: Load8Slow(ref r); break;
+            case 2: r.A1 = a ^ 1; break;
+            case 3 when bits == 32: return _bus.MemRead16(a) | (uint)_bus.MemRead16(a + 2) << 16;
+            case 4 when bits == 16: { uint hi = _bus.MemRead8(a + 1); uint lo = _bus.MemRead8(a); return lo | hi << 8; }
+            case 5: return 0;
+            case 10 when _mutN % 1000 == 0: return 0;
+        }
+        return bits == 8 ? Load8Slow(ref r) : bits == 16 ? Load16Slow(ref r) : Load32Slow(ref r);
+    }
+    private void JMutWr(int bits, ref OptAddr r, uint v)
+    {
+        uint a = r.A1; _mutN++;
+        switch (TwinMut)
+        {
+            case 6: return;
+            case 7: _bus.MemWrite8(a, (byte)v); break;
+            case 8 when bits == 32: v ^= 0x80; break;
+            case 9 when _mutN % 1000 == 0: return;
+            case 12 when bits == 32: _bus.MemWrite8(a + 3, (byte)(v >> 24)); _bus.MemWrite8(a + 2, (byte)(v >> 16)); _bus.MemWrite8(a + 1, (byte)(v >> 8)); _bus.MemWrite8(a, (byte)v); return;
+            case 13 when bits == 32: _bus.MemWrite16(a, (ushort)v); _bus.MemWrite16(a + 2, (ushort)(v >> 16)); return;
+        }
         if (bits == 8) Store8Slow(ref r, v); else if (bits == 16) Store16Slow(ref r, v); else Store32Slow(ref r, v);
     }
     /// <summary>The physical address a helper's access just used (its TLB entry), FFFFFFFF if not one page / not cached.</summary>
