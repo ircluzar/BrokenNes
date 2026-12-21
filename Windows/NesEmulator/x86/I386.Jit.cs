@@ -406,7 +406,7 @@ public sealed partial class I386
         return sp.Mask == 0 ? null : sp;
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSegBase(int seg) => SegBase[seg];
-    private bool JLimPage(uint ip, uint laddr) => LimPage(ip, laddr);
+    private bool JLimPage(uint ip, uint laddr) => AccLimX && LimPageX(ip, laddr);   // (another page: unfiltered)
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private bool JCond(uint c) { if (Census) CenH(CH_COND); if (JitStats) { JCondOps[(_ccOp & 31) * 16 + (c & 15)]++; if (_jitCur != null) _jitCur.NCond++; } return Cond(c); }
     /// <summary>JITSTAT: the condition tests compiled code made through Cond, by lazy-flag op and condition.</summary>
     public readonly long[] JCondOps = new long[32 * 16];
@@ -587,7 +587,7 @@ public sealed partial class I386
         if (_tlbLpgno[e] != lpg) { LPW(3); return; } if (PteLookup[_tlbLookup[e] * 4 + (Cpl == 3 ? 2 : 0)] != 0) { LPW(4); return; }   // (a read at this CPL: the page walk's own check)
         uint pa = _tlbXaddr[e] ^ laddr;
         if (MemSize <= 4096 || pa >= MemSize - 4096 || InIoMem(pa) || InIoMem(pa + 16)) { LPW(5); return; } LPW(6);
-        _ifLaddr = laddr & ~4095ul; _ifXaddr = pa ^ laddr;
+        _ifLaddr = laddr & ~4095ul; _ifXaddr = pa ^ laddr; if (AccLimX) _ifLim = LimPageX(ip, laddr);
     }
     /// <summary>JITSTAT: block exits - 0 step budget out, 1 link depth, 2 linked, 3 no compiled block at the target, 4 target on another fetch page.</summary>
     public readonly long[] LinkWhy = new long[5];
