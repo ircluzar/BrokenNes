@@ -145,6 +145,17 @@ namespace cor64.Session
             R(ViCap, "WR", 1, "COR64_SLIDE1_CAP", "Wave Race 64: 6-20 fps at 11 (unsteady), 20 at 1; 255% cold boot (SAPPHIRE) [n64-vicap]"),
             R(ViCap, "FZ", 1, "COR64_SLIDE1_CAP", "F-Zero X: ~46 fps at 11, 60 at 1; 318-350% cold boot (OPAL) [n64-vicap]"),
             R(ViCap, "M8", 3, "COR64_SLIDE1_CAP", "Mario Tennis: ~4 fps at 11, 30 at 3 and 1; 129-138% at 3, 90% at 1 cold boot (DIAMOND) [n64-vicap]"),
+            // [n64-r6] COR64_R6_EPCLOCK=1 (opt-in): Racer at speed-up 2. Count runs 1 tick per CPU step and a VI field is
+            // 93.75M/60/speed-up steps, so Count per VI = 1.5625M/speed-up: 2x hardware (781250) at 1, 0.67x at 3, exact at 2.
+            // The race clock follows Count (0:11.99 -> 1:11.98 at 1, -> 0:32.01 at 3 over the same 1800 VIs); 2 is the only
+            // integer cap where it runs at hardware pace. Row order: this one shadows the cap-3 row below.
+            // [n64-r7] default ON after a gameplay hash check (n64slow/r7_racer.md); COR64_R7_EPCLOCK=0 = the old cap 3 (opt-out).
+            // [n64-r6] COR64_R6_F1CAP=1 (opt-in): F-1 World Grand Prix (NFWE) menus at speed-up 1. At the default 11 the
+            // menus after the title come out black with half-drawn red tile backdrops (SAPPHIRE, parallel-rdp); at 1 the
+            // attract races and the menus draw. Speed at 1 on SAPPHIRE: 148% (compat, framehash every VI, n64-r6) and 145-146% (bench cold boot 3600 x2, n64-r7);
+            // the old "315%" came from the QUARTZ cold-boot survey (different PC, survey mode) and was not reproduced.
+            R(ViCap, "FW", 1, "?COR64_R6_F1CAP", "F-1 World Grand Prix: black/half-drawn menus at 11, drawn at 1 [n64-r6]"),
+            R(ViCap, "EP", 2, "COR64_R7_EPCLOCK", "Star Wars Episode I Racer: speed-up 2 = hardware Count per VI (race clock pace) [n64-r6, default since n64-r7]"),
             R(ViCap, "EP", 3, "COR64_SLIDE1_CAP", "Star Wars Episode I Racer: ~16 fps at 11, ~55 at 3, 60 at 1; 262-266% at 3, 96% at 1 cold boot (DIAMOND) [n64-vicap]"),
             R(ViCap, "TE", 1, "COR64_SLIDE1_CAP", "1080 Snowboarding: boot not finished after 9000 VIs at 11, 15 fps (select level) at 1 and 3; 150% cold boot (OPAL) [n64-vicap]"),
             R(ViCap, "PF", 3, "COR64_SLIDE1_CAP", "Pokemon Snap: ~33 fps at 11, ~58 at 3 and 1; 108-120% at 3, 75-116% at 1 cold boot (DIAMOND) [n64-vicap]"),
@@ -312,7 +323,9 @@ namespace cor64.Session
             lock (s_Flags) {
                 if (s_Flags.TryGetValue(flag, out var on)) return on;
                 on = true;
-                foreach (var f in flag.Split('+')) if (Environment.GetEnvironmentVariable(f) == "0") on = false;
+                // [n64-r6] a "?" prefix marks an opt-in gate: the row is on only when that variable is "1" (default off)
+                foreach (var f in flag.Split('+'))
+                    if (f.StartsWith("?") ? Environment.GetEnvironmentVariable(f.Substring(1)) != "1" : Environment.GetEnvironmentVariable(f) == "0") on = false;
                 s_Flags[flag] = on; return on;
             }
         }
