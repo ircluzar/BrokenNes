@@ -33,6 +33,7 @@ public sealed partial class I386
         public uint Start;
         public byte[] Bytes = Array.Empty<byte>();
         public JitFn Fn = null!;
+        public unsafe delegate* managed<I386, int, int> Fp;   // X86_R9_FNPTR (with X86_JITTIER): Fn's method as a function pointer (calli), set at JitRegister
         public int Count;
         public int[] RunAt = Array.Empty<int>(), RunLen = Array.Empty<int>();   // the byte ranges Bytes holds
         public uint[] Addrs = Array.Empty<uint>();   // the instructions, by address (entry k = Addrs[k])
@@ -161,7 +162,7 @@ public sealed partial class I386
                     if (SuperTier && code.Want) { SuperAsk(code, en.K); code = _jcd[ji]!; }   // (X86_JITSYNC: the superblock may be here already)
                     _jitCur = code;
                     if (PcMachine.TimeProbe) return JitRunTimed(code, en.K);
-                    if (!JitRunSlow) return code.Fn(this, en.K);
+                    if (!JitRunSlow) return JRun(code, en.K);
                     return JitStats ? JitRunCounted(code, en.K) : JitRunCensus(code, en.K);
                 }
                 if (JtWhyOn) _jtWhy = 1;
@@ -203,7 +204,7 @@ public sealed partial class I386
     private int JitRunTimed(JitCode code, int k)
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        int rc = code.Fn(this, k);
+        int rc = JRun(code, k);
         TicksJit += System.Diagnostics.Stopwatch.GetTimestamp() - t0; JitTimedRuns++;
         return rc;
     }
@@ -211,7 +212,7 @@ public sealed partial class I386
     private int JitRunCounted(JitCode code, int k)
     {
         long c0 = Cycle, s0 = _steps, t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        int rc = code.Fn(this, k);
+        int rc = JRun(code, k);
         if (rc == OK) code.Retired += s0 - _steps + 1;   // (steps the block and the blocks it linked to retired; a skipped spin counts once)
         code.Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         JitRuns++; code.Runs++; code.Instrs += Cycle - c0;
@@ -648,7 +649,7 @@ public sealed partial class I386
                 Ip = nextIp;
                 _jitCur = code;
                 _linkDepth++;
-                int rc = code.Fn(this, en.K);
+                int rc = JRun(code, en.K);
                 _linkDepth--;
                 if (JitStats) LinkWhy[2]++;
                 if (rc != JIT_DECLINE) return rc;
@@ -691,7 +692,7 @@ public sealed partial class I386
                 Ip = nextIp;
                 _jitCur = code;
                 _linkDepth++;
-                int rc = code.Fn(this, en.K);
+                int rc = JRun(code, en.K);
                 _linkDepth--;
                 if (JitStats) { LinkWhy[2]++; IcWhy[4]++; }
                 if (rc != JIT_DECLINE) return rc;
@@ -1078,6 +1079,7 @@ public sealed partial class I386
     private bool[]? _jitPgCode;
     private void JitRegister(JitCode code)
     {
+        if (FnPtr) JitSetFp(code);
         if (JitHotPg > 0) { _jitPgCode ??= new bool[(MemSize >> 12) + 1]; if ((code.Start >> 12) < (uint)_jitPgCode.Length) _jitPgCode[code.Start >> 12] = true; }
         for (int k = 0; k < code.Addrs.Length; k++)
         {
@@ -2400,6 +2402,45 @@ public sealed partial class I386
     }
     /// <summary>X86_JITTIER: compile blocks as emitted-type methods (tiered: quick first, optimized when hot) instead of DynamicMethods.</summary>
     private static readonly bool JitTier = Environment.GetEnvironmentVariable("X86_JITTIER") == "1";
+    /// <summary>X86_R9_FNPTR=1 (r9 lane, opt-in; needs X86_JITTIER=1): run compiled blocks through a managed function pointer (calli) instead of
+    /// the JitFn delegate (no delegate shuffle thunk). Only emitted-type methods have one; a DynamicMethod (and anything else) keeps the delegate.
+    /// The delegate stays in JitCode.Fn, so the collectible module stays alive as long as the pointer can be called.</summary>
+    private static readonly bool FnPtr = JitTier && Environment.GetEnvironmentVariable("X86_R9_FNPTR") == "1";
+    public static long FnPtrSet, FnPtrNone;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private unsafe int JRun(JitCode code, int k)
+    {
+        if (FnPtr) { var f = code.Fp; if (f != null) return f(this, k); }
+        return code.Fn(this, k);
+    }
+    /// <summary>The pointer taken at compile time is the method's precode (it forwards to the current tier: ~0.7 ns more per call, r9 bench);
+    /// taken again after the runtime's tier-1 compile it is the optimized code itself. So each block's pointer is taken again about 0.5 s and
+    /// 1 s after it was installed (any pointer the runtime hands out stays callable while the module lives: correctness never depends on it).</summary>
+    private List<JitCode> _fpNew = new(), _fpOld = new();
+    private long _fpNext;
+    public static long FnPtrRefresh;
+    private unsafe void FpTick()
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (now < _fpNext) return;
+        _fpNext = now + System.Diagnostics.Stopwatch.Frequency / 2;
+        foreach (var c in _fpOld) FpRetake(c);
+        foreach (var c in _fpNew) FpRetake(c);
+        (_fpOld, _fpNew) = (_fpNew, _fpOld); _fpNew.Clear();
+    }
+    private unsafe void FpRetake(JitCode code)
+    {
+        if (code.Fp == null || code.Fn == null) return;
+        try { code.Fp = (delegate* managed<I386, int, int>)code.Fn.Method.MethodHandle.GetFunctionPointer(); FnPtrRefresh++; } catch (Exception) { }
+    }
+    private unsafe void JitSetFp(JitCode code)
+    {
+        code.Fp = null; if (code.Fn == null) return;
+        var m = code.Fn.Method;
+        if (code.Fn.Target != null || m is DynamicMethod || !m.IsStatic) { FnPtrNone++; return; }
+        try { code.Fp = (delegate* managed<I386, int, int>)m.MethodHandle.GetFunctionPointer(); FnPtrSet++; _fpNew.Add(code); }
+        catch (Exception) { FnPtrNone++; }
+    }
     private static int _jitTierN;
     private static System.Reflection.Emit.ModuleBuilder? _jitTierMod;
     private static int _jitTierModN;

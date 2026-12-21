@@ -1050,6 +1050,7 @@ public sealed partial class I386
         }
         if (Halt) return;
         if (!_jitDone.IsEmpty) JitDrain();
+        if (FnPtr) FpTick();
         if (SuperTier) SuperSample();   // (I386.Super.cs: which block is hot)
         if (AhOn) AhSample();
         long tq0 = PcMachine.TimeProbe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
