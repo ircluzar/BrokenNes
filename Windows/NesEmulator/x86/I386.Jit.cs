@@ -543,6 +543,7 @@ public sealed partial class I386
         if (JitStats && _jitCur != null) _jitCur.NSlow++;
         var r = new OptAddr();
         if (!TranslateLaddr(ref r, 1, la, bits / 8, Cpl)) return 0;
+        if (TwinMut != 0 && _ioMem && InIoMem(r.A1)) return JMutRd(bits, ref r);
         return bits == 8 ? Load8Slow(ref r) : bits == 16 ? Load16Slow(ref r) : Load32Slow(ref r);
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -551,6 +552,42 @@ public sealed partial class I386
         if (JitStats && _jitCur != null) _jitCur.NSlow++;
         var r = new OptAddr();
         if (!TranslateLaddr(ref r, 2, la, bits / 8, Cpl)) return;
+        if (TwinMut != 0 && _ioMem && InIoMem(r.A1)) { JMutWr(bits, ref r, v); return; }
+        if (bits == 8) Store8Slow(ref r, v); else if (bits == 16) Store16Slow(ref r, v); else Store32Slow(ref r, v);
+    }
+    /// <summary>X86_TWINMUT=n (lane r4 twinfault, Workshop proof only, default 0): a planted fault in the COMPILED code's device-memory access
+    /// (the interpreter never comes here), to show the --x86superb X86_SUPERDEV twin catches it. 1 read twice, 2 read address ^1, 3 32-bit read
+    /// as two 16-bit, 4 16-bit read high byte first, 5 read skips the device (0), 6 write dropped, 7 write twice, 8 32-bit write value ^80h,
+    /// 9 one write in 1000 dropped, 10 one read in 1000 skips the device, 11 (M8RamPg) the VGA window gets RAM tags, 12 32-bit write high byte
+    /// first, 13 32-bit write as two 16-bit.</summary>
+    internal static readonly int TwinMut = int.TryParse(Environment.GetEnvironmentVariable("X86_TWINMUT"), out var tm) ? tm : 0;
+    private long _mutN;
+    private uint JMutRd(int bits, ref OptAddr r)
+    {
+        uint a = r.A1; _mutN++;
+        switch (TwinMut)
+        {
+            case 1: Load8Slow(ref r); break;
+            case 2: r.A1 = a ^ 1; break;
+            case 3 when bits == 32: return _bus.MemRead16(a) | (uint)_bus.MemRead16(a + 2) << 16;
+            case 4 when bits == 16: { uint hi = _bus.MemRead8(a + 1); uint lo = _bus.MemRead8(a); return lo | hi << 8; }
+            case 5: return 0;
+            case 10 when _mutN % 1000 == 0: return 0;
+        }
+        return bits == 8 ? Load8Slow(ref r) : bits == 16 ? Load16Slow(ref r) : Load32Slow(ref r);
+    }
+    private void JMutWr(int bits, ref OptAddr r, uint v)
+    {
+        uint a = r.A1; _mutN++;
+        switch (TwinMut)
+        {
+            case 6: return;
+            case 7: _bus.MemWrite8(a, (byte)v); break;
+            case 8 when bits == 32: v ^= 0x80; break;
+            case 9 when _mutN % 1000 == 0: return;
+            case 12 when bits == 32: _bus.MemWrite8(a + 3, (byte)(v >> 24)); _bus.MemWrite8(a + 2, (byte)(v >> 16)); _bus.MemWrite8(a + 1, (byte)(v >> 8)); _bus.MemWrite8(a, (byte)v); return;
+            case 13 when bits == 32: _bus.MemWrite16(a, (ushort)v); _bus.MemWrite16(a + 2, (ushort)(v >> 16)); return;
+        }
         if (bits == 8) Store8Slow(ref r, v); else if (bits == 16) Store16Slow(ref r, v); else Store32Slow(ref r, v);
     }
     /// <summary>The physical address a helper's access just used (its TLB entry), FFFFFFFF if not one page / not cached.</summary>
@@ -850,6 +887,9 @@ public sealed partial class I386
     /// <summary>The .NET JIT gives up its optimiser for a method over one of its limits. The one that bites here is 2000 basic blocks (X86_JITOPT, I386.JitOpt.cs,
     /// AoE + StarCraft 2026-12-11: every method up to 37.7 KB of IL was optimised, every one from 37.9 KB on was not: twice the native bytes per guest instruction).
     /// X86_JITILMAX: the IL bytes a region may have (0 = any); one over it loses the instructions found last until it fits.</summary>
+    /// <summary>X86_COLDTAIL=1 (layout lane x86c2, opt-in, exact: only the IL order changes): the not-RAM slow paths of compiled loads and stores
+    /// are emitted after the method's last block instead of inline, so the hot path falls straight through and RyuJIT lays the calls out cold.</summary>
+    private static readonly bool ColdTail = Environment.GetEnvironmentVariable("X86_COLDTAIL") == "1";
     private static readonly int JitIlMax = int.TryParse(Environment.GetEnvironmentVariable("X86_JITILMAX"), out int jim) ? jim : 36000;
     public static long JitShrunk;
     private JitFn EmitFit(JitCode code, uint[] order, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, int[]? xc, SuperInfo? sup)
@@ -1079,6 +1119,7 @@ public sealed partial class I386
             if (tlbRH != null) { Ld(tlbR); I4(16 * TlbSize); Op(OpCodes.Conv_U); Op(OpCodes.Add); Stl(tlbRH); Ld(tlbW); I4(16 * TlbSize); Op(OpCodes.Conv_U); Op(OpCodes.Add); Stl(tlbWH!); }
         }
 
+        var coldTail = ColdTail ? new List<Action>() : null;   // X86_COLDTAIL: deferred slow paths (each ends with its own Br back)
         void Call(string name) => il.Emit(OpCodes.Call, mm[name]);
         void Ld0() => il.Emit(OpCodes.Ldarg_0);
         void I4(int v) => il.Emit(OpCodes.Ldc_I4, v);
@@ -1151,6 +1192,12 @@ public sealed partial class I386
             if (bits != 8) il.Emit(OpCodes.Unaligned, (byte)1);
             Op(bits == 8 ? OpCodes.Ldind_U1 : bits == 16 ? OpCodes.Ldind_U2 : OpCodes.Ldind_U4);
             Stl(V); il.Emit(OpCodes.Br, done);
+            if (coldTail != null)
+            {
+                var a0 = addr; bool p0 = pg;
+                coldTail.Add(() => { il.MarkLabel(slow); Ld0(); I4(bits); Ld(a0); Call(p0 ? "JRdLin" : "JRdSlow"); Stl(V); il.Emit(OpCodes.Br, done); });
+                il.MarkLabel(done); return;
+            }
             il.MarkLabel(slow);
             Ld0(); I4(bits); Ld(addr); Call(pg ? "JRdLin" : "JRdSlow"); Stl(V);
             il.MarkLabel(done);
@@ -1187,6 +1234,12 @@ public sealed partial class I386
             else il.Emit(OpCodes.Brfalse, done);
             Ld0(); Ld(phys); I4(bits / 8); Call("CodeWrite"); if (smc != null) { I4(1); Stl(smc); }
             il.Emit(OpCodes.Br, done);
+            if (coldTail != null)
+            {
+                var a0 = addr; var v0 = val; var s0 = smc; bool p0 = pg, n0 = sup == null;
+                coldTail.Add(() => { il.MarkLabel(slow); Ld0(); I4(bits); Ld(a0); Ld(v0); Call(p0 ? "JWrLin" : "JWrSlow"); if (s0 != null && n0) { I4(1); Stl(s0); } il.Emit(OpCodes.Br, done); });
+                il.MarkLabel(done); return;
+            }
             il.MarkLabel(slow);
             Ld0(); I4(bits); Ld(addr); Ld(val); Call(pg ? "JWrLin" : "JWrSlow");
             if (smc != null && sup == null) { I4(1); Stl(smc); }   // (M6-1: not RAM or split: the full after-store check)
@@ -2283,6 +2336,7 @@ public sealed partial class I386
             il.MarkLabel(sharedLeave);
             Ld0(); Ld(ip0); Ld(xOff); Op(OpCodes.Add); Ld(ip0); Ld(xNext!); Op(OpCodes.Add); Ld(cyc); Ld(st); Call("JExitLink"); il.Emit(OpCodes.Ret);
         }
+        if (coldTail != null) foreach (var ct in coldTail) ct();   // (after every Ret / Br: never fallen into)
         if (n > 0) { System.Threading.Interlocked.Add(ref JitIlKind[62], il.ILOffset - ilK0); System.Threading.Interlocked.Increment(ref JitIlKindN[62]); }
         ilBytes = il.ILOffset;
         System.Threading.Interlocked.Add(ref JitIlBytes, il.ILOffset);

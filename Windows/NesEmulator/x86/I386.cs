@@ -220,7 +220,7 @@ public sealed partial class I386
     /// <summary>X86_M8SPL=1 (lane x86r-memory, opt-in): the page-split test folds into the tag compare (the tag is compared with the page of the
     /// LAST byte; the slot is the first byte's, and adjacent pages never share a slot without X86_TLBHASH).</summary>
     internal static readonly bool M8Spl = Environment.GetEnvironmentVariable("X86_M8SPL") != "0" && !TlbHash;
-    private bool M8RamPg(uint pa) => pa < MemSize && !(_ioMem && pa - 0xa0000u < 0x20000u);
+    private bool M8RamPg(uint pa) => pa < MemSize && (TwinMut == 11 && !_interp || !(_ioMem && pa - 0xa0000u < 0x20000u));
     internal static readonly bool M7Cpg = Environment.GetEnvironmentVariable("X86_M7CPG") == "1";
     /// <summary>A physical page became a code page: no TLB entry may keep a write tag for it.</summary>
     private void CodePageNew(uint pg)
