@@ -662,6 +662,47 @@ public sealed partial class I386
         _steps = st + 1;
         return OK;
     }
+    /// <summary>X86_ICLINK (r6 icall, opt-in): the exit of an indirect near CALL / JMP Ev links across fetch pages. LinkPage's tests (TLB hit at this CPL,
+    /// CS limit, plain RAM) then the code check as in JExitLink. (A per-site target cache was dropped: the I/O-memory test must still run, so it saved nothing.)</summary>
+    private static readonly bool IcLink = Environment.GetEnvironmentVariable("X86_ICLINK") is string icl && icl != "0";
+    /// <summary>JITSTAT (X86_ICLINK): 0 same page, 2 LinkPage ok, 3 LinkPage refused, 4 linked, 5 no code, 6 budget/depth.</summary>
+    public readonly long[] IcWhy = new long[7];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int JExitInd(uint ip, uint nextIp, long cyc, int st)
+    {
+        if (!IcLink || Census) return JExitLink(ip, nextIp, cyc, st);
+        Ip = ip; NextIp = nextIp; Cycle = cyc; _steps = st + 1;
+        if (st <= 0 || !JitLink || _linkDepth >= 64) { if (JitStats) { IcWhy[6]++; LinkWhy[st <= 0 ? 0 : 1]++; } return OK; }
+        _steps = st;
+        _c16 = Code16; _spm = SpMask;
+        uint laddr = SegBase[SEG_CS] + nextIp;
+        if (((ulong)laddr ^ _ifLaddr) >= 4096 - 16)
+        {   // (another fetch page: LinkPage, the same tests as X86_PAGELINK, here only for indirect exits)
+            LinkPage(laddr, nextIp);
+            if (JitStats) IcWhy[((ulong)laddr ^ _ifLaddr) < 4096 - 16 ? 2 : 3]++;
+        }
+        else if (JitStats) IcWhy[0]++;
+        if (((ulong)laddr ^ _ifLaddr) < 4096 - 16 && !LimPage(nextIp, laddr))
+        {
+            uint paddr = _ifXaddr ^ laddr;
+            int ji = JitIndex(paddr);
+            ref var en = ref _je[ji];
+            if (en.Used && en.Start == paddr && en.C16 == _c16 && en.Pg == ((Cr0 & CR0_PG) != 0) && _jcd[ji] is JitCode code && JitSame(code))
+            {
+                Ip = nextIp;
+                _jitCur = code;
+                _linkDepth++;
+                int rc = code.Fn(this, en.K);
+                _linkDepth--;
+                if (JitStats) { LinkWhy[2]++; IcWhy[4]++; }
+                if (rc != JIT_DECLINE) return rc;
+                Ip = ip; Cycle = cyc;
+            }
+        }
+        if (JitStats) { LinkWhy[((ulong)(SegBase[SEG_CS] + nextIp) ^ _ifLaddr) < 4096 - 16 ? 3 : 4]++; IcWhy[5]++; }
+        _steps = st + 1;
+        return OK;
+    }
     private int _linkDepth;
     /// <summary>X86_FLAT=1 (flat dispatch, variant A; default off): a link no longer nests the successor's call inside JExitLink. JExitLink
     /// leaves the successor here and returns OK; the trampoline in JitFlatRun runs it, so the managed stack stays one block deep. The same
@@ -719,11 +760,14 @@ public sealed partial class I386
 
     private static MethodInfo M(string name) => typeof(I386).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
         ?? throw new MissingMethodException(nameof(I386), name);
+    private static readonly MethodInfo?[] Fx2Methods = new MethodInfo?[65];
+    /// <summary>X86_FPUFAST2's helper for ESC code (op &lt;&lt; 3 | reg), or FNSTSW AX's for -1.</summary>
+    private static MethodInfo Fx2Method(int code) => Fx2Methods[code + 1] ??= M(code < 0 ? "JFx2Sw" : "JFx2_" + code);
     private static readonly Lazy<Dictionary<string, MethodInfo>> JitMethods = new(() =>
     {
         var d = new Dictionary<string, MethodInfo>();
         foreach (var n in new[] { "JLimPage", "JRam", "JSegKey", "JGetCF", "JSegLoad", "JSSame", "JSSameLive", "JSpecFail", "JSOk", "JSRd", "JSBase", "JSSpan", "JSLo", "JSegOk", "JSegRdOk", "JSegBase", "JSegLim", "JSegLo", "JSegSpan", "JCond", "JAlu", "JIncDec", "JNextIp", "JPrep", "JGrp2", "JGrp3", "JImul2", "JGrp5", "JLeave", "JMovSeg", "JSegSel", "JRepStr", "JFpu", "JFxMem", "JFxReg", "JFpuNmRefund", "JMmxNmRefund", "JMmx", "JCodeSame", "JCall", "JRet",
-                     "JExitOk", "JExitLink", "JExitFail", "JLimitFault", "JCycle", "JSteps", "JIp", "JRdSlow", "JWrSlow", "JInterp", "JStill", "JSpm",
+                     "JExitOk", "JExitLink", "JExitInd", "JExitFail", "JLimitFault", "JCycle", "JSteps", "JIp", "JRdSlow", "JWrSlow", "JInterp", "JStill", "JSpm",
                      "JXlat", "JFlagOp", "JStk", "JPa", "JRdLin", "JWrLin", "JPhys", "JSpinRam", "CodeWrite", "JCross" })
             d[n] = M(n);
         return d;
@@ -919,9 +963,9 @@ public sealed partial class I386
     /// <summary>The .NET JIT gives up its optimiser for a method over one of its limits. The one that bites here is 2000 basic blocks (X86_JITOPT, I386.JitOpt.cs,
     /// AoE + StarCraft 2026-12-11: every method up to 37.7 KB of IL was optimised, every one from 37.9 KB on was not: twice the native bytes per guest instruction).
     /// X86_JITILMAX: the IL bytes a region may have (0 = any); one over it loses the instructions found last until it fits.</summary>
-    /// <summary>X86_COLDTAIL=1 (layout lane x86c2, opt-in, exact: only the IL order changes): the not-RAM slow paths of compiled loads and stores
+    /// <summary>X86_COLDTAIL (layout lane x86c2, default ON since r6, X86_COLDTAIL=0 turns it off; exact: only the IL order changes): the not-RAM slow paths of compiled loads and stores
     /// are emitted after the method's last block instead of inline, so the hot path falls straight through and RyuJIT lays the calls out cold.</summary>
-    private static readonly bool ColdTail = Environment.GetEnvironmentVariable("X86_COLDTAIL") == "1";
+    private static readonly bool ColdTail = Environment.GetEnvironmentVariable("X86_COLDTAIL") != "0";
     private static readonly int JitIlMax = int.TryParse(Environment.GetEnvironmentVariable("X86_JITILMAX"), out int jim) ? jim : 36000;
     public static long JitShrunk;
     private JitFn EmitFit(JitCode code, uint[] order, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, int[]? xc, SuperInfo? sup)
@@ -1550,6 +1594,11 @@ public sealed partial class I386
             U4(pas[k] + curD); Stl(xOff); U4(nx + curD); Stl(xNext!); il.Emit(OpCodes.Br, sharedLeave);
         }
         void LeaveAfterDec(int k, Action next) { var (c0, s0) = (pc, ps); StDec(); LeaveAfter(k, next); pc = c0; ps = s0; }   // (an exit path: the pending counts of the path that goes on stay)
+        void LeaveInd(int k, Action next)
+        {   // (X86_ICLINK: an indirect CALL / JMP Ev exit, linked across fetch pages; unset = LeaveAfter, the same IL as before)
+            if (!IcLink) { LeaveAfter(k, next); return; }
+            Ld0(); IpAt(pas[k]); next(); LdCyc(); LdSt(); Call("JExitInd"); il.Emit(OpCodes.Ret);
+        }
         void LeaveAfter(int k, Action next)
         {
             Ld0(); IpAt(pas[k]); next(); LdCyc(); LdSt(); Call("JExitLink"); il.Emit(OpCodes.Ret);
@@ -2177,7 +2226,7 @@ public sealed partial class I386
                     // DK_CALL / DK_PUSH, JMP: NextIp = v; leave
                     int pb = e.O16 ? 16 : 32;
                     ReadE(); Stl(B);
-                    if (e.Reg == 4) { StDec(); LeaveAfter(k, () => Ld(B)); ends = true; break; }
+                    if (e.Reg == 4) { StDec(); LeaveInd(k, () => Ld(B)); ends = true; break; }
                     if (e.Reg == 2) IpAt(pe); else Ld(B);
                     Stl(t);
                     LdReg(32, 4); I4(pb / 8); Op(OpCodes.Sub); Stl(A);
@@ -2194,7 +2243,7 @@ public sealed partial class I386
                         StReg(32, 4, () => { Ld(A); LdSpm(); Op(OpCodes.And); LdReg(32, 4); LdSpm(); Op(OpCodes.Not); Op(OpCodes.And); Op(OpCodes.Or); });
                         StMem(pb, la, t);
                     }
-                    if (e.Reg == 2) { StDec(); LeaveAfter(k, () => Ld(B)); ends = true; }
+                    if (e.Reg == 2) { StDec(); LeaveInd(k, () => Ld(B)); ends = true; }
                     else SmcCheck(pg ? pax : la, pb / 8);
                     break;
                 }
@@ -2204,7 +2253,7 @@ public sealed partial class I386
                     if (e.Reg is 2 or 4)
                     {   // CALL / JMP Ev: leave at the new Ip
                         StDec();
-                        LeaveAfter(k, () => { Ld0(); Call("JNextIp"); });
+                        LeaveInd(k, () => { Ld0(); Call("JNextIp"); });
                         ends = true;
                     }
                     else if (e.Reg == 6)
@@ -2329,7 +2378,10 @@ public sealed partial class I386
                     if (fx)
                     {
                         var fxSlow = il.DefineLabel();
-                        if (mem) { Ld0(); I4(op << 3 | e.Reg); I4(e.Mod << 6 | e.Reg << 3 | e.Rm); I4(e.Seg); Bool(e.A16); IpAt(pa); il.Emit(OpCodes.Ldloc, ea); Call("JFxMem"); }
+                        if (mem && FpuFast2 && Array.IndexOf(Fx2Codes, op << 3 | e.Reg) >= 0)
+                        { Ld0(); I4(op << 8 | e.Mod << 6 | e.Reg << 3 | e.Rm); I4(e.Seg); Bool(e.A16); IpAt(pa); il.Emit(OpCodes.Ldloc, ea); il.Emit(OpCodes.Call, Fx2Method(op << 3 | e.Reg)); }
+                        else if (!mem && FpuFast2 && op == 7 && e.Reg == 4 && e.Rm == 0) { Ld0(); il.Emit(OpCodes.Call, Fx2Method(-1)); }
+                        else if (mem) { Ld0(); I4(op << 3 | e.Reg); I4(e.Mod << 6 | e.Reg << 3 | e.Rm); I4(e.Seg); Bool(e.A16); IpAt(pa); il.Emit(OpCodes.Ldloc, ea); Call("JFxMem"); }
                         else { Ld0(); I4(op << 6 | e.Reg << 3 | e.Rm); IpAt(pa); Call("JFxReg"); }
                         il.Emit(OpCodes.Brfalse, fxSlow);
                         il.Emit(OpCodes.Br, fxDone);

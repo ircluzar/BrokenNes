@@ -336,6 +336,8 @@ internal static class X86SuperbCli
                 return;
             }
             uint Off() => (uint)(rng.Next(4) == 0 ? rng.Next(DataPages - 2) * 0x1000 + 0xffd + rng.Next(6) : rng.Next((DataPages - 1) * 0x1000));
+            // (X86_SUPERDEV, r6 twin-x87: 16-bit reads, so a compiled 16-bit device read with its bytes swapped, TWINMUT 4, shows; the plain fuzz never had one)
+            if (Dev && rng.Next(8) == 0) { if (rng.Next(2) == 0) f.Db(0x66, 0x8B, 0x86 | r << 3).D32(Off()); else f.Db(0x0F, 0xB7, 0x86 | r << 3).D32(Off()); return; }   // mov r16,[esi+d] / movzx r,word [esi+d]
             switch (rng.Next(22))
             {
                 case 0: case 1: f.Db(rng.Next(8) << 3 | 1, 0xC0 | s << 3 | r); break;                       // alu r,s
