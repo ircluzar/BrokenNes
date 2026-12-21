@@ -150,11 +150,11 @@ namespace cor64.Session
             // The race clock follows Count (0:11.99 -> 1:11.98 at 1, -> 0:32.01 at 3 over the same 1800 VIs); 2 is the only
             // integer cap where it runs at hardware pace. Row order: this one shadows the cap-3 row below.
             // [n64-r7] default ON after a gameplay hash check (n64slow/r7_racer.md); COR64_R7_EPCLOCK=0 = the old cap 3 (opt-out).
-            // [n64-r6] COR64_R6_F1CAP=1 (opt-in): F-1 World Grand Prix (NFWE) menus at speed-up 1. At the default 11 the
-            // menus after the title come out black with half-drawn red tile backdrops (SAPPHIRE, parallel-rdp); at 1 the
-            // attract races and the menus draw. Speed at 1 on SAPPHIRE: 148% (compat, framehash every VI, n64-r6) and 145-146% (bench cold boot 3600 x2, n64-r7);
-            // the old "315%" came from the QUARTZ cold-boot survey (different PC, survey mode) and was not reproduced.
-            R(ViCap, "FW", 1, "?COR64_R6_F1CAP", "F-1 World Grand Prix: black/half-drawn menus at 11, drawn at 1 [n64-r6]"),
+            // [n64-r6] COR64_R6_F1CAP: F-1 World Grand Prix (NFWE) menus at speed-up 1. At 11 the menus after the title
+            // come out black with half-drawn red tile backdrops (SAPPHIRE, parallel-rdp); at 1 the attract races and the menus draw.
+            // Speed at 1: 145% realtime (SAPPHIRE bench cold boot 3600 VIs, n64-r7; the old "315%" QUARTZ survey figure was not reproduced).
+            // [n64-r8] default ON after a gameplay hash check (n64slow/r8_f1.md); COR64_R6_F1CAP=0 = the old speed-up 11 (opt-out).
+            R(ViCap, "FW", 1, "COR64_R6_F1CAP", "F-1 World Grand Prix: black/half-drawn menus at 11, drawn at 1; 145% at 1 [n64-r6, default since n64-r8]"),
             R(ViCap, "EP", 2, "COR64_R7_EPCLOCK", "Star Wars Episode I Racer: speed-up 2 = hardware Count per VI (race clock pace) [n64-r6, default since n64-r7]"),
             R(ViCap, "EP", 3, "COR64_SLIDE1_CAP", "Star Wars Episode I Racer: ~16 fps at 11, ~55 at 3, 60 at 1; 262-266% at 3, 96% at 1 cold boot (DIAMOND) [n64-vicap]"),
             R(ViCap, "TE", 1, "COR64_SLIDE1_CAP", "1080 Snowboarding: boot not finished after 9000 VIs at 11, 15 fps (select level) at 1 and 3; 150% cold boot (OPAL) [n64-vicap]"),
