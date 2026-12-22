@@ -31,7 +31,8 @@
 // SWITCHES (all read only with X86_BACKEND=x64; nothing here runs on the default backend):
 //   X86_X64FPU=helper      no native x87 (point 1 only)
 //   X86_X64DENY names      fpu-native (all), fpu-arith, fpu-cmp, fpu-load, fpu-store, fpu-int, fpu-misc, fpu-ctl (one family), mmx-helper
-//   X86_X64FPUMUT=<1..10>  TEST ONLY: plants lane R-FPU's deliberately wrong recipe n (a mutant the fuzzer must catch)
+//   X86_X64FPUMUT=<n>      TEST ONLY, a planted mutant the fuzzer must catch: 1..10 = lane R-FPU's deliberately wrong recipe n;
+//                          101 = a wrong _fop, 102 = RBX not loaded back after a full form, 103 = a wrong _fdp, 104 = FNSTSW AX writes EAX
 //
 // HANDLER SIGNATURE:  private static bool EmitXxx(Ctx c)   registered in RegisterFpu with Register(DK_XXX, EmitXxx).
 // HELPER SIGNATURE:   private static int HXxx(I386 cpu, BlockInfo b, int k, ref long cyc)   registered with RegisterHelper(id, &HXxx);
@@ -395,7 +396,7 @@ public sealed unsafe partial class I386
                 {
                     case FF.Fnstsw:
                         rl.Fnstsw(Ctx.T2);
-                        if (mem) a.MovMR(2, m, Ctx.T2); else a.MovRR(2, X64R.RAX, Ctx.T2);
+                        if (mem) a.MovMR(2, m, Ctx.T2); else a.MovRR(FpuMutant == 104 ? 4 : 2, X64R.RAX, Ctx.T2);
                         break;
                     case FF.Fnstcw: rl.Fnstcw(Ctx.T2); a.MovMR(2, m, Ctx.T2); break;
                     case FF.Fldcw: a.MovzxRM(4, Ctx.T3, 2, m); rl.Fldcw(Ctx.T3, slow); break;
@@ -445,13 +446,14 @@ public sealed unsafe partial class I386
             a.MovMR(4, lay.F(lay.Fip), X64R.RAX);
             a.MovRI(8, X64R.RCX, pin.SelAt);
             a.MovRM(4, X64R.RAX, new X64M(X64R.RCX, 4 * SEG_CS)); a.MovMR(4, lay.F(lay.Fcs), X64R.RAX);
-            a.MovMI(4, lay.F(lay.Fop), esc << 8 | e.Mod << 6 | reg << 3 | rm);
+            a.MovMI(4, lay.F(lay.Fop), (esc << 8 | e.Mod << 6 | reg << 3 | rm) + (FpuMutant == 101 ? 1 : 0));
             if (mem)
             {
-                a.MovRM(4, X64R.RAX, St(XSpill + 8 * FpuEaSlot)); a.MovMR(4, lay.F(lay.Fdp), X64R.RAX);
+                a.MovRM(4, X64R.RAX, St(XSpill + 8 * FpuEaSlot)); if (FpuMutant == 103) a.Lea(4, X64R.RAX, new X64M(X64R.RAX, 1));
+                a.MovMR(4, lay.F(lay.Fdp), X64R.RAX);
                 a.MovRM(4, X64R.RAX, new X64M(X64R.RCX, 4 * e.Seg)); a.MovMR(4, lay.F(lay.Fds), X64R.RAX);
             }
-            for (int i = 0; i < FpuSaved.Length; i++) a.MovRM(8, FpuSaved[i], St(XSpill + 8 * i));
+            for (int i = 0; i < FpuSaved.Length; i++) if (FpuMutant != 102 || i != 3) a.MovRM(8, FpuSaved[i], St(XSpill + 8 * i));
             a.Jmp(done);
             a.Bind(slowL);
             for (int i = 0; i < FpuSaved.Length; i++) a.MovRM(8, FpuSaved[i], St(XSpill + 8 * i));
