@@ -7,6 +7,8 @@
 // INS / EXT bit fields (0F 31 / 33 / 39 / 3B), BRKEM (0F FF). Not modelled: the 8080 emulation mode (BRKEM runs as BRK = INT n,
 // RETEM / CALLN do not exist), so a program that really enters 8080 mode will not run its 8080 code.
 
+using System.Runtime.CompilerServices;
+
 namespace NesEmulator.X86;
 
 public sealed partial class I386
@@ -16,7 +18,7 @@ public sealed partial class I386
         switch (b1)
         {
             case 0x0f: return NecOp0F();
-            case 0x54: return K(Push(16, (R[4] - 2) & 0xffff));   // PUSH SP pushes the decremented SP (as the 8086)
+            case 0x54: return K(Push(16, (Unsafe.Add(ref _h.R0, 4) - 2) & 0xffff));   // PUSH SP pushes the decremented SP (as the 8086)
             case 0x63: case 0x66: case 0x67: return K(DecodeModrm());   // undefined / FPO2: no #UD on a V-series
             case 0x64: case 0x65: case 0xf1: return OK;                  // REPNC / REPC (no string op follows them in real code), F1: a LOCK alias
             case 0xd4: case 0xd5:
@@ -26,8 +28,8 @@ public sealed partial class I386
                 uint res;
                 if (b1 == 0xd4) { uint al = L8(0); res = al % 10; S8(4, al / 10); S8(0, res); }
                 else { res = (L8(0) + L8(4) * 10) & 0xff; S8(0, res); S8(4, 0); }
-                Flags &= ~(OF | AF | CF);
-                _ccDst = Sext8(res); _ccMask = ZF | SF | PF;
+                _h.Flags &= ~(OF | AF | CF);
+                _h.CcDst = Sext8(res); _h.CcMask = ZF | SF | PF;
                 return OK;
             }
             case 0xd6:   // not SALC: a second TRANS (XLAT); ExecOne charges _opCost[0xd7] itself
@@ -51,11 +53,11 @@ public sealed partial class I386
             if (bits == 8) { int r = (sbyte)L8(0) * (sbyte)v; S16(0, (uint)r); lo = (uint)r & 0xff; big = r != (sbyte)r; }
             else { int r = (short)L16(0) * (short)v; S16(0, (uint)r); S16(2, (uint)r >> 16); lo = (uint)r & 0xffff; big = r != (short)r; }
         }
-        RefreshFlags(); _ccMask = 0;
+        RefreshFlags(); _h.CcMask = 0;
         uint sb = bits == 8 ? 0x80u : 0x8000u;
-        Flags = SetBit(Flags, big, CF); Flags = SetBit(Flags, big, OF);
-        Flags = SetBit(Flags, (lo & sb) != 0, SF); Flags = SetBit(Flags, zf != 0, ZF);
-        Flags = SetBit(Flags, (System.Numerics.BitOperations.PopCount(lo & 0xff) & 1) == 0, PF);
+        _h.Flags = SetBit(_h.Flags, big, CF); _h.Flags = SetBit(_h.Flags, big, OF);
+        _h.Flags = SetBit(_h.Flags, (lo & sb) != 0, SF); _h.Flags = SetBit(_h.Flags, zf != 0, ZF);
+        _h.Flags = SetBit(_h.Flags, (System.Numerics.BitOperations.PopCount(lo & 0xff) & 1) == 0, PF);
         return true;
     }
 
@@ -77,8 +79,8 @@ public sealed partial class I386
                 uint x = ReadE(bits), m = 1u << (int)bit;
                 if (kind == 0)
                 {
-                    RefreshFlags(); _ccMask = 0;
-                    Flags = SetBit(Flags, false, CF); Flags = SetBit(Flags, false, OF); Flags = SetBit(Flags, (x & m) == 0, ZF);
+                    RefreshFlags(); _h.CcMask = 0;
+                    _h.Flags = SetBit(_h.Flags, false, CF); _h.Flags = SetBit(_h.Flags, false, OF); _h.Flags = SetBit(_h.Flags, (x & m) == 0, ZF);
                     return OK;
                 }
                 WriteE(bits, kind == 1 ? x & ~m : kind == 2 ? x | m : x ^ m);
@@ -143,8 +145,8 @@ public sealed partial class I386
             if (op != 0x26 && !CpuStore(8, SEG_ES, (di + (uint)i) & 0xffff, b)) return false;
             Cycle += count > 0 && _opCost != null ? 1 : 0;
         }
-        RefreshFlags(); _ccMask = 0;
-        Flags = SetBit(Flags, carry != 0, CF); Flags = SetBit(Flags, zero, ZF);
+        RefreshFlags(); _h.CcMask = 0;
+        _h.Flags = SetBit(_h.Flags, carry != 0, CF); _h.Flags = SetBit(_h.Flags, zero, ZF);
         return true;
     }
 }

@@ -8,6 +8,7 @@
 // RDTSC = the instruction count, no FPU, no CR4): the default machine keeps it, so its runs and save states stay byte-identical.
 
 using System;
+using System.Runtime.CompilerServices;
 
 namespace NesEmulator.X86;
 
@@ -478,7 +479,7 @@ public sealed partial class I386
             case 0x0f: Cycle += _opCost![0x07]; return K(PopSeg(SEG_CS));
             case >= 0x60 and <= 0x6f: Cycle += _opCost![b1 + 0x10]; return OpJcc8((int)b1 + 0x10);
             case 0xc0: case 0xc1: case 0xc8: case 0xc9: Cycle += _opCost![b1 + 2]; return ExecOne((int)b1 + 2);
-            case 0x54: return K(Push(16, (R[4] - 2) & 0xffff));
+            case 0x54: return K(Push(16, (Unsafe.Add(ref _h.R0, 4) - 2) & 0xffff));
             case 0xf1: return OK;
             default: return K(DecodeModrm());   // D8-DF: ESC, no coprocessor
         }
@@ -504,10 +505,10 @@ public sealed partial class I386
 
     private int Rdtsc()
     {
-        if (_legacy) { R[0] = (uint)Cycle; R[2] = (uint)((ulong)Cycle >> 32); return OK; }
+        if (_legacy) { Unsafe.Add(ref _h.R0, 0) = (uint)Cycle; Unsafe.Add(ref _h.R0, 2) = (uint)((ulong)Cycle >> 32); return OK; }
         if ((Cr4 & CR4_TSD) != 0 && Cpl != 0 && !(_strict && Mut("no_tsd"))) return K(Throw(EX_GP, 0));
         ulong t = _strict && Mut("tsc_frozen") ? 0 : ReadTsc();
-        R[0] = (uint)t; R[2] = (uint)(t >> 32);
+        Unsafe.Add(ref _h.R0, 0) = (uint)t; Unsafe.Add(ref _h.R0, 2) = (uint)(t >> 32);
         return OK;
     }
 
@@ -534,7 +535,7 @@ public sealed partial class I386
         if (ms >= 0)
         {   // variable MTRR masks / bases above 36 bits and the reserved defType bits are #GP on a real chip
             if (write) { if ((ms < 16 && (v >> 36) != 0) || (ms == 27 && (v & ~0xcffUL) != 0)) return K(Throw(EX_GP, 0)); _mtrr[ms] = v; }
-            else { R[0] = (uint)_mtrr[ms]; R[2] = (uint)(_mtrr[ms] >> 32); }
+            else { Unsafe.Add(ref _h.R0, 0) = (uint)_mtrr[ms]; Unsafe.Add(ref _h.R0, 2) = (uint)(_mtrr[ms] >> 32); }
             return OK;
         }
         ulong r;
@@ -563,7 +564,7 @@ public sealed partial class I386
             default: return K(Throw(EX_GP, 0));
         }
         if (write) return K(Throw(EX_GP, 0));                         // the read-only ones
-        R[0] = (uint)r; R[2] = (uint)(r >> 32);
+        Unsafe.Add(ref _h.R0, 0) = (uint)r; Unsafe.Add(ref _h.R0, 2) = (uint)(r >> 32);
         return OK;
     }
 
@@ -571,9 +572,9 @@ public sealed partial class I386
     private int Rdpmc()
     {
         if ((Cr4 & CR4_PCE) == 0 && Cpl != 0 && (Cr0 & 1) != 0) return K(Throw(EX_GP, 0));
-        if (R[1] > 1) return K(Throw(EX_GP, 0));
-        ulong c = R[1] == 0 ? _pmc0 : _pmc1;
-        R[0] = (uint)c; R[2] = (uint)(c >> 32) & 0xff;
+        if (Unsafe.Add(ref _h.R0, 1) > 1) return K(Throw(EX_GP, 0));
+        ulong c = Unsafe.Add(ref _h.R0, 1) == 0 ? _pmc0 : _pmc1;
+        Unsafe.Add(ref _h.R0, 0) = (uint)c; Unsafe.Add(ref _h.R0, 2) = (uint)(c >> 32) & 0xff;
         return OK;
     }
 
@@ -581,20 +582,20 @@ public sealed partial class I386
     private int SysEnterExit(bool enter)
     {
         if ((Cr0 & 1) == 0 || (_sysCs & 0xfffc) == 0) return K(Throw(EX_GP, 0));
-        if (!enter && (Cpl != 0 || (Flags & VM) != 0)) return K(Throw(EX_GP, 0));
+        if (!enter && (Cpl != 0 || (_h.Flags & VM) != 0)) return K(Throw(EX_GP, 0));
         uint cs = _sysCs & 0xfffc;
         if (enter)
         {
-            Flags &= ~(VM | IF | RF);
+            _h.Flags &= ~(VM | IF | RF);
             SetSegDesc(SEG_CS, cs, 0xffff, 0x00cf9b00);
             SetSegDesc(SEG_SS, cs + 8, 0xffff, 0x00cf9300);
-            R[4] = _sysEsp; NextIp = _sysEip;
+            Unsafe.Add(ref _h.R0, 4) = _sysEsp; NextIp = _sysEip;
         }
         else
         {
             SetSegDesc(SEG_CS, (cs + 16) | 3, 0xffff, 0x00cffb00);
             SetSegDesc(SEG_SS, (cs + 24) | 3, 0xffff, 0x00cff300);
-            R[4] = R[1]; NextIp = R[2];
+            Unsafe.Add(ref _h.R0, 4) = Unsafe.Add(ref _h.R0, 1); NextIp = Unsafe.Add(ref _h.R0, 2);
         }
         return OK;
     }
@@ -602,20 +603,20 @@ public sealed partial class I386
     private int Msr(bool write)
     {
         if (Cpl != 0) return K(Throw(EX_GP, 0));
-        uint idx = R[1];
-        ulong v = ((ulong)R[2] << 32) | R[0];
+        uint idx = Unsafe.Add(ref _h.R0, 1);
+        ulong v = ((ulong)Unsafe.Add(ref _h.R0, 2) << 32) | Unsafe.Add(ref _h.R0, 0);
         if (_has686) return MsrP6(write, idx, v);
         switch (idx)
         {
-            case 0x00: case 0x01: if (write) return OK; R[0] = R[2] = 0; return OK;   // P5_MC_ADDR / P5_MC_TYPE
+            case 0x00: case 0x01: if (write) return OK; Unsafe.Add(ref _h.R0, 0) = Unsafe.Add(ref _h.R0, 2) = 0; return OK;   // P5_MC_ADDR / P5_MC_TYPE
             case 0x10:
                 if (write) { _tscOffset += (long)(v - ReadTsc()); return OK; }
-                { ulong t = ReadTsc(); R[0] = (uint)t; R[2] = (uint)(t >> 32); }
+                { ulong t = ReadTsc(); Unsafe.Add(ref _h.R0, 0) = (uint)t; Unsafe.Add(ref _h.R0, 2) = (uint)(t >> 32); }
                 return OK;
-            case 0x11: if (write) _msrCesr = (uint)v; else { R[0] = _msrCesr; R[2] = 0; } return OK;
-            case 0x12: if (write) _msrCtr0Lo = (uint)v; else { R[0] = _msrCtr0Lo; R[2] = 0; } return OK;
-            case 0x13: if (write) _msrCtr1Lo = (uint)v; else { R[0] = _msrCtr1Lo; R[2] = 0; } return OK;
-            case 0x0e: if (!write) { R[0] = R[2] = 0; } return OK;                    // TR12 (feature control)
+            case 0x11: if (write) _msrCesr = (uint)v; else { Unsafe.Add(ref _h.R0, 0) = _msrCesr; Unsafe.Add(ref _h.R0, 2) = 0; } return OK;
+            case 0x12: if (write) _msrCtr0Lo = (uint)v; else { Unsafe.Add(ref _h.R0, 0) = _msrCtr0Lo; Unsafe.Add(ref _h.R0, 2) = 0; } return OK;
+            case 0x13: if (write) _msrCtr1Lo = (uint)v; else { Unsafe.Add(ref _h.R0, 0) = _msrCtr1Lo; Unsafe.Add(ref _h.R0, 2) = 0; } return OK;
+            case 0x0e: if (!write) { Unsafe.Add(ref _h.R0, 0) = Unsafe.Add(ref _h.R0, 2) = 0; } return OK;                    // TR12 (feature control)
         }
         return K(Throw(EX_GP, 0));
     }
@@ -632,21 +633,21 @@ public sealed partial class I386
 
     private void CpuidModel()
     {
-        switch (R[0])
+        switch (Unsafe.Add(ref _h.R0, 0))
         {
             case 0:
             {
-                R[0] = _has686 ? 2u : 1u;
+                Unsafe.Add(ref _h.R0, 0) = _has686 ? 2u : 1u;
                 var v = System.Text.Encoding.ASCII.GetBytes(Model.Vendor.PadRight(12)[..12]);
-                R[3] = BitConverter.ToUInt32(v, 0); R[2] = BitConverter.ToUInt32(v, 4); R[1] = BitConverter.ToUInt32(v, 8);
+                Unsafe.Add(ref _h.R0, 3) = BitConverter.ToUInt32(v, 0); Unsafe.Add(ref _h.R0, 2) = BitConverter.ToUInt32(v, 4); Unsafe.Add(ref _h.R0, 1) = BitConverter.ToUInt32(v, 8);
                 break;
             }
-            case 1 when _strict && Mut("cpuid_p2"): R[0] = 0x0652; R[3] = 0; R[1] = 0; R[2] = Model.FeatureEdx & ~0x3000000u; break;
-            case 1: R[0] = Model.Signature; R[3] = _hasSse ? 2u : 0u; R[1] = 0; R[2] = Model.FeatureEdx; break;   // EBX brand index 02h = Pentium III (Coppermine tells Celeron / P3 / Xeon apart by it; Win98 SE names the CPU from it)
+            case 1 when _strict && Mut("cpuid_p2"): Unsafe.Add(ref _h.R0, 0) = 0x0652; Unsafe.Add(ref _h.R0, 3) = 0; Unsafe.Add(ref _h.R0, 1) = 0; Unsafe.Add(ref _h.R0, 2) = Model.FeatureEdx & ~0x3000000u; break;
+            case 1: Unsafe.Add(ref _h.R0, 0) = Model.Signature; Unsafe.Add(ref _h.R0, 3) = _hasSse ? 2u : 0u; Unsafe.Add(ref _h.R0, 1) = 0; Unsafe.Add(ref _h.R0, 2) = Model.FeatureEdx; break;   // EBX brand index 02h = Pentium III (Coppermine tells Celeron / P3 / Xeon apart by it; Win98 SE names the CPU from it)
             // leaf 2 (P6): cache / TLB descriptors of a Deschutes with 512 KB L2: 01 ITLB 4K, 02 ITLB 4M, 03 DTLB 4K, 43 L2 512 KB, 08 L1I 16 KB,
             // 04 DTLB 4M, 0C L1D 16 KB (AL = 1: one call)
-            case 2 when _has686: R[0] = 0x03020101; R[3] = 0; R[1] = 0; R[2] = _hasSse ? 0x0c040882u : 0x0c040843u; break;   // P3 Coppermine: 82 = L2 256 KB 8-way
-            default: R[0] = 0; R[3] = 0; R[2] = 0; R[1] = 0; break;   // (a real P5 returns the leaf 1 data for higher leaves; harmless)
+            case 2 when _has686: Unsafe.Add(ref _h.R0, 0) = 0x03020101; Unsafe.Add(ref _h.R0, 3) = 0; Unsafe.Add(ref _h.R0, 1) = 0; Unsafe.Add(ref _h.R0, 2) = _hasSse ? 0x0c040882u : 0x0c040843u; break;   // P3 Coppermine: 82 = L2 256 KB 8-way
+            default: Unsafe.Add(ref _h.R0, 0) = 0; Unsafe.Add(ref _h.R0, 3) = 0; Unsafe.Add(ref _h.R0, 2) = 0; Unsafe.Add(ref _h.R0, 1) = 0; break;   // (a real P5 returns the leaf 1 data for higher leaves; harmless)
         }
     }
 

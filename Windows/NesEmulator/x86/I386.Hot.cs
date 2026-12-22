@@ -1,22 +1,24 @@
-// Intel 80386 / 80486 core: the pinned hot-state block (x64 megasprint lane L1, 2026-12-21). Written for BrokenNes (not part of the tiny386 port).
+// Intel 80386 / 80486 core: the pinned hot state (x64 megasprint lane L1, 2026-12-21). Written for BrokenNes (not part of the tiny386 port).
 //
-// The state every execution arm touches on its hot path (the interpreter, the IL JIT, and later the native x64 backend) lives in ONE pinned
-// allocation with a fixed layout, so native code can reach it from one base pointer with constant displacements, and the garbage collector
-// never moves it:
+// The state every execution arm touches on its hot path (the interpreter, the IL JIT, and later the native x64 backend) lives in pinned
+// memory with a fixed layout, so native code can reach it from ONE base pointer (I386.HotBlock) with constant displacements, and the
+// garbage collector never moves it:
 //
-//   [HotState header, 256 bytes][_tlbTag: 8 * TlbSize uint][_codeMark: (memSize >> 6) + 2 bytes][_pgGen: (memSize >> 12) + 2 uint]
+//   the header   HotState, 256 bytes: the eight registers at +0, EFLAGS + the lazy-flag fields, _memEpoch, then the base pointers of the
+//                tables and of RAM, and their sizes
+//   the tables   one pinned array: [_tlbTag: 8 * TlbSize uint][_codeMark: (memSize >> 6) + 2 bytes][_pgGen: (memSize >> 12) + 2 uint]
+//   RAM          Mem, a pinned byte[] (it stays a byte[]: 234 places in 36 files outside this core use it as one)
 //
-// The header holds the eight registers, EFLAGS + the lazy-flag fields and _memEpoch inline, and the base pointers of the three tables and of
-// RAM. RAM itself (Mem) stays a byte[] because 234 places in 36 files outside this core use it as one (devices, BIOS, tools); it is
-// allocated on the pinned object heap, so its address is as fixed as the block's, and the header carries it (HotState.Mem).
-// The block is a pinned managed HotState[] (pinned object heap: no finalizer, nothing to free, lives exactly as long as the CPU object):
-// element 0 is the header, the elements after it are the tables' storage. It is an array of the header struct, not raw bytes, so that
-// RyuJIT sees every access (from C# through GetArrayDataReference, from the IL JIT through ldelema) as an array-element field with a known
-// offset: stores to one field do not make it reload the block's address or forget the other fields (measured: with a raw pointer the
-// interpreter was 5-6% slower, CORAL 2026-12-21). Its address is 8-byte aligned.
+// WHY THE HEADER IS AN OBJECT WITH FIELDS (measured on CORAL, 2026-12-21, StarCraft / Age of Empires 2000 frames, N = 10 interleaved):
+// the interpreter reads these fields in thousands of places inside two very large methods (ExecOne / ExecTwo). Reached through a raw
+// pointer or through accessor properties, RyuJIT ran out of inlining room there (30 helpers such as Alu, Cond, Load, Store, SReg were no
+// longer inlined) and reloaded the block's address after every store: the interpreter was 5-7% slower, StarCraft 1.7% slower overall.
+// As plain fields of a pinned object (`_h.CcDst`) the machine code is what it was when they were fields of the CPU object, plus one load
+// of `_h` per method. The object is pinned with a GCHandle for the life of the CPU (freed by the finalizer).
 //
-// The interpreter and the IL JIT read and write the same memory through the accessors below (same names as the old fields), so there is
-// no switch: the layout is the only form, and it is guest-identical by construction (nothing but where the bytes live changed).
+// Code in this core reads the header as `_h.X` and a register as `Unsafe.Add(ref _h.R0, i)` (no call for RyuJIT to inline). The old names
+// (R, Flags, _ccOp ... _memEpoch) remain as accessors for code outside the hot paths and outside the core. There is no switch: the layout
+// is the only form, and it is guest-identical by construction (nothing but where the bytes live changed).
 
 using System;
 using System.Runtime.CompilerServices;
@@ -24,64 +26,57 @@ using System.Runtime.InteropServices;
 
 namespace NesEmulator.X86;
 
-/// <summary>The fixed layout of the pinned hot-state header. Offsets are a contract with compiled code (IL and native): never reorder,
-/// only append inside the reserved space, and bump <see cref="Version"/> when anything is added.</summary>
+/// <summary>The pinned hot-state header. Its field offsets are a contract with compiled code (IL and native): never reorder, only add
+/// inside the reserved space, and bump <see cref="Version"/> when anything is added. Native code gets the address of <see cref="R0"/>
+/// (= offset 0) from <see cref="I386.HotBlock"/>.</summary>
 [StructLayout(LayoutKind.Explicit, Size = Size)]
-public unsafe struct HotState
+public sealed unsafe class HotState
 {
     public const int Size = 256, Version = 1;
     public const int OfsR = 0, OfsFlags = 32, OfsCcOp = 36, OfsCcDst = 40, OfsCcDst2 = 44, OfsCcSrc1 = 48, OfsCcSrc2 = 52, OfsCcMask = 56,
         OfsMemEpoch = 60, OfsMem = 64, OfsTlbTag = 72, OfsCodeMark = 80, OfsPgGen = 88, OfsMemSize = 96, OfsTlbSize = 100,
-        OfsCodeMarkLen = 104, OfsPgGenLen = 108, OfsVersion = 112, OfsBlockSize = 116;
-    /// <summary>The tables follow the header in the same allocation: _tlbTag is always at this displacement from the block's base.</summary>
-    public const int OfsTlbTagInline = Size;
+        OfsCodeMarkLen = 104, OfsPgGenLen = 108, OfsVersion = 112;
 
-    [FieldOffset(OfsR)] public fixed uint R[8];             // EAX ECX EDX EBX ESP EBP ESI EDI
-    [FieldOffset(OfsFlags)] public uint Flags;              // EFLAGS (the arithmetic flags may be lazy)
-    [FieldOffset(OfsCcOp)] public int CcOp;
+    // EAX ECX EDX EBX ESP EBP ESI EDI: eight consecutive uints (register i = Unsafe.Add(ref R0, i))
+    [FieldOffset(0)] public uint R0;
+    [FieldOffset(4)] public uint R1;
+    [FieldOffset(8)] public uint R2;
+    [FieldOffset(12)] public uint R3;
+    [FieldOffset(16)] public uint R4;
+    [FieldOffset(20)] public uint R5;
+    [FieldOffset(24)] public uint R6;
+    [FieldOffset(28)] public uint R7;
+    [FieldOffset(OfsFlags)] public uint Flags;              // EFLAGS (the arithmetic flags may be lazy: read them with GetFlags())
+    [FieldOffset(OfsCcOp)] public int CcOp;                 // the lazy flags
     [FieldOffset(OfsCcDst)] public uint CcDst;
     [FieldOffset(OfsCcDst2)] public uint CcDst2;
     [FieldOffset(OfsCcSrc1)] public uint CcSrc1;
     [FieldOffset(OfsCcSrc2)] public uint CcSrc2;
     [FieldOffset(OfsCcMask)] public uint CcMask;
-    [FieldOffset(OfsMemEpoch)] public uint MemEpoch;
-    [FieldOffset(OfsMem)] public byte* Mem;                 // RAM (pinned byte[]; MemSize + 16 bytes)
-    [FieldOffset(OfsTlbTag)] public uint* TlbTag;           // = block + OfsTlbTagInline; 8 * TlbSize entries
-    [FieldOffset(OfsCodeMark)] public byte* CodeMark;       // per 64-byte line of RAM
-    [FieldOffset(OfsPgGen)] public uint* PgGen;             // per 4 KB page of RAM
+    [FieldOffset(OfsMemEpoch)] public uint MemEpoch;        // bumped on every write to RAM from outside the CPU
+    [FieldOffset(OfsMem)] public nint Mem;                  // RAM (the pinned byte[]; MemSize + 16 bytes)
+    [FieldOffset(OfsTlbTag)] public nint TlbTag;            // 8 * TlbSize uint
+    [FieldOffset(OfsCodeMark)] public nint CodeMark;        // per 64-byte line of RAM, CodeMarkLen bytes
+    [FieldOffset(OfsPgGen)] public nint PgGen;              // per 4 KB page of RAM, PgGenLen uint
     [FieldOffset(OfsMemSize)] public uint MemSize;
     [FieldOffset(OfsTlbSize)] public int TlbSize;
     [FieldOffset(OfsCodeMarkLen)] public int CodeMarkLen;
     [FieldOffset(OfsPgGenLen)] public int PgGenLen;
     [FieldOffset(OfsVersion)] public int LayoutVersion;
-    [FieldOffset(OfsBlockSize)] public int BlockSize;       // header + tables, bytes
-    // 120..255: reserved (later lanes: Ip / NextIp / Cycle / steps / exit record). Zero.
+    // 116..255: reserved (later lanes: Ip / NextIp / Cycle / steps / exit record). Zero.
+    [FieldOffset(Size - 4)] private uint _end;
 }
 
 public sealed unsafe partial class I386
 {
-    /// <summary>The pinned block (pinned object heap: never moved, freed with the CPU object): [0] = the header, [1..] = the tables' storage.</summary>
-    private readonly HotState[] _hot;
-    /// <summary>The same block as a fixed address (= &amp;_hot[0]): what native code takes; C# goes through <see cref="Hot"/>.</summary>
-    private readonly HotState* _hs;
-    /// <summary>How CoreCLR lays out a HotState[] (method table, length, elements): reading element 0 as a FIELD of this shape costs what a field of
-    /// the CPU object cost before the block was pinned (no bounds test, no separate null test, and RyuJIT tracks each header field on its own).</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private sealed class HotRaw { public nuint Length; public HotState Data; }
-    /// <summary>True when this runtime's arrays have that shape (checked once, on a real array; false on Mono / WebAssembly: the portable form is used).</summary>
-    private static readonly bool HotRawOk = HotRawCheck();
-    private static bool HotRawCheck()
-    {
-        var a = new HotState[2];
-        return Unsafe.AreSame(ref Unsafe.As<HotRaw>(a).Data, ref MemoryMarshal.GetArrayDataReference(a)) && (int)Unsafe.As<HotRaw>(a).Length == 2;
-    }
-    /// <summary>The header (element 0 of the pinned array).</summary>
-    private ref HotState Hot
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get { if (HotRawOk) return ref Unsafe.As<HotRaw>(_hot).Data; return ref MemoryMarshal.GetArrayDataReference(_hot); }
-    }
-    // The tables inside the block (copies of the header's pointers: one load from `this`, no bounds test).
+    /// <summary>The pinned hot-state header (I386.Hot.cs): registers, EFLAGS, the lazy flags, _memEpoch, the tables' and RAM's addresses.</summary>
+    private readonly HotState _h;
+    private GCHandle _hPin;
+    /// <summary>The header's fixed address (= the address of register 0).</summary>
+    private readonly nint _hAddr;
+    /// <summary>Keeps the tables' pinned storage alive.</summary>
+    private readonly byte[] _hotTab;
+    // The tables (fixed addresses, copies of the header's pointers: one load from `this`, no bounds test).
     /// <summary>The compiled code's TLB hit test (I386.Jit.cs Xlat): [(user * 2 + write) * TlbSize + entry] = the entry's page number once a translation
     /// at that privilege (and a write: its dirty bit set) passed, else FFFFFFFF; cleared with the entry.
     /// [4 * TlbSize + the same]: the same tags for pages at 64 KB and up only (X86_M7LO, stage M7-3: the compiled code's test for an expand-down
@@ -91,47 +86,50 @@ public sealed unsafe partial class I386
     private readonly uint* _pgGen;      // per 4 KB page: the code write generation
     private readonly int _codeMarkLen, _pgGenLen;
 
-    /// <summary>EAX ECX EDX EBX ESP EBP ESI EDI (in the pinned block).</summary>
-    public Span<uint> R { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => MemoryMarshal.CreateSpan(ref Unsafe.As<HotState, uint>(ref Hot), 8); }
+    // ---- the old names, for code outside the hot paths (inside the core: _h.X and Unsafe.Add(ref _h.R0, i)) ----
+    /// <summary>EAX ECX EDX EBX ESP EBP ESI EDI (in the pinned header).</summary>
+    public Span<uint> R { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => MemoryMarshal.CreateSpan(ref _h.R0, 8); }
     /// <summary>EFLAGS, but the arithmetic flags may be lazy: read them with GetFlags().</summary>
-    public ref uint Flags { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.Flags; }
-    // ---- lazy flags ----
-    private ref int _ccOp { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcOp; }
-    private ref uint _ccDst { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcDst; }
-    private ref uint _ccDst2 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcDst2; }
-    private ref uint _ccSrc1 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcSrc1; }
-    private ref uint _ccSrc2 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcSrc2; }
-    private ref uint _ccMask { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcMask; }
-    private ref uint _memEpoch { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.MemEpoch; }
+    public ref uint Flags { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _h.Flags; }
+    private ref int _ccOp { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _h.CcOp; }
+    private ref uint _ccDst { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _h.CcDst; }
+    private ref uint _ccDst2 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _h.CcDst2; }
+    private ref uint _ccSrc1 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _h.CcSrc1; }
+    private ref uint _ccSrc2 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _h.CcSrc2; }
+    private ref uint _ccMask { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _h.CcMask; }
+    private ref uint _memEpoch { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _h.MemEpoch; }
 
-    /// <summary>The pinned hot-state block's address (fixed for the life of this CPU): what a native backend takes as its context pointer.</summary>
-    public nint HotBlock => (nint)_hs;
+    /// <summary>The pinned header's address (fixed for the life of this CPU; layout: <see cref="HotState"/>): a native backend's context pointer.</summary>
+    public nint HotBlock => _hAddr;
     /// <summary>RAM's fixed address (the pinned <see cref="Mem"/> array's first byte).</summary>
-    public nint HotMem => (nint)_hs->Mem;
+    public nint HotMem => _h.Mem;
 
-    /// <summary>Allocates RAM and the hot block (constructor only).</summary>
-    private static HotState[] HotAlloc(int memSize, out byte[] mem, out HotState* hs)
+    /// <summary>Allocates RAM, the tables and the header, all pinned (constructor only).</summary>
+    private static HotState HotAlloc(int memSize, out byte[] mem, out byte[] tab, out GCHandle pin, out nint addr)
     {
-        if (sizeof(HotState) != HotState.Size) throw new InvalidOperationException("HotState layout");
         mem = GC.AllocateArray<byte>(memSize + 16, pinned: true);
         int cmLen = (memSize >> 6) + 2, pgLen = (memSize >> 12) + 2;
         int tagBytes = 8 * TlbSize * sizeof(uint);
-        int cmOfs = HotState.Size + tagBytes, pgOfs = (cmOfs + cmLen + 63) & ~63, total = pgOfs + pgLen * sizeof(uint);
-        var pin = GC.AllocateArray<HotState>((total + HotState.Size - 1) / HotState.Size, pinned: true);
-        byte* b = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(pin));
-        hs = (HotState*)b;
-        hs->Mem = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(mem));
-        hs->TlbTag = (uint*)(b + HotState.OfsTlbTagInline);
-        hs->CodeMark = b + cmOfs;
-        hs->PgGen = (uint*)(b + pgOfs);
-        hs->MemSize = (uint)memSize; hs->TlbSize = TlbSize; hs->CodeMarkLen = cmLen; hs->PgGenLen = pgLen;
-        hs->LayoutVersion = HotState.Version; hs->BlockSize = total;
-        return pin;
+        int pgOfs = (tagBytes + cmLen + 63) & ~63, total = pgOfs + pgLen * sizeof(uint);
+        tab = GC.AllocateArray<byte>(total + 64, pinned: true);
+        byte* b = (byte*)(((nuint)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(tab)) + 63) & ~(nuint)63);   // 64-byte aligned
+        var h = new HotState();
+        pin = GCHandle.Alloc(h, GCHandleType.Pinned);
+        addr = pin.AddrOfPinnedObject();
+        if (addr != (nint)Unsafe.AsPointer(ref h.R0)) throw new InvalidOperationException("HotState layout: register 0 is not at the pinned address");
+        if ((nint)Unsafe.AsPointer(ref h.Flags) - addr != HotState.OfsFlags || (nint)Unsafe.AsPointer(ref h.LayoutVersion) - addr != HotState.OfsVersion)
+            throw new InvalidOperationException("HotState layout: the runtime did not keep the explicit offsets");
+        h.Mem = (nint)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(mem));
+        h.TlbTag = (nint)b; h.CodeMark = (nint)(b + tagBytes); h.PgGen = (nint)(b + pgOfs);
+        h.MemSize = (uint)memSize; h.TlbSize = TlbSize; h.CodeMarkLen = cmLen; h.PgGenLen = pgLen; h.LayoutVersion = HotState.Version;
+        return h;
     }
 
-    /// <summary>The block's layout as text (tools; <c>--x86hot</c> style self-checks): header offsets and this CPU's table displacements.</summary>
+    ~I386() { if (_hPin.IsAllocated) _hPin.Free(); }
+
+    /// <summary>The pinned layout as text (tools): header offsets and this CPU's table sizes.</summary>
     public string HotLayout() =>
-        $"hot v{_hs->LayoutVersion}: block {_hs->BlockSize} B; R +{HotState.OfsR}, Flags +{HotState.OfsFlags}, cc +{HotState.OfsCcOp}..+{HotState.OfsCcMask}, " +
-        $"memEpoch +{HotState.OfsMemEpoch}, tlbTag +{(byte*)_hs->TlbTag - (byte*)_hs} ({8 * _hs->TlbSize} u32), codeMark +{_hs->CodeMark - (byte*)_hs} ({_hs->CodeMarkLen} B), " +
-        $"pgGen +{(byte*)_hs->PgGen - (byte*)_hs} ({_hs->PgGenLen} u32), Mem {(_hs->Mem == (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(Mem)) ? "pinned" : "MOVED")} ({_hs->MemSize} B)";
+        $"hot v{_h.LayoutVersion}: header {HotState.Size} B pinned; R +{HotState.OfsR}, Flags +{HotState.OfsFlags}, cc +{HotState.OfsCcOp}..+{HotState.OfsCcMask}, memEpoch +{HotState.OfsMemEpoch}, " +
+        $"pointers Mem +{HotState.OfsMem} TlbTag +{HotState.OfsTlbTag} CodeMark +{HotState.OfsCodeMark} PgGen +{HotState.OfsPgGen}; tlbTag {8 * _h.TlbSize} u32, codeMark {_h.CodeMarkLen} B, pgGen {_h.PgGenLen} u32, " +
+        $"Mem {(_h.Mem == (nint)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(Mem)) ? "pinned" : "MOVED")} ({_h.MemSize} B)";
 }

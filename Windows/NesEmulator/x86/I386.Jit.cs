@@ -124,7 +124,7 @@ public sealed partial class I386
     }
     private void JitCountInterp(uint pa)
     {
-        int md = ((Flags & VM) != 0 ? 4 : 0) | (Code16 ? 2 : 0) | (Cpl == 0 ? 1 : 0);
+        int md = ((_h.Flags & VM) != 0 ? 4 : 0) | (Code16 ? 2 : 0) | (Cpl == 0 ? 1 : 0);
         ref var en = ref _je[JitIndex(pa)];
         int s = !en.Used ? 0 : en.Start != pa ? 1 : en.Failed ? 3 : en.Pending ? 4 : _jcd[JitIndex(pa)] != null ? 5 : 2;
         _interpMode[md, s]++;
@@ -291,8 +291,8 @@ public sealed partial class I386
     // expand-down data segments (Win98's flat Win32 DS / ES / SS is one: 0167h, limit EE60h, B = 1): valid offsets are limit + 1 .. FFFFh / FFFFFFFFh.
     // The compiled limit check is (off - lo) <= span - (size - 1): lo = 0, span = limit for the usual kind; lo = limit + 1, span = top - lo here
     /// <summary>Usable for reads only: a readable code segment (a CS: override, jump tables in 16-bit code; Win98's ring-0 code reads through CS too).</summary>
-    private bool JSegRdOk(int seg) => JSegOk(seg) || (Cr0 & 1) != 0 && (Flags & VM) == 0 && ((SegFlags[seg] & 0x1a) == 0x1a || !NoRdSeg && (SegFlags[seg] & 0x1e) == 0x10) && SegLimit[seg] >= 3;   // (+ read-only data, expand-up: Win98's 0123h, limit 3 - StarCraft's GS: / 16-bit ES:)
-    private bool ExpandDown(int seg) => (Cr0 & 1) != 0 && (Flags & VM) == 0 && (SegFlags[seg] & 0x1c) == 0x14;
+    private bool JSegRdOk(int seg) => JSegOk(seg) || (Cr0 & 1) != 0 && (_h.Flags & VM) == 0 && ((SegFlags[seg] & 0x1a) == 0x1a || !NoRdSeg && (SegFlags[seg] & 0x1e) == 0x10) && SegLimit[seg] >= 3;   // (+ read-only data, expand-up: Win98's 0123h, limit 3 - StarCraft's GS: / 16-bit ES:)
+    private bool ExpandDown(int seg) => (Cr0 & 1) != 0 && (_h.Flags & VM) == 0 && (SegFlags[seg] & 0x1c) == 0x14;
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSegLo(int seg) => ExpandDown(seg) ? SegLimit[seg] + 1 : 0;
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSegSpan(int seg) => ExpandDown(seg) ? ((SegFlags[seg] & 0x4000) != 0 ? 0xffffffffu : 0xffffu) - (SegLimit[seg] + 1) : SegLimit[seg];
     private static readonly bool NoExpandDown = Environment.GetEnvironmentVariable("X86_NOEXPANDDOWN") != null;
@@ -309,7 +309,7 @@ public sealed partial class I386
     private void JSegLoad(int mask)
     { if (Census) CenH(CH_SEGLOAD);   // memo (X86_NOSEGMEMO: off): every value below depends only on the segment registers (any real change bumps SegGen), PE and VM,
         // so while those are unchanged the last computation (made for all six segments) still holds
-        uint mode = ((Flags >> 16) & 2) | (Cr0 & 1);
+        uint mode = ((_h.Flags >> 16) & 2) | (Cr0 & 1);
         if (SegGen == _jsGen && mode == _jsMode && !NoSegMemo) return;
         if (!NoSegMemo && !NoSegMemo2 && mode == _jsMode && _jsGen != 0xffffffffu)
         {   // per segment (X86_NOSEGMEMO2: off): SegGen moved, but usually one or two segment registers changed; the others keep their values
@@ -383,7 +383,7 @@ public sealed partial class I386
     private static readonly bool NoSharedExit = Environment.GetEnvironmentVariable("X86_SHAREDEXIT") == null;
     /// <summary>X86_SEGGEN: the segment-generation prologue fast path (opt-in: Garage2 6 rounds AoE +2.7%, StarCraft +0.9%, no gain).</summary>
     private static readonly bool NoSegGen = Environment.GetEnvironmentVariable("X86_SEGGEN") == null;
-    [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSegKey() => SegGen << 2 | ((Flags >> 16) & 2) | (Cr0 & 1);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSegKey() => SegGen << 2 | ((_h.Flags >> 16) & 2) | (Cr0 & 1);
     private static readonly bool NoSegSpec = Environment.GetEnvironmentVariable("X86_NOSEGSPEC") != null;
     private readonly HashSet<ulong> _segSpecOff = new();   // blocks whose specialization failed once: compiled without it from then on
     public long JitSpecFails;
@@ -409,7 +409,7 @@ public sealed partial class I386
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSegBase(int seg) => SegBase[seg];
     private bool JLimPage(uint ip, uint laddr) => AccLimX && LimPageX(ip, laddr);   // (another page: unfiltered)
-    [MethodImpl(MethodImplOptions.AggressiveInlining)] private bool JCond(uint c) { if (Census) CenH(CH_COND); if (JitStats) { JCondOps[(_ccOp & 31) * 16 + (c & 15)]++; if (_jitCur != null) _jitCur.NCond++; } return Cond(c); }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] private bool JCond(uint c) { if (Census) CenH(CH_COND); if (JitStats) { JCondOps[(_h.CcOp & 31) * 16 + (c & 15)]++; if (_jitCur != null) _jitCur.NCond++; } return Cond(c); }
     /// <summary>JITSTAT: the condition tests compiled code made through Cond, by lazy-flag op and condition.</summary>
     public readonly long[] JCondOps = new long[32 * 16];
     [MethodImpl(MethodImplOptions.NoInlining)] private uint JAlu(int op, int bits, uint a, uint b) { if (Census) CenH(CH_ALU); return Alu(op, bits, a, b); }
@@ -453,13 +453,13 @@ public sealed partial class I386
     { if (Census) CenH(CH_FLAGOP);
         switch (op)
         {
-            case 0xf5: { int cf = GetCF(); _ccMask &= ~CF; Flags = SetBit(Flags, cf == 0, CF); return true; }
-            case 0xf8: _ccMask &= ~CF; Flags &= ~CF; return true;
-            case 0xf9: _ccMask &= ~CF; Flags |= CF; return true;
-            case 0xfa: if (GetIOPL() < Cpl) return Throw(EX_GP, 0); Flags &= ~IF; return true;
+            case 0xf5: { int cf = GetCF(); _h.CcMask &= ~CF; _h.Flags = SetBit(_h.Flags, cf == 0, CF); return true; }
+            case 0xf8: _h.CcMask &= ~CF; _h.Flags &= ~CF; return true;
+            case 0xf9: _h.CcMask &= ~CF; _h.Flags |= CF; return true;
+            case 0xfa: if (GetIOPL() < Cpl) return Throw(EX_GP, 0); _h.Flags &= ~IF; return true;
             case 0x9b: if ((Cr0 & 0xa) == 0xa) return Throw0(EX_NM); return !_hasFpu || FWaitCheck() == OK;   // FWAIT, as the interpreter
-            case 0xfc: Flags &= ~DF; return true;
-            default: Flags |= DF; return true;
+            case 0xfc: _h.Flags &= ~DF; return true;
+            default: _h.Flags |= DF; return true;
         }
     }
     /// <summary>PUSHF / PUSHA / POPA / PUSH Sreg through the interpreter's own code (after JPrep: the operand size); false = a fault.</summary>
@@ -767,11 +767,11 @@ public sealed partial class I386
 
     private static FieldInfo Fld(string name) => typeof(I386).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
         ?? throw new MissingFieldException(nameof(I386), name);
-    /// <summary>A field of the pinned hot-state block (I386.Hot.cs), reached from the compiled code's `rref` local (= the block's base) by its byte offset.</summary>
-    private sealed class HotFld { public readonly int Ofs; public HotFld(int ofs) { Ofs = ofs; } }
-    private static readonly HotFld FSrc1 = new(HotState.OfsCcSrc1), FSrc2 = new(HotState.OfsCcSrc2), FDst = new(HotState.OfsCcDst), FDst2 = new(HotState.OfsCcDst2), FOp = new(HotState.OfsCcOp),
-        FMask = new(HotState.OfsCcMask), FFlags = new(HotState.OfsFlags);
-    private static readonly FieldInfo FHot = Fld("_hot"), FMem = Fld("Mem"), FSpm = Fld("_spm"),
+    // fields of the pinned hot-state header (I386.Hot.cs), reached from the compiled code's `hobj` local
+    private static FieldInfo HFld(string name) => typeof(HotState).GetField(name) ?? throw new MissingFieldException(nameof(HotState), name);
+    private static readonly FieldInfo FSrc1 = HFld("CcSrc1"), FSrc2 = HFld("CcSrc2"), FDst = HFld("CcDst"), FDst2 = HFld("CcDst2"), FOp = HFld("CcOp"),
+        FMask = HFld("CcMask"), FFlags = HFld("Flags"), FR0 = HFld("R0");
+    private static readonly FieldInfo FHot = Fld("_h"), FMem = Fld("Mem"), FSpm = Fld("_spm"),
         FTlbL = Fld("_tlbLpgno"), FTlbX = Fld("_tlbXaddr"), FTlbT = Fld("_tlbTag"), FCpl = Fld("Cpl"), FCodeMark = Fld("_codeMark"), FDeclWhy = Fld("_declWhy"), FJitCur = Fld("_jitCur"),
         FSegKey = typeof(JitCode).GetField("SegKey")!,
         FIfL = Fld("_ifLaddr"), FIfX = Fld("_ifXaddr"), FSegGen = Fld("SegGen"), FJsGen = Fld("_jsGen"), FJsMode = Fld("_jsMode"), FCr0 = Fld("Cr0");
@@ -798,7 +798,7 @@ public sealed partial class I386
     private unsafe bool JitSame(JitCode code)
     {
         if (GwGenOn && code.GwGen == _gwGen) { if (JitStats) GwStat[0]++; return true; }   // (no code line anywhere written since it was last the same)
-        if (code.Epoch == _memEpoch)
+        if (code.Epoch == _h.MemEpoch)
         {
             uint[] p = code.Pages, g = code.Gens;
             if (p.Length == 1 ? _pgGen[p[0]] == g[0] : JitGensSame(p, g)) { if (JitStats) GwStat[1]++; if (GwGenOn) code.GwGen = _gwGen; return true; }
@@ -848,7 +848,7 @@ public sealed partial class I386
         }
         ulong gw = _gwGen;
         for (int i = 0; i < code.Pages.Length; i++) { if (code.Pages[i] >= (uint)_pgGenLen) throw new IndexOutOfRangeException(); code.Gens[i] = _pgGen[code.Pages[i]]; }
-        code.Epoch = _memEpoch; code.GwGen = gw;
+        code.Epoch = _h.MemEpoch; code.GwGen = gw;
     }
 
     /// <summary>Compile the region of cached-form instructions reachable from <paramref name="en"/>'s address: the fall-throughs and the
@@ -1193,7 +1193,8 @@ public sealed partial class I386
         var index = new Dictionary<uint, int>();
         for (int k = 0; k < n; k++) index[pas[k]] = k;
 
-        var rref = il.DeclareLocal(typeof(uint).MakeByRefType());   // the pinned hot-state block's base = ref R[0] (I386.Hot.cs)
+        var hobj = il.DeclareLocal(typeof(HotState));   // the pinned hot-state header (I386.Hot.cs)
+        var rref = il.DeclareLocal(typeof(uint).MakeByRefType());   // ref its register 0 (= the header's fixed address)
         var mref = il.DeclareLocal(typeof(byte).MakeByRefType());   // ref Mem[0]
         var cmref = il.DeclareLocal(typeof(byte).MakeByRefType());   // ref _codeMark[0]
         var spm = il.DeclareLocal(typeof(uint));
@@ -1248,10 +1249,9 @@ public sealed partial class I386
         void Op(OpCode o) => il.Emit(o);
         void LdF(FieldInfo f) { Ld0(); il.Emit(OpCodes.Ldfld, f); }
         void StF(FieldInfo f, Action v) { Ld0(); v(); il.Emit(OpCodes.Stfld, f); }
-        // a hot-state field (Flags, the lazy flags): through rref = the pinned block's base (the same 6 IL bytes as ldarg.0 + ldfld / stfld)
-        void HotAddr(HotFld f) { Ld(rref); il.Emit(OpCodes.Ldc_I4_S, (sbyte)f.Ofs); Op(OpCodes.Add); }
-        void LdH(HotFld f) { HotAddr(f); Op(OpCodes.Ldind_U4); }
-        void StH(HotFld f, Action v) { HotAddr(f); v(); Op(OpCodes.Stind_I4); }
+        // a field of the pinned hot-state header (Flags, the lazy flags): a plain field of the `hobj` local, so RyuJIT tracks it as it did the CPU object's
+        void LdH(FieldInfo f) { Ld(hobj); il.Emit(OpCodes.Ldfld, f); }
+        void StH(FieldInfo f, Action v) { Ld(hobj); v(); il.Emit(OpCodes.Stfld, f); }
         // sign-extend the uint on the stack from `bits` (as Sext)
         void SextTop(int bits) { if (bits == 8) Op(OpCodes.Conv_I1); else if (bits == 16) Op(OpCodes.Conv_I2); }
 
@@ -1449,7 +1449,7 @@ public sealed partial class I386
         // key its last full check passed with; the same key again = nothing segment-related changed: no JSegLoad, no per-segment checks
         bool segGenFast = !NoSegGen && segLoad && spec != null && spec.Mask != 0 && (segMask & ~spec.Mask) == 0;
         var segKeyL = segGenFast ? il.DeclareLocal(typeof(uint)) : null; var segFastOk = il.DefineLabel(); var segAfter = il.DefineLabel();
-        Ld0(); il.Emit(OpCodes.Ldfld, FHot); Op(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, typeof(HotState)); Stl(rref);   // the pinned hot-state block (element 0 of its array, so RyuJIT tracks each field): registers at +0, Flags and the lazy flags after them (I386.Hot.cs)
+        Ld0(); il.Emit(OpCodes.Ldfld, FHot); Op(OpCodes.Dup); Stl(hobj); il.Emit(OpCodes.Ldflda, FR0); Stl(rref);   // the pinned hot-state header and its registers (I386.Hot.cs)
         if (segGenFast)
         {
             Ld0(); Call("JSegKey"); Stl(segKeyL!);
