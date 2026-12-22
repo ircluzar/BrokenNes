@@ -806,7 +806,7 @@ public sealed partial class I386
     /// <summary>X86_R9_GWGEN=1 (lane r9 split-14s, default off): one global code-write generation, moved on by every code-line store (CodeWrite: every
     /// _pgGen bump) and every _memEpoch bump. A block found the same at generation G is still the same while _gwGen == G (nothing that could change
     /// any compiled byte has happened), so JitSame skips the epoch + per-page generation compare. Exact: any doubt falls back to the old checks.</summary>
-    private static readonly bool GwGenOn = Environment.GetEnvironmentVariable("X86_R9_GWGEN") == "1" || Environment.GetEnvironmentVariable("X86_GWGEN") == "1";
+    private static readonly bool GwGenOn = (Environment.GetEnvironmentVariable("X86_R9_GWGEN") ?? Environment.GetEnvironmentVariable("X86_GWGEN")) != "0";   // default ON since r9 (DIAMOND, 6 rounds: SC -1.1%, AoE -4.4%, hashes exact); =0 = the old path
     private ulong _gwGen;
     /// <summary>JITSTAT: JitSame by path - 0 global-generation hit, 1 per-page generations same, 2 byte compare (slow path).</summary>
     public readonly long[] GwStat = new long[3];
