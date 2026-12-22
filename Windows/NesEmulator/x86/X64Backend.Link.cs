@@ -1,9 +1,45 @@
 // x64 megasprint wave 3A, lane S4-link (2026-12-22): LINKING AND ENTRIES. Makes a block entry cheap and rare, on top of lane L6's
-// table-driven chaining (X64Backend.Flow.cs, X86_X64CHAIN). Everything here is behind its own default-off switch (X86_X64LINK...),
-// hash-identical when off. Hooks in other files are marked "// W3-S4-link" and listed in reports/S4-link.md.
+// table-driven chaining (X64Backend.Flow.cs, X86_X64CHAIN). Everything here is behind X86_X64LINK=<names> (default: nothing; with
+// nothing set no line of this file runs and the emitted code is byte-identical). Hooks in other files are marked "// W3-S4-link"
+// and listed in reports/S4-link.md.
 //
-// Tool: Workshop --x86link (Workshop/X86/X86LinkCli.cs): `bench` (ns per dispatcher entry / chain / step / helper on tiny guest loops)
-// and `test` (directed unlinking tests: code writes, page remaps, CR0 / CR3, segment changes).
+// MEASURED FIRST (AMBER i5-6500T, Workshop --x86link bench, reports/S4-link.md section 2): one dispatcher entry + exit costs 41 to
+// 64 ns; one native chain of lane L6 costs 4 to 6 ns; an interpreter step from a block costs 36 ns more than the IL's out-of-line
+// call. So the lane's order is: fewer entries first, cheaper entries second, cheaper chains last.
+//
+// X86_X64LINK names (comma list, or "all"):
+//   step   RESUME AFTER AN INTERPRETER STEP. Today a block that meets an instruction it cannot run natively leaves to Exec1 for
+//          every such instruction (XC_STEP: the dispatcher runs the interpreter's Step1, returns; Exec1's loop looks the next
+//          address up again and comes back through the whole dispatcher). With `step`, when the step ended normally and the next
+//          instruction is the block's own next one, the dispatcher tests what Exec1's next iteration + JitTry + Run's prologue test
+//          (same code size and paging mode, the fetch page still the block's page and the physical address still the next
+//          instruction's, not near the CS limit, the block's bytes unchanged, its specialised segments and stack size still
+//          holding, budget left) and re-enters the block at instruction k + 1 (its normal entry: Entry[k + 1], which is an
+//          interpreter stub when a run may not start there). As the IL block does after its out-of-line call (JStill), stricter.
+//   run    RE-DISPATCH INSIDE Run. A leave (XC_LEAVE / XC_LEAVE_IP) that lane L6's native chain did not take (an edge kind it
+//          does not chain: fall-through out of a region, a folded CMP + Jcc; a target block with ANOTHER segment specialisation;
+//          a counted miss) is looked up in lane L6's table from C#, with the same proof as the native chain (the published entry
+//          of the current code-write generation, the fetch page or the TLB read tag of this CPL for another page, CS limit 4 GB,
+//          budget left), plus the target's segment specialisation tested as Run's prologue tests it. A hit goes on in the target
+//          block without returning to Exec1. Needs X86_X64CHAIN (the table); onto another page needs X86_X64CHAIN=2.
+//          With `step`: also after an interpreter step whose next instruction is not the block's next one (a taken Jcc, a CALL).
+//
+// WHY `step` AND `run` ARE EXACT. Exec1's loop is `for (; _steps > 0; _steps--) { r = Step1(true); if (r == OK) continue; ... }`:
+// between two instructions it tests the budget and nothing else. Step1(true) runs a compiled block from the next address when
+// the fetch page is cached for it (or, for another page, after Peek8 cached it), the address is not near the CS limit, and JitTry
+// finds a valid block entry there whose prologue (Run) accepts the segments. Each of those tests is made here on the live CPU
+// state before native code is entered again; when one fails the dispatcher returns to Exec1 as before (counted by reason, never
+// silent). What is skipped is the front-end's bookkeeping (visit counters, the sequential-skip flag, statistics), never guest state.
+// For `step`'s fall-through the block entered is the SAME block one instruction further: the front-end may have no entry of its
+// own there (Exec1 would then interpret that instruction, with the same result by the back end's contract).
+//
+// PLANTED MUTANTS (tests only): X86_X64LINKMUT=<name> removes ONE test: step-code (the block's bytes after the step), step-page
+// (the fetch page / physical address), step-mode (paging mode), step-spec (segments after the step), step-bud (budget),
+// run-gen (the code-write generation), run-tag (the TLB tag for another page), run-spec (the target's segments), run-bud (budget),
+// run-key (the paging bit of the key). Each must be caught by --x86link test or --x86armfuzz (reports/S4-link.md).
+//
+// Tool: Workshop --x86link (Workshop/X86/X86LinkCli.cs): `bench` (ns per dispatcher entry / chain / step / helper on tiny guest
+// loops) and `test` (directed unlinking tests: code writes, page remaps, CR0 / CR3, segment changes).
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -13,11 +49,191 @@ namespace NesEmulator.X86;
 public sealed unsafe partial class I386
 {
     /// <summary>Lane S4-link's counters for the tools (process-wide, as the backend's): [0] dispatcher entries, [1] leaves, [2] interpreter
-    /// steps from blocks, [3] helper calls, [4] chains on static edges, [5] chains on computed targets, [6] block entries published.</summary>
+    /// steps from blocks, [3] helper calls, [4] chains on static edges, [5] chains on computed targets (4, 5: with X86_X64COUNT),
+    /// [6] block entries published, [7] steps resumed in the block, [8] leaves / steps re-dispatched inside Run.</summary>
     public static long[] LinkStats() => X64Backend.LinkStatsNow();
+
+    /// <summary>Lane S4-link: this CPU's link state (X64Backend.LinkCpu), made at the first use.</summary>
+    private object? _linkCpu;
 
     private sealed unsafe partial class X64Backend
     {
-        internal static long[] LinkStatsNow() => new[] { RunEntries, RunLeaves, RunSteps, RunHelpers, FlowCnt[6], FlowCnt[7], FlowChainPublished };
+        internal static long[] LinkStatsNow() => new[] { RunEntries, RunLeaves, RunSteps, RunHelpers, FlowCnt[6], FlowCnt[7], FlowChainPublished, LinkN[LnStepFall], LinkN[LnRunSame] + LinkN[LnRunCross] + LinkN[LnStepRun] };
+
+        /// <summary>The switches (a class of its own: read at first use, after X64Backend's own static fields, FlowChain among them).</summary>
+        internal static class LinkCfg
+        {
+            internal static readonly string Env = Environment.GetEnvironmentVariable("X86_X64LINK") ?? "";
+            private static bool Has(string n) => Env.Length > 0 && (Env == "all" || ("," + Env + ",").Contains("," + n + ","));
+            internal static readonly string Mut = Environment.GetEnvironmentVariable("X86_X64LINKMUT") ?? "";
+            internal static readonly bool Step = Has("step");
+            internal static readonly bool Run = Has("run") && RunOk();
+            internal static readonly bool Any = Say();
+            private static bool RunOk()
+            {
+                if (FlowChain != 0) return true;
+                Console.Error.WriteLine("x86 x64 backend: X86_X64LINK=run REFUSED: it needs lane Flow's table (X86_X64CHAIN=1 or 2); `run` stays OFF in this process");
+                return false;
+            }
+            private static bool Say()
+            {
+                if (Env.Length == 0 && Mut.Length == 0) return false;
+                Console.Error.WriteLine($"x86 x64 backend: X86_X64LINK=\"{Env}\": lane S4-link: step {(Step ? "ON" : "off")}, run {(Run ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
+                if (Mut.Length > 0) Console.Error.WriteLine($"x86 x64 backend: X86_X64LINKMUT=\"{Mut}\": lane S4-link's test \"{Mut}\" is REMOVED ON PURPOSE in this process (a planted mutant)");
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(LinkSummary()); } catch (Exception) { } };
+                return true;
+            }
+        }
+
+        // ---- counters (plain longs: the dispatcher runs on the CPU's thread; read at process end)
+        internal const int LnStepFall = 0, LnStepRun = 1, LnStepBud = 2, LnStepMode = 3, LnStepPage = 4, LnStepCode = 5, LnStepSpec = 6, LnStepElse = 7,
+            LnRunSame = 8, LnRunCross = 9, LnRunBud = 10, LnRunOff = 11, LnRunNoCross = 12, LnRunTag = 13, LnRunNoEntry = 14, LnRunGen = 15, LnRunSpec = 16, LnRunTop = 17, LnSpecFull = 18, LnCount = 19;
+        internal static readonly long[] LinkN = new long[LnCount];
+
+        internal static string LinkSummary()
+        {
+            var n = LinkN;
+            return $"x86 x64 link (X86_X64LINK={LinkCfg.Env}): interpreter steps resumed in the same block {n[LnStepFall]}, re-dispatched to another block {n[LnStepRun]}; steps that returned to Exec1: budget {n[LnStepBud]}, code size or paging mode changed {n[LnStepMode]}, fetch page or address {n[LnStepPage]}, block bytes changed {n[LnStepCode]}, segments {n[LnStepSpec]}, next instruction elsewhere and no link {n[LnStepElse]}"
+                + $"; leaves re-dispatched inside Run: same fetch page {n[LnRunSame]}, another page {n[LnRunCross]}; leaves that returned to Exec1: budget {n[LnRunBud]}, chaining off in the run (CS limit) {n[LnRunOff]}, another page without level 2 or paging {n[LnRunNoCross]}, TLB tag {n[LnRunTag]}, no block entry published {n[LnRunNoEntry]}, entry of an older code-write generation {n[LnRunGen]}, target's segments {n[LnRunSpec]}, Ip in the last 16 bytes of the address space {n[LnRunTop]}; full segment tests {n[LnSpecFull]}";
+        }
+
+        /// <summary>A CPU's link state: lane Flow's table object (cached: its weak handle is slow to read), and the set of segment
+        /// specialisations (lane Flow's ids, under 63) found to hold for the segment registers as they are now.</summary>
+        private sealed class LinkCpu
+        {
+            public FlowCpu? Fc;
+            /// <summary>Ids whose values were tested (JSSameLive for every specialised segment) while SegGen / the PE and VM bits /
+            /// SpMask were these: the IL prologue's memo key (JSegLoad) plus SpMask.</summary>
+            public ulong OkMask; public uint SegGen = 0xffffffffu, Mode = 0xffffffffu, Spm;
+            public SegSpec? LastSpec; public int LastId;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static LinkCpu LinkOf(I386 cpu) => cpu._linkCpu is LinkCpu lc ? lc : LinkNew(cpu);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static LinkCpu LinkNew(I386 cpu) { var lc = new LinkCpu(); cpu._linkCpu = lc; return lc; }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static FlowCpu? LinkFc(LinkCpu lc, byte* h)
+        {
+            nint o = *(nint*)(h + XChainObj);
+            return lc.Fc = o != 0 ? GCHandle.FromIntPtr(o).Target as FlowCpu : null;
+        }
+
+        /// <summary>Does segment specialisation <paramref name="sp"/> (lane Flow's id <paramref name="id"/>) hold on the CPU now? Run's
+        /// prologue test, remembered per id while the segment registers stay as they are.</summary>
+        private static bool LinkSpecOk(I386 cpu, LinkCpu lc, SegSpec? sp, int id)
+        {
+            if (sp == null) return true;
+            uint mode = ((cpu._h.Flags >> 16) & 2) | (cpu.Cr0 & 1);
+            if (lc.SegGen != cpu.SegGen || lc.Mode != mode || lc.Spm != cpu.SpMask) { lc.SegGen = cpu.SegGen; lc.Mode = mode; lc.Spm = cpu.SpMask; lc.OkMask = 0; }
+            if (cpu._spm != sp.Spm) return false;
+            if ((uint)id < 63 && (lc.OkMask >> id & 1) != 0) return true;
+            LinkN[LnSpecFull]++;
+            for (int s = 0; s < 6; s++)
+                if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) return false;
+            if ((uint)id < 63) lc.OkMask |= 1UL << id;
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int LinkSpecId(LinkCpu lc, SegSpec? sp)
+        {
+            if (sp == null) return 0;
+            if (ReferenceEquals(lc.LastSpec, sp)) return lc.LastId;
+            lc.LastSpec = sp; return lc.LastId = FlowSpecId(sp);
+        }
+
+        /// <summary>
+        /// The table half of `run`: the block entry lane Flow's table holds for the instruction at Ip <paramref name="nextIp"/>, as the
+        /// native chain finds it, with the target's segments tested. On a hit: the block, XIpD, the CPU's current block and fetch
+        /// page are the target's and <paramref name="at"/> is its native entry.
+        /// </summary>
+        private static bool LinkFind(I386 cpu, byte* h, LinkCpu lc, FlowCpu fc, ref BlockInfo? bi, ref uint ipd, uint nextIp, ref nint at, bool afterStep)
+        {
+            string mut = LinkCfg.Mut;
+            if (nextIp > 0xfffffff0u) { LinkN[LnRunTop]++; return false; }                // (Exec1's LimNear: never a block from there)
+            uint la = cpu.SegBase[SEG_CS] + nextIp, pa; bool cross = false, pg = (cpu.Cr0 & CR0_PG) != 0;
+            if (((ulong)la ^ cpu._ifLaddr) < 4096 - 16) pa = cpu._ifXaddr ^ la;           // the fetch page is cached for it: Step1's fast path
+            else
+            {   // another page: lane Flow's level 2 (FlowCross): the read tag of this CPL holds the target's linear page
+                if (!FlowCross || !pg) { LinkN[LnRunNoCross]++; return false; }
+                uint lp = la >> 12; int ix = TlbIdx(lp);
+                if ((cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0))[ix] != lp && mut != "run-tag") { LinkN[LnRunTag]++; return false; }
+                pa = cpu._tlbXaddr[ix] ^ la; cross = true;
+            }
+            int idx = FlowHash(pa);
+            byte* e = fc.Tab + idx * 32;
+            ulong key = *(ulong*)e;
+            if ((uint)key != pa || *(nint*)(e + 16) == 0 || ((key >> 32 & 1) != 0) != pg && mut != "run-key") { LinkN[LnRunNoEntry]++; return false; }
+            if (*(ulong*)(e + 8) != cpu._gwGen && mut != "run-gen") { LinkN[LnRunGen]++; return false; }
+            var b2 = fc.Infos[idx];
+            if (b2 == null) { LinkN[LnRunNoEntry]++; return false; }
+            if (mut != "run-spec" && !LinkSpecOk(cpu, lc, b2.Spec, (int)(key >> 33))) { LinkN[afterStep ? LnStepSpec : LnRunSpec]++; return false; }
+            bi = b2; cpu._jitCur = fc.Codes[idx];
+            ipd = nextIp - *(uint*)(e + 24); *(uint*)(h + XIpD) = ipd;
+            *(nint*)(h + XBlk) = (nint)e; fc.LastP = (nint)e;                             // (lane Flow's FlowChainExit: "the block the last exit came from")
+            if (cross) { cpu._ifLaddr = la & ~4095ul; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; }   // (as FlowChainExitSlow: what Peek8 does on a TLB hit)
+            cpu._seqArm = false;                                                           // (as JitTry before it runs a block)
+            at = *(nint*)(e + 16);
+            LinkN[afterStep ? LnStepRun : cross ? LnRunCross : LnRunSame]++;
+            return true;
+        }
+
+        /// <summary>DISPATCHER HOOK (Run, XC_LEAVE / XC_LEAVE_IP, X86_X64LINK=run): the block left with NextIp = <paramref name="nextIp"/>
+        /// and the clock and budget in the X-record as Exec1 would get them. True: go on natively at <paramref name="at"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool LinkLeave(I386 cpu, byte* h, ref BlockInfo? bi, ref uint ipd, uint nextIp, ref nint at)
+        {
+            if (*(int*)(h + XSteps) <= 0 && LinkCfg.Mut != "run-bud") { LinkN[LnRunBud]++; return false; }   // (Exec1's loop ends)
+            if (*(nint*)(h + XChain) == 0) { LinkN[LnRunOff]++; return false; }                              // (the run's CS limit is under 4 GB, or no table yet)
+            var lc = LinkOf(cpu);
+            var fc = lc.Fc ?? LinkFc(lc, h);
+            return fc != null && LinkFind(cpu, h, lc, fc, ref bi, ref ipd, nextIp, ref at, false);
+        }
+
+        /// <summary>DISPATCHER HOOK (Run, XC_STEP, after JInterp returned OK; X86_X64LINK=step): the interpreter ran instruction
+        /// <paramref name="k"/> of the block. True: go on natively at <paramref name="at"/> (see the file header).</summary>
+        internal static bool LinkAfterStep(I386 cpu, byte* h, ref BlockInfo? bi0, int k, ref uint ipd, ref nint at)
+        {
+            var bi = bi0!; string mut = LinkCfg.Mut;
+            int st = cpu._steps - 1;                                                       // (as the IL after its out-of-line call: JSteps - 1)
+            if (st <= 0 && mut != "step-bud") { LinkN[LnStepBud]++; return false; }
+            if ((cpu.Code16 || ((cpu.Cr0 & CR0_PG) != 0) != bi.R.Pg) && mut != "step-mode") { LinkN[LnStepMode]++; return false; }
+            uint next = cpu.NextIp, la = cpu.SegBase[SEG_CS] + next;
+            var lc = LinkOf(cpu);
+            bool go = false;
+            if (next == ipd + bi.NextRel[k] && k + 1 < bi.Entry.Length && bi.IpRel[k + 1] == bi.NextRel[k])
+            {   // the block's own next instruction: Step1's fast fetch path must reach exactly its physical address
+                bool page = ((ulong)la ^ cpu._ifLaddr) < 4096 - 16 && !cpu.LimNear(next) && !cpu.LimPage(next, la) && (cpu._ifXaddr ^ la) == bi.R.Pas[k + 1];
+                if (!page && mut != "step-page") { LinkN[LnStepPage]++; return false; }
+                if (mut != "step-code" && !cpu.JCodeSame()) { LinkN[LnStepCode]++; return false; }
+                cpu._c16 = false; cpu._spm = cpu.SpMask;                                   // (as Step1 at its start, and JStill)
+                if (mut != "step-spec" && !LinkSpecOk(cpu, lc, bi.Spec, LinkSpecId(lc, bi.Spec))) { LinkN[LnStepSpec]++; return false; }
+                at = bi.Native + bi.Entry[k + 1];
+                cpu._seqArm = false;
+                LinkN[LnStepFall]++;
+                go = true;
+            }
+            else if (LinkCfg.Run && cpu.SegLimit[SEG_CS] == 0xffffffffu)
+            {   // elsewhere: lane Flow's table (the fetch page and the code-write generation are tested there, on the live state)
+                var fc = lc.Fc ?? LinkFc(lc, h);
+                if (fc == null) { LinkN[LnStepElse]++; return false; }
+                cpu._c16 = false; cpu._spm = cpu.SpMask;
+                if (!LinkFind(cpu, h, lc, fc, ref bi0, ref ipd, next, ref at, true)) { LinkN[LnStepElse]++; return false; }
+                go = true;
+            }
+            if (!go) { LinkN[LnStepElse]++; return false; }
+            // the X-record for the re-entry, as Run writes it before an entry / after a helper
+            *(long*)(h + XCycle) = cpu.Cycle; *(int*)(h + XSteps) = st;
+            *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
+            if (FlowChain != 0)
+            {   // lane Flow's run state: the generation of now; chains only under a 4 GB CS limit (the step may have changed CS)
+                *(ulong*)(h + XGwGen) = cpu._gwGen;
+                var fc = lc.Fc ?? LinkFc(lc, h);
+                *(nint*)(h + XChain) = fc != null && cpu.SegLimit[SEG_CS] == 0xffffffffu ? (nint)fc.Tab : 0;
+            }
+            return true;
+        }
     }
 }

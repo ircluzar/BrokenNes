@@ -194,7 +194,8 @@ internal static class X86LinkCli
     // ================================================================================================================ test
     private sealed class Prog { public string Name = ""; public byte[] Img = Array.Empty<byte>(); public uint Hlt; }
 
-    private static readonly string[] TestNames = { "remap", "remapjmp", "invlpg", "smc-target", "smc-source", "smc-far", "pgoff", "csbase", "dsbase", "retflip", "ptwrite" };
+    private static readonly string[] TestNames = { "remap", "remapjmp", "invlpg", "smc-target", "smc-source", "smc-far", "pgoff", "csbase", "dsbase", "retflip", "ptwrite",
+        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout" };
 
     /// <summary>
     /// One directed program. Every one has the same frame: a loop of <c>rounds</c> rounds; a round runs an inner loop of
@@ -360,6 +361,125 @@ internal static class X86LinkCli
                 x.B(0x42, 0x42);                                                           // skipped: inc edx; inc edx
                 P32(m, fix, x.At);
                 x.B(0x46);                                                                 // inc esi (the place g returns to)
+                break;
+            }
+            case "stepmix":
+            {   // interpreter steps (SHLD, BSWAP, XADD: decoder-only forms) between native instructions, a taken and a not-taken Jcc
+                // after one, and a CALL of a far function after one: the budget and the clock at every batch end
+                Far(FarA + off, 1, false);
+                x.MovMemImm(Inner, (uint)inner * 3);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x43);                                                                 // inc ebx
+                x.B(0x0F, 0xA4, 0xD8, 0x03);                                               // shld eax, ebx, 3     (step)
+                x.B(0x01, 0xC2);                                                           // add edx, eax
+                x.B(0x0F, 0xCA);                                                           // bswap edx            (step)
+                x.B(0x0F, 0xC1, 0x1D).D(Tmp);                                              // xadd [Tmp], ebx      (step, writes memory)
+                x.B(0xF6, 0xC3, 0x01);                                                     // test bl, 1
+                x.B(0x0F, 0xA4, 0xD8, 0x01);                                               // shld eax, ebx, 1     (step; changes the flags)
+                x.B(0x72, 0x02);                                                           // jc +2
+                x.B(0x46, 0x46);                                                           // inc esi; inc esi
+                x.B(0x0F, 0xCE);                                                           // bswap esi            (step)
+                x.Call(FarA + off);
+                x.B(0x01, 0x35).D(Acc);                                                    // add [Acc], esi
+                x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "stepsmc":
+            {   // an interpreter step (BTC m32, imm8) rewrites the immediate of the instruction right after it, every time
+                x.MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x40);
+                uint btc = x.At;
+                x.B(0x0F, 0xBA, 0x3D).D(btc + 8 + 6).B(rng.Next(32));                      // btc dword [imm of the ADD below], n
+                x.AddMemImm(Acc, 0x00010001);
+                x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "steppage":
+            {   // the loop runs at linear Lin (physical FarC, then FarD: the same bytes but for one immediate). Inside the loop the
+                // page is remapped and CR3 reloaded (an interpreter step): the instruction right after the reload comes from the
+                // other physical page.
+                P32(m, Pt + (Lin >> 12) * 4, FarC | 7);
+                var l = new Asm(m, FarC + off % 0x800);
+                uint lin0 = Lin + off % 0x800;
+                // (written at its physical place; every address inside is absolute or relative within the page)
+                l.MovMemImm(Inner, (uint)inner);
+                l.B(0xEB, 0x00);
+                uint lit = l.At;
+                l.B(0x40);
+                l.XorMemImm(Pt + (Lin >> 12) * 4, FarC ^ FarD);
+                l.ReloadCr3();
+                uint immAt = l.At + 6;
+                l.AddMemImm(Acc, 1);
+                l.B(0x43);
+                l.DecMem(Inner); l.Jnz(lit);
+                l.JmpMem(Back);
+                Array.Copy(m, FarC, m, FarD, 0x1000);
+                P32(m, immAt - FarC + FarD, 0x100);
+                x.MovMemImm(Back, x.At + 10 + 5);
+                x.Jmp(lin0);
+                // (an odd number of flips leaves the page on the other version for the next round: both orders are run)
+                break;
+            }
+            case "popds":
+            {   // as dsbase, but DS is loaded by POP DS (an interpreter step) and the very next instruction reads through DS
+                P32(m, Tmp, 3); P32(m, Tmp + 0x1000, 0x500);
+                x.B(0x36).MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x6A, 0x30, 0x1F);                                                     // push 30h; pop ds
+                x.B(0x8B, 0x15).D(Tmp);                                                    // mov edx, [Tmp]       (base 1000h)
+                x.B(0x36, 0x01, 0x15).D(Acc);                                              // add ss:[Acc], edx
+                x.B(0x6A, 0x10, 0x1F);                                                     // push 10h; pop ds
+                x.B(0x8B, 0x15).D(Tmp);                                                    // mov edx, [Tmp]       (base 0)
+                x.B(0x36, 0x01, 0x15).D(Acc);
+                x.B(0x36).DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "specmix":
+            {   // edges between blocks with DIFFERENT segment sets: main uses DS and SS, f1 only registers (no segment), f2 FS and
+                // ES; FS is loaded with another base between two uses (MOV Sreg)
+                P32(m, Tmp, 7); P32(m, Tmp + 0x1000, 0x900);
+                var f1 = new Asm(m, FarA + off); f1.B(0x40, 0x01, 0xC3, 0xC3);             // inc eax; add ebx, eax; ret
+                var f2 = new Asm(m, FarB + off); f2.B(0x64, 0x8B, 0x15).D(Tmp); f2.B(0x26, 0x01, 0x15).D(Acc); f2.B(0xC3);   // mov edx, fs:[Tmp]; add es:[Acc], edx; ret
+                x.MovMemImm(Inner, (uint)inner);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.Call(FarA + off); x.Call(FarB + off);
+                x.B(0x01, 0x1D).D(Acc + 4);                                                // add [Acc + 4], ebx
+                x.DecMem(Inner); x.Jnz(it);
+                x.MovEaxImm(0x30).B(0x8E, 0xE0);                                           // fs = 30 (base 1000h)
+                x.MovMemImm(Inner, (uint)inner);
+                x.B(0xEB, 0x00);
+                uint it2 = x.At;
+                x.Call(FarB + off); x.Call(FarA + off);
+                x.DecMem(Inner); x.Jnz(it2);
+                x.MovEaxImm(0x10).B(0x8E, 0xE0);                                           // fs = 10
+                break;
+            }
+            case "foldout":
+            {   // edges lane Flow's native chain does not take: a folded CMP + JZ / JNZ rel8 out of the region's page run, and a
+                // fall-through into code that is first reached by a jump (so it is a block of its own); the target of the fold is
+                // rewritten between two uses
+                uint f = (x.At & ~0xfffu) + 0xD00 + (uint)rng.Next(0x80);
+                var t = new Asm(m, f);
+                t.AddMemImm(Acc, 1); t.JmpMem(Back);
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    x.MovMemImm(Inner, (uint)inner);
+                    x.B(0xEB, 0x00);
+                    uint it = x.At;
+                    x.B(0x40);
+                    x.MovMemImm(Back, x.At + 10 + 3 + 2 + 5 + 5);
+                    x.B(0x83, 0xF8, 0x00);                                                 // cmp eax, 0
+                    x.B(0x75, 0x05);                                                       // jnz +5 (folded into the CMP by the interpreter)
+                    x.Jmp(x.At + 5);
+                    x.Jmp(f);
+                    x.DecMem(Inner); x.Jnz(it);
+                    if (pass == 0) x.AddMemImm(f + 6, 0x01000100);
+                }
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);

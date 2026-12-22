@@ -859,10 +859,12 @@ public sealed unsafe partial class I386
                 {
                     case XC_LEAVE:
                         RunLeaves++;
+                        if (LinkCfg.Run && LinkLeave(cpu, h, ref bi, ref ipd, ipd + (uint)rec.Arg1, ref at)) continue;   // W3-S4-link: X86_X64LINK=run
                         cpu.Ip = ipd + (uint)rec.Arg0; cpu.NextIp = ipd + (uint)rec.Arg1; cpu.Cycle = *(long*)(h + XCycle); cpu._steps = *(int*)(h + XSteps) + 1;
                         return OK;
                     case XC_LEAVE_IP:
                         RunLeaves++;
+                        if (LinkCfg.Run && LinkLeave(cpu, h, ref bi, ref ipd, (uint)rec.Arg1, ref at)) continue;   // W3-S4-link: X86_X64LINK=run
                         cpu.Ip = ipd + (uint)rec.Arg0; cpu.NextIp = (uint)rec.Arg1; cpu.Cycle = *(long*)(h + XCycle); cpu._steps = *(int*)(h + XSteps) + 1;
                         return OK;
                     case XC_STEP:
@@ -872,6 +874,7 @@ public sealed unsafe partial class I386
                         long cyc = *(long*)(h + XCycle); int st = *(int*)(h + XSteps);
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
                         int r = cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
+                        if (LinkCfg.Step && r == OK && LinkAfterStep(cpu, h, ref bi, k, ref ipd, ref at)) continue;   // W3-S4-link: X86_X64LINK=step
                         return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
                     }
                     case XC_HELPER:
