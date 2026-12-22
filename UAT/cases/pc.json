@@ -1,550 +1,550 @@
 ﻿{
-    "schema": 1,
-    "suite": "pc",
-    "description": "The x86 PC console in the standard suite (x64 megasprint, lane S6-hard, 2026-12-22): until now no case here ran the PC core. Each case is one headless --x86boot run (kind pc-run, lib/PcCases.ps1) under a named block compiler: X86_BACKEND=il (the default compiler) or x64 (the native emitter). StarCraft and Age of Empires continue 300 frames from the sprint's two reference save states (Win98, P166 MMX, S3 Trio64, SB16) and must end on the same picture and the same save state under both compilers: the il and x64 cases of a game carry the SAME golden on purpose. The states and disk images are the user's own (C:/BrokenNes-work/x86bench/states, C:/BrokenNes-work/x86_cds): on a machine without them these cases are SKIP rows that name the missing file, and the FreeDOS legs (the FreeDOS 1.4 image the battery's pc block uses) still run. FreeDOS is 16-bit code: with X86_BACKEND=x64 its regions are declined to IL unless X86_X64C16=1, so the plain x64 FreeDOS leg records x64Native False (said by the run itself), and the c16 leg records True. Recorded: exit code, frames drawn, the last picture's hash, a hash over every frame's picture, the end state's SHA-256, the compiler asked for and whether native code ran. A green run says nothing moved since the goldens were recorded on the branch that added them; the two game goldens' save-state hashes are also the sprint's M0 values (reports/TRIAL.md section 3: 6F4DF644A6AB2677 and 324660B81B1C9F50). FIX PASS (reports/REV-S6.md): x64Native is now True only when the run's own 'really native share of all compiled instructions' is at or above the case's x64Floor (default 50 percent) and the arena never filled under policy il. The pc-d16-* cases run the directed 16-bit floppy UAT/pc16 (real mode, 16-bit protected mode, paging, wraps at 64 KB, faults mid-block, the PIT read after every test): interpreter, il, x64 and x64 with native 16-bit regions must end on ONE state, and the pc-d16pte-* cases do the same with X86_PTEDCACHE=1 on the image that clears a PTE dirty bit without a TLB flush. They are the tool that catches the planted defects X86_X64HARDMUT=4, 5, 7 (16-bit regions) and 8 (X86_PTEDCACHE).",
-    "roots": {
-        "pcstates": "C:/BrokenNes-work/x86bench/states",
-        "pccds": "C:/BrokenNes-work/x86_cds",
-        "freedos": "C:/BrokenNes-tools/dos/freedos",
-        "uat": "(the UAT folder of this checkout: lib/PcCases.ps1)"
-    },
-    "cases": [
-        {
-            "id": "pc-sc98-il",
-            "description": "StarCraft in game (Win98 P166), 300 frames from st_sbingame2, IL block compiler, synchronous compile.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "pc-il",
-                "x86"
-            ],
-            "rom": "{pcstates}/sc98_st_sbingame2.bin",
-            "needs": [
-                "{pcstates}/hd_scpairC_256.img",
-                "{pcstates}/hd_scpairD.img",
-                "{pccds}/starcraft_xp_cd1.iso"
-            ],
-            "args": [
-                "--machine",
-                "WIN98-P166",
-                "--hdd",
-                "{pcstates}/hd_scpairC_256.img",
-                "--hdd2",
-                "{pcstates}/hd_scpairD.img",
-                "--cd",
-                "{pccds}/starcraft_xp_cd1.iso",
-                "--loadstate",
-                "{rom}",
-                "--apu",
-                "SB16_D072"
-            ],
-            "env": {
-                "X86_BACKEND": "il",
-                "X86_JITSYNC": "1"
-            },
-            "frames": 300,
-            "expect": {
-                "exitCode": 0,
-                "frames": 300,
-                "frameBufferHash": "4A1EF875B3040C80",
-                "allFramesHash": "4A4BE49D808E6D6E",
-                "stateSha256": "6F4DF644A6AB2677",
-                "backend": "il",
-                "x64Native": "n/a"
-            }
-        },
-        {
-            "id": "pc-sc98-x64",
-            "description": "The same run on the native x64 block compiler: the golden is the IL case's, plus 'native code really ran'.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "pc-x64",
-                "x86"
-            ],
-            "rom": "{pcstates}/sc98_st_sbingame2.bin",
-            "needs": [
-                "{pcstates}/hd_scpairC_256.img",
-                "{pcstates}/hd_scpairD.img",
-                "{pccds}/starcraft_xp_cd1.iso"
-            ],
-            "args": [
-                "--machine",
-                "WIN98-P166",
-                "--hdd",
-                "{pcstates}/hd_scpairC_256.img",
-                "--hdd2",
-                "{pcstates}/hd_scpairD.img",
-                "--cd",
-                "{pccds}/starcraft_xp_cd1.iso",
-                "--loadstate",
-                "{rom}",
-                "--apu",
-                "SB16_D072"
-            ],
-            "env": {
-                "X86_BACKEND": "x64",
-                "X86_JITSYNC": "1"
-            },
-            "frames": 300,
-            "expect": {
-                "exitCode": 0,
-                "frames": 300,
-                "frameBufferHash": "4A1EF875B3040C80",
-                "allFramesHash": "4A4BE49D808E6D6E",
-                "stateSha256": "6F4DF644A6AB2677",
-                "backend": "x64",
-                "x64Native": "True"
-            }
-        },
-        {
-            "id": "pc-aoe-il",
-            "description": "Age of Empires in game (Win98 P166), 300 frames from st_a23, IL block compiler (x87-heavy).",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "pc-il",
-                "x86"
-            ],
-            "rom": "{pcstates}/aoe_st_a23.bin",
-            "needs": [
-                "{pcstates}/hd_aoeC.img",
-                "{pcstates}/hd_aoeD.img",
-                "{pccds}/age_of_empires.iso"
-            ],
-            "args": [
-                "--machine",
-                "WIN98-P166",
-                "--hdd",
-                "{pcstates}/hd_aoeC.img",
-                "--hdd2",
-                "{pcstates}/hd_aoeD.img",
-                "--cd",
-                "{pccds}/age_of_empires.iso",
-                "--loadstate",
-                "{rom}",
-                "--apu",
-                "SB16_D072"
-            ],
-            "env": {
-                "X86_BACKEND": "il",
-                "X86_JITSYNC": "1"
-            },
-            "frames": 300,
-            "expect": {
-                "exitCode": 0,
-                "frames": 300,
-                "frameBufferHash": "156E844BFBE22C84",
-                "allFramesHash": "073DDD82F906EA11",
-                "stateSha256": "324660B81B1C9F50",
-                "backend": "il",
-                "x64Native": "n/a"
-            }
-        },
-        {
-            "id": "pc-aoe-x64",
-            "description": "The same run on the native x64 block compiler.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "pc-x64",
-                "x86"
-            ],
-            "rom": "{pcstates}/aoe_st_a23.bin",
-            "needs": [
-                "{pcstates}/hd_aoeC.img",
-                "{pcstates}/hd_aoeD.img",
-                "{pccds}/age_of_empires.iso"
-            ],
-            "args": [
-                "--machine",
-                "WIN98-P166",
-                "--hdd",
-                "{pcstates}/hd_aoeC.img",
-                "--hdd2",
-                "{pcstates}/hd_aoeD.img",
-                "--cd",
-                "{pccds}/age_of_empires.iso",
-                "--loadstate",
-                "{rom}",
-                "--apu",
-                "SB16_D072"
-            ],
-            "env": {
-                "X86_BACKEND": "x64",
-                "X86_JITSYNC": "1"
-            },
-            "frames": 300,
-            "expect": {
-                "exitCode": 0,
-                "frames": 300,
-                "frameBufferHash": "156E844BFBE22C84",
-                "allFramesHash": "073DDD82F906EA11",
-                "stateSha256": "324660B81B1C9F50",
-                "backend": "x64",
-                "x64Native": "True"
-            }
-        },
-        {
-            "id": "pc-freedos-il",
-            "description": "FreeDOS 1.4 cold boot from its 32 MB disk image (the image is only read), 600 frames, default machine, IL block compiler. Runs on every machine that has the battery's FreeDOS image.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "pc-il",
-                "x86",
-                "pc-freedos"
-            ],
-            "rom": "{freedos}/FD14LITE.img",
-            "args": [
-                "--hdd",
-                "{rom}",
-                "--rtc",
-                "1999-01-01T12:00:00"
-            ],
-            "env": {
-                "X86_BACKEND": "il",
-                "X86_JITSYNC": "1"
-            },
-            "frames": 600,
-            "expect": {
-                "exitCode": 0,
-                "frames": 600,
-                "frameBufferHash": "300DD74B7F4D0BC9",
-                "allFramesHash": "A74E60A51B009EC6",
-                "stateSha256": "151B1266AB29A0F8",
-                "backend": "il",
-                "x64Native": "n/a"
-            }
-        },
-        {
-            "id": "pc-freedos-x64",
-            "description": "The same boot with X86_BACKEND=x64. FreeDOS is 16-bit code, which the native backend declines to IL: the run says so (x64Native False). The picture and the state must equal the IL case's. NOTE: x64Native False is the expected value only while 16-bit regions are declined by default; on the day X86_X64C16 becomes the default this case must be re-recorded as True (it will FAIL until then, on purpose: the change of compiler under FreeDOS must be seen).",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "pc-x64",
-                "x86",
-                "pc-freedos"
-            ],
-            "rom": "{freedos}/FD14LITE.img",
-            "args": [
-                "--hdd",
-                "{rom}",
-                "--rtc",
-                "1999-01-01T12:00:00"
-            ],
-            "env": {
-                "X86_BACKEND": "x64",
-                "X86_JITSYNC": "1"
-            },
-            "frames": 600,
-            "expect": {
-                "exitCode": 0,
-                "frames": 600,
-                "frameBufferHash": "300DD74B7F4D0BC9",
-                "allFramesHash": "A74E60A51B009EC6",
-                "stateSha256": "151B1266AB29A0F8",
-                "backend": "x64",
-                "x64Native": "False"
-            }
-        },
-        {
-            "id": "pc-freedos-x64-c16",
-            "description": "The same boot with X86_BACKEND=x64 and X86_X64C16=1 (native 16-bit code regions, default off): FreeDOS's real-mode code runs as native x64 code (x64Native True). The picture and the state must equal the IL case's.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "pc-x64",
-                "x86",
-                "pc-freedos",
-                "pc-c16"
-            ],
-            "rom": "{freedos}/FD14LITE.img",
-            "args": [
-                "--hdd",
-                "{rom}",
-                "--rtc",
-                "1999-01-01T12:00:00"
-            ],
-            "env": {
-                "X86_BACKEND": "x64",
-                "X86_JITSYNC": "1",
-                "X86_X64C16": "1"
-            },
-            "frames": 600,
-            "expect": {
-                "exitCode": 0,
-                "frames": 600,
-                "frameBufferHash": "300DD74B7F4D0BC9",
-                "allFramesHash": "A74E60A51B009EC6",
-                "stateSha256": "151B1266AB29A0F8",
-                "backend": "x64",
-                "x64Native": "True"
-            }
-        },
-        {
-            "id": "pc-d16-interp",
-            "description": "Directed 16-bit floppy (UAT/pc16/mk16.py, variant 'fast'), 900 frames, interpreter only (X86_NOJIT=1): the ground truth of the pc-d16 cases.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "x86",
-                "pc-d16"
-            ],
-            "rom": "{uat}/pc16/d16.bin",
-            "padTo": 1474560,
-            "args": [
-                "--floppy",
-                "{rom}"
-            ],
-            "env": {
-                "X86_NOJIT": "1"
-            },
-            "frames": 900,
-            "expect": {
-                "exitCode": 0,
-                "frames": 900,
-                "frameBufferHash": "?",
-                "allFramesHash": "?",
-                "stateSha256": "?",
-                "backend": "il",
-                "x64Native": "n/a"
-            }
-        },
-        {
-            "id": "pc-d16-il",
-            "description": "The same on the IL block compiler (hot threshold 2, synchronous compile): the golden is the interpreter case's.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "x86",
-                "pc-d16",
-                "pc-il"
-            ],
-            "rom": "{uat}/pc16/d16.bin",
-            "padTo": 1474560,
-            "args": [
-                "--floppy",
-                "{rom}"
-            ],
-            "env": {
-                "X86_BACKEND": "il",
-                "X86_JITSYNC": "1",
-                "X86_JITHOT": "2"
-            },
-            "frames": 900,
-            "expect": {
-                "exitCode": 0,
-                "frames": 900,
-                "frameBufferHash": "?",
-                "allFramesHash": "?",
-                "stateSha256": "?",
-                "backend": "il",
-                "x64Native": "n/a"
-            }
-        },
-        {
-            "id": "pc-d16-x64",
-            "description": "The same with X86_BACKEND=x64: 16-bit regions are declined to IL by default, so x64Native is False (see the note in pc-freedos-x64).",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "x86",
-                "pc-d16",
-                "pc-x64"
-            ],
-            "rom": "{uat}/pc16/d16.bin",
-            "padTo": 1474560,
-            "args": [
-                "--floppy",
-                "{rom}"
-            ],
-            "env": {
-                "X86_BACKEND": "x64",
-                "X86_JITSYNC": "1",
-                "X86_JITHOT": "2"
-            },
-            "frames": 900,
-            "expect": {
-                "exitCode": 0,
-                "frames": 900,
-                "frameBufferHash": "?",
-                "allFramesHash": "?",
-                "stateSha256": "?",
-                "backend": "x64",
-                "x64Native": "False"
-            }
-        },
-        {
-            "id": "pc-d16-x64-c16",
-            "description": "The same on NATIVE 16-bit regions (X86_X64C16=1). This is the case that catches X86_X64HARDMUT=4, 5 and 7.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "x86",
-                "pc-d16",
-                "pc-x64"
-            ],
-            "rom": "{uat}/pc16/d16.bin",
-            "padTo": 1474560,
-            "args": [
-                "--floppy",
-                "{rom}"
-            ],
-            "env": {
-                "X86_BACKEND": "x64",
-                "X86_X64C16": "1",
-                "X86_JITSYNC": "1",
-                "X86_JITHOT": "2"
-            },
-            "frames": 900,
-            "expect": {
-                "exitCode": 0,
-                "frames": 900,
-                "frameBufferHash": "?",
-                "allFramesHash": "?",
-                "stateSha256": "?",
-                "backend": "x64",
-                "x64Native": "True"
-            }
-        },
-        {
-            "id": "pc-d16pte-interp",
-            "description": "Directed floppy, variant 'pte fast' (a PTE dirty bit cleared without a TLB flush, then compiled writes), X86_PTEDCACHE=1, interpreter only.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "x86",
-                "pc-d16",
-                "pc-pted"
-            ],
-            "rom": "{uat}/pc16/d16pte.bin",
-            "padTo": 1474560,
-            "args": [
-                "--floppy",
-                "{rom}"
-            ],
-            "env": {
-                "X86_NOJIT": "1",
-                "X86_PTEDCACHE": "1"
-            },
-            "frames": 900,
-            "expect": {
-                "exitCode": 0,
-                "frames": 900,
-                "frameBufferHash": "?",
-                "allFramesHash": "?",
-                "stateSha256": "?",
-                "backend": "il",
-                "x64Native": "n/a"
-            }
-        },
-        {
-            "id": "pc-d16pte-il",
-            "description": "The same on IL, X86_PTEDCACHE=1: the golden is the interpreter case's (without the switch the two differ: 67h against 27h).",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "x86",
-                "pc-d16",
-                "pc-pted",
-                "pc-il"
-            ],
-            "rom": "{uat}/pc16/d16pte.bin",
-            "padTo": 1474560,
-            "args": [
-                "--floppy",
-                "{rom}"
-            ],
-            "env": {
-                "X86_BACKEND": "il",
-                "X86_PTEDCACHE": "1",
-                "X86_JITSYNC": "1",
-                "X86_JITHOT": "2"
-            },
-            "frames": 900,
-            "expect": {
-                "exitCode": 0,
-                "frames": 900,
-                "frameBufferHash": "?",
-                "allFramesHash": "?",
-                "stateSha256": "?",
-                "backend": "il",
-                "x64Native": "n/a"
-            }
-        },
-        {
-            "id": "pc-d16pte-x64-c16",
-            "description": "The same on native 16-bit regions, X86_PTEDCACHE=1.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "x86",
-                "pc-d16",
-                "pc-pted",
-                "pc-x64"
-            ],
-            "rom": "{uat}/pc16/d16pte.bin",
-            "padTo": 1474560,
-            "args": [
-                "--floppy",
-                "{rom}"
-            ],
-            "env": {
-                "X86_BACKEND": "x64",
-                "X86_X64C16": "1",
-                "X86_PTEDCACHE": "1",
-                "X86_JITSYNC": "1",
-                "X86_JITHOT": "2"
-            },
-            "frames": 900,
-            "expect": {
-                "exitCode": 0,
-                "frames": 900,
-                "frameBufferHash": "?",
-                "allFramesHash": "?",
-                "stateSha256": "?",
-                "backend": "x64",
-                "x64Native": "True"
-            }
-        },
-        {
-            "id": "pc-d16pte-x64-c16-nopted",
-            "description": "The same without x64's per-store dirty test (X86_X64PTED=0): exact only because X86_PTEDCACHE=1.",
-            "kind": "pc-run",
-            "tags": [
-                "pc",
-                "x86",
-                "pc-d16",
-                "pc-pted",
-                "pc-x64"
-            ],
-            "rom": "{uat}/pc16/d16pte.bin",
-            "padTo": 1474560,
-            "args": [
-                "--floppy",
-                "{rom}"
-            ],
-            "env": {
-                "X86_BACKEND": "x64",
-                "X86_X64C16": "1",
-                "X86_PTEDCACHE": "1",
-                "X86_X64PTED": "0",
-                "X86_JITSYNC": "1",
-                "X86_JITHOT": "2"
-            },
-            "frames": 900,
-            "expect": {
-                "exitCode": 0,
-                "frames": 900,
-                "frameBufferHash": "?",
-                "allFramesHash": "?",
-                "stateSha256": "?",
-                "backend": "x64",
-                "x64Native": "True"
-            }
-        }
-    ],
-    "goldenGeneratedUtc": "2026-12-22T09:35:43Z"
+    "schema":  1,
+    "suite":  "pc",
+    "description":  "The x86 PC console in the standard suite (x64 megasprint, lane S6-hard, 2026-12-22): until now no case here ran the PC core. Each case is one headless --x86boot run (kind pc-run, lib/PcCases.ps1) under a named block compiler: X86_BACKEND=il (the default compiler) or x64 (the native emitter). StarCraft and Age of Empires continue 300 frames from the sprint\u0027s two reference save states (Win98, P166 MMX, S3 Trio64, SB16) and must end on the same picture and the same save state under both compilers: the il and x64 cases of a game carry the SAME golden on purpose. The states and disk images are the user\u0027s own (C:/BrokenNes-work/x86bench/states, C:/BrokenNes-work/x86_cds): on a machine without them these cases are SKIP rows that name the missing file, and the FreeDOS legs (the FreeDOS 1.4 image the battery\u0027s pc block uses) still run. FreeDOS is 16-bit code: with X86_BACKEND=x64 its regions are declined to IL unless X86_X64C16=1, so the plain x64 FreeDOS leg records x64Native False (said by the run itself), and the c16 leg records True. Recorded: exit code, frames drawn, the last picture\u0027s hash, a hash over every frame\u0027s picture, the end state\u0027s SHA-256, the compiler asked for and whether native code ran. A green run says nothing moved since the goldens were recorded on the branch that added them; the two game goldens\u0027 save-state hashes are also the sprint\u0027s M0 values (reports/TRIAL.md section 3: 6F4DF644A6AB2677 and 324660B81B1C9F50). FIX PASS (reports/REV-S6.md): x64Native is now True only when the run\u0027s own \u0027really native share of all compiled instructions\u0027 is at or above the case\u0027s x64Floor (default 50 percent) and the arena never filled under policy il. The pc-d16-* cases run the directed 16-bit floppy UAT/pc16 (real mode, 16-bit protected mode, paging, wraps at 64 KB, faults mid-block, the PIT read after every test): interpreter, il, x64 and x64 with native 16-bit regions must end on ONE state, and the pc-d16pte-* cases do the same with X86_PTEDCACHE=1 on the image that clears a PTE dirty bit without a TLB flush. They are the tool that catches the planted defects X86_X64HARDMUT=4, 5, 7 (16-bit regions) and 8 (X86_PTEDCACHE).",
+    "roots":  {
+                  "pcstates":  "C:/BrokenNes-work/x86bench/states",
+                  "pccds":  "C:/BrokenNes-work/x86_cds",
+                  "freedos":  "C:/BrokenNes-tools/dos/freedos",
+                  "uat":  "(the UAT folder of this checkout: lib/PcCases.ps1)"
+              },
+    "cases":  [
+                  {
+                      "id":  "pc-sc98-il",
+                      "description":  "StarCraft in game (Win98 P166), 300 frames from st_sbingame2, IL block compiler, synchronous compile.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-il",
+                                   "x86"
+                               ],
+                      "rom":  "{pcstates}/sc98_st_sbingame2.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_scpairC_256.img",
+                                    "{pcstates}/hd_scpairD.img",
+                                    "{pccds}/starcraft_xp_cd1.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_scpairC_256.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_scpairD.img",
+                                   "--cd",
+                                   "{pccds}/starcraft_xp_cd1.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "il",
+                                  "X86_JITSYNC":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "4A1EF875B3040C80",
+                                     "allFramesHash":  "4A4BE49D808E6D6E",
+                                     "stateSha256":  "6F4DF644A6AB2677",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
+                      "id":  "pc-sc98-x64",
+                      "description":  "The same run on the native x64 block compiler: the golden is the IL case\u0027s, plus \u0027native code really ran\u0027.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86"
+                               ],
+                      "rom":  "{pcstates}/sc98_st_sbingame2.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_scpairC_256.img",
+                                    "{pcstates}/hd_scpairD.img",
+                                    "{pccds}/starcraft_xp_cd1.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_scpairC_256.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_scpairD.img",
+                                   "--cd",
+                                   "{pccds}/starcraft_xp_cd1.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "4A1EF875B3040C80",
+                                     "allFramesHash":  "4A4BE49D808E6D6E",
+                                     "stateSha256":  "6F4DF644A6AB2677",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-aoe-il",
+                      "description":  "Age of Empires in game (Win98 P166), 300 frames from st_a23, IL block compiler (x87-heavy).",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-il",
+                                   "x86"
+                               ],
+                      "rom":  "{pcstates}/aoe_st_a23.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_aoeC.img",
+                                    "{pcstates}/hd_aoeD.img",
+                                    "{pccds}/age_of_empires.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_aoeC.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_aoeD.img",
+                                   "--cd",
+                                   "{pccds}/age_of_empires.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "il",
+                                  "X86_JITSYNC":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "156E844BFBE22C84",
+                                     "allFramesHash":  "073DDD82F906EA11",
+                                     "stateSha256":  "324660B81B1C9F50",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
+                      "id":  "pc-aoe-x64",
+                      "description":  "The same run on the native x64 block compiler.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86"
+                               ],
+                      "rom":  "{pcstates}/aoe_st_a23.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_aoeC.img",
+                                    "{pcstates}/hd_aoeD.img",
+                                    "{pccds}/age_of_empires.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_aoeC.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_aoeD.img",
+                                   "--cd",
+                                   "{pccds}/age_of_empires.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "156E844BFBE22C84",
+                                     "allFramesHash":  "073DDD82F906EA11",
+                                     "stateSha256":  "324660B81B1C9F50",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-freedos-il",
+                      "description":  "FreeDOS 1.4 cold boot from its 32 MB disk image (the image is only read), 600 frames, default machine, IL block compiler. Runs on every machine that has the battery\u0027s FreeDOS image.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-il",
+                                   "x86",
+                                   "pc-freedos"
+                               ],
+                      "rom":  "{freedos}/FD14LITE.img",
+                      "args":  [
+                                   "--hdd",
+                                   "{rom}",
+                                   "--rtc",
+                                   "1999-01-01T12:00:00"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "il",
+                                  "X86_JITSYNC":  "1"
+                              },
+                      "frames":  600,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  600,
+                                     "frameBufferHash":  "300DD74B7F4D0BC9",
+                                     "allFramesHash":  "A74E60A51B009EC6",
+                                     "stateSha256":  "151B1266AB29A0F8",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
+                      "id":  "pc-freedos-x64",
+                      "description":  "The same boot with X86_BACKEND=x64. FreeDOS is 16-bit code, which the native backend declines to IL: the run says so (x64Native False). The picture and the state must equal the IL case\u0027s. NOTE: x64Native False is the expected value only while 16-bit regions are declined by default; on the day X86_X64C16 becomes the default this case must be re-recorded as True (it will FAIL until then, on purpose: the change of compiler under FreeDOS must be seen).",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-freedos"
+                               ],
+                      "rom":  "{freedos}/FD14LITE.img",
+                      "args":  [
+                                   "--hdd",
+                                   "{rom}",
+                                   "--rtc",
+                                   "1999-01-01T12:00:00"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1"
+                              },
+                      "frames":  600,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  600,
+                                     "frameBufferHash":  "300DD74B7F4D0BC9",
+                                     "allFramesHash":  "A74E60A51B009EC6",
+                                     "stateSha256":  "151B1266AB29A0F8",
+                                     "backend":  "x64",
+                                     "x64Native":  "False"
+                                 }
+                  },
+                  {
+                      "id":  "pc-freedos-x64-c16",
+                      "description":  "The same boot with X86_BACKEND=x64 and X86_X64C16=1 (native 16-bit code regions, default off): FreeDOS\u0027s real-mode code runs as native x64 code (x64Native True). The picture and the state must equal the IL case\u0027s.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-freedos",
+                                   "pc-c16"
+                               ],
+                      "rom":  "{freedos}/FD14LITE.img",
+                      "args":  [
+                                   "--hdd",
+                                   "{rom}",
+                                   "--rtc",
+                                   "1999-01-01T12:00:00"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_X64C16":  "1"
+                              },
+                      "frames":  600,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  600,
+                                     "frameBufferHash":  "300DD74B7F4D0BC9",
+                                     "allFramesHash":  "A74E60A51B009EC6",
+                                     "stateSha256":  "151B1266AB29A0F8",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-d16-interp",
+                      "description":  "Directed 16-bit floppy (UAT/pc16/mk16.py, variant \u0027fast\u0027), 900 frames, interpreter only (X86_NOJIT=1): the ground truth of the pc-d16 cases.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "x86",
+                                   "pc-d16"
+                               ],
+                      "rom":  "{uat}/pc16/d16.bin",
+                      "padTo":  1474560,
+                      "args":  [
+                                   "--floppy",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_NOJIT":  "1"
+                              },
+                      "frames":  900,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  900,
+                                     "frameBufferHash":  "62CDCAD0A4998725",
+                                     "allFramesHash":  "9DB36E3F05386EB4",
+                                     "stateSha256":  "EA29225D6039FA16",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
+                      "id":  "pc-d16-il",
+                      "description":  "The same on the IL block compiler (hot threshold 2, synchronous compile): the golden is the interpreter case\u0027s.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "x86",
+                                   "pc-d16",
+                                   "pc-il"
+                               ],
+                      "rom":  "{uat}/pc16/d16.bin",
+                      "padTo":  1474560,
+                      "args":  [
+                                   "--floppy",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "il",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_JITHOT":  "2"
+                              },
+                      "frames":  900,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  900,
+                                     "frameBufferHash":  "62CDCAD0A4998725",
+                                     "allFramesHash":  "9DB36E3F05386EB4",
+                                     "stateSha256":  "EA29225D6039FA16",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
+                      "id":  "pc-d16-x64",
+                      "description":  "The same with X86_BACKEND=x64: 16-bit regions are declined to IL by default, so x64Native is False (see the note in pc-freedos-x64).",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "x86",
+                                   "pc-d16",
+                                   "pc-x64"
+                               ],
+                      "rom":  "{uat}/pc16/d16.bin",
+                      "padTo":  1474560,
+                      "args":  [
+                                   "--floppy",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_JITHOT":  "2"
+                              },
+                      "frames":  900,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  900,
+                                     "frameBufferHash":  "62CDCAD0A4998725",
+                                     "allFramesHash":  "9DB36E3F05386EB4",
+                                     "stateSha256":  "EA29225D6039FA16",
+                                     "backend":  "x64",
+                                     "x64Native":  "False"
+                                 }
+                  },
+                  {
+                      "id":  "pc-d16-x64-c16",
+                      "description":  "The same on NATIVE 16-bit regions (X86_X64C16=1). This is the case that catches X86_X64HARDMUT=4, 5 and 7.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "x86",
+                                   "pc-d16",
+                                   "pc-x64"
+                               ],
+                      "rom":  "{uat}/pc16/d16.bin",
+                      "padTo":  1474560,
+                      "args":  [
+                                   "--floppy",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_X64C16":  "1",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_JITHOT":  "2"
+                              },
+                      "frames":  900,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  900,
+                                     "frameBufferHash":  "62CDCAD0A4998725",
+                                     "allFramesHash":  "9DB36E3F05386EB4",
+                                     "stateSha256":  "EA29225D6039FA16",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-d16pte-interp",
+                      "description":  "Directed floppy, variant \u0027pte fast\u0027 (a PTE dirty bit cleared without a TLB flush, then compiled writes), X86_PTEDCACHE=1, interpreter only.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "x86",
+                                   "pc-d16",
+                                   "pc-pted"
+                               ],
+                      "rom":  "{uat}/pc16/d16pte.bin",
+                      "padTo":  1474560,
+                      "args":  [
+                                   "--floppy",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_NOJIT":  "1",
+                                  "X86_PTEDCACHE":  "1"
+                              },
+                      "frames":  900,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  900,
+                                     "frameBufferHash":  "62CDCAD0A4998725",
+                                     "allFramesHash":  "9DB36E3F05386EB4",
+                                     "stateSha256":  "148AC442CB42270A",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
+                      "id":  "pc-d16pte-il",
+                      "description":  "The same on IL, X86_PTEDCACHE=1: the golden is the interpreter case\u0027s (without the switch the two differ: 67h against 27h).",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "x86",
+                                   "pc-d16",
+                                   "pc-pted",
+                                   "pc-il"
+                               ],
+                      "rom":  "{uat}/pc16/d16pte.bin",
+                      "padTo":  1474560,
+                      "args":  [
+                                   "--floppy",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "il",
+                                  "X86_PTEDCACHE":  "1",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_JITHOT":  "2"
+                              },
+                      "frames":  900,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  900,
+                                     "frameBufferHash":  "62CDCAD0A4998725",
+                                     "allFramesHash":  "9DB36E3F05386EB4",
+                                     "stateSha256":  "148AC442CB42270A",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
+                      "id":  "pc-d16pte-x64-c16",
+                      "description":  "The same on native 16-bit regions, X86_PTEDCACHE=1.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "x86",
+                                   "pc-d16",
+                                   "pc-pted",
+                                   "pc-x64"
+                               ],
+                      "rom":  "{uat}/pc16/d16pte.bin",
+                      "padTo":  1474560,
+                      "args":  [
+                                   "--floppy",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_X64C16":  "1",
+                                  "X86_PTEDCACHE":  "1",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_JITHOT":  "2"
+                              },
+                      "frames":  900,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  900,
+                                     "frameBufferHash":  "62CDCAD0A4998725",
+                                     "allFramesHash":  "9DB36E3F05386EB4",
+                                     "stateSha256":  "148AC442CB42270A",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-d16pte-x64-c16-nopted",
+                      "description":  "The same without x64\u0027s per-store dirty test (X86_X64PTED=0): exact only because X86_PTEDCACHE=1.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "x86",
+                                   "pc-d16",
+                                   "pc-pted",
+                                   "pc-x64"
+                               ],
+                      "rom":  "{uat}/pc16/d16pte.bin",
+                      "padTo":  1474560,
+                      "args":  [
+                                   "--floppy",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_X64C16":  "1",
+                                  "X86_PTEDCACHE":  "1",
+                                  "X86_X64PTED":  "0",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_JITHOT":  "2"
+                              },
+                      "frames":  900,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  900,
+                                     "frameBufferHash":  "62CDCAD0A4998725",
+                                     "allFramesHash":  "9DB36E3F05386EB4",
+                                     "stateSha256":  "148AC442CB42270A",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  }
+              ],
+    "goldenGeneratedUtc":  "2026-12-22T11:41:22Z"
 }
