@@ -478,7 +478,7 @@ internal sealed unsafe class X64Arena : IDisposable
     {
         int n = Round(bytes);
         if (!Contains(at) || (at - (nint)_rx & Class - 1) != 0) throw new ArgumentException("x64 arena: free of an address that is not a block");
-        Fill(at, n, 0xCC);
+        if (_rw != null || Environment.CurrentManagedThreadId == _owner) Fill(at, n, 0xCC);   // (flip mode, another thread: it cannot write; the block was never run)
         lock (_lock)
         {
             if (!_free.TryGetValue(n, out var st)) _free[n] = st = new Stack<int>();
@@ -935,6 +935,7 @@ public sealed partial class I386
         private readonly bool _isShared;
         private readonly byte* _scratchState;   // SKELETON: a private zeroed block until lane L1's pinned state exists (StateOf)
         public long Compiles, RunsBadEntry, Released;
+        private int _installErrors;
 
         public X64Backend() : this(X64Rt.Shared) { _isShared = true; }
         /// <summary>(Tests: a backend over its own runtime, or over none.)</summary>
@@ -946,6 +947,8 @@ public sealed partial class I386
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, emitter) in its own file
+        ~X64Backend() { NativeMemory.Free(_scratchState); }
+
         partial void RegisterAlu();
         partial void RegisterMem();
         partial void RegisterFlow();
@@ -990,7 +993,7 @@ public sealed partial class I386
                 int size = a.Length;
                 for (int k = 0; k < n; k++) a.Set32(4 + 4 * k, a.LabelPos(c.At[k]));   // the entry table
                 nint at = _rt!.Install(a, out string? err);
-                if (at == 0) { why = err == "arena full" ? JitDecline.ArenaFull : JitDecline.Error; X64Rt.Count(err == "arena full" ? "arena-full" : "install-error"); if (why == JitDecline.Error) Console.Error.WriteLine("x86 x64 backend: install failed: " + err); return false; }
+                if (at == 0) { why = err == "arena full" ? JitDecline.ArenaFull : JitDecline.Error; X64Rt.Count(err == "arena full" ? "arena-full" : "install-error"); if (why == JitDecline.Error && Interlocked.Increment(ref _installErrors) <= 8) Console.Error.WriteLine($"x86 x64 backend: install of region {r.Start:X8} failed: {err}"); return false; }
                 code = new JitBlockCode { Backend = JitBackendKind.X64, Native = at, Handle = size, Size = size - (4 + 4 * n + 15 & ~15), NativeInstrs = n - c.OutOfLine, OutOfLineInstrs = c.OutOfLine };
                 Interlocked.Increment(ref Compiles);
                 return true;
@@ -1611,6 +1614,7 @@ public sealed partial class I386
         {
             using var rt = Rt(X64Wx.Dual, bytes: 4 << 20);
             long stubs = rt.Arena.Live;
+            static long stubsOf(X64Runtime r, in JitBlockCode kept) => 192 + ((int)kept.Handle + 63 & ~63);
             IJitBackend be = new X64Backend(rt);
             var xb = (X64Backend)be;
             Check(be.Kind == JitBackendKind.X64 && be.Name == "x64" && be.Available && be.WhyUnavailable == null && be.SizeMax > 0, "the backend's identity");
@@ -1655,7 +1659,19 @@ public sealed partial class I386
             all = blocks.Count == 2400 && blocks.Select(b => b.Native).Distinct().Count() == 2400;
             foreach (var b in blocks) { *st = 0; all &= be.Run(null!, b, 5) == OK && *st == N - 5; }
             Check(okThreads == 8 && all, "8 threads compiled 2400 blocks at once: all distinct, all run");
-            // 7. the arena fills up: ArenaFull, not an exception
+            // 7. X86_X64WX=flip: a worker thread cannot install (pages would flip under running code): declined as Error, loudly, counted
+            {
+                using var frt = Rt(X64Wx.Flip, bytes: 1 << 20);
+                var fb = new X64Backend(frt); fb.Register(TestKind, c => { c.A.Nop(); return true; });
+                bool onOwner = fb.Compile(null!, rn, out var fo, out _, out _, out _), onWorker = true; JitDecline fw = JitDecline.None;
+                long e0 = X64Rt.Counted("install-error"); var err0 = Console.Error; var sw = new StringWriter(); Console.SetError(sw);
+                var wt = new Thread(() => onWorker = fb.Compile(null!, rn, out _, out fw, out _, out _)); wt.Start(); wt.Join();
+                Console.SetError(err0);
+                Check(onOwner && fb.Run(null!, fo, 0) == OK, "flip mode: the owner thread compiles and runs");
+                Check(!onWorker && fw == JitDecline.Error && X64Rt.Counted("install-error") == e0 + 1 && sw.ToString().Contains("X86_JITSYNC"), $"flip mode: a worker thread's Compile is declined (Error), counted and explained: {sw.ToString().Trim()}");
+                Check(frt.Arena.Live == stubsOf(frt, fo), "and leaves nothing behind in the arena");
+            }
+            // 8. the arena fills up: ArenaFull, not an exception
             var held = new List<JitBlockCode>(); JitDecline last = JitDecline.None;
             var bigR = new JitRegion { Start = 0x3000, Pas = Enumerable.Range(0, 2000).Select(i => (uint)(0x3000 + i)).ToArray(), Ins = Enumerable.Repeat(new DEntry { Kind = TestKind }, 2000).ToArray() };
             while (be.Compile(null!, bigR, out var t, out last, out _, out _)) held.Add(t);
