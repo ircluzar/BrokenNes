@@ -120,12 +120,13 @@ public sealed partial class I386
         if (arm != "x64")
         {
             if (c.X64Regions != 0 || runX64 > 0) invalid = $"arm il ran {c.X64Regions} x64 regions ({runX64} instructions): NOT an il result";
+            else if (runIl == 0 && cycles > 0) invalid = c.IlRegions == 0 ? "no region was compiled (interpreter only)" : $"{c.IlRegions} regions were compiled but no instruction ran in them (interpreter only: with background compiling on a busy PC use --hot N, which compiles at once)";
             return $"arm il: regions compiled {c.IlRegions}; {run}";
         }
         long all = c.IlRegions + c.X64Regions, ins = c.IlInstrs + c.X64Instrs;
         if (c.X64Regions == 0) invalid = all == 0 ? "no region was compiled at all (interpreter only)" : $"all {c.IlRegions} compiled regions FELL BACK to il";
         else if (c.X64Native == 0) invalid = $"{c.X64Regions} regions have native entries but none of their instructions is native{(c.StubBlocks != 0 ? " (X86_X64STUB=1 seam test)" : "")}: the interpreter ran the guest code";
-        else if (c.NativeRuns == 0 || runX64 == 0) invalid = "x64 regions were compiled but none was ever entered";
+        else if (c.NativeRuns == 0 || runX64 == 0) invalid = "x64 regions were compiled but none was ever entered (with background compiling on a busy PC use --hot N, which compiles at once)";
         return $"arm x64: regions x64 {c.X64Regions}, FELL BACK to il {c.FellBackRegions} ({c.FellBackInstrs} instructions), to interp {c.FellBackInterp}; x64 share of regions {(all == 0 ? 0 : 100.0 * c.X64Regions / all):F2}%; compiled instructions: {c.X64Native} native, {c.X64OutOfLine} out of line in x64 regions, {c.IlInstrs} il; really native share {(ins == 0 ? 0 : 100.0 * c.X64Native / ins):F2}%; native block runs {c.NativeRuns}; {run}";
     }
 

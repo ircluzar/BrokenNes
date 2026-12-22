@@ -38,7 +38,7 @@ internal static class X86Arms
         say ??= Console.WriteLine; bool bad = false;
         foreach (var n in notes)
         {
-            if (n.StartsWith(InvalidTag)) { bad = true; say($"{tool}: *** INVALID as an {arm} result: {n[InvalidTag.Length..]} *** (exit {RcInvalid} unless the run already failed)"); }
+            if (n.StartsWith(InvalidTag)) { bad = true; say($"{tool}: *** INVALID as an {arm} result: {n[InvalidTag.Length..]} *** (exit {(rc == 0 ? RcInvalid : rc)})"); }
             else say($"{tool}: {n[1..].Trim()}");
         }
         return bad && rc == 0 ? RcInvalid : rc;
