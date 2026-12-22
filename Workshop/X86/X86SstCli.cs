@@ -99,8 +99,10 @@ internal static class X86SstCli
             uint flagKeep = is8088 ? Flags8088(meta8088!, id) : FlagsCsv(umask386!, id);
             int n = 0, ok = 0, shown = 0;
             var kinds = new Dictionary<string, int>();
+            int from = int.Parse(Arg(args, "--from") ?? "0"), seenT = 0;   // --from N: skip the file's first N tests (one test alone: --from N --max 1)
             foreach (var t in tests)
             {
+                if (seenT++ < from) continue;
                 if (max > 0 && n >= max) break;
                 if (revoked.Contains(t.Hash)) { skipped++; continue; }
                 n++;
