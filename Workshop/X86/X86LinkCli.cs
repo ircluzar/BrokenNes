@@ -25,7 +25,7 @@ namespace BrokenNes.Workshop.X86;
 
 internal static class X86LinkCli
 {
-    private const int LinkGen = 1;
+    private const int LinkGen = 2;
     private const int MemSize = 0x400000;
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x7000, Cnt = 0x7100, Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000,
         Code = 0x100000, FarA = 0x140000, FarB = 0x141000, FarC = 0x142000, FarD = 0x143000, Data = 0x200000, Slot = 0x201000, Lin = 0x300000;
@@ -196,7 +196,7 @@ internal static class X86LinkCli
     private sealed class Prog { public string Name = ""; public byte[] Img = Array.Empty<byte>(); public uint Hlt; }
 
     private static readonly string[] TestNames = { "remap", "remapjmp", "invlpg", "smc-target", "smc-source", "smc-far", "pgoff", "csbase", "dsbase", "retflip", "ptwrite",
-        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout" };
+        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage" };
 
     /// <summary>
     /// One directed program. Every one has the same frame: a loop of <c>rounds</c> rounds; a round runs an inner loop of
@@ -458,6 +458,29 @@ internal static class X86LinkCli
                 x.Call(FarB + off); x.Call(FarA + off);
                 x.DecMem(Inner); x.Jnz(it2);
                 x.MovEaxImm(0x10).B(0x8E, 0xE0);                                           // fs = 10
+                break;
+            }
+            case "fallpage":
+            {   // a fall-through over a page end: the last instruction of linear page Lin - 1000h (physical FarC) ends at the page
+                // end, and the code goes on at linear Lin = physical FarA, then FarB. Physical FarD = FarC + 1000h (what a chain
+                // by PHYSICAL address would reach) holds a third version, run through its own address so that it is a block too.
+                P32(m, Pt + (Lin >> 12) * 4, FarA | 7); P32(m, Pt + ((Lin - 0x1000) >> 12) * 4, FarC | 7);
+                new Asm(m, FarC + 0xFF6).AddMemImm(Acc, 1);
+                foreach (var (at, add) in new[] { (FarA, 0x10u), (FarB, 0x1000u), (FarD, 0x100000u) }) { var t = new Asm(m, at); t.AddMemImm(Acc, add); t.JmpMem(Back); }
+                void L2(uint to)
+                {
+                    x.MovMemImm(Inner, (uint)inner);
+                    x.B(0xEB, 0x00);
+                    uint it = x.At;
+                    x.MovMemImm(Back, x.At + 10 + 5);
+                    x.Jmp(to);
+                    x.B(0x40);
+                    x.DecMem(Inner); x.Jnz(it);
+                }
+                L2(Lin - 10); L2(FarD);
+                x.XorMemImm(Pt + (Lin >> 12) * 4, FarA ^ FarB);
+                if (rng.Next(2) == 0) x.Invlpg(Lin); else x.ReloadCr3();
+                L2(Lin - 10);
                 break;
             }
             case "foldout":

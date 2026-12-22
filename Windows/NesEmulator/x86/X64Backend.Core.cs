@@ -621,6 +621,7 @@ public sealed unsafe partial class I386
             /// this page (a fall-through: the next one; a jump: a marked join) and the budget allows, else out.</summary>
             private void Edge(uint target, bool fall)
             {
+                if (LinkCfg.Fall && LinkEdge(target, fall)) return;   // W3-S4-link: X86_X64LINK=fall
                 Commit();
                 if (InRegion(target, out int j) && (fall && j == K + 1 || Join[j]))
                 {

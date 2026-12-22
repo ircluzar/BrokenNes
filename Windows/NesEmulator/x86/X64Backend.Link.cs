@@ -36,6 +36,10 @@
 //          passed with those values (Run's prologue before FlowChainEnter; LinkFind), the test is a function of those values only,
 //          and the segment registers do not change inside native code, so "same stamp" proves the target's prologue test would
 //          pass. No native code changes: the same two compares. (Implies regen for the table lookups of `run`.)
+//   fall   NATIVE CHAINS ON THE CORE'S OWN EDGES. Lane L6 chains the edges of its own handlers (JMP / Jcc / CALL / RET). The core's
+//          Edge() - the fall-through at the end of a region, and every handler that still calls Branch / JumpTo - left to the
+//          dispatcher (measured: most of the leaves `run` re-dispatches on the same page). Here Edge() uses lane L6's two
+//          emitters as they are (FlowChainStatic on the page, FlowLeaveDynOrSites through the TLB tag for another page).
 //   exit   A CHEAPER FlowChainExit. Lane L6's hook finds "the block this exit came from" through a weak GC handle on EVERY exit
 //          once one chain was taken in the run (steps, helpers and leaves alike). Here the answer is remembered: the same table
 //          entry in the same run is the same block, with no handle read, no array read and no write.
@@ -118,6 +122,8 @@ public sealed unsafe partial class I386
             internal static readonly bool MRunRegen = Mut == "run-regen", MExitStale = Mut == "exit-stale";
             internal static readonly bool Step = Has("step");
             internal static readonly bool Run = Has("run") && RunOk();
+            internal static readonly bool Fall = Has("fall") && FlowChain != 0;
+            internal static readonly bool MFallPage = Mut == "fall-page";
             internal static readonly bool AnySpec = Has("anyspec") && FlowChain != 0;
             internal static readonly bool Regen = Run && (Has("regen") || AnySpec);
             internal static readonly bool MAnyStale = Mut == "any-stale", MAnyVal = Mut == "any-val";
@@ -132,7 +138,7 @@ public sealed unsafe partial class I386
             private static bool Say()
             {
                 if (Env.Length == 0 && Mut.Length == 0) return false;
-                Console.Error.WriteLine($"x86 x64 backend: X86_X64LINK=\"{Env}\": lane S4-link: step {(Step ? "ON" : "off")}, run {(Run ? "ON" : "off")}, regen {(Regen ? "ON" : "off")}, anyspec {(AnySpec ? "ON" : "off")}, exit {(Exit ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
+                Console.Error.WriteLine($"x86 x64 backend: X86_X64LINK=\"{Env}\": lane S4-link: step {(Step ? "ON" : "off")}, run {(Run ? "ON" : "off")}, regen {(Regen ? "ON" : "off")}, anyspec {(AnySpec ? "ON" : "off")}, fall {(Fall ? "ON" : "off")}, exit {(Exit ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
                 if (Mut.Length > 0) Console.Error.WriteLine($"x86 x64 backend: X86_X64LINKMUT=\"{Mut}\": lane S4-link's test \"{Mut}\" is REMOVED ON PURPOSE in this process (a planted mutant)");
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(LinkSummary()); } catch (Exception) { } };
                 return true;
@@ -387,6 +393,24 @@ public sealed unsafe partial class I386
                 *(nint*)(h + XChain) = fc != null && cpu.SegLimit[SEG_CS] == 0xffffffffu ? (nint)fc.Tab : 0;
             }
             return true;
+        }
+
+        internal sealed partial class Ctx
+        {
+            /// <summary>EMITTER HOOK (the core's Edge, before its Commit; X86_X64LINK=fall): an edge that would leave to the dispatcher
+            /// chains instead, with lane Flow's emitters. False: not an edge for a chain (the core emits it as before).</summary>
+            internal bool LinkEdge(uint target, bool fall)
+            {
+                if (FlowChain == 0 || Denied("flow-chain")) return false;
+                if (InRegion(target, out int j) && (fall && j == K + 1 || Join[j])) return false;      // (stays inside the region)
+                if (!LinkCfg.MFallPage)
+                {
+                    if (FlowCrossable(target)) { bool ended = Ended; LoadIp(T0, RelOf(target)); FlowLeaveDynOrSites(T0, null, 9, false, 6); Ended = ended; return true; }
+                    if ((target >> 12) != (Pa >> 12)) return false;                                 // (another page without level 2 / paging: out)
+                }
+                Commit(); FlowChainStatic(target);
+                return true;
+            }
         }
     }
 }
