@@ -47,6 +47,7 @@ public sealed partial class I386
         public bool Super, Want; public int Heat, Asked;   // X86_SUPERB (I386.Super.cs): a superblock; its ticks, asked for a superblock
         public uint[]? Waited;   // the addresses that were set to wait for it, when fewer of them made it into the code
         public AhRec? Ah;   // X86_AHEAD (I386.Ahead.cs): what a hot list keeps of it
+        public bool Native;   // compiled by the x64 backend (X86_BACKEND=x64, I386.Backend.cs): Fn enters native code through its dispatcher
         public uint SegKey = 0xffffffff;   // the JSegKey its last full segment check passed with (segment generation)   // its segment specialization no longer held at a run: compiled again without it
     }
 
@@ -918,6 +919,7 @@ public sealed partial class I386
     /// takes the place of a block that goes on running meanwhile (nothing waits for it).</summary>
     private void JitBuild(uint start, ulong key, bool pg, List<(uint pa, DEntry e)> found, SuperInfo? sup, bool up, bool tried = false)
     {
+        if (BackendX64On) X64Reap();   // (native blocks nothing refers to any more: their arena space back, on this thread)
         ref var en = ref _je[JitIndex(start)];
         var pas = new uint[found.Count]; var ins = new DEntry[found.Count];
         for (int i = 0; i < pas.Length; i++) { pas[i] = found[i].pa; ins[i] = found[i].e; }
@@ -996,23 +998,14 @@ public sealed partial class I386
     private static readonly bool ColdTail = Environment.GetEnvironmentVariable("X86_COLDTAIL") != "0";
     private static readonly int JitIlMax = int.TryParse(Environment.GetEnvironmentVariable("X86_JITILMAX"), out int jim) ? jim : 36000;
     public static long JitShrunk;
-    private JitFn EmitFit(JitCode code, uint[] order, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, int[]? xc, SuperInfo? sup)
-    {
-        for (;;)
+    /// <summary>The seam (x64 megasprint lane L2, I386.Backend.cs): the region as a JitRegion, compiled by the backend X86_BACKEND asks for
+    /// (IlBackend = Emit, the default; X64Backend, with a counted fall back to IlBackend per region). The size-limit shrink loop is in JitFit.</summary>
+    private JitFn EmitFit(JitCode code, uint[] order, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, int[]? xc, SuperInfo? sup) =>
+        JitFit(code, new JitRegion
         {
-            var fn = Emit(code.Start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, out int il, xc, sup: sup);
-            int n = pas.Length;
-            if (JitIlMax == 0 || il <= JitIlMax || n <= 8 || xc != null) return fn;
-            int m = Math.Clamp((int)((long)n * JitIlMax / il * 31 / 32), 8, n - 1);
-            System.Threading.Interlocked.Increment(ref JitShrunk);
-            var keep = new HashSet<uint>(order.AsSpan(0, m).ToArray());
-            var at = Enumerable.Range(0, n).Where(k => keep.Contains(pas[k])).ToArray();
-            if (sup != null) sup = sup.Take(at);
-            code.Waited ??= pas;
-            pas = Array.ConvertAll(at, k => pas[k]); ins = Array.ConvertAll(at, k => ins[k]);
-            code.Addrs = pas; code.Count = pas.Length;
-        }
-    }
+            Start = code.Start, Pas = pas, Ins = ins, Order = order, Lo = lo, Hi = hi, C16 = c16, Pg = pg, MemSize = memSize, IoMem = ioMem,
+            Spec = spec, ExtraCost = xc, Sup = sup, Want = BackendX64On ? JitBackendKind.X64 : JitBackendKind.Il,
+        });
 
     private void JitInstall(JitCode code, ulong key)
     {

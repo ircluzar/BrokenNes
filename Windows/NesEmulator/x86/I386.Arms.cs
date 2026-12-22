@@ -39,7 +39,7 @@ public sealed partial class I386
                 why = "arm il REFUSED: the block compiler is off in this process (X86_NOJIT is set, or the runtime cannot compile dynamic code)";
                 break;
             case "x64":
-                why = "arm x64 REFUSED: this build has no native x64 backend (X86_BACKEND=x64 arrives with megasprint lanes L2 seam + L3 runtime); NOT falling back to il";
+                if (BackendX64Ready(out why)) return true;   // (lane L2 seam: X86_BACKEND=x64 and the native runtime started; regions x64 declines run on il, counted: BackendSummary())
                 break;
             default:
                 why = $"arm {arm} REFUSED: not one of interp | il | x64";
