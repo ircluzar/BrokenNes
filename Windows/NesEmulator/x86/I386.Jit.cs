@@ -253,6 +253,7 @@ public sealed partial class I386
             JitRegister(v);
             int j2 = JitIndex(en.Start);
             ref var e2 = ref _je[j2];
+            if (InterpCensus && e2.Used && _jcd[j2] == v) { _jitCur = v; return IcRun(v, e2.K); }   // COV-L10 hook
             if (e2.Used && _jcd[j2] == v) { _jitCur = v; if (Census) CenS(CS_INVVARIANT); return Flat && !Census ? JitFlatRun(v, e2.K) : v.Fn(this, e2.K); }
         }
         _jcd[ji] = null; en.Visits = 0; en.Failed = false; en.Pending = false;
@@ -495,6 +496,7 @@ public sealed partial class I386
     {
         Cycle = cyc; _steps = st; NextIp = ip;
         if (Census) CenOol(ip);
+        if (InterpCensus) IcOol(ip);   // COV-L10 hook
         uint opa = 0xffffffff;
         if (JitStats && _jitCur != null) _jitCur.NOol++;
         if (JitStats && _jitCur != null) { uint pa = ((uint)_ifLaddr ^ _ifXaddr) & ~0xfffu | ((SegBase[SEG_CS] + ip) & 0xfff); if (pa + 2 < MemSize) { _oolOps[Mem[pa] << 8 | Mem[pa + 1]]++; JitOolAt(pa); opa = pa; } }   // (the cached fetch page is the instruction's own)
