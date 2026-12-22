@@ -147,7 +147,9 @@ internal enum X64Why : byte
     /// <summary>Run time, X86_X64COND=check only: a handler used the core's compile-time knowledge of the flag record, but the record in memory was
     /// not that operation's (a producer wrote it on some paths only and did not call c.FlagsTouched(): a handler bug, contract 5).</summary>
     KnownBad = 11,
-    Count = 12,
+    /// <summary>Run time, X86_X64RUNS only (lane S1-clock): the step budget did not cover the run this instruction starts (or is entered in): the interpreter runs it.</summary>
+    Budget = 12,   // W3-S1
+    Count = 13,
 }
 
 public sealed unsafe partial class I386
@@ -269,6 +271,7 @@ public sealed unsafe partial class I386
             public JitRegion R = null!;
             public SegSpec? Spec;
             public int Slot;
+            public byte[]? S1Rem; public int[]? S1Head;   // W3-S1 (X86_X64RUNS: per entry, the native instructions left in its run / lane Flow's chain entry)
             public DEntry Ins(int k) => R.Ins[k];
             public uint Pa(int k) => R.Pas[k];
             /// <summary>After a helper that may have written guest memory: is this block's code unchanged? (as the IL's JCodeSame)</summary>
@@ -310,7 +313,7 @@ public sealed unsafe partial class I386
             // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
             // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
             Func<string> core = FormSummary;
-            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary();
+            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + Environment.NewLine + S1Summary();   // W3-S1 (+ S1Summary)
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file
@@ -583,6 +586,7 @@ public sealed unsafe partial class I386
             /// </summary>
             public void Fold(bool pure = true)
             {
+                if (RunsOn) { S1Fold(pure); return; }   // W3-S1
                 if (!E.Folds) return;
                 int notTaken = A.NewLabel();
                 A.AluMI(X64Alu.Cmp, 4, St(HotState.OfsCcDst), 0);
@@ -609,7 +613,9 @@ public sealed unsafe partial class I386
             /// `sub [XSteps], 1` (LE = the budget is used up).</summary>
             private void Commit()
             {
+                if (RunsOn) { S1Commit(true); return; }   // W3-S1
                 if (CountOn) { A.MovRI64(T2, (long)(NativeDone + E.Kind + (Mem ? 256 : 0))); A.IncM(8, new X64M(T2)); }
+                if (S1Probe != 0) S1ProbeCode();   // W3-S1 (ceiling test, default off)
                 A.AluMI(X64Alu.Add, 8, St(XCycle), Cost[K] + (Mut == 2 && E.Kind == DK_LEA ? 1 : 0));   // (+: planted defect 2)
                 A.AluMI(X64Alu.Sub, 4, St(XSteps), 1);
             }
@@ -621,6 +627,7 @@ public sealed unsafe partial class I386
             /// this page (a fall-through: the next one; a jump: a marked join) and the budget allows, else out.</summary>
             private void Edge(uint target, bool fall)
             {
+                if (RunsOn) { S1Edge(target, fall); return; }   // W3-S1
                 Commit();
                 if (InRegion(target, out int j) && (fall && j == K + 1 || Join[j]))
                 {
@@ -634,6 +641,7 @@ public sealed unsafe partial class I386
             /// physical address targetPa; else the code goes on after it.</summary>
             public void Branch(X64Cc taken, uint targetPa)
             {
+                if (RunsOn && S1Branch(taken, targetPa)) return;   // W3-S1
                 int nt = A.NewLabel();
                 A.Jcc((X64Cc)((int)taken ^ 1), nt);
                 Edge(targetPa, false);
@@ -645,12 +653,13 @@ public sealed unsafe partial class I386
             public void LeaveDyn(X64R nextIp)
             {
                 if (nextIp == T2) throw new ArgumentException("x64: LeaveDyn's register must not be T2");
+                if (RunsOn) S1Commit(false); else   // W3-S1
                 Commit();
                 A.MovRR(4, X64Map.ExitArg1, nextIp); A.MovRI(4, X64Map.ExitArg0, IpRel); A.MovRI(4, X64Map.ExitCode, XC_LEAVE_IP); A.JmpTo(Rt.ExitStub);
                 Ended = true;
             }
             /// <summary>Leave after this instruction (NextIp = the address after it); ends the instruction.</summary>
-            public void LeaveAfter() { Commit(); LeaveCode(NextRel); Ended = true; }
+            public void LeaveAfter() { if (RunsOn) S1Commit(false); else /* W3-S1 */ Commit(); LeaveCode(NextRel); Ended = true; }
 
             /// <summary>
             /// The instruction's work is done by helper `id` in C# (contract 7). Everything the helper needs is in the DEntry and the CPU
@@ -660,6 +669,7 @@ public sealed unsafe partial class I386
             {
                 if ((uint)id > 255 || Be._helpers[id] == 0) throw new InvalidOperationException($"x64: helper {id} is not registered");
                 int after = A.NewLabel();
+                if (RunsOn) S1Before(false);   // W3-S1
                 A.LeaRip(X64Map.ExitArg0, after); A.MovRI(4, X64Map.ExitArg1, K | id << 16); A.MovRI(4, X64Map.ExitCode, XC_HELPER); A.JmpTo(Rt.ExitStub);
                 A.Bind(after);   // (the dispatcher counted the clock and the step, and checked the budget)
                 if (CountOn) { A.MovRI64(T2, (long)(NativeDone + E.Kind + (Mem ? 256 : 0))); A.IncM(8, new X64M(T2)); }
@@ -695,6 +705,7 @@ public sealed unsafe partial class I386
                 for (int k = 0; k < N; k++)
                 {
                     K = k; E = r.Ins[k]; Pa = r.Pas[k]; Pe = Pa + E.Len;
+                    if (RunsOn) S1Start(k, fell); else   // W3-S1
                     A.Bind(B[k]);
                     list?.Add((k, A.Length));
                     if (!fell || Join[k]) Known = Kn.None;
@@ -710,7 +721,7 @@ public sealed unsafe partial class I386
                         var mk = A.Mark(); int coldMk = Cold.Count; var kn = Known; int knb = KnownBits; _stubExit = false;
                         if (!Be._emit[kind]!(this) || _stubExit)
                         {   // the handler gave up (or it is the seam test's stub): drop what it wrote, interpret the instruction
-                            A.Rewind(mk); Cold.RemoveRange(coldMk, Cold.Count - coldMk); Known = kn; KnownBits = knb; KnownFrom = knf; _usedKnown = false; Ended = false; Fell = false;
+                            A.Rewind(mk); if (RunsOn) S1Rewind(); /* W3-S1 */ Cold.RemoveRange(coldMk, Cold.Count - coldMk); Known = kn; KnownBits = knb; KnownFrom = knf; _usedKnown = false; Ended = false; Fell = false;
                             foreach (var key in _restart.Keys.Where(q => q.Item1 == k).ToArray()) _restart.Remove(key);
                             if (_stubExit) OutOfLine--;   // (the seam test's stub counted it itself)
                             w = _stubExit ? X64Why.NoEmitter : _interpWhy == X64Why.None ? X64Why.Declined : _interpWhy;
@@ -718,6 +729,7 @@ public sealed unsafe partial class I386
                     }
                     if (w != X64Why.None)
                     {
+                        if (RunsOn) S1Before(true);   // W3-S1
                         A.MovRI(4, X64Map.ExitArg0, IpRel); A.MovRI(4, X64Map.ExitArg1, k | (int)w << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); A.JmpTo(Rt.ExitStub);
                         OutOfLine++; Interlocked.Increment(ref SitesInterp[kind, (int)w]);
                         fell = false;
@@ -733,18 +745,22 @@ public sealed unsafe partial class I386
                     fell = Fell;
                 }
                 // the cold part: restart stubs (interpret instruction k) and budget-out leaves, then the stubs of entries that must not run natively
+                S1HotEnd();   // W3-S1
                 var entryStub = new int[N];
                 for (int k = 0; k < N; k++) if (EntryStub[k]) { entryStub[k] = A.NewLabel(); Cold.Add((entryStub[k], k, X64Why.Flags, 0, 0)); }
                 foreach (var cs in Cold)
                 {
                     A.Bind(cs.Label);
+                    if (RunsOn) S1ColdFix(cs.Label, cs.K);   // W3-S1
                     A.MovRI(4, X64Map.ExitArg0, r.Pas[cs.K] + D[cs.K]);
                     if (cs.Kind == 0) { A.MovRI(4, X64Map.ExitArg1, cs.K | (int)cs.Why << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); }
                     else { A.MovRI(4, X64Map.ExitArg1, cs.NextRel); A.MovRI(4, X64Map.ExitCode, XC_LEAVE); }
                     A.JmpTo(Rt.ExitStub);
                 }
+                S1ColdEnd();   // W3-S1
                 A.Align(16);
                 for (int k = 0; k < N; k++) A.Set32(4 + 4 * k, A.LabelPos(EntryStub[k] ? entryStub[k] : B[k]));
+                S1Entries();   // W3-S1
                 if (list != null) List(list);
             }
 
@@ -780,6 +796,7 @@ public sealed unsafe partial class I386
                 int size = a.Length;
                 var bi = new BlockInfo { R = r, Spec = r.Spec != null && r.Spec.Mask != 0 ? r.Spec : null, Entry = new int[n], IpRel = new uint[n], NextRel = new uint[n], Cost = c.Cost, Bytes = size };
                 for (int k = 0; k < n; k++) { bi.IpRel[k] = r.Pas[k] + c.D[k]; bi.NextRel[k] = r.Pas[k] + r.Ins[k].Len + c.D[k]; }
+                if (RunsOn) c.S1Info(bi);   // W3-S1
                 nint at = _rt!.Install(a, out string? err);
                 if (at == 0) { why = err == "arena full" ? JitDecline.ArenaFull : JitDecline.Error; X64Rt.Count(err == "arena full" ? "arena-full" : "install-error"); if (why == JitDecline.Error && Interlocked.Increment(ref _installErrors) <= 8) Console.Error.WriteLine($"x86 x64 backend: install of region {r.Start:X8} failed: {err}"); return false; }
                 bi.Native = at;
@@ -845,16 +862,19 @@ public sealed unsafe partial class I386
             uint ipd = cpu.Ip - bi.IpRel[entry];
             long cyc0 = cpu.Cycle; int st0 = cpu._steps;
             *(uint*)(h + XIpD) = ipd; *(long*)(h + XCycle) = cyc0; *(int*)(h + XSteps) = st0;
+            if (RunsOn && bi.S1Rem != null)   // W3-S1: the head's work for this entry (K = Cycle + steps in the XCycle slot), or the budget tail
+            { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) return S1Tail(cpu, bi, entry, cyc0, st0); *(long*)(h + XCycle) = cyc0 + st0; *(int*)(h + XSteps) = st0 - rem; }
             *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
             nint at = bi.Native + bi.Entry[entry];
             var rt = _rt!;
             X64ExitRec rec = default;
             RunEntries++;
-            if (FlowChain != 0) FlowChainEnter(cpu, bi, entry, h, at);   // lane Flow (X86_X64CHAIN): publish this entry, start the run's chain state
+            if (FlowChain != 0) FlowChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at /* W3-S1 */);   // lane Flow (X86_X64CHAIN): publish this entry, start the run's chain state
             for (;;)
             {
                 int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
                 if (FlowChain != 0) bi = FlowChainExit(cpu, h, bi, ref ipd);   // lane Flow: the block this exit came from (a chain may have changed it)
+                if (RunsOn) *(long*)(h + XCycle) -= *(int*)(h + XSteps);   // W3-S1: K -> Cycle
                 switch (rc)
                 {
                     case XC_LEAVE:
@@ -888,7 +908,7 @@ public sealed unsafe partial class I386
                             cpu.Ip = ipd + bi.IpRel[k]; cpu.NextIp = ipd + bi.NextRel[k]; cpu.Cycle = cyc; cpu._steps = st + 1;
                             return OK;
                         }
-                        *(long*)(h + XCycle) = cyc; *(int*)(h + XSteps) = st;
+                        *(long*)(h + XCycle) = RunsOn ? cyc + st : cyc /* W3-S1 */; *(int*)(h + XSteps) = st;
                         *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
                         if (FlowChain != 0) FlowChainResume(cpu, h);   // lane Flow: the helper may have written code lines
                         at = (nint)rec.Arg0;
