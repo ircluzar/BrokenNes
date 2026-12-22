@@ -601,6 +601,7 @@ internal static class X86BootCli
         if (PcMachine.TimeProbe) { long q0 = System.Diagnostics.Stopwatch.GetTimestamp(), q = 0; for (int qi = 0; qi < 10_000_000; qi++) q += System.Diagnostics.Stopwatch.GetTimestamp(); long q1 = System.Diagnostics.Stopwatch.GetTimestamp(); Console.WriteLine($"timeprobe: probe cost {(q1 - q0) * 1e9 / System.Diagnostics.Stopwatch.Frequency / 10_000_000:F1} ns per GetTimestamp ({q & 1})"); }
         if (args.Contains("--jitstat")) Console.WriteLine("  linkpage nopg/pageend/limit/notlb/notag/io/ok: " + string.Join(" ", m.Cpu.LinkPageWhy));
         if (args.Contains("--jitstat")) Console.WriteLine("  linkwhy budget/depth/linked/nocode/otherpage: " + string.Join(" ", m.Cpu.LinkWhy));
+        if (args.Contains("--jitstat")) Console.WriteLine($"  fnptr set/none/retaken: {NesEmulator.X86.I386.FnPtrSet} {NesEmulator.X86.I386.FnPtrNone} {NesEmulator.X86.I386.FnPtrRefresh}");
         if (args.Contains("--jitstat")) Console.WriteLine("  iclink samepage/-/pageok/pagerefused/linked/nocode/budget: " + string.Join(" ", m.Cpu.IcWhy));
         if (args.Contains("--jitstat")) Console.WriteLine("  jcond op*16+cc: " + string.Join(" ", Enumerable.Range(0, 512).Where(i => m.Cpu.JCondOps[i] > 0).OrderByDescending(i => m.Cpu.JCondOps[i]).Take(12).Select(i => $"{i / 16}/{i % 16:X}={m.Cpu.JCondOps[i]}")));
         if (args.Contains("--jitstat")) foreach (var l in m.Cpu.InterpModes()) Console.WriteLine("  interpmode " + l);
