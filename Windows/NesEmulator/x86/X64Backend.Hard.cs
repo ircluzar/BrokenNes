@@ -16,7 +16,11 @@
 //                          a flush wins back less than a quarter of the arena: the arena is smaller than the live set).
 //    X86_X64HARDMUT=1..3 (TEST ONLY): planted errors in the flush: 1 the chain table keeps its native targets, 2 the merging allocator
 //    hands out a block that overlaps its neighbour by 64 bytes, 3 the flush frees the CPU's native blocks at once (while they are
-//    still reachable).
+//    still reachable), 6 the flush also runs where a COMPILER THREAD passes (the defect REV-S6 found: see HardFlush).
+//    THE FLUSH RUNS ON THE CPU's OWN THREAD ONLY (fix pass, REV-S6 issue 1): the background compiler's workers call a new block with
+//    entry -1 right after the Compile that asked for the flush; before the fix the flush ran there, on the worker, clearing the CPU's
+//    tables while the CPU thread ran (measured by REV-S6: 13 of 21 flushes of a StarCraft run). Now such a pass is counted and left
+//    alone; the flush waits for the CPU's next real entry. The report says how many flushes ran on a compiler thread: it must be 0.
 //
 // 2. PLANTED DEVICE-MEMORY ERRORS ON THE x64 PATH (X86_X64DEVMUT=n, TEST ONLY, default 0).
 //    Native code never touches device memory: a device page has no RAM tag, so the access restarts in the interpreter (XC_STEP) or is
@@ -107,6 +111,10 @@ public sealed unsafe partial class I386
         internal static readonly long HardFlushGap = long.TryParse(Environment.GetEnvironmentVariable("X86_X64FLUSHGAP"), out long fg) ? Math.Max(0, fg) : 200_000_000;
         private static readonly long[] _hardFlushCycs = { long.MinValue, long.MinValue, long.MinValue }; private static volatile bool _hardFlushStopped;
         internal static long HardFlushThrash;
+        /// <summary>Passes of a compiler thread (or of a compile-only call, entry -1) that saw a flush due and left it for the CPU's own
+        /// next entry / flushes that RAN on a compiler thread (must be 0; only X86_X64HARDMUT=6 makes it otherwise).</summary>
+        internal static long HardFlushLeft, HardFlushOnWorker;
+        private const string HardWorkerName = "x86 block compiler";   // (I386.Jit.cs: the name of the background compiler's threads)
 
         /// <summary>HOOK (Compile, when Install said "arena full"): count it, say it LOUDLY the first time, and apply X86_X64FULL. True: the
         /// region gets a block that declines every entry (interp / flush); false: decline with ArenaFull as before (il).</summary>
@@ -147,8 +155,18 @@ public sealed unsafe partial class I386
         /// <summary>The CPU drops everything it compiled (CPU thread, before a native entry; the block about to run stays alive: its
         /// caller holds it). Then the dead blocks are collected and their arena space is given back.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal void HardFlush(I386 cpu)
+        internal void HardFlush(I386 cpu, int entry)
         {
+            // CPU THREAD ONLY. entry -1 is the "compile only" call: the background compiler's worker makes it (I386.Jit.cs Work(),
+            // I386.Ahead.cs), on ITS thread, right after the Compile that set the flag. A flush there would clear cpu._jitCodes, cpu._jcd
+            // and the chain table and reap blocks while the CPU thread runs native code. So: not here, the flag stays set, and the CPU's
+            // next real entry (always on the CPU's thread) does it. The thread name is tested too, as a second lock on the same door.
+            bool worker = Thread.CurrentThread.Name == HardWorkerName;
+            if (entry == -1 || worker)
+            {
+                if (HardMut != 6) { Interlocked.Increment(ref HardFlushLeft); return; }   // (6: planted error = the code before the fix)
+                if (worker && Interlocked.Increment(ref HardFlushOnWorker) == 1) Console.Error.WriteLine("x86 x64 backend: *** AN ARENA FLUSH RUNS ON A COMPILER THREAD *** (X86_X64HARDMUT=6, planted): the CPU's tables are cleared under the running CPU");
+            }
             if (Interlocked.Exchange(ref _hardFlushWanted, 0) == 0) return;
             var rt = _rt!; var ar = rt.Arena;
             long live0 = ar.Live;
@@ -203,7 +221,7 @@ public sealed unsafe partial class I386
                 sb.Append($"*** x86 x64 ARENA FULL: {full} regions ({Interlocked.Read(ref HardFullInstrs)} instructions) did not fit; policy X86_X64FULL={(HardFull == 0 ? "il (they were compiled by IL: this run MIXES the two compilers)" : HardFull == 1 ? "interp" : "flush")}");
             else sb.Append($"x86 x64 arena: never full; policy X86_X64FULL={(HardFull == 0 ? "il" : HardFull == 1 ? "interp" : "flush")}");
             if (HardFull != 0) sb.Append($"; declining blocks {Interlocked.Read(ref HardDeclineBlocks)} (their entries: {HardDeclineRuns}, each one an interpreted instruction)");
-            if (HardFull == 2) sb.Append($"; flushes asked {Interlocked.Read(ref HardFlushAsked)}, done {HardFlushes}, blocks dropped {HardFlushDropped}, bytes won back {HardFlushWon}, poor flushes {HardFlushPoor}{(_hardFlushStopped ? " *** FLUSHING STOPPED (arena smaller than the hot code): policy interp from there ***" : "")}");
+            if (HardFull == 2) sb.Append($"; flushes asked {Interlocked.Read(ref HardFlushAsked)}, done {HardFlushes}, blocks dropped {HardFlushDropped}, bytes won back {HardFlushWon}, poor flushes {HardFlushPoor}, flush left to the CPU thread by a compile-only pass {Interlocked.Read(ref HardFlushLeft)}, flushes that RAN ON A COMPILER THREAD {Interlocked.Read(ref HardFlushOnWorker)}{(Interlocked.Read(ref HardFlushOnWorker) != 0 ? " *** MUST BE 0 ***" : "")}{(_hardFlushStopped ? " *** FLUSHING STOPPED (arena smaller than the hot code): policy interp from there ***" : "")}");
             if (ar != null && ar.Fit) sb.Append($"; merging allocator: {ar.FitRuns} free runs, largest free {ar.FitLargest}, merges {ar.FitMerges}, splits {ar.FitSplits}, top given back {ar.FitTopBack}");
             if (full != 0) sb.Append(" ***");
             if (HardDevMut != 0) sb.AppendLine().Append($"*** x86 x64 X86_X64DEVMUT={HardDevMut} (PLANTED device error on the x64 out-of-line path): out-of-line instructions wrapped {HardDevWraps}, device reads seen {HardDevReads}, writes seen {HardDevWrites}, made wrong {HardDevHits} ***");
@@ -324,14 +342,18 @@ public sealed unsafe partial class I386
         //   - native chaining is not combined with it: with X86_X64CHAIN set, 16-bit regions are declined as before (said once).
         //   - stack forms on a 16-bit stack are lane Mem's counted exits (Stack16) as before: no native PUSH / POP in real mode.
         // X86_X64C16DENY=k<n>,... : more DEntry Kinds that stay interpreted in 16-bit regions (to bisect a difference).
-        // X86_X64HARDMUT=4, 5 (TEST ONLY): 4 a jump's target Ip is not masked (no HardC16Wrap), 5 the entry test on the block's Ip span always passes.
+        // X86_X64HARDMUT=4, 5, 7 (TEST ONLY): 4 a jump's target Ip is not masked (no HardC16Wrap), 5 the entry test on the block's Ip span always
+        // passes, 7 a jump that wraps leaves the block WITHOUT its commit (the clock and the budget of the instructions run so far are lost:
+        // REV-S6's planted defect 1, which SST, test386 and armfuzz cannot see). 8 is in I386.cs (X86_PTEDCACHE: TlbRefill keeps the entry's
+        // "dirty bit already set" mark, REV-S6's planted defect 4). All four are caught by the directed 16-bit floppy, UAT/pc16 (suite cases pc-d16-*).
         private static readonly bool[] _hardC16Deny = new bool[256];   // (before HardC16: static initialisers run in text order)
         internal static readonly bool HardC16 = HardC16Parse();
         internal static long HardC16Regions, HardC16Declined, HardC16EntryDeclines, HardC16Sites;
         private static bool HardC16Parse()
         {
             if (Environment.GetEnvironmentVariable("X86_X64C16") != "1") return false;
-            if (Environment.GetEnvironmentVariable("X86_X64CHAIN") is string ch && ch.Trim() is "1" or "2")   // (not FlowChain: another file's static may not be set yet)
+            // (not FlowChain itself: another file's static may not be set yet; parsed exactly as lane Flow parses it, so "+2" or " 2" count too: REV-S6 issue 8)
+            if (Environment.GetEnvironmentVariable("X86_X64CHAIN") is string ch && int.TryParse(ch, out int chn) && chn is 1 or 2)
             {
                 Console.Error.WriteLine("x86 x64 backend: *** X86_X64C16=1 is IGNORED with X86_X64CHAIN *** native 16-bit regions are not combined with chaining yet: 16-bit code regions are declined to IL as before");
                 return false;
@@ -402,7 +424,7 @@ public sealed unsafe partial class I386
                 A.MovRM(4, T2, St(XIpD)); if (rel != 0) A.Lea(4, T2, new X64M(T2, unchecked((int)rel)));
                 A.TestRI(4, T2, unchecked((int)0xFFFF0000u));
                 A.Jcc(X64Cc.E, ok);
-                Commit();
+                if (HardMut != 7) Commit();   // (7: planted error)
                 A.MovRM(4, X64Map.ExitArg1, St(XIpD)); if (rel != 0) A.Lea(4, X64Map.ExitArg1, new X64M(X64Map.ExitArg1, unchecked((int)rel)));
                 A.MovzxRR(4, X64Map.ExitArg1, 2, X64Map.ExitArg1);
                 A.MovRI(4, X64Map.ExitArg0, IpRel); A.MovRI(4, X64Map.ExitCode, XC_LEAVE_IP); A.JmpTo(Rt.ExitStub);

@@ -830,7 +830,7 @@ public sealed unsafe partial class I386
         /// </summary>
         public int Run(I386 cpu, in JitBlockCode code, int entry)
         {
-            if (HardFlushDue && cpu != null) HardFlush(cpu);   // W3-S6 (X86_X64FULL=flush; off: a constant false)
+            if (HardFlushDue && cpu != null) HardFlush(cpu, entry);   // W3-S6 (X86_X64FULL=flush; off: a constant false; never on a compiler thread's entry -1)
             var blocks = _blocks; int slot = (int)code.Handle;
             BlockInfo? bi = (uint)slot < (uint)blocks.Length ? blocks[slot] : null;
             if (bi == null || bi.Native != code.Native || (uint)entry >= (uint)bi.Entry.Length)   // (Native: the slot was given to another block since)

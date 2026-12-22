@@ -15,6 +15,16 @@
   ("il" / "x64") and whether native x64 code really ran ("x64Native": True / False / n/a). A case that asks for x64 on a machine where
   the native backend does not start FAILS on that field instead of passing on IL.
 
+  "x64Native" is True only when ALL of this holds (fix pass after reports/REV-S6.md issue 6: before, it was True unless the run said
+  "NOT an x64 run", so a run where nearly every region fell back to IL passed as native, IL giving the same hashes):
+    - the run does not say "NOT an x64 run" or "KILL SWITCH";
+    - the run's own "really native share of all compiled instructions" is at or above the case's "x64Floor" (percent, default 50);
+    - the code arena never filled under policy il (the run's "ARENA FULL ... MIXES the two compilers" line).
+  The share itself is shown in the row (it moves with every emitter change, so it is not a golden value); the floor is.
+
+  "padTo": N  (the directed 16-bit floppy, UAT/pc16): `rom` is a trimmed image; the run gets a copy padded with zeros to N bytes.
+  Root {uat} is the UAT folder of this checkout.
+
   NEVER SILENTLY ABSENT: a file of `rom` / `needs` that is not on this machine makes the case a SKIP row with the missing path in its
   note (run-suite's own rule for a missing ROM; Test-PcCaseFiles for the others). The save states and disks are the user's own
   (C:\BrokenNes-work\x86bench\states: not in the repository); the FreeDOS legs need only the FreeDOS image the battery's pc block uses.
@@ -30,6 +40,7 @@ function Resolve-PcText {
 
 function Resolve-PcRoot {
     param([string]$Name, [string]$Value)
+    if ($Name -eq 'uat') { return (Split-Path -Parent $PSScriptRoot) }
     $o = switch ($Name) { 'pcstates' { $env:BROKENNES_PCSTATES } 'pccds' { $env:BROKENNES_PCCDS } 'freedos' { if ($env:BROKENNES_FREEDOS) { Split-Path -Parent $env:BROKENNES_FREEDOS } } default { $null } }
     if ($o) { return $o }
     [Environment]::ExpandEnvironmentVariables($Value)
@@ -52,6 +63,11 @@ function Invoke-PcRunCase {
     $saved = @{}
     try {
         $fl = Join-Path $dir 'frames.fl'; $st = Join-Path $dir 'end.bin'
+        $pad = [int](Get-Prop $Case 'padTo' 0)
+        if ($pad -gt 0) {   # a trimmed disk image: the run reads a zero-padded copy
+            $b = [System.IO.File]::ReadAllBytes($RomPath); $img = New-Object byte[] ([Math]::Max($pad, $b.Length)); [Array]::Copy($b, $img, $b.Length)
+            $RomPath = Join-Path $dir 'disk.img'; [System.IO.File]::WriteAllBytes($RomPath, $img)
+        }
         $a = @('--x86boot')
         foreach ($x in @(Get-Prop $Case 'args' @())) { $a += (Resolve-PcText ([string]$x) $Roots $RomPath) }
         $a += @('--frames', "$([int](Get-Prop $Case 'frames' 300))", '--framelog', $fl, '--savestate', $st)
@@ -79,7 +95,16 @@ function Invoke-PcRunCase {
         $asked = ''; $native = 'n/a'
         $e = [string]$r.StdErr
         if ($e -match 'x86 backend: asked (\w+)') { $asked = $Matches[1] }
-        if ($asked -eq 'x64') { $native = if ($e -match 'NOT an x64 run' -or $e -match 'KILL SWITCH') { 'False' } else { 'True' } }
+        $share = -1.0; $floor = [double](Get-Prop $Case 'x64Floor' 50); $why = ''
+        if ($e -match 'really native share of all compiled instructions (\d+)[.,](\d+)%') { $share = [double]::Parse($Matches[1] + '.' + $Matches[2], [Globalization.CultureInfo]::InvariantCulture) }
+        if ($asked -eq 'x64') {
+            if ($e -match 'NOT an x64 run') { $why = 'the run says: NOT an x64 run' }
+            elseif ($e -match 'KILL SWITCH') { $why = 'kill switch' }
+            elseif ($e -match 'ARENA FULL[^\r\n]*MIXES the two compilers') { $why = 'the arena filled under policy il: a mix of x64 and il' }
+            elseif ($share -lt 0) { $why = 'the run did not report its native share' }
+            elseif ($share -lt $floor) { $why = "native share $share% is under the floor $floor%" }
+            $native = if ($why) { 'False' } else { 'True' }
+        }
         [pscustomobject]@{
             Raw      = $r
             Observed = [pscustomobject]@{
@@ -91,7 +116,7 @@ function Invoke-PcRunCase {
                 backend         = $asked
                 x64Native       = $native
             }
-            Display  = "exit={0} {1} frames last {2} all {3} state {4} backend {5} native {6}" -f $r.ExitCode, $frames, $last, $pic, $state, $asked, $native
+            Display  = "exit={0} {1} frames last {2} all {3} state {4} backend {5} native {6}{7}" -f $r.ExitCode, $frames, $last, $pic, $state, $asked, $native, $(if ($asked -eq 'x64') { " (native share $share%, floor $floor%$(if ($why) { ': ' + $why }))" } else { '' })
         }
     }
     finally {

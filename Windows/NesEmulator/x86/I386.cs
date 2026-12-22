@@ -400,7 +400,7 @@ public sealed unsafe partial class I386
         uint pte = PRead32Safe(pteAddr);
         if ((pte & 1) == 0) return false;
         _refillPde = pdeAddr; _refillPte = pteAddr;   // the accessed bits are set once the access passes the protection check (a 386 sets no A bit on a faulting walk; test386 POST 11h)
-        _tlbLpgno[e] = lpgno; TagClear(e); _tlbD[e] = false;   // W3-S6 (X86_PTEDCACHE)
+        _tlbLpgno[e] = lpgno; TagClear(e); if (HardMutArena != 8) _tlbD[e] = false;   // W3-S6 (X86_PTEDCACHE; X86_X64HARDMUT=8, TEST ONLY: the mark is kept)
         _tlbXaddr[e] = (pte & ~0xfffu) ^ (lpgno << 12);
         pte &= (pde & 7) | 0xfffffff8;
         _tlbLookup[e] = ((Cr0 & CR0_WP) != 0 ? 4 : 0) + (int)((pte >> 1) & 3);
