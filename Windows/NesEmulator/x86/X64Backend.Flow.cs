@@ -272,7 +272,7 @@ public sealed unsafe partial class I386
 
             private bool FlowChainable(uint targetPa) => FlowChain != 0 && (targetPa >> 12) == (Pa >> 12) && !(InRegion(targetPa, out int j) && Join[j]) && !Denied("flow-chain");
             /// <summary>A static edge whose target is on another page (its physical address is not known: only its Ip is).</summary>
-            private bool FlowCrossable(uint targetPa) => FlowCross && R.Pg && Cpu != null && (targetPa >> 12) != (Pa >> 12) && !Denied("flow-chain") && !Denied("flow-chain-cross");
+            private bool FlowCrossable(uint targetPa) => FlowCross && !R.C16 /* W3-S6: a 16-bit region's edges go through the core's Edge, which masks the target Ip */ && R.Pg && Cpu != null && (targetPa >> 12) != (Pa >> 12) && !Denied("flow-chain") && !Denied("flow-chain-cross");
 
             /// <summary>c.JumpTo with chaining: an unconditional edge; ends the instruction.</summary>
             internal void FlowJumpTo(uint targetPa)
