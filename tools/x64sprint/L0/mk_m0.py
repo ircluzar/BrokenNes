@@ -50,7 +50,8 @@ def gold(gid, jit, same=(), nojit=None, **kw):
         e['interp_leg'] = nojit
     else: e['interp_agrees'] = None
     src = hl(jit); dst = f'{REP}/golden/{gid}_{a["frames"]}.hashes'
-    shutil.copyfile(src, dst); e['hash_list'] = dst; e['hash_list_sha256'] = hashlib.sha256(open(dst, 'rb').read()).hexdigest()
+    open(dst, 'wb').write(('\n'.join(x.strip() for x in open(src) if x.strip()) + '\n').encode())   # LF only, so the SHA-256 is the same in git (m0/golden/.gitattributes: -text)
+    e['hash_list'] = dst; e['hash_list_sha256'] = hashlib.sha256(open(dst, 'rb').read()).hexdigest()
     hh = ''.join(x.strip() for x in open(dst)).encode()   # self-check: the list must recompute to the leg's pic value
     if hashlib.md5(hh).hexdigest()[:10] != a['pic']: raise SystemExit(f'hash list {dst} does not recompute to pic {a["pic"]}')
     G[gid] = e

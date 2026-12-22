@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-21 21:13:04",
+ "generated": "2026-12-21 21:21:33",
  "ref_bin": "ref8c05",
  "ref_commit": "8c05d286943ffe515b2fb92bdeb70d532265ea64",
  "ref_dll_sha256": "495a5895eaab9dc3dfac9f112e820bd901fa905c5365cfcb56ef798d36d8ae76",
@@ -31,7 +31,7 @@
    "interp_agrees": true,
    "interp_leg": "sc_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/sc98_2000.hashes",
-   "hash_list_sha256": "0e221006351baa6a378e1eb0451b3cd5f244805c6bfef389ea98dc45c8c32184"
+   "hash_list_sha256": "43007115ef620f686abf3ea54eaa5fc67f2c1e10600f9629740b256c695be99c"
   },
   "aoe": {
    "env": {
@@ -57,7 +57,7 @@
    "interp_agrees": true,
    "interp_leg": "aoe_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/aoe_2000.hashes",
-   "hash_list_sha256": "8471aae0f5a1c664d2db7e61e71dd5c51dfe1459fcc475af63ffe21ad22a0fbd"
+   "hash_list_sha256": "4b65330b95904c46fbffe71dbd0fbf305c65e7ec8d5446fb92a4db4de7c427d4"
   },
   "gf256": {
    "env": {},
@@ -80,7 +80,7 @@
    "interp_agrees": true,
    "interp_leg": "gf256_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/gf256_2000.hashes",
-   "hash_list_sha256": "f468c6bf5fac1c50f9cb06d8d24a1fcb730b9f4bbe20da42db2a95d61dfc9630"
+   "hash_list_sha256": "c54f109624a7880417bcaa2dcf2bd0830f575899524952b0069c5cf32eedd723"
   },
   "q2": {
    "env": {
@@ -102,7 +102,7 @@
    "interp_agrees": true,
    "interp_leg": "q2fx_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/q2_150.hashes",
-   "hash_list_sha256": "1f55f84a6b7231b6a26d482e82b65cc64dcea63e7123fcacaebecb4120124e13"
+   "hash_list_sha256": "cfa16b1a9ae058e31bb481e4a9796ef98a1f447e127c81fb5cf00f4cf3e4f9ae"
   },
   "voodoo": {
    "env": {
@@ -127,7 +127,7 @@
    "interp_agrees": true,
    "interp_leg": "voodoo_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/voodoo_2000.hashes",
-   "hash_list_sha256": "e9833751866bc28674b18e38d17c34ff384b810f8555838b0ed0f4c9a25dc521"
+   "hash_list_sha256": "6aa3a9dd45cca539415f08ca901666505176b6a4de4c88007aa4267fd1dd7dd7"
   },
   "qdos": {
    "env": {
@@ -152,7 +152,7 @@
    "interp_agrees": true,
    "interp_leg": "qdos_p166_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_2000.hashes",
-   "hash_list_sha256": "99c23d751110b34757ba9be9f38c594b92c259042a4c45ab16c18e9eff3b8d89"
+   "hash_list_sha256": "6068bb978ea0018371b5449b7c9fb5ca7f682a973a5116369db99056cf1cdf6e"
   },
   "qdos_386": {
    "env": {
@@ -174,7 +174,7 @@
    "interp_agrees": true,
    "interp_leg": "qdos_386_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_386_2000.hashes",
-   "hash_list_sha256": "b24337e6463bb48707fbef70796f1861f92f478792f381751d62cab23e8a7f06"
+   "hash_list_sha256": "96f236311455571d9c95588f109f9015a6499e7707313c6334f5684575a8427d"
   },
   "qdos_486": {
    "env": {
@@ -196,7 +196,7 @@
    "interp_agrees": true,
    "interp_leg": "qdos_486dx2_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_486_2000.hashes",
-   "hash_list_sha256": "bcd7f4e947e0c08fc58f2421607997d3245345a9041bdd1bed7af0c8386ba00b"
+   "hash_list_sha256": "5a9dfdad602330dd50555d012b55007681867569818390b6d94b9beef454c2fb"
   },
   "qdos_dx4": {
    "env": {
@@ -218,7 +218,7 @@
    "interp_agrees": true,
    "interp_leg": "qdos_486dx4_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_dx4_2000.hashes",
-   "hash_list_sha256": "cf04c10b890395db586599cba3236c8d82a1c29fa694b7ab7082974f4172db66"
+   "hash_list_sha256": "a4f702130a7164cb76e4c535b46c1fc82f85a97ebd7597c4c0c8fbbb1c2d14b6"
   },
   "qdos_p2": {
    "env": {
@@ -240,7 +240,7 @@
    "interp_agrees": true,
    "interp_leg": "qdos_p2_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_p2_2000.hashes",
-   "hash_list_sha256": "ff6b9e22ad45648a5210a437e64f842b3dcbd40ca22b56b0616973b4e8659184"
+   "hash_list_sha256": "4e2ca18499c697c20c887c8e93985fc0e47d2935b0364027b0e1e669c19cd389"
   },
   "qdos_p3": {
    "env": {
@@ -262,7 +262,7 @@
    "interp_agrees": true,
    "interp_leg": "qdos_p3_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_p3_2000.hashes",
-   "hash_list_sha256": "304cfa0373861d246f52efa9fb75999f91409a2319a7b4055c1f73d52580ea78"
+   "hash_list_sha256": "5f3cf3ae87f7674c9650fafb79bf136a5d6863ad0746c25654e6ee63ca78119c"
   },
   "boot_win98": {
    "env": {},
@@ -287,7 +287,7 @@
    "interp_agrees": true,
    "interp_leg": "w98boot_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/boot_win98_12500.hashes",
-   "hash_list_sha256": "260d5174a76478c09e3626c73dd7721e5365ccad51f8754b923c10e88676e61f"
+   "hash_list_sha256": "46e8874ad97ddef56317e7196d75d23b7253c4723df291b5991e8c0a386b610a"
   },
   "boot_freedos": {
    "env": {
@@ -311,7 +311,7 @@
    "interp_agrees": true,
    "interp_leg": "fdboot_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/boot_freedos_4500.hashes",
-   "hash_list_sha256": "b750aa902100a65264d4e95f0d53ad94d96a7fd5c32f1e7b1831fbe49edebb96"
+   "hash_list_sha256": "d9f077ec71a55530bc59e16d83f5fd9b30127fbcba942dc83a5b86495a57ad05"
   },
   "boot_win2k_cd": {
    "env": {},
@@ -337,7 +337,7 @@
    "interp_agrees": true,
    "interp_leg": "w2kcd_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/boot_win2k_cd_6000.hashes",
-   "hash_list_sha256": "0ce35d987521c5f694413348ed94b871055f4326e6b38d2167008f899e8de2e0"
+   "hash_list_sha256": "24377fa7324eb5e53cba7b13ebe391f4deaacc525cc7b19825d4bc33c2245638"
   },
   "win2k_st_eula": {
    "env": {},
@@ -359,7 +359,7 @@
    "interp_agrees": true,
    "interp_leg": "w2k_nojit",
    "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/win2k_st_eula_2000.hashes",
-   "hash_list_sha256": "55aefc74a7b5f729a2426797e70c4b8ccc37de1ddd4a61a5542bbe941a10135f"
+   "hash_list_sha256": "5e6ebdff97cf9aba37e924790c2a410518cb52526bc8e4fdd8264b1f428bb689"
   }
  },
  "legs": {
@@ -1054,6 +1054,76 @@
    "pc": "OPAL",
    "set": "g2",
    "guest_cycles": "6708363047"
+  },
+  "m00": {
+   "rc": "0",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m01": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m02": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m03": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m04": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m05": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m06": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m07": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m08": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m09": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m10": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m11": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m12": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m13": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
   },
   "w2k_jit": {
    "rc": "0",
