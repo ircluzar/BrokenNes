@@ -58,6 +58,8 @@ namespace NesEmulator.X86
         private readonly X64Asm a; private readonly X64FpuLayout L; private readonly X64FpuRegs R;
         private readonly List<Action> _tail = new();
         private const X64R RCX = X64R.RCX;
+        /// <summary>TEST ONLY (x64rt fpu canary=1): a deliberately wrong recipe, to prove the driver sees it. Always 0 in a product.</summary>
+        internal static int TestMutant;
 
         public X64FpuRecipes(X64Asm asm, X64FpuLayout layout, X64FpuRegs regs)
         {
@@ -116,7 +118,7 @@ namespace NesEmulator.X86
                 a.Bind(zd);
                 a.TestRR(8, m, m); a.Jcc(X64Cc.E, done);                                      // zero: m = 0, se = sign
                 Bsr(RCX, m); a.AluRI(X64Alu.Xor, 4, RCX, 63); a.ShiftRCl(X64Sh.Shl, 8, m);    // a denormal: normalise
-                a.MovRI(4, t, 15361); a.AluRR(X64Alu.Sub, 4, t, RCX); a.AluRR(X64Alu.Or, 4, se, t);
+                a.MovRI(4, t, TestMutant == 5 ? 15360 : 15361); a.AluRR(X64Alu.Sub, 4, t, RCX); a.AluRR(X64Alu.Or, 4, se, t);
                 a.Jmp(done);
             });
         }
@@ -133,7 +135,7 @@ namespace NesEmulator.X86
             a.AluRI(X64Alu.Cmp, 4, t, 2045); a.Jcc(X64Cc.A, special);                         // double exponent 1 .. 2046 only
             a.TestRR(8, m, m); a.Jcc(X64Cc.NS, special);                                      // the integer bit must be set
             a.ShiftRI(X64Sh.Shl, 8, t, 52); a.MovRR(8, d, m); a.ShiftRI(X64Sh.Shr, 8, d, 11); a.AluRR(X64Alu.Add, 8, d, t);   // (exp - 1) << 52 + the 53 bits
-            a.MovRR(4, t, m); a.AluRI(X64Alu.And, 4, t, 0x7ff); a.BtRI(4, 8, m, 11); a.AluRI(X64Alu.Adc, 4, t, 0x3ff);          // the 11 lost bits + 3FF + the last kept bit
+            a.MovRR(4, t, m); a.AluRI(X64Alu.And, 4, t, 0x7ff); a.BtRI(4, 8, m, 11); a.AluRI(X64Alu.Adc, 4, t, TestMutant == 2 ? 0x400 : 0x3ff);          // the 11 lost bits + 3FF + the last kept bit
             a.ShiftRI(X64Sh.Shr, 4, t, 11); a.AluRR(X64Alu.Add, 8, d, t);                                                      // round to nearest even (a carry bumps the exponent)
             a.Bind(sign);
             a.MovRR(4, t, se); a.ShiftRI(X64Sh.Shr, 4, t, 15); a.ShiftRI(X64Sh.Shl, 8, t, 63); a.AluRR(X64Alu.Or, 8, d, t);
@@ -178,7 +180,7 @@ namespace NesEmulator.X86
             a.Bind(round);
             a.MovRM(4, t, L.F(L.Fcw)); a.ShiftRI(X64Sh.Shr, 4, t, 10); a.AluRI(X64Alu.And, 4, t, 3); a.Jcc(X64Cc.NE, directed);
             a.MovRI64(t, unchecked((long)0x8000000000000000)); a.AluRR(X64Alu.Cmp, 8, fr, t); a.Jcc(X64Cc.B, range, true); a.Jcc(X64Cc.A, up, true);
-            a.TestRI(4, v, 1); a.Jcc(X64Cc.E, range, true);                                   // a tie: to even
+            if (TestMutant != 3) { a.TestRI(4, v, 1); a.Jcc(X64Cc.E, range, true); }           // a tie: to even
             a.Bind(up); a.AluRI(X64Alu.Add, 8, v, 1); a.Jcc(X64Cc.B, invalid);
             a.Bind(range);
             a.MovRI(8, t, 1L << (bits - 1));
@@ -241,7 +243,8 @@ namespace NesEmulator.X86
             {
                 a.Bind(miss);
                 ExtToDouble(R.M, R.Se, R.D, R.T, slow);
-                a.MovMR(8, L.A(L.Fd, p, 8), R.D); a.MovMR(8, L.A(L.FdM, p, 8), R.M); a.MovMR(2, L.A(L.FdE, p, 2), R.Se);
+                if (TestMutant != 10) a.MovMR(8, L.A(L.Fd, p, 8), R.D);
+                a.MovMR(8, L.A(L.FdM, p, 8), R.M); a.MovMR(2, L.A(L.FdE, p, 2), R.Se);
                 MovqXR(x, R.D); a.Jmp(back);
             });
         }
@@ -252,7 +255,7 @@ namespace NesEmulator.X86
         {
             a.MovMR(8, L.A(L.Fm, p, 8), R.M); a.MovMR(2, L.A(L.Fe, p, 2), R.Se);
             if (clearEmpty) { a.MovRM(4, R.T, L.F(L.Empty)); Btr(4, R.T, p); a.MovMR(4, L.F(L.Empty), R.T); }
-            a.MovRM(4, R.T, L.F(L.TagValid)); Btr(4, R.T, p); a.MovMR(4, L.F(L.TagValid), R.T);
+            if (TestMutant != 6) { a.MovRM(4, R.T, L.F(L.TagValid)); Btr(4, R.T, p); a.MovMR(4, L.F(L.TagValid), R.T); }
             if (cache < 0) return;
             int skip = a.NewLabel();
             if (cache == 0) { Ucomisd(x, x); a.Jcc(X64Cc.P, skip, true); }
@@ -295,7 +298,7 @@ namespace NesEmulator.X86
                 case 1: a.SseRR(0xF2, 0x59, xa, xb); return xa;
                 case 4: a.SseRR(0xF2, 0x5C, xa, xb); return xa;
                 case 6: a.SseRR(0xF2, 0x5E, xa, xb); return xa;
-                case 5: if (xa == xb) { a.SseRR(0xF2, 0x5C, xa, xa); return xa; } a.SseRR(0xF2, 0x5C, xb, xa); return xb;
+                case 5: if (xa == xb) { a.SseRR(0xF2, 0x5C, xa, xa); return xa; } if (TestMutant == 1) { a.SseRR(0xF2, 0x5C, xa, xb); return xa; } a.SseRR(0xF2, 0x5C, xb, xa); return xb;
                 case 7: if (xa == xb) { a.SseRR(0xF2, 0x5E, xa, xa); return xa; } a.SseRR(0xF2, 0x5E, xb, xa); return xb;
                 default: throw new ArgumentException("x64 fpu: arithmetic op " + op);
             }
@@ -306,7 +309,7 @@ namespace NesEmulator.X86
         private void ArithStore(X64R p, int xr, int slow)
         {
             MovqRX(R.D, xr);
-            DoubleToExt(R.D, R.M, R.Se, R.T, slow);
+            DoubleToExt(R.D, R.M, R.Se, R.T, TestMutant == 9 ? -1 : slow);
             StoreSt(p, xr, 1, false);
         }
 
@@ -338,7 +341,7 @@ namespace NesEmulator.X86
                 case X64FpuMem.M32Real: a.SseRM(0xF3, 0x5A, x, src); break;
                 case X64FpuMem.M64Real: MovsdXM(x, src); break;
                 case X64FpuMem.M16Int: a.MovsxRM(4, R.T, 2, src); a.SseRR(0xF2, 0x2A, x, (int)R.T); break;
-                case X64FpuMem.M32Int: a.SseRM(0xF3, 0x2A, x, src); a.SseRR(0xF3, 0x5A, x, x); break;
+                case X64FpuMem.M32Int: if (TestMutant == 7) { a.SseRM(0xF2, 0x2A, x, src); break; } a.SseRM(0xF3, 0x2A, x, src); a.SseRR(0xF3, 0x5A, x, x); break;
                 default: throw new ArgumentException("x64 fpu: operand kind " + kind);
             }
         }
@@ -393,7 +396,7 @@ namespace NesEmulator.X86
                     a.Bind(ok);
                 }
             }
-            a.MovRM(4, u, L.F(L.Fsw)); a.AluRI(X64Alu.And, 4, u, ~0x4700); a.AluRR(X64Alu.Or, 4, u, t); a.MovMR(4, L.F(L.Fsw), u);
+            a.MovRM(4, u, L.F(L.Fsw)); a.AluRI(X64Alu.And, 4, u, TestMutant == 4 ? ~0x4500 : ~0x4700); a.AluRR(X64Alu.Or, 4, u, t); a.MovMR(4, L.F(L.Fsw), u);
         }
 
         /// <summary>FCOM / FCOMP ST(i) (D8 D0+i, D8 D8+i), FCOMPP (DE D9: i = 1, pops = 2), FUCOM / FUCOMP ST(i) (DD E0+i, DD E8+i),
@@ -521,7 +524,7 @@ namespace NesEmulator.X86
             {
                 a.Bind(invalid);
                 a.TestMI(4, L.F(L.Fcw), 1); a.Jcc(X64Cc.E, slow);
-                a.AluMI(X64Alu.Or, 4, L.F(L.Fsw), 1);
+                if (TestMutant != 8) a.AluMI(X64Alu.Or, 4, L.F(L.Fsw), 1);
                 a.MovRI(8, R.D, bits == 64 ? long.MinValue : bits == 32 ? int.MinValue : unchecked((short)0x8000));
                 a.Jmp(store);
             });
@@ -690,7 +693,7 @@ namespace X64Rt.Recipes
 
         // ---------------- executable memory ----------------
         [DllImport("kernel32.dll", SetLastError = true)] private static extern nint VirtualAlloc(nint addr, nuint size, uint type, uint protect);
-        private static byte* _code; private static int _codeUsed; private const int CodeSize = 16 << 20;
+        private static byte* _code; private static int _codeUsed; private const int CodeSize = 64 << 20;
         private static nint Install(X64Asm a)
         {
             if (_code == null)
@@ -1620,7 +1623,7 @@ namespace X64Rt.Recipes
 
         private sealed class Worker
         {
-            public Ref R = null!; public byte* Ctx, Snap; public Stat[] S = null!; public int Variant; public nint[]? FnOverride; public uint MxIn; public bool ExpectDiffs; public long MxCtlChanged;
+            public Ref R = null!; public byte* Ctx, Snap; public Stat[] S = null!; public int Variant; public uint MxVal; public bool ExpectDiffs; public long MxCtlChanged;
             public Worker(Ref r) { R = r; Ctx = (byte*)NativeMemory.AlignedAlloc(CtxSize, 64); Snap = (byte*)NativeMemory.AlignedAlloc(CtxSize, 64); new Span<byte>(Ctx, CtxSize).Clear(); S = new Stat[Forms.Count]; for (int i = 0; i < S.Length; i++) S[i] = new Stat(); }
 
             /// <summary>One vector: the reference on R, the recipe on the block. True = the block must be re-synchronised from R.</summary>
@@ -1635,8 +1638,7 @@ namespace X64Rt.Recipes
                 io.Exp0 = Sentinel; io.Exp1 = Sentinel;
                 bool unmaskedBefore = (R.Fsw & 0x80) != 0;
                 if (!guard) f.Ref(R, ref io);
-                if (f.Name.StartsWith("pointers")) { }
-                if (mx) { *(uint*)(c + MxIn) = MxIn; ((delegate* unmanaged<byte*, void>)f.FnMx)(c); if (((*(uint*)(c + MxOut)) & 0xffc0) != (MxIn & 0xffc0)) MxCtlChanged++; }
+                if (mx) { *(uint*)(c + MxIn) = MxVal; ((delegate* unmanaged<byte*, void>)f.FnMx)(c); if (((*(uint*)(c + MxOut)) & 0xffc0) != (MxVal & 0xffc0)) MxCtlChanged++; }
                 else ((delegate* unmanaged<byte*, void>)f.Fn[Variant])(c);
                 int exit = *(int*)(c + Exit);
                 st.Vec++; if (plain) st.Plain++;
@@ -1666,7 +1668,7 @@ namespace X64Rt.Recipes
                         lock (Gate)
                             if (_shown++ < 25)
                             {
-                                Console.WriteLine($"DIFF {f.Name} [{v.Name.Substring(0, 2)}{(mx ? " mxcsr " + MxIn.ToString("X") : "")}] {why}; in {io.In0:X16} {io.In1:X16}");
+                                Console.WriteLine($"DIFF {f.Name} [{v.Name.Substring(0, 2)}{(mx ? " mxcsr " + MxVal.ToString("X") : "")}] {why}; in {io.In0:X16} {io.In1:X16}");
                                 Console.WriteLine("   before " + Dump(Snap, L));
                                 Console.WriteLine("   native " + Dump(c, L));
                                 Console.WriteLine("   refer. " + Dump(R));
@@ -1747,7 +1749,7 @@ namespace X64Rt.Recipes
 
         public static int Run(List<string> args, Assembly? real)
         {
-            long n = 2_000_000; int threads = Math.Max(1, Environment.ProcessorCount - 1); ulong seed = 1; string? only = null, md = null; bool edges = true, mxTest = false, nan = false; long twinN = real != null ? 2_000_000 : 0;
+            long n = 2_000_000; int threads = Math.Max(1, Environment.ProcessorCount - 1); ulong seed = 1; string? only = null, md = null; bool edges = true, mxTest = false, nan = false, canary = false; long twinN = real != null ? 2_000_000 : 0;
             foreach (string s in args.Skip(1))
             {
                 if (s.StartsWith("n=")) n = long.Parse(s.Substring(2));
@@ -1758,6 +1760,7 @@ namespace X64Rt.Recipes
                 else if (s == "edges=0") edges = false;
                 else if (s == "mx=1") mxTest = true;
                 else if (s == "nan=1") nan = true;
+                else if (s == "canary=1") canary = true;
                 else if (s.StartsWith("twin=")) twinN = long.Parse(s.Substring(5));
                 else { Console.Error.WriteLine("x64rt fpu: unknown argument " + s); return 98; }
             }
@@ -1778,6 +1781,7 @@ namespace X64Rt.Recipes
 
             if (twinN > 0 && real != null) diffs += TwinCheck(real, twinN, seed);
             if (nan) NanOrder(mk);
+            if (canary) diffs += Canary(mk, seed);
 
             var families = Forms.Select(f => f.Family).Distinct().ToArray();
             var total = new Stat[Forms.Count]; for (int i = 0; i < total.Length; i++) total[i] = new Stat();
@@ -1830,6 +1834,30 @@ namespace X64Rt.Recipes
             if (md != null) File.WriteAllText(md, sbm.ToString());
             Console.WriteLine($"x64rt fpu: TOTAL vectors {total.Sum(s => s.Vec)}, differences {diffs}, {sw.Elapsed.TotalSeconds:F0} s: {(diffs == 0 ? "PASS" : "FAIL")}");
             return (int)Math.Min(100, diffs);
+        }
+
+        /// <summary>The driver's own check: ten deliberately wrong recipes, each of which must be caught.</summary>
+        private static long Canary(Func<Ref> mk, ulong seed)
+        {
+            string[] what = { "", "FSUBR computes a - b", "ExtToDouble rounds ties away", "ExtToLong rounds ties up", "the compare leaves C1", "DoubleToExt denormal exponent off by one", "SetSt leaves the valid-tag override",
+                "m32int not through a float", "masked invalid FIST does not set IE", "infinite / NaN results stored natively", "a cache miss does not store the double" };
+            long missed = 0;
+            var all = Forms.ToArray();
+            for (int k = 1; k < what.Length; k++)
+            {
+                X64FpuRecipes.TestMutant = k;
+                var keep = all.Select(f => (nint[])f.Fn.Clone()).ToArray();
+                foreach (var f in all) for (int v = 0; v < Variants.Length; v++) f.Fn[v] = Build(Variants[v], f.Emit);
+                X64FpuRecipes.TestMutant = 0;
+                var w = new Worker(mk()) { ExpectDiffs = true };
+                var g = new Rng(seed + 99);
+                RandomRun(w, all, 3_000_000, ref g);
+                long d = w.S.Sum(s => s.Diff);
+                Console.WriteLine($"CANARY {k} ({what[k]}): differences {d} in 3000000 vectors: {(d > 0 ? "caught" : "MISSED")}");
+                if (d == 0) missed++;
+                for (int i = 0; i < all.Length; i++) all[i].Fn = keep[i];
+            }
+            return missed;
         }
 
         /// <summary>The twin against the real I386, operation by operation on the same random stream.</summary>
@@ -1894,7 +1922,7 @@ namespace X64Rt.Recipes
             var fs = Forms.Where(f => f.Family is "arith-reg" or "arith-mem" or "store" or "load" or "compare" || f.Name == "FSQRT").ToArray();
             foreach (var (mxcsr, name, mustMatch) in new[] { (0x1F80u, "default", true), (0x1FBFu, "default + all six sticky status bits", true), (0x3F80u, "round down", false), (0x5F80u, "round up", false), (0x7F80u, "chop", false), (0x9F80u, "flush to zero", false), (0x1FC0u, "denormals are zero", false) })
             {
-                var w = new Worker(mk()) { MxIn = mxcsr, ExpectDiffs = !mustMatch };
+                var w = new Worker(mk()) { MxVal = mxcsr, ExpectDiffs = !mustMatch };
                 var g = new Rng(seed + 4242);
                 RandomRun(w, fs, n, ref g, true);
                 long d = w.S.Sum(s => s.Diff), v = w.S.Sum(s => s.Vec);
