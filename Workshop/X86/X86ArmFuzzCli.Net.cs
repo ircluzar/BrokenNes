@@ -287,7 +287,8 @@ internal static partial class X86ArmFuzzCli
             var ends = new Dictionary<string, long>();
             foreach (var l in ra.Stats) { var tk = l.Split(' '); int i = Array.IndexOf(tk, "ends"); if (i >= 0 && i + 1 < tk.Length) foreach (var e in tk[i + 1].Split(',')) { var kv = e.Split(':'); if (kv.Length == 2) ends[kv[0]] = ends.GetValueOrDefault(kv[0]) + long.Parse(kv[1]); } }
             long endsAll = Math.Max(1, ends.Values.Sum());
-            leg.Ends = $"done {100.0 * ends.GetValueOrDefault("done") / endsAll:F0}%" + string.Concat(ends.Where(e => e.Key != "done").OrderByDescending(e => e.Value).Take(3).Select(e => $" {e.Key} {100.0 * e.Value / endsAll:F0}%"));
+            long late = ends.Where(e => e.Key.EndsWith("@last")).Sum(e => e.Value);
+            leg.Ends = $"ran to the end {100.0 * (ends.GetValueOrDefault("done") + late) / endsAll:F0}% (main's HLT {100.0 * ends.GetValueOrDefault("done") / endsAll:F0}%, stopped in the last round {100.0 * late / endsAll:F0}%)" + string.Concat(ends.Where(e => e.Key != "done" && !e.Key.EndsWith("@last")).OrderByDescending(e => e.Value).Take(3).Select(e => $" {e.Key} {100.0 * e.Value / endsAll:F0}%"));
             leg.Secs = ra.Stats.Sum(l => { var tk = l.Split(' '); int i = Array.IndexOf(tk, "secs"); return i >= 0 ? double.Parse(tk[i + 1], System.Globalization.CultureInfo.InvariantCulture) : 0; });
             leg.Note = note;
             if (!cts.IsCancellationRequested)

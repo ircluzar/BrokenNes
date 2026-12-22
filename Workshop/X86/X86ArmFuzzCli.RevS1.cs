@@ -12,6 +12,10 @@ internal static partial class X86ArmFuzzCli
     // 1 spin loops (CMP + JZ / JNZ to itself, ended by an IRQ handler), 2 long straight-line stretches (over the run cap),
     // 4 self-modifying code inside a stretch, 8 segment / paging changes inside a stretch, 16 CLI / STI / PUSHF / POPF / HLT.
     internal static readonly int RevS1 = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVS1") ?? Environment.GetEnvironmentVariable("REVS1"), out int rv) ? rv : 0;
+    /// <summary>T1-tests: with the net's name (X86_ARMFUZZ_REVS1) two things that made these programs stop early are fixed: a template's own "sti; hlt"
+    /// waits for the next interrupt (it ended the program: 49% of them), and a pass has 120000 instructions for the spin loops. With the
+    /// review's own name (REVS1) the programs are the review's, seed for seed.</summary>
+    internal static readonly bool RevS1Fix = Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVS1") != null;
     private const uint SpinCnt = Cnt + 0x60;
     private static bool RevS1Item(Gen g)
     {

@@ -540,7 +540,8 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
 
         // the batch schedule (the same for every arm): 1 .. 2000 instructions, an interrupt raised before 1 batch in 8
         var bl = new List<int>(); var il = new List<bool>(); int sum = 0;
-        while (sum < 40000)
+        // (T1-tests: the review-S1 spin loops wait for an interrupt and used up the 40000 instructions of a pass in 38% of the programs: 3 times as many there)
+        while (sum < (RevS1Fix && (RevS1 & 1) != 0 ? 120000 : 40000))
         {
             int k = rng.Next(10), n = k == 0 ? 1 : k == 1 ? 2 + rng.Next(4) : k < 4 ? 6 + rng.Next(35) : k < 7 ? 41 + rng.Next(260) : 301 + rng.Next(1700);
             bl.Add(n); il.Add(rng.Next(RevS1 != 0 ? 2 : 8) == 0); sum += n;   // (REV-S1: an interrupt before every second batch)
@@ -730,7 +731,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                 if (end.StartsWith("abort")) break;
                 // T1-tests: with the review-S1 templates on, a template's own "sti; hlt" waits for the next interrupt (the batch schedule raises
                 // one before every second batch); it used to end the program there (49% of those programs). Off: as before.
-                if (cpu.Halt && (RevS1 & 16) != 0 && cpu.NextIp != p.MainHlt + 1 && !(cpu.NextIp >= Stubs && cpu.NextIp < Stubs + 0x800) && (cpu.GetFlags() & 0x200) != 0 && b + 1 < p.Batch.Length) continue;
+                if (cpu.Halt && RevS1Fix && (RevS1 & 16) != 0 && cpu.NextIp != p.MainHlt + 1 && !(cpu.NextIp >= Stubs && cpu.NextIp < Stubs + 0x800) && (cpu.GetFlags() & 0x200) != 0 && b + 1 < p.Batch.Length) continue;
                 if (cpu.Halt) { end = cpu.NextIp == p.MainHlt + 1 ? "done" : cpu.NextIp >= Stubs && cpu.NextIp < Stubs + 0x800 ? $"fault{(cpu.NextIp - Stubs) / 8}" : $"hlt@{cpu.NextIp:X}"; break; }
             }
             instr += cpu.Cycle;
@@ -839,7 +840,10 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
             var (h, pts, ins, end, applied) = RunCase(rig, p, passes, mut, rtap);
             rtap?.W?.Dispose();
             points += pts; instr += ins; if (mut != null && !applied) na++;
-            string ek = end.StartsWith("abort") ? "abort" : end.StartsWith("hlt@") ? "hlt-elsewhere" : end; ends[ek] = ends.GetValueOrDefault(ek) + 1;
+            string ek = end.StartsWith("abort") ? "abort" : end.StartsWith("hlt@") ? "hlt-elsewhere" : end;
+            // (T1-tests: "@last" = it stopped in the LAST round of main's loop, as the probes and the guarded templates do on purpose: the program ran its course)
+            if (ek != "done" && ek != "abort" && BitConverter.ToUInt32(rig.Cpu.Mem, (int)Vars) == 1) ek += "@last";
+            ends[ek] = ends.GetValueOrDefault(ek) + 1;
             if (endsW != null && end != "done")
             {   // (a fault's handler stub halts: the faulting EIP is on the stack, after the error code of #DF / #TS..#PF / #AC)
                 uint sp = rig.Cpu.R[4] & (MemSize - 1); int vec = end.StartsWith("fault") ? int.Parse(end[5..]) : -1; uint at = vec >= 0 ? BitConverter.ToUInt32(rig.Cpu.Mem, (int)(sp + (vec is 8 or (>= 10 and <= 14) or 17 ? 4u : 0u)) & (MemSize - 4)) : rig.Cpu.NextIp;
