@@ -44,14 +44,14 @@ public sealed unsafe partial class I386
         private static readonly string? FlowMut = Environment.GetEnvironmentVariable("X86_X64FLOWMUT") is string fm && fm.Length > 0 ? FlowMutSay(fm) : null;
         private static string FlowMutSay(string m) { Console.Error.WriteLine($"x86 x64 backend: X86_X64FLOWMUT=\"{m}\": lane Flow's form \"{m}\" is WRONG ON PURPOSE in this process (a planted mutant)"); return m; }
 
-        /// <summary>X86_X64COUNT: [0] CALL rel went on in the region, [1] CALL rel left, [2] RET back to a region site, [3] RET left,
-        /// [4] CALL Ev left, [5] JMP Ev left (native memory: the blocks increment it).</summary>
+        /// <summary>X86_X64COUNT: [0] CALL rel went on in the region, [1] CALL rel not in the region, [2] RET back to a region site, [3] RET
+        /// not to a site, [4] CALL Ev, [5] JMP Ev, [6] chains taken on static edges, [7] on computed targets (native memory: the blocks increment it).</summary>
         internal static readonly long* FlowCnt = FlowCntInit();
         private static long* FlowCntInit()
         {
             long* p = (long*)NativeMemory.AllocZeroed(16 * sizeof(long));
             if (Environment.GetEnvironmentVariable("X86_X64COUNT") == "1") AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-                Console.Error.WriteLine($"x86 x64 flow: CALL rel in-region {p[0]} left {p[1]}; RET to a region site {p[2]} left {p[3]}; CALL Ev left {p[4]}; JMP Ev left {p[5]}");
+                Console.Error.WriteLine($"x86 x64 flow: CALL rel in-region {p[0]} not in-region {p[1]}; RET to a region site {p[2]} left {p[3]}; CALL Ev left {p[4]}; JMP Ev left {p[5]}; static edges to another page not chained {p[9]}; chains taken: static edges {p[6]}, computed targets {p[7]}; lookups for another page (limit and TLB tag passed) {p[8]} (X86_X64CHAIN={FlowChain}; block entries published {FlowChainPublished}, dispatcher exits from a chained block {FlowChainedExits}, of them on another fetch page {FlowCrossExits}, native runs with chaining off for a CS limit under 4 GB {FlowChainLimitRuns}; chain lookups that missed: no block entry at the target {p[10]}, entry of an older code-write generation {p[11]}); 'CALL rel not in-region' includes its chained ones");
             return p;
         }
 
@@ -60,6 +60,152 @@ public sealed unsafe partial class I386
         private static readonly ConditionalWeakTable<I386, FlowPin> _flowPins = new();
         /// <summary>The address of cpu.SegLimit[SEG_CS] (the array object is fixed for the CPU's life; a block only ever runs on the CPU it was compiled for).</summary>
         private static nint FlowCsLimitAt(I386 cpu) => _flowPins.GetValue(cpu, c => new FlowPin { H = GCHandle.Alloc(c.SegLimit, GCHandleType.Pinned) }).H.AddrOfPinnedObject() + 4 * SEG_CS;
+        private static readonly ConditionalWeakTable<I386, FlowPin> _flowBasePins = new();
+        /// <summary>The address of cpu.SegBase[SEG_CS] (level-2 chaining: the target's linear address).</summary>
+        private static nint FlowCsBaseAt(I386 cpu) => _flowBasePins.GetValue(cpu, c => new FlowPin { H = GCHandle.Alloc(c.SegBase, GCHandleType.Pinned) }).H.AddrOfPinnedObject() + 4 * SEG_CS;
+
+        // ============================================================================================ native chaining (X86_X64CHAIN)
+        // X86_X64CHAIN=1 (default off; needs the three dispatcher hook lines of reports/L6/core_chain.patch in X64Backend.Core.cs's Run:
+        // without them the chain code is emitted but never taken, because XChain stays 0). A block-to-block edge no longer returns to
+        // C#: it looks the target up in a per-CPU table of block entries and jumps there. No code is patched and nothing is unlinked:
+        //   THE TABLE (native, per CPU, FlowTabN entries of 32 bytes, direct-mapped by the target's physical address):
+        //     +0  key    u64  physical address | paging << 32 | segment-specialisation id << 33
+        //     +8  gen    u64  the CPU's code-write generation (_gwGen) when the dispatcher last entered this block here
+        //     +16 native ptr  the native address of that entry (what the dispatcher jumps to)
+        //     +24 iprel  u32  the entry's IpRel (the new XIpD = the target's Ip - this)
+        //   The dispatcher writes an entry every time it enters a block (FlowChainEnter): at that moment Exec1's JitTry has just found
+        //   the block's bytes unchanged (JitSame), so the block is valid at generation _gwGen.
+        //   WHY A HIT IS EXACT. _gwGen moves on at every store onto a code line and at every outside write to RAM; both happen only
+        //   in C#. Native code never stores onto a marked code line (lane Mem's write guard restarts in the interpreter), so while a
+        //   native run lasts, XGwGen (the generation at the dispatcher's entry, refreshed after every helper) is the current one and
+        //   an entry with gen == XGwGen is a block JitSame would accept. The same key means the same physical address, the same paging
+        //   mode and a segment specialisation with the very same values as the block the dispatcher entered and checked. The target
+        //   is on the page being fetched from (static edges: checked at compile time; computed targets: at run time), so Exec1's
+        //   next Step1 would take the fast fetch path and JitTry would run a block from that address: the same instructions with the
+        //   same state. The budget is tested first, as Exec1's loop does. What is skipped is only bookkeeping of the front-end
+        //   (visit counters, statistics), never guest state.
+        //   The table keeps its blocks alive (two managed arrays beside it), so an entry can never point at released code.
+        //   AFTER A CHAIN the dispatcher must know which block an exit came from: the chain stores the entry's address in XBlk, and
+        //   FlowChainExit gives Run that block's BlockInfo, the new XIpD, and sets the CPU's current block (_jitCur) for helpers.
+        // A RULE FOR EVERY LANE: a native store onto a marked code line is forbidden while chaining exists (today's MemAt obeys it).
+        internal const int XChain = 152, XGwGen = 224, XBlk = 232, XChainObj = 240;
+        /// <summary>X86_X64CHAIN: 0 off (default), 1 chaining to targets on the page being fetched from, 2 also onto another page (see FlowCross).</summary>
+        internal static readonly int FlowChain = Environment.GetEnvironmentVariable("X86_X64CHAIN") is string fch && int.TryParse(fch, out int fchn) && fchn is 1 or 2 ? FlowChainSay(fchn) : 0;
+        /// <summary>
+        /// Level 2: a chain onto ANOTHER page does natively what Exec1's next fetch (Peek8) does on a TLB hit, and nothing when that
+        /// is not certain: the CS limit is 4 GB (FlowChainEnter: so the fetch is allowed, the page may be cached under every
+        /// X86_ACCFIX setting, and the page's limit flag is false), the read tag of this CPL holds the target's linear
+        /// page (lane Mem's tag test: a translation that allows a read here, plain RAM, no side effect), and a block entry is
+        /// published for the physical address the TLB gives (so it is an address Exec1 once ran a block from: 16+ bytes inside a RAM
+        /// page). The fetch page (_ifLaddr / _ifXaddr / _ifLim) is not in the pinned block: FlowChainExit sets it from the last
+        /// chained entry before the dispatcher does anything else, so C# never sees the old page. As the IL superblocks' Cross.
+        /// Needs paging, the plain TLB index (no X86_TLBHASH) and the default page-miss entry (no X86_NOPAGEMISSJIT).
+        /// </summary>
+        internal static bool FlowCross => FlowChain >= 2 && !TlbHash && !NoPageMissJit && MemNativeOk;
+        private static int FlowChainSay(int n) { Console.Error.WriteLine($"x86 x64 backend: X86_X64CHAIN={n}: native block-to-block chaining ON (lane Flow; needs the dispatcher hooks, else no chain is ever taken)"); return n; }
+        internal const int FlowTabBits = 14, FlowTabN = 1 << FlowTabBits, FlowHashShift = 14;
+        internal static int FlowHash(uint pa) => (int)((pa ^ (pa >> FlowHashShift)) & (FlowTabN - 1));
+        internal static ulong FlowKey(uint pa, bool pg, int specId) => pa | (pg ? 1UL << 32 : 0) | (ulong)specId << 33;
+
+        private static readonly Dictionary<string, int> _flowSpecIds = new();
+        private static readonly ConditionalWeakTable<SegSpec, object> _flowSpecOf = new();
+        /// <summary>A number for a segment specialisation's VALUES (0 = none): equal numbers = the dispatcher's prologue test of one is the test of the other.</summary>
+        internal static int FlowSpecId(SegSpec? s)
+        {
+            if (s == null || s.Mask == 0) return 0;
+            if (_flowSpecOf.TryGetValue(s, out object? o)) return (int)o;
+            string k = $"{s.Mask}:{s.Spm}:{string.Join(",", s.Base)}:{string.Join(",", s.Span)}:{string.Join(",", s.Lo)}";
+            int id;
+            lock (_flowSpecIds) { if (!_flowSpecIds.TryGetValue(k, out id)) { id = _flowSpecIds.Count + 1; _flowSpecIds[k] = id; } }
+            return (int)_flowSpecOf.GetValue(s, _ => id);
+        }
+
+        /// <summary>A CPU's chain table. Lives as long as the CPU (ConditionalWeakTable); the X-record holds a weak handle to it.</summary>
+        private sealed class FlowCpu
+        {
+            public byte* Tab; public GCHandle Self; public nint LastP;
+            public readonly BlockInfo?[] Infos = new BlockInfo?[FlowTabN];
+            public readonly JitCode?[] Codes = new JitCode?[FlowTabN];
+            ~FlowCpu() { if (Tab != null) { NativeMemory.Free(Tab); Tab = null; } if (Self.IsAllocated) Self.Free(); }
+        }
+        private static readonly ConditionalWeakTable<I386, FlowCpu> _flowCpus = new();
+        /// <summary>Dispatcher statistics: block entries published, runs that ended in a block reached by a chain, of them on another fetch page than the run began on.</summary>
+        internal static long FlowChainPublished, FlowChainedExits, FlowCrossExits, FlowChainLimitRuns;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static FlowCpu FlowCpuNew(I386 cpu, byte* h)
+        {
+            var fc = _flowCpus.GetValue(cpu, _ => new FlowCpu());
+            if (fc.Tab == null) { fc.Tab = (byte*)NativeMemory.AllocZeroed((nuint)FlowTabN * 32); fc.Self = GCHandle.Alloc(fc, GCHandleType.Weak); }
+            *(nint*)(h + XChainObj) = GCHandle.ToIntPtr(fc.Self);
+            *(nint*)(h + XChain) = (nint)fc.Tab;
+            return fc;
+        }
+
+        /// <summary>DISPATCHER HOOK 1 (Run, after the X-record is written, before the first Enter): publish this block entry in the
+        /// CPU's chain table as valid at the current code-write generation, and start the run's chain state.</summary>
+        internal void FlowChainEnter(I386 cpu, BlockInfo bi, int entry, byte* h, nint at)
+        {
+            nint o = *(nint*)(h + XChainObj);
+            FlowCpu fc = o != 0 && GCHandle.FromIntPtr(o).Target is FlowCpu f ? f : FlowCpuNew(cpu, h);
+            ulong gen = cpu._gwGen;
+            *(ulong*)(h + XGwGen) = gen; *(nint*)(h + XBlk) = 0; fc.LastP = 0;
+            // chains only while the CS limit is 4 GB: then no fetch at any Ip can fault on the limit, which is the one test of Exec1's
+            // fetch a chain to the fetched page would skip. (CS does not change inside a native run.) Else XChain = 0: counted.
+            if (cpu.SegLimit[SEG_CS] == 0xffffffffu) *(nint*)(h + XChain) = (nint)fc.Tab; else { *(nint*)(h + XChain) = 0; FlowChainLimitRuns++; }
+            var code = cpu._jitCur;
+            if (code == null || code.Start != bi.R.Start) return;   // (not entered through the front-end's lookup: nothing to publish)
+            uint pa = bi.R.Pas[entry];
+            int idx = FlowHash(pa);
+            byte* e = fc.Tab + idx * 32;
+            if (!ReferenceEquals(fc.Infos[idx], bi) || *(nint*)(e + 16) != at)
+            {
+                *(ulong*)(e + 8) = ulong.MaxValue;                   // (not valid while it is rewritten; only this thread reads it)
+                *(ulong*)e = FlowKey(pa, bi.R.Pg, FlowSpecId(bi.R.Spec)); *(nint*)(e + 16) = at; *(uint*)(e + 24) = bi.IpRel[entry];
+                fc.Infos[idx] = bi; FlowChainPublished++;
+            }
+            fc.Codes[idx] = code;
+            *(ulong*)(e + 8) = gen;
+            // level 2: a chain onto this block's page tests the read tag of its linear page. Code that is only ever fetched has none:
+            // set it when the TLB entry allows a read at this CPL (what a data read of the page would do; the IL superblocks' JCross)
+            if (FlowChain >= 2 && bi.R.Pg) cpu.JCross(cpu.SegBase[SEG_CS] + cpu.Ip);
+        }
+
+        /// <summary>DISPATCHER HOOK 2 (Run, right after every Enter returns): the block the exit came from. Unchanged when no chain
+        /// was taken; else the chained block's BlockInfo, its XIpD, and the CPU's current block.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal BlockInfo FlowChainExit(I386 cpu, byte* h, BlockInfo bi, ref uint ipd)
+        {
+            nint p = *(nint*)(h + XBlk);
+            return p == 0 ? bi : FlowChainExitSlow(cpu, h, p, ref ipd);
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static BlockInfo FlowChainExitSlow(I386 cpu, byte* h, nint p, ref uint ipd)
+        {
+            var fc = (FlowCpu)GCHandle.FromIntPtr(*(nint*)(h + XChainObj)).Target!;
+            int idx = (int)(((byte*)p - fc.Tab) >> 5);
+            ipd = *(uint*)(h + XIpD);
+            cpu._jitCur = fc.Codes[idx];
+            FlowChainedExits++;
+            if (FlowChain >= 2 && p != fc.LastP)
+            {   // the fetch page becomes the page of the last chained entry: a translation the TLB held when the chain was taken (and
+                // no C# ran since: a helper's exit comes through here first, and LastP keeps it from being set again after the helper)
+                fc.LastP = p;
+                byte* e = (byte*)p;
+                uint la = cpu.SegBase[SEG_CS] + ipd + *(uint*)(e + 24), pa = (uint)*(ulong*)e;
+                ulong lpage = la & ~4095ul;
+                if (cpu._ifLaddr != lpage) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
+            }
+            return fc.Infos[idx]!;
+        }
+
+        /// <summary>DISPATCHER HOOK 3 (Run, before it re-enters native code after a helper): the helper ran C#, which may have written
+        /// code lines: chains go on only against the generation of now.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void FlowChainResume(I386 cpu, byte* h) { *(ulong*)(h + XGwGen) = cpu._gwGen; if (cpu.SegLimit[SEG_CS] != 0xffffffffu) *(nint*)(h + XChain) = 0; }
+
+        /// <summary>X86_X64LOOPZ=1: LOOPE / LOOPNE native (default: the interpreter's, counted; no test reaches the native form yet).</summary>
+        internal static readonly bool FlowLoopZ = Environment.GetEnvironmentVariable("X86_X64LOOPZ") == "1";
 
         partial void RegisterFlow()
         {
@@ -87,7 +233,8 @@ public sealed unsafe partial class I386
             /// <summary>Is the stack one a native push / pop can use: SS specialised (MemAt) and a 32-bit stack pointer (SpMask FFFFFFFF, checked by the dispatcher before every entry)?</summary>
             internal bool FlowStack32 => Spec != null && Spec.Spm == 0xffffffffu && MemCan(SEG_SS);
 
-            internal void FlowCount(int i) { if (CountOn) { A.MovRI64(T2, (long)(FlowCnt + i)); A.IncM(8, new X64M(T2)); } }
+            /// <summary>X86_X64COUNT: count event i. CLOBBERS the scratch register (T2 by default) and the host flags.</summary>
+            internal void FlowCount(int i, X64R via = T2) { if (CountOn) { A.MovRI64(via, (long)(FlowCnt + i)); A.IncM(8, new X64M(via)); } }
 
             /// <summary>An unconditional edge to physical address targetPa that never stays in the region (as c.JumpTo with the target outside); ends the instruction.</summary>
             internal void FlowLeaveTo(uint targetPa) { Commit(); LeaveCode(targetPa + D[K]); Ended = true; }
@@ -95,29 +242,114 @@ public sealed unsafe partial class I386
             /// <summary>Will c.JumpTo(targetPa) stay inside the region? (the core's own test)</summary>
             internal bool FlowInRegion(uint targetPa) => InRegion(targetPa, out int j) && Join[j];
 
-            /// <summary>
-            /// After a RET: the instruction is complete, the next Ip is in <paramref name="nextIp"/> (not T2). When it is the Ip of one of
-            /// <paramref name="sites"/> (instructions of this region on this page with the same Ip offset, marked as joins) and the budget
-            /// allows, go on there natively; else leave with NextIp = that value. Ends the instruction.
-            /// </summary>
-            internal void FlowLeaveDynOrSites(X64R nextIp, List<int> sites, bool mutNoBudget)
+            /// <summary>The chain's common tail: T1 = the table entry, which matched. newIpd in T2 is stored, the entry noted, and control goes to the block.</summary>
+            private void FlowChainGo(int counter)
             {
-                if (nextIp == T2) throw new ArgumentException("x64: FlowLeaveDynOrSites' register must not be T2");
-                if (sites.Count == 0) { FlowCount(3); LeaveDyn(nextIp); return; }
+                A.MovMR(4, St(XIpD), T2);
+                A.MovMR(8, St(XBlk), T1);
+                FlowCount(counter);
+                A.JmpM(new X64M(T1, 16));
+            }
+
+            /// <summary>
+            /// After Commit() (host flags: LE = the budget is used up), an edge to physical address targetPa, which is on this
+            /// instruction's page and not an in-region join: chain to a block that starts there (X86_X64CHAIN) or leave to Exec1.
+            /// </summary>
+            private void FlowChainStatic(uint targetPa)
+            {
+                int leave = A.NewLabel(), kmiss = CountOn ? A.NewLabel() : leave, gmiss = CountOn ? A.NewLabel() : leave;
+                if (FlowMut != "chainbud") A.Jcc(X64Cc.LE, leave);
+                A.MovRM(8, T1, St(XChain)); A.TestRR(8, T1, T1); A.Jcc(X64Cc.E, leave);                  // (0: the dispatcher has no hooks)
+                A.Lea(8, T1, new X64M(T1, FlowHash(targetPa) * 32));
+                A.MovRI64(T2, unchecked((long)FlowKey(targetPa, R.Pg, FlowSpecId(R.Spec)))); A.AluMR(X64Alu.Cmp, 8, new X64M(T1), T2); A.Jcc(X64Cc.NE, kmiss);
+                A.MovRM(8, T2, St(XGwGen)); A.AluMR(X64Alu.Cmp, 8, new X64M(T1, 8), T2); if (FlowMut != "chaingen") A.Jcc(X64Cc.NE, gmiss);
+                A.MovRM(4, T2, St(XIpD)); A.AluRI(X64Alu.Add, 4, T2, unchecked((int)(targetPa + D[K]) + (FlowMut == "chainip" ? 1 : 0))); A.AluRM(X64Alu.Sub, 4, T2, new X64M(T1, 24));   // the target's Ip - its IpRel
+                FlowChainGo(6);
+                if (CountOn) { A.Bind(kmiss); FlowCount(10); A.Jmp(leave); A.Bind(gmiss); FlowCount(11); }
+                A.Bind(leave);
+                LeaveCode(targetPa + D[K]);
+            }
+
+            private bool FlowChainable(uint targetPa) => FlowChain != 0 && (targetPa >> 12) == (Pa >> 12) && !(InRegion(targetPa, out int j) && Join[j]) && !Denied("flow-chain");
+            /// <summary>A static edge whose target is on another page (its physical address is not known: only its Ip is).</summary>
+            private bool FlowCrossable(uint targetPa) => FlowCross && R.Pg && Cpu != null && (targetPa >> 12) != (Pa >> 12) && !Denied("flow-chain") && !Denied("flow-chain-cross");
+
+            /// <summary>c.JumpTo with chaining: an unconditional edge; ends the instruction.</summary>
+            internal void FlowJumpTo(uint targetPa)
+            {
+                if (FlowCrossable(targetPa)) { LoadIp(T0, RelOf(targetPa)); FlowLeaveDynOrSites(T0, null, 9, false, 6); return; }
+                if (!FlowChainable(targetPa)) { JumpTo(targetPa); return; }
+                Commit(); FlowChainStatic(targetPa); Ended = true;
+            }
+            /// <summary>c.Branch with chaining: a conditional edge.</summary>
+            internal void FlowBranch(X64Cc taken, uint targetPa)
+            {
+                bool cross = FlowCrossable(targetPa);
+                if (!cross && !FlowChainable(targetPa)) { Branch(taken, targetPa); return; }
+                int nt = A.NewLabel();
+                A.Jcc((X64Cc)((int)taken ^ 1), nt);
+                if (cross) { LoadIp(T0, RelOf(targetPa)); FlowLeaveDynOrSites(T0, null, 9, false, 6); Ended = false; }
+                else { Commit(); FlowChainStatic(targetPa); }
+                A.Bind(nt);
+            }
+
+            /// <summary>
+            /// After a RET / JMP Ev / CALL Ev: the instruction is complete, the next Ip is in <paramref name="nextIp"/> (T0). When it
+            /// is the Ip of one of <paramref name="sites"/> (instructions of this region on this page with the same Ip offset, marked
+            /// as joins) and the budget allows, go on there natively; else, with X86_X64CHAIN, when it is on this page and a block
+            /// starts there, chain to it; else leave with NextIp = that value. Ends the instruction.
+            /// </summary>
+            internal void FlowLeaveDynOrSites(X64R nextIp, List<int>? sites, int leftCounter, bool mutNoBudget = false, int chainCounter = 7)
+            {
+                if (nextIp != T0) throw new ArgumentException("x64: FlowLeaveDynOrSites' register is T0");
+                bool chain = FlowChain != 0 && !Denied("flow-chain-dyn");
+                if ((sites == null || sites.Count == 0) && !chain) { FlowCount(leftCounter); LeaveDyn(nextIp); return; }
                 Commit();                                                                       // (host flags: LE = the budget is used up)
-                int dyn = A.NewLabel();
-                if (!mutNoBudget) A.Jcc(X64Cc.LE, dyn);
-                A.MovRR(4, T2, nextIp); A.AluRM(X64Alu.Sub, 4, T2, St(XIpD));                   // the value IpRel of the target would have
-                foreach (int j in sites)
+                int dyn = A.NewLabel(), kmiss = CountOn ? A.NewLabel() : dyn, gmiss = CountOn ? A.NewLabel() : dyn;
+                if (!mutNoBudget && FlowMut != "chainbud") A.Jcc(X64Cc.LE, dyn);
+                if (sites != null && sites.Count > 0)
                 {
-                    int no = A.NewLabel();
-                    A.AluRI(X64Alu.Cmp, 4, T2, unchecked((int)(R.Pas[j] + D[j]))); A.Jcc(X64Cc.NE, no, true);
-                    FlowCount(2);
-                    A.Jmp(B[j]);
-                    A.Bind(no);
+                    A.MovRR(4, T2, nextIp); A.AluRM(X64Alu.Sub, 4, T2, St(XIpD));               // the value IpRel of the target would have
+                    foreach (int j in sites)
+                    {
+                        int no = A.NewLabel();
+                        A.AluRI(X64Alu.Cmp, 4, T2, unchecked((int)(R.Pas[j] + D[j]))); A.Jcc(X64Cc.NE, no, true);
+                        FlowCount(2);
+                        A.Jmp(B[j]);
+                        A.Bind(no);
+                    }
+                }
+                if (chain)
+                {
+                    A.MovRM(8, T1, St(XChain)); A.TestRR(8, T1, T1); A.Jcc(X64Cc.E, dyn);
+                    A.MovRR(4, T2, nextIp); A.AluRM(X64Alu.Sub, 4, T2, St(XIpD));
+                    if (D[K] != 0) A.AluRI(X64Alu.Sub, 4, T2, unchecked((int)D[K]));            // T2 = the target's physical address IF it is on this page
+                    A.MovRR(4, T3, T2); A.AluRI(X64Alu.Xor, 4, T3, unchecked((int)Pa)); A.AluRI(X64Alu.Cmp, 4, T3, 4096);
+                    if (FlowCross && R.Pg && Cpu != null && !Denied("flow-chain-cross"))
+                    {   // another page (FlowCross): T2 = the physical address the TLB gives for the target, or leave
+                        int lookup = A.NewLabel();
+                        A.Jcc(X64Cc.B, lookup);
+                        A.MovRI64(T3, FlowCsBaseAt(Cpu)); A.MovRM(4, T3, new X64M(T3)); A.AluRR(X64Alu.Add, 4, T3, nextIp);              // la = CS base + Ip (the CS limit is 4 GB: XChain != 0)
+                        A.MovRR(4, T1, T3); A.ShiftRI(X64Sh.Shr, 4, T1, 12);                                                              // the linear page
+                        A.MovRR(4, T2, T1); A.AluRI(X64Alu.And, 4, T2, TlbSize - 1);
+                        A.AluRM(X64Alu.Cmp, 4, T1, new X64M(X64Map.Tlb, T2, 4, 0)); if (FlowMut != "chaintag") A.Jcc(X64Cc.NE, dyn);
+                        FlowCount(8, T1);                                                                                                 // (T1 is free here; T2 is the slot)                                // the read tag of this CPL
+                        A.MovRM(8, T1, St(XTlbX)); A.MovRM(4, T2, new X64M(T1, T2, 4)); A.AluRR(X64Alu.Xor, 4, T2, T3);                   // pa = xaddr ^ la
+                        A.MovRM(8, T1, St(XChain));
+                        A.Bind(lookup);
+                    }
+                    else A.Jcc(X64Cc.AE, dyn);
+                    A.MovRR(4, T3, T2); A.ShiftRI(X64Sh.Shr, 4, T3, FlowHashShift); A.AluRR(X64Alu.Xor, 4, T3, T2); A.AluRI(X64Alu.And, 4, T3, FlowTabN - 1); A.ShiftRI(X64Sh.Shl, 4, T3, 5);
+                    A.AluRR(X64Alu.Add, 8, T1, T3);                                             // the entry
+                    A.MovRI64(T3, unchecked((long)FlowKey(0, R.Pg, FlowSpecId(R.Spec)))); A.AluRR(X64Alu.Or, 8, T3, T2);
+                    A.AluMR(X64Alu.Cmp, 8, new X64M(T1), T3); if (FlowMut != "chainkey") A.Jcc(X64Cc.NE, kmiss);
+                    A.MovRM(8, T3, St(XGwGen)); A.AluMR(X64Alu.Cmp, 8, new X64M(T1, 8), T3); if (FlowMut != "chaingen") A.Jcc(X64Cc.NE, gmiss);
+                    A.MovRR(4, T2, nextIp); A.AluRM(X64Alu.Sub, 4, T2, new X64M(T1, 24));       // the target's Ip - its IpRel
+                    FlowChainGo(chainCounter);
+                    if (CountOn) { A.Bind(kmiss); FlowCount(10); A.Jmp(dyn); A.Bind(gmiss); FlowCount(11); }
                 }
                 A.Bind(dyn);
-                FlowCount(3);
+                FlowCount(leftCounter);
                 A.MovRR(4, X64Map.ExitArg1, nextIp); A.MovRI(4, X64Map.ExitArg0, IpRel); A.MovRI(4, X64Map.ExitCode, XC_LEAVE_IP); A.JmpTo(Rt.ExitStub);
                 Ended = true;
             }
@@ -130,7 +362,7 @@ public sealed unsafe partial class I386
             if (e.O16) return c.Interp();                                       // a 16-bit operand size in 32-bit code: not proven
             if (e.Op >= 0xe0) return EmitLoop(c);
             if (!c.Cond(e.Op & 15, out X64Cc taken)) return c.Interp(X64Why.Flags);
-            c.Branch(taken, c.Pe + e.Imm);                                      // taken: the clock, the budget, then the target; else falls through
+            c.FlowBranch(taken, c.Pe + e.Imm);                                  // taken: the clock, the budget, then the target (in the region, a chain, or out); else falls through
             return true;
         }
 
@@ -148,9 +380,12 @@ public sealed unsafe partial class I386
             if (e.Op == 0xe3)
             {
                 a.TestRR(cb, cx, cx);
-                c.Branch(FlowMut == "jcxz" ? X64Cc.NE : X64Cc.E, target);
+                c.FlowBranch(FlowMut == "jcxz" ? X64Cc.NE : X64Cc.E, target);
                 return true;
             }
+            // LOOPE / LOOPNE: NOT PROVEN (the arm fuzz writes only LOOP and JECXZ, test386's are in 16-bit code: the planted mutant
+            // "loopz" is caught by neither). The rule: an unproven form is the interpreter's. Native only with X86_X64LOOPZ=1.
+            if (e.Op != 0xe2 && !FlowLoopZ) return c.Interp(X64Why.Declined);
             bool zf = e.Op != 0xe2 && FlowMut != "loopz";
             if (zf)
             {
@@ -162,7 +397,7 @@ public sealed unsafe partial class I386
             else a.MovRR(cb, cx, Ctx.T1);                                       // (16 bits: the upper half of ECX stays, as SReg)
             a.TestRR(cb, cx, cx);
             if (zf) { a.SetccR(X64Cc.NE, Ctx.T1); a.AluRR(X64Alu.And, 1, Ctx.T0, Ctx.T1); }   // ZF clear = both halves hold
-            c.Branch(X64Cc.NE, target);
+            c.FlowBranch(X64Cc.NE, target);
             return true;
         }
 
@@ -170,7 +405,7 @@ public sealed unsafe partial class I386
         private static bool EmitJmp(Ctx c)
         {
             if (c.E.O16) return c.Interp();
-            c.JumpTo(c.Pe + c.E.Imm);
+            c.FlowJumpTo(c.Pe + c.E.Imm);
             return true;
         }
 
@@ -191,7 +426,7 @@ public sealed unsafe partial class I386
             a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, -4));
             uint target = c.Pe + e.Imm;
             if (c.FlowInRegion(target) && !c.Denied("flow-call-in")) { c.FlowCount(0); c.JumpTo(target); }
-            else { c.FlowCount(1); c.FlowLeaveTo(target); }
+            else { c.FlowCount(1); if (c.FlowInRegion(target)) c.FlowLeaveTo(target); else c.FlowJumpTo(target); }   // (flow-call-in denied: out, never a chain)
             return true;
         }
 
@@ -220,7 +455,7 @@ public sealed unsafe partial class I386
             if (c.R.Sup != null && c.K < c.R.Sup.RetTo.Length && c.R.Sup.RetTo[c.K] != null && !c.Denied("flow-ret-in"))
                 foreach (int j in c.R.Sup.RetTo[c.K])
                     if ((uint)j < (uint)c.N && c.Join[j] && (c.R.Pas[j] >> 12) == (c.Pa >> 12) && c.D[j] == c.D[c.K] && !sites.Contains(j) && sites.Count < 8) sites.Add(j);
-            c.FlowLeaveDynOrSites(Ctx.T0, sites, FlowMut == "retin");
+            c.FlowLeaveDynOrSites(Ctx.T0, sites, 3, FlowMut == "retin");
             return true;
         }
 
@@ -260,8 +495,7 @@ public sealed unsafe partial class I386
             if (e.Reg == 4)
             {
                 if (FlowMut == "jmpev") a.Lea(4, Ctx.T0, new X64M(Ctx.T0, 1));
-                c.FlowCount(5);
-                c.LeaveDyn(Ctx.T0);
+                c.FlowLeaveDynOrSites(Ctx.T0, null, 5);
                 return true;
             }
             a.Lea(4, Ctx.T3, new X64M(X64Map.Esp, -4));
@@ -269,7 +503,7 @@ public sealed unsafe partial class I386
             if (e.Reg == 2 && FlowMut != "callev") { c.LoadIp(Ctx.T1, c.NextRel); a.MovMR(4, ms, Ctx.T1); }
             else a.MovMR(4, ms, Ctx.T0);
             if (!(e.Reg == 6 && FlowMut == "pushev")) a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, -4));
-            if (e.Reg == 2) { c.FlowCount(4); c.LeaveDyn(Ctx.T0); }
+            if (e.Reg == 2) c.FlowLeaveDynOrSites(Ctx.T0, null, 4);
             return true;
         }
     }
