@@ -870,6 +870,7 @@ public sealed partial class I386
     private void JitCompile(ref JitEntry en)
     {
         uint start = en.Start;
+        if (CvOn) CvMark(start);   // W3-S5 hook (I386.JitCover.cs)
         bool pg = (Cr0 & CR0_PG) != 0;
         ulong key = start | (_c16 ? 1UL << 32 : 0) | (pg ? 1UL << 33 : 0);
         if (JitFindVariant(key) is JitCode old)
@@ -1134,6 +1135,7 @@ public sealed partial class I386
     private void JitRegister(JitCode code)
     {
         if (FnPtr) JitSetFp(code);
+        if (CvOn) CvMarkAll(code.Addrs);   // W3-S5 hook (I386.JitCover.cs)
         if (JitHotPg > 0) { _jitPgCode ??= new bool[(MemSize >> 12) + 1]; if ((code.Start >> 12) < (uint)_jitPgCode.Length) _jitPgCode[code.Start >> 12] = true; }
         for (int k = 0; k < code.Addrs.Length; k++)
         {
