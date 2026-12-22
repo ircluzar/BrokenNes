@@ -159,7 +159,7 @@ public sealed partial class I386
     {
         if (CvDemoted == 0) return false;
         if (JitFindVariant(en.Start | (_c16 ? 1UL << 32 : 0) | ((Cr0 & CR0_PG) != 0 ? 1UL << 33 : 0)) is not JitCode v || v.CvRuns >= 0) return false;
-        if (CvRetry > 0 && (int)(Cycle >> 20) - v.CvRet >= (long)CvRetry << Math.Min(v.CvBack - 1, 6))
+        if (CvRetry > 0 && ((int)(Cycle >> 20) - v.CvRet >= (long)CvRetry << Math.Min(v.CvBack - 1, 6) || CvMut == 6))   // (CVMUT=6, planted: no wait)
         {
             v.CvRuns = 0; v.CvRet = 0; v.CvDone = false; CvRetrials++;   // (JitCompile goes on: it finds this code and installs it)
             return false;

@@ -46,6 +46,9 @@ def main():
         t, runs, judged, back, instrs = dm
         check(judged > 0, f"demote: regions judged {judged} > 0")
         check(back <= 0.4 * max(1, judged), f"demote: given back {back} of {judged} judged (at most 40%)")
+        m = re.search(r"new trials (\d+) \(retry (\d+)", test)
+        if m:
+            check(int(m.group(1)) <= max(64, judged // 3), f"demote: new trials {m.group(1)} at most a third of the regions judged ({judged}; a region given back waits before its next trial)")
         check(ts <= bs, f"interpreter steps from blocks: test {ts} <= base {bs} (regions given back are the ones that leave at once)")
     print("cvcheck: " + ("PASS" if bad == 0 else f"FAIL ({bad})"))
     sys.exit(1 if bad else 0)
