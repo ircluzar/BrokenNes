@@ -27,6 +27,15 @@
 //          compares them (JitSame: the global generation, the page generations, then the bytes); when they are the same the entry
 //          is published again at the generation of now and taken. Without it every store onto a code line anywhere (and every
 //          outside write to RAM) sends each hot block through the whole dispatcher once more.
+//   anyspec  CHAINS BETWEEN BLOCKS WITH DIFFERENT SEGMENT SPECIALISATIONS, natively. Lane L6's key holds the id of the block's
+//          specialisation values, so a chain is found only when source and target were compiled with the very same set (a block
+//          that uses DS and SS never chains to one that uses SS only: measured, most of the leaves that are left). Here the key
+//          has no specialisation; instead the GENERATION an entry is valid at (and XGwGen, what native code compares it with) is
+//          the code-write generation (low 40 bits) plus a number for the VALUES of the six segment registers as the dispatcher
+//          tests them (usable, base, span, lo) and the stack mask (LinkStamp). An entry is stamped only after its block's test
+//          passed with those values (Run's prologue before FlowChainEnter; LinkFind), the test is a function of those values only,
+//          and the segment registers do not change inside native code, so "same stamp" proves the target's prologue test would
+//          pass. No native code changes: the same two compares. (Implies regen for the table lookups of `run`.)
 //   exit   A CHEAPER FlowChainExit. Lane L6's hook finds "the block this exit came from" through a weak GC handle on EVERY exit
 //          once one chain was taken in the run (steps, helpers and leaves alike). Here the answer is remembered: the same table
 //          entry in the same run is the same block, with no handle read, no array read and no write.
@@ -109,7 +118,9 @@ public sealed unsafe partial class I386
             internal static readonly bool MRunRegen = Mut == "run-regen", MExitStale = Mut == "exit-stale";
             internal static readonly bool Step = Has("step");
             internal static readonly bool Run = Has("run") && RunOk();
-            internal static readonly bool Regen = Run && Has("regen");
+            internal static readonly bool AnySpec = Has("anyspec") && FlowChain != 0;
+            internal static readonly bool Regen = Run && (Has("regen") || AnySpec);
+            internal static readonly bool MAnyStale = Mut == "any-stale", MAnyVal = Mut == "any-val";
             internal static readonly bool Exit = Has("exit") && FlowChain != 0;
             internal static readonly bool Any = Say();
             private static bool RunOk()
@@ -121,7 +132,7 @@ public sealed unsafe partial class I386
             private static bool Say()
             {
                 if (Env.Length == 0 && Mut.Length == 0) return false;
-                Console.Error.WriteLine($"x86 x64 backend: X86_X64LINK=\"{Env}\": lane S4-link: step {(Step ? "ON" : "off")}, run {(Run ? "ON" : "off")}, regen {(Regen ? "ON" : "off")}, exit {(Exit ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
+                Console.Error.WriteLine($"x86 x64 backend: X86_X64LINK=\"{Env}\": lane S4-link: step {(Step ? "ON" : "off")}, run {(Run ? "ON" : "off")}, regen {(Regen ? "ON" : "off")}, anyspec {(AnySpec ? "ON" : "off")}, exit {(Exit ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
                 if (Mut.Length > 0) Console.Error.WriteLine($"x86 x64 backend: X86_X64LINKMUT=\"{Mut}\": lane S4-link's test \"{Mut}\" is REMOVED ON PURPOSE in this process (a planted mutant)");
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(LinkSummary()); } catch (Exception) { } };
                 return true;
@@ -130,14 +141,14 @@ public sealed unsafe partial class I386
 
         // ---- counters (plain longs: the dispatcher runs on the CPU's thread; read at process end)
         internal const int LnStepFall = 0, LnStepRun = 1, LnStepBud = 2, LnStepMode = 3, LnStepPage = 4, LnStepCode = 5, LnStepSpec = 6, LnStepElse = 7,
-            LnRunSame = 8, LnRunCross = 9, LnRunBud = 10, LnRunOff = 11, LnRunNoCross = 12, LnRunTag = 13, LnRunNoEntry = 14, LnRunGen = 15, LnRunSpec = 16, LnRunTop = 17, LnSpecFull = 18, LnRunRegen = 19, LnExitFast = 20, LnExitSlow = 21, LnRunDiffSpec = 22, LnCount = 23;
+            LnRunSame = 8, LnRunCross = 9, LnRunBud = 10, LnRunOff = 11, LnRunNoCross = 12, LnRunTag = 13, LnRunNoEntry = 14, LnRunGen = 15, LnRunSpec = 16, LnRunTop = 17, LnSpecFull = 18, LnRunRegen = 19, LnExitFast = 20, LnExitSlow = 21, LnRunDiffSpec = 22, LnAnyCalc = 23, LnAnyNew = 24, LnAnyWrap = 25, LnAnyOver = 26, LnCount = 27;
         internal static readonly long[] LinkN = new long[LnCount];
 
         internal static string LinkSummary()
         {
             var n = LinkN;
             return $"x86 x64 link (X86_X64LINK={LinkCfg.Env}): interpreter steps resumed in the same block {n[LnStepFall]}, re-dispatched to another block {n[LnStepRun]}; steps that returned to Exec1: budget {n[LnStepBud]}, code size or paging mode changed {n[LnStepMode]}, fetch page or address {n[LnStepPage]}, block bytes changed {n[LnStepCode]}, segments {n[LnStepSpec]}, next instruction elsewhere and no link {n[LnStepElse]}"
-                + $"; leaves re-dispatched inside Run: same fetch page {n[LnRunSame]}, another page {n[LnRunCross]}; leaves that returned to Exec1: budget {n[LnRunBud]}, chaining off in the run (CS limit) {n[LnRunOff]}, another page without level 2 or paging {n[LnRunNoCross]}, TLB tag {n[LnRunTag]}, no block entry published {n[LnRunNoEntry]}, entry of an older code-write generation {n[LnRunGen]}, target's segments {n[LnRunSpec]}, Ip in the last 16 bytes of the address space {n[LnRunTop]}; full segment tests {n[LnSpecFull]}; entries of an older generation found unchanged and published again {n[LnRunRegen]}; re-dispatched leaves whose target has other segment values than the block left (X86_X64COUNT=1 only) {n[LnRunDiffSpec]}; exits from a chained block: remembered {n[LnExitFast]}, looked up {n[LnExitSlow]}";
+                + $"; leaves re-dispatched inside Run: same fetch page {n[LnRunSame]}, another page {n[LnRunCross]}; leaves that returned to Exec1: budget {n[LnRunBud]}, chaining off in the run (CS limit) {n[LnRunOff]}, another page without level 2 or paging {n[LnRunNoCross]}, TLB tag {n[LnRunTag]}, no block entry published {n[LnRunNoEntry]}, entry of an older code-write generation {n[LnRunGen]}, target's segments {n[LnRunSpec]}, Ip in the last 16 bytes of the address space {n[LnRunTop]}; full segment tests {n[LnSpecFull]}; entries of an older generation found unchanged and published again {n[LnRunRegen]}; re-dispatched leaves whose target has other segment values than the block left (X86_X64COUNT=1 only) {n[LnRunDiffSpec]}; anyspec: segment value sets computed {n[LnAnyCalc]}, new numbers given {n[LnAnyNew]}, number space wrapped (every entry made stale) {n[LnAnyWrap]}, stamps with the code-write generation over 40 bits (never matched: chaining lost) {n[LnAnyOver]}; exits from a chained block: remembered {n[LnExitFast]}, looked up {n[LnExitSlow]}";
         }
 
         /// <summary>A CPU's link state: lane Flow's table object (cached: its weak handle is slow to read), and the set of segment
@@ -151,6 +162,58 @@ public sealed unsafe partial class I386
             public SegSpec? LastSpec; public int LastId;
             /// <summary>`exit`: the table entry the last exit of run number CurRun (RunEntries) came from, and its block.</summary>
             public nint CurP; public long CurRun; public BlockInfo? CurBi;
+            /// <summary>`anyspec`: the number (already shifted by 40) of the segment values of now, what it was computed from
+            /// (SegGen, PE / VM, the stack mask), and a direct-mapped cache of value sets (26 values each) with their numbers.</summary>
+            public ulong SegId; public uint SkGen = 0xffffffffu, SkMode = 0xffffffffu, SkSpm;
+            public uint[]? SkTab; public ulong[]? SkIds; public ulong SkNext = 1, Uniq;
+        }
+
+        internal const int LinkSkN = 1024, LinkSkW = 26, LinkGenBits = 40;
+
+        /// <summary>What a chain-table entry is valid at, and what native code compares it with (XGwGen): the code-write generation;
+        /// with `anyspec` plus the number of the segment registers' values (see the file header). Lane Flow's three writers of
+        /// XGwGen / an entry's generation call this.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ulong LinkStamp(I386 cpu)
+        {
+            if (!LinkCfg.AnySpec) return cpu._gwGen;
+            var lc = LinkOf(cpu);
+            uint mode = ((cpu._h.Flags >> 16) & 2) | (cpu.Cr0 & 1);
+            if ((lc.SkGen != cpu.SegGen || lc.SkMode != mode || lc.SkSpm != cpu._spm) && !(LinkCfg.MAnyStale && lc.SegId != 0)) LinkSegId(cpu, lc, mode);
+            ulong g = cpu._gwGen;
+            if (g >> LinkGenBits != 0) { LinkN[LnAnyOver]++; return 1UL << 63 | lc.Uniq++; }   // (a stamp no entry holds: counted; no chain is taken on it)
+            return g | lc.SegId;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void LinkSegId(I386 cpu, LinkCpu lc, uint mode)
+        {
+            LinkN[LnAnyCalc]++;
+            uint* t = stackalloc uint[LinkSkW];
+            uint hsh = 2166136261u;
+            for (int s = 0; s < 6; s++)
+            {
+                t[4 * s] = cpu.JSegOk(s) ? 1u : 0u; t[4 * s + 1] = LinkCfg.MAnyVal ? 0 : cpu.SegBase[s]; t[4 * s + 2] = cpu.JSegSpan(s); t[4 * s + 3] = cpu.JSegLo(s);
+            }
+            t[24] = cpu._spm; t[25] = 0;
+            for (int i = 0; i < LinkSkW; i++) hsh = (hsh ^ t[i]) * 16777619u;
+            var tab = lc.SkTab ??= new uint[LinkSkN * LinkSkW]; var ids = lc.SkIds ??= new ulong[LinkSkN];
+            int slot = (int)((hsh ^ hsh >> 15) & (LinkSkN - 1));
+            bool same = ids[slot] != 0;
+            for (int i = 0; same && i < LinkSkW; i++) same = tab[slot * LinkSkW + i] == t[i];
+            if (!same)
+            {
+                if (lc.SkNext >> (63 - LinkGenBits) != 0)
+                {   // the numbers ran out: every entry of the table becomes stale (its block stays: an exit may still name it), the
+                    // cache is emptied and the numbers start again. No stamp of before can match one of after.
+                    var fc = lc.Fc ?? LinkFc(lc, (byte*)cpu._hAddr);
+                    if (fc != null && fc.Tab != null) for (int i = 0; i < FlowTabN; i++) *(ulong*)(fc.Tab + i * 32 + 8) = ulong.MaxValue;
+                    Array.Clear(ids); lc.SkNext = 1; LinkN[LnAnyWrap]++;
+                }
+                for (int i = 0; i < LinkSkW; i++) tab[slot * LinkSkW + i] = t[i];
+                ids[slot] = lc.SkNext++ << LinkGenBits; LinkN[LnAnyNew]++;
+            }
+            lc.SegId = ids[slot]; lc.SkGen = cpu.SegGen; lc.SkMode = mode; lc.SkSpm = cpu._spm;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -212,15 +275,20 @@ public sealed unsafe partial class I386
             if ((uint)key != pa || *(nint*)(e + 16) == 0 || ((key >> 32 & 1) != 0) != pg && !LinkCfg.MRunKey) { LinkN[LnRunNoEntry]++; return false; }
             var b2 = fc.Infos[idx];
             if (b2 == null) { LinkN[LnRunNoEntry]++; return false; }
-            if (*(ulong*)(e + 8) != cpu._gwGen && !LinkCfg.MRunGen)
-            {   // an older code-write generation. regen: what JitTry tests before it runs a block (not marked as failing its
-                // prologue, its bytes still the ones it was compiled from); then the entry is valid at the generation of now
+            ulong stamp = LinkStamp(cpu);
+            bool fresh = *(ulong*)(e + 8) == stamp;
+            if (!fresh && !LinkCfg.MRunGen)
+            {   // an older code-write generation (anyspec: or other segment values). regen: what JitTry tests before it runs a block
+                // (not marked as failing its prologue, its bytes still the ones it was compiled from); then, after the segment test
+                // below, the entry is valid at the stamp of now
                 var jc = fc.Codes[idx];
                 if (!LinkCfg.Regen || jc == null || jc.SpecFail || !LinkCfg.MRunRegen && !cpu.JitSame(jc)) { LinkN[LnRunGen]++; return false; }
-                *(ulong*)(e + 8) = cpu._gwGen; LinkN[LnRunRegen]++;
             }
-            if (!LinkCfg.MRunSpec && !LinkSpecOk(cpu, lc, b2.Spec, (int)(key >> 33))) { LinkN[afterStep ? LnStepSpec : LnRunSpec]++; return false; }
-            if (CountOn && !afterStep && bi != null && !ReferenceEquals(bi.Spec, b2.Spec) && LinkSpecId(lc, bi.Spec) != (int)(key >> 33)) LinkN[LnRunDiffSpec]++;
+            int id2 = LinkCfg.AnySpec ? -1 : (int)(key >> 33);
+            // (anyspec + the same stamp: the block's segment test passed with these very values when the entry was stamped)
+            if (!(fresh && LinkCfg.AnySpec) && !LinkCfg.MRunSpec && !LinkSpecOk(cpu, lc, b2.Spec, id2 < 0 ? id2 = LinkSpecId(lc, b2.Spec) : id2)) { LinkN[afterStep ? LnStepSpec : LnRunSpec]++; return false; }
+            if (!fresh && !LinkCfg.MRunGen) { *(ulong*)(e + 8) = stamp; LinkN[LnRunRegen]++; }
+            if (CountOn && !afterStep && bi != null && !ReferenceEquals(bi.Spec, b2.Spec) && LinkSpecId(lc, bi.Spec) != LinkSpecId(lc, b2.Spec)) LinkN[LnRunDiffSpec]++;
             bi = b2; cpu._jitCur = fc.Codes[idx];
             ipd = nextIp - *(uint*)(e + 24); *(uint*)(h + XIpD) = ipd;
             *(nint*)(h + XBlk) = (nint)e; fc.LastP = (nint)e;                             // (lane Flow's FlowChainExit: "the block the last exit came from")
@@ -314,7 +382,7 @@ public sealed unsafe partial class I386
             *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
             if (FlowChain != 0)
             {   // lane Flow's run state: the generation of now; chains only under a 4 GB CS limit (the step may have changed CS)
-                *(ulong*)(h + XGwGen) = cpu._gwGen;
+                *(ulong*)(h + XGwGen) = LinkStamp(cpu);
                 var fc = lc.Fc ?? LinkFc(lc, h);
                 *(nint*)(h + XChain) = fc != null && cpu.SegLimit[SEG_CS] == 0xffffffffu ? (nint)fc.Tab : 0;
             }
