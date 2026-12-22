@@ -23,6 +23,13 @@
 //          budget left), plus the target's segment specialisation tested as Run's prologue tests it. A hit goes on in the target
 //          block without returning to Exec1. Needs X86_X64CHAIN (the table); onto another page needs X86_X64CHAIN=2.
 //          With `step`: also after an interpreter step whose next instruction is not the block's next one (a taken Jcc, a CALL).
+//   regen  (with `run`) A table entry of an OLDER code-write generation is not a miss: the block's bytes are compared as JitTry
+//          compares them (JitSame: the global generation, the page generations, then the bytes); when they are the same the entry
+//          is published again at the generation of now and taken. Without it every store onto a code line anywhere (and every
+//          outside write to RAM) sends each hot block through the whole dispatcher once more.
+//   exit   A CHEAPER FlowChainExit. Lane L6's hook finds "the block this exit came from" through a weak GC handle on EVERY exit
+//          once one chain was taken in the run (steps, helpers and leaves alike). Here the answer is remembered: the same table
+//          entry in the same run is the same block, with no handle read, no array read and no write.
 //
 // WHY `step` AND `run` ARE EXACT. Exec1's loop is `for (; _steps > 0; _steps--) { r = Step1(true); if (r == OK) continue; ... }`:
 // between two instructions it tests the budget and nothing else. Step1(true) runs a compiled block from the next address when
@@ -36,7 +43,8 @@
 // PLANTED MUTANTS (tests only): X86_X64LINKMUT=<name> removes ONE test: step-code (the block's bytes after the step), step-page
 // (the fetch page / physical address), step-mode (paging mode), step-spec (segments after the step), step-bud (budget),
 // run-gen (the code-write generation), run-tag (the TLB tag for another page), run-spec (the target's segments), run-bud (budget),
-// run-key (the paging bit of the key). Each must be caught by --x86link test or --x86armfuzz (reports/S4-link.md).
+// run-key (the paging bit of the key), run-regen (regen without the byte compare), exit-stale (exit: the remembered block is used
+// for another table entry too). Each must be caught by --x86link test or --x86armfuzz (reports/S4-link.md).
 //
 // Tool: Workshop --x86link (Workshop/X86/X86LinkCli.cs): `bench` (ns per dispatcher entry / chain / step / helper on tiny guest
 // loops) and `test` (directed unlinking tests: code writes, page remaps, CR0 / CR3, segment changes).
@@ -98,8 +106,11 @@ public sealed unsafe partial class I386
             internal static readonly string Mut = Environment.GetEnvironmentVariable("X86_X64LINKMUT") ?? "";
             /// <summary>The planted mutants as constants (a string compare per test would cost more than the test).</summary>
             internal static readonly bool MRunBud = Mut == "run-bud", MRunGen = Mut == "run-gen", MRunKey = Mut == "run-key", MRunSpec = Mut == "run-spec", MRunTag = Mut == "run-tag", MStepBud = Mut == "step-bud", MStepCode = Mut == "step-code", MStepMode = Mut == "step-mode", MStepPage = Mut == "step-page", MStepSpec = Mut == "step-spec";
+            internal static readonly bool MRunRegen = Mut == "run-regen", MExitStale = Mut == "exit-stale";
             internal static readonly bool Step = Has("step");
             internal static readonly bool Run = Has("run") && RunOk();
+            internal static readonly bool Regen = Run && Has("regen");
+            internal static readonly bool Exit = Has("exit") && FlowChain != 0;
             internal static readonly bool Any = Say();
             private static bool RunOk()
             {
@@ -110,7 +121,7 @@ public sealed unsafe partial class I386
             private static bool Say()
             {
                 if (Env.Length == 0 && Mut.Length == 0) return false;
-                Console.Error.WriteLine($"x86 x64 backend: X86_X64LINK=\"{Env}\": lane S4-link: step {(Step ? "ON" : "off")}, run {(Run ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
+                Console.Error.WriteLine($"x86 x64 backend: X86_X64LINK=\"{Env}\": lane S4-link: step {(Step ? "ON" : "off")}, run {(Run ? "ON" : "off")}, regen {(Regen ? "ON" : "off")}, exit {(Exit ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
                 if (Mut.Length > 0) Console.Error.WriteLine($"x86 x64 backend: X86_X64LINKMUT=\"{Mut}\": lane S4-link's test \"{Mut}\" is REMOVED ON PURPOSE in this process (a planted mutant)");
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(LinkSummary()); } catch (Exception) { } };
                 return true;
@@ -119,14 +130,14 @@ public sealed unsafe partial class I386
 
         // ---- counters (plain longs: the dispatcher runs on the CPU's thread; read at process end)
         internal const int LnStepFall = 0, LnStepRun = 1, LnStepBud = 2, LnStepMode = 3, LnStepPage = 4, LnStepCode = 5, LnStepSpec = 6, LnStepElse = 7,
-            LnRunSame = 8, LnRunCross = 9, LnRunBud = 10, LnRunOff = 11, LnRunNoCross = 12, LnRunTag = 13, LnRunNoEntry = 14, LnRunGen = 15, LnRunSpec = 16, LnRunTop = 17, LnSpecFull = 18, LnCount = 19;
+            LnRunSame = 8, LnRunCross = 9, LnRunBud = 10, LnRunOff = 11, LnRunNoCross = 12, LnRunTag = 13, LnRunNoEntry = 14, LnRunGen = 15, LnRunSpec = 16, LnRunTop = 17, LnSpecFull = 18, LnRunRegen = 19, LnExitFast = 20, LnExitSlow = 21, LnCount = 22;
         internal static readonly long[] LinkN = new long[LnCount];
 
         internal static string LinkSummary()
         {
             var n = LinkN;
             return $"x86 x64 link (X86_X64LINK={LinkCfg.Env}): interpreter steps resumed in the same block {n[LnStepFall]}, re-dispatched to another block {n[LnStepRun]}; steps that returned to Exec1: budget {n[LnStepBud]}, code size or paging mode changed {n[LnStepMode]}, fetch page or address {n[LnStepPage]}, block bytes changed {n[LnStepCode]}, segments {n[LnStepSpec]}, next instruction elsewhere and no link {n[LnStepElse]}"
-                + $"; leaves re-dispatched inside Run: same fetch page {n[LnRunSame]}, another page {n[LnRunCross]}; leaves that returned to Exec1: budget {n[LnRunBud]}, chaining off in the run (CS limit) {n[LnRunOff]}, another page without level 2 or paging {n[LnRunNoCross]}, TLB tag {n[LnRunTag]}, no block entry published {n[LnRunNoEntry]}, entry of an older code-write generation {n[LnRunGen]}, target's segments {n[LnRunSpec]}, Ip in the last 16 bytes of the address space {n[LnRunTop]}; full segment tests {n[LnSpecFull]}";
+                + $"; leaves re-dispatched inside Run: same fetch page {n[LnRunSame]}, another page {n[LnRunCross]}; leaves that returned to Exec1: budget {n[LnRunBud]}, chaining off in the run (CS limit) {n[LnRunOff]}, another page without level 2 or paging {n[LnRunNoCross]}, TLB tag {n[LnRunTag]}, no block entry published {n[LnRunNoEntry]}, entry of an older code-write generation {n[LnRunGen]}, target's segments {n[LnRunSpec]}, Ip in the last 16 bytes of the address space {n[LnRunTop]}; full segment tests {n[LnSpecFull]}; entries of an older generation found unchanged and published again {n[LnRunRegen]}; exits from a chained block: remembered {n[LnExitFast]}, looked up {n[LnExitSlow]}";
         }
 
         /// <summary>A CPU's link state: lane Flow's table object (cached: its weak handle is slow to read), and the set of segment
@@ -138,6 +149,8 @@ public sealed unsafe partial class I386
             /// SpMask were these: the IL prologue's memo key (JSegLoad) plus SpMask.</summary>
             public ulong OkMask; public uint SegGen = 0xffffffffu, Mode = 0xffffffffu, Spm;
             public SegSpec? LastSpec; public int LastId;
+            /// <summary>`exit`: the table entry the last exit of run number CurRun (RunEntries) came from, and its block.</summary>
+            public nint CurP; public long CurRun; public BlockInfo? CurBi;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -197,18 +210,58 @@ public sealed unsafe partial class I386
             byte* e = fc.Tab + idx * 32;
             ulong key = *(ulong*)e;
             if ((uint)key != pa || *(nint*)(e + 16) == 0 || ((key >> 32 & 1) != 0) != pg && !LinkCfg.MRunKey) { LinkN[LnRunNoEntry]++; return false; }
-            if (*(ulong*)(e + 8) != cpu._gwGen && !LinkCfg.MRunGen) { LinkN[LnRunGen]++; return false; }
             var b2 = fc.Infos[idx];
             if (b2 == null) { LinkN[LnRunNoEntry]++; return false; }
+            if (*(ulong*)(e + 8) != cpu._gwGen && !LinkCfg.MRunGen)
+            {   // an older code-write generation. regen: what JitTry tests before it runs a block (not marked as failing its
+                // prologue, its bytes still the ones it was compiled from); then the entry is valid at the generation of now
+                var jc = fc.Codes[idx];
+                if (!LinkCfg.Regen || jc == null || jc.SpecFail || !LinkCfg.MRunRegen && !cpu.JitSame(jc)) { LinkN[LnRunGen]++; return false; }
+                *(ulong*)(e + 8) = cpu._gwGen; LinkN[LnRunRegen]++;
+            }
             if (!LinkCfg.MRunSpec && !LinkSpecOk(cpu, lc, b2.Spec, (int)(key >> 33))) { LinkN[afterStep ? LnStepSpec : LnRunSpec]++; return false; }
             bi = b2; cpu._jitCur = fc.Codes[idx];
             ipd = nextIp - *(uint*)(e + 24); *(uint*)(h + XIpD) = ipd;
             *(nint*)(h + XBlk) = (nint)e; fc.LastP = (nint)e;                             // (lane Flow's FlowChainExit: "the block the last exit came from")
+            lc.CurP = (nint)e; lc.CurRun = RunEntries; lc.CurBi = b2;                      // (`exit`: the same answer, remembered)
             if (cross) { cpu._ifLaddr = la & ~4095ul; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; }   // (as FlowChainExitSlow: what Peek8 does on a TLB hit)
             cpu._seqArm = false;                                                           // (as JitTry before it runs a block)
             at = *(nint*)(e + 16);
             LinkN[afterStep ? LnStepRun : cross ? LnRunCross : LnRunSame]++;
             return true;
+        }
+
+        /// <summary>DISPATCHER HOOK (Run, right after every Enter returns, X86_X64LINK=exit; in place of lane Flow's FlowChainExit, same
+        /// result): the block the exit came from. XBlk = the table entry of the last chain taken in this run (0: none). Table
+        /// entries are rewritten only by FlowChainEnter, at the start of a run, so inside one run (RunEntries) the same entry is
+        /// the same block and the CPU's current block and fetch page were set when it was first seen.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static BlockInfo LinkExit(I386 cpu, byte* h, BlockInfo bi, ref uint ipd)
+        {
+            nint p = *(nint*)(h + XBlk);
+            if (p == 0) return bi;
+            ipd = *(uint*)(h + XIpD);
+            var lc = LinkOf(cpu);
+            if ((p == lc.CurP || LinkCfg.MExitStale && lc.CurBi != null) && lc.CurRun == RunEntries) { LinkN[LnExitFast]++; return lc.CurBi!; }
+            return LinkExitSlow(cpu, h, p, lc, ipd);
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static BlockInfo LinkExitSlow(I386 cpu, byte* h, nint p, LinkCpu lc, uint ipd)
+        {
+            var fc = (lc.Fc ?? LinkFc(lc, h))!;
+            int idx = (int)(((byte*)p - fc.Tab) >> 5);
+            cpu._jitCur = fc.Codes[idx];
+            FlowChainedExits++; LinkN[LnExitSlow]++;
+            if (FlowChain >= 2 && p != fc.LastP)
+            {   // (lane Flow's FlowChainExitSlow, unchanged: the fetch page becomes the page of the last chained entry)
+                fc.LastP = p;
+                byte* e = (byte*)p;
+                uint la = cpu.SegBase[SEG_CS] + ipd + *(uint*)(e + 24), pa = (uint)*(ulong*)e;
+                ulong lpage = la & ~4095ul;
+                if (cpu._ifLaddr != lpage) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
+            }
+            lc.CurP = p; lc.CurRun = RunEntries;
+            return lc.CurBi = fc.Infos[idx]!;
         }
 
         /// <summary>DISPATCHER HOOK (Run, XC_LEAVE / XC_LEAVE_IP, X86_X64LINK=run): the block left with NextIp = <paramref name="nextIp"/>

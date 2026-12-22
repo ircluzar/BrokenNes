@@ -854,7 +854,7 @@ public sealed unsafe partial class I386
             for (;;)
             {
                 int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
-                if (FlowChain != 0) bi = FlowChainExit(cpu, h, bi, ref ipd);   // lane Flow: the block this exit came from (a chain may have changed it)
+                if (FlowChain != 0) bi = LinkCfg.Exit ? LinkExit(cpu, h, bi, ref ipd) : FlowChainExit(cpu, h, bi, ref ipd);   // W3-S4-link (X86_X64LINK=exit);   // lane Flow: the block this exit came from (a chain may have changed it)
                 switch (rc)
                 {
                     case XC_LEAVE:
