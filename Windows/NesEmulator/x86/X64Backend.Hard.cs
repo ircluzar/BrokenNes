@@ -287,8 +287,106 @@ public sealed unsafe partial class I386
         }
 
         // ================================================================================================================ 16-bit code regions
-        /// <summary>X86_X64C16=1 (default off): 16-bit code regions are compiled natively (filled in by the C16 step of this lane).</summary>
-        internal static readonly bool HardC16 = false;
-        internal static string HardC16Summary() => "";
+        // X86_X64C16=1 (default off: a 16-bit code region is declined to IL, as before). WHY: every real-mode and 16-bit protected-mode
+        // region ran on IL, so the SST hardware suite (16-bit real mode, 1.76 M hardware vectors), the DOS boots and the 16-bit parts of
+        // Win98 never ran one native instruction: "SST on the x64 arm" passed on IL's merits (reports/CORE_VERIFY.md F1).
+        // WHAT differs in 16-bit code for native code (everything else is in the decoded form: DEntry.Bits / O16 / A16, which the
+        // emitters already follow, because 32-bit code has the 66 / 67 prefixes too):
+        //   - a RELATIVE JUMP's target Ip is masked to 16 bits (the interpreter's JumpRel: by the CODE size, whatever the operand size).
+        //     Ctx.HardC16Wrap (hook in the core's Edge): the target's Ip is computed at run time; when it does not fit in 16 bits the
+        //     instruction is committed and the block is left with the masked Ip. Otherwise the edge is the 32-bit one.
+        //   - the instructions' own Ips are not masked (the interpreter adds the length without a mask). The spin fold compares
+        //     physical addresses, which equals the interpreter's Ip compare only while no Ip of the block is past FFFF: the dispatcher
+        //     checks before every entry that all of the block's Ips are inside 0..FFFF (10000 for the address after the last one),
+        //     else it declines the entry (the interpreter runs the instruction), counted.
+        //   - near CALL / RET and the indirect CALL / JMP stay INTERPRETED in 16-bit code (their 16-bit forms are refused by lane Flow
+        //     already; the 32-bit forms with a 66 prefix are not proven against the interpreter's masking rules). x87 / MMX too (no
+        //     16-bit x87 test in the lane's set; the FPU instruction pointers are written by code size).
+        //   - native chaining is not combined with it: with X86_X64CHAIN set, 16-bit regions are declined as before (said once).
+        //   - stack forms on a 16-bit stack are lane Mem's counted exits (Stack16) as before: no native PUSH / POP in real mode.
+        // X86_X64C16DENY=k<n>,... : more DEntry Kinds that stay interpreted in 16-bit regions (to bisect a difference).
+        private static readonly bool[] _hardC16Deny = new bool[256];   // (before HardC16: static initialisers run in text order)
+        internal static readonly bool HardC16 = HardC16Parse();
+        internal static long HardC16Regions, HardC16Declined, HardC16EntryDeclines, HardC16Sites;
+        private static bool HardC16Parse()
+        {
+            if (Environment.GetEnvironmentVariable("X86_X64C16") != "1") return false;
+            if (Environment.GetEnvironmentVariable("X86_X64CHAIN") is string ch && ch.Trim() is "1" or "2")   // (not FlowChain: another file's static may not be set yet)
+            {
+                Console.Error.WriteLine("x86 x64 backend: *** X86_X64C16=1 is IGNORED with X86_X64CHAIN *** native 16-bit regions are not combined with chaining yet: 16-bit code regions are declined to IL as before");
+                return false;
+            }
+            _hardC16Deny[DK_CALL] = _hardC16Deny[DK_RET] = _hardC16Deny[DK_FPU] = _hardC16Deny[DK_MMX] = true;
+            string extra = Environment.GetEnvironmentVariable("X86_X64C16DENY") ?? "";
+            foreach (string t0 in extra.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = t0.Trim().TrimStart('k', 'K');
+                if (int.TryParse(t, out int k) && (uint)k < 256) _hardC16Deny[k] = true; else Console.Error.WriteLine($"x86 x64 backend: X86_X64C16DENY token \"{t0}\" not understood (IGNORED)");
+            }
+            Console.Error.WriteLine($"x86 x64 backend: X86_X64C16=1: 16-bit code regions are compiled natively (lane S6-hard){(extra.Length != 0 ? "; X86_X64C16DENY=" + extra : "")}");
+            return true;
+        }
+
+        /// <summary>HOOK (Compile): may this 16-bit region be native? (Off: declined to IL as before, same counter.)</summary>
+        internal static bool HardC16Ok(JitRegion r)
+        {
+            if (!HardC16 || r.Sup != null) { if (HardC16) Interlocked.Increment(ref HardC16Declined); return false; }
+            Interlocked.Increment(ref HardC16Regions);
+            return true;
+        }
+        /// <summary>HOOK (EmitRegion): a form that stays interpreted in a 16-bit region.</summary>
+        internal static bool HardC16Deny(DEntry e)
+        {
+            bool no = _hardC16Deny[e.Kind] || e.Kind == DK_GRP5 && e.Reg is >= 2 and <= 5;
+            if (no) Interlocked.Increment(ref HardC16Sites);
+            return no;
+        }
+
+        internal sealed partial class BlockInfo
+        {
+            /// <summary>A 16-bit code region; the lowest Ip of its instructions and the highest address after one, relative to instruction 0's Ip.</summary>
+            public bool C16; public int C16Lo, C16Hi;
+        }
+        /// <summary>HOOK (Compile, a 16-bit region): the Ip span of the block.</summary>
+        internal static void HardC16Block(BlockInfo bi)
+        {
+            int lo = 0, hi = 0;
+            for (int k = 0; k < bi.IpRel.Length; k++)
+            {
+                int a = unchecked((int)(bi.IpRel[k] - bi.IpRel[0])), b = unchecked((int)(bi.NextRel[k] - bi.IpRel[0]));
+                if (a < lo) lo = a; if (b > hi) hi = b;
+            }
+            bi.C16 = true; bi.C16Lo = lo; bi.C16Hi = hi;
+        }
+        /// <summary>HOOK (Run, a 16-bit block): every Ip of the block inside 0..FFFF in this run (see above)? No: the entry is declined.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool HardC16Entry(I386 cpu, BlockInfo bi, int entry)
+        {
+            long ip0 = (long)cpu.Ip - unchecked((int)(bi.IpRel[entry] - bi.IpRel[0]));
+            if (ip0 + bi.C16Lo >= 0 && ip0 + bi.C16Hi <= 0x10000) return true;
+            HardC16EntryDeclines++;
+            return false;
+        }
+        internal static string HardC16Summary() =>
+            $"x86 x64 X86_X64C16=1: 16-bit code regions native {Interlocked.Read(ref HardC16Regions)}, declined {Interlocked.Read(ref HardC16Declined)} (superblocks), forms kept interpreted in them (CALL / RET / indirect / x87 / MMX / X86_X64C16DENY) {Interlocked.Read(ref HardC16Sites)}, entries declined because an Ip of the block is past FFFF {HardC16EntryDeclines}";
+
+        internal sealed partial class Ctx
+        {
+            /// <summary>HOOK (the core's Edge, a jump edge of a 16-bit region, before the commit): the target's Ip does not fit in 16 bits ->
+            /// commit the instruction and leave with the masked Ip (the interpreter's JumpRel). Clobbers T2 and the host flags.</summary>
+            internal void HardC16Wrap(uint target)
+            {
+                int ok = A.NewLabel();
+                uint rel = target + D[K];
+                A.MovRM(4, T2, St(XIpD)); if (rel != 0) A.Lea(4, T2, new X64M(T2, unchecked((int)rel)));
+                A.TestRI(4, T2, unchecked((int)0xFFFF0000u));
+                A.Jcc(X64Cc.E, ok);
+                Commit();
+                A.MovRM(4, X64Map.ExitArg1, St(XIpD)); if (rel != 0) A.Lea(4, X64Map.ExitArg1, new X64M(X64Map.ExitArg1, unchecked((int)rel)));
+                A.MovzxRR(4, X64Map.ExitArg1, 2, X64Map.ExitArg1);
+                A.MovRI(4, X64Map.ExitArg0, IpRel); A.MovRI(4, X64Map.ExitCode, XC_LEAVE_IP); A.JmpTo(Rt.ExitStub);
+                A.Bind(ok);
+            }
+        }
     }
 }

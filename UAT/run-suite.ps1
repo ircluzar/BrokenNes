@@ -7,7 +7,7 @@
     are right. This script is the missing half: UAT/cases/*.json stores the EXPECTED value for each
     run, this runner produces the ACTUAL value, diffs them, and exits non-zero when they disagree.
 
-    Four case kinds (the fourth, sega-run, lives in lib\SegaCases.ps1), all driven through Workshop\bin\Release\net10.0-windows\BrokenNes.Workshop.exe:
+    Five case kinds (the fourth, sega-run, lives in lib\SegaCases.ps1; the fifth, pc-run, in lib\PcCases.ps1), all driven through Workshop\bin\Release\net10.0-windows\BrokenNes.Workshop.exe:
 
       romtest    -> --romtest. Gates on exit code + FNV-1a64 framebuffer hash after N frames.
       savestate  -> --diag-savestate-roundtrip. Gates on exit code + verdict.
@@ -201,6 +201,9 @@ function Resolve-RomPath {
     return $full
 }
 
+# PC cases ('pc-run'): lib\PcCases.ps1 (x64 megasprint, lane S6-hard). Loaded here: the work list resolves their paths.
+. (Join-Path $UatRoot 'lib\PcCases.ps1')
+
 # Flatten every manifest into a work list, applying -Filter.
 $work = @()
 foreach ($m in $manifests) {
@@ -221,7 +224,8 @@ foreach ($m in $manifests) {
             Case     = $c
             Id       = $id
             Kind     = [string](Get-Prop $c 'kind' 'romtest')
-            RomPath  = Resolve-RomPath -Raw ([string](Get-Prop $c 'rom' '')) -Roots $roots
+            RomPath  = $(if ([string](Get-Prop $c 'kind' '') -eq 'pc-run') { Resolve-PcText ([string](Get-Prop $c 'rom' '')) $roots '' } else { Resolve-RomPath -Raw ([string](Get-Prop $c 'rom' '')) -Roots $roots })
+            Roots    = $roots
         }
     }
 }
@@ -478,6 +482,18 @@ foreach ($w in $work) {
         continue
     }
 
+    # --- a PC case: every other file it reads (disks, the CD) must be here too: else a SKIP that names the file, never a silent absence
+    if ($kind -eq 'pc-run') {
+        $missing = Test-PcCaseFiles -Case $c -Roots $w.Roots -RomPath $w.RomPath
+        if ($missing) {
+            if ($StrictMissing) { $row.status = 'FAIL'; $row.note = "file not found: $missing"; $failCount++ } else { $row.status = 'SKIP'; $row.note = "file not found on this machine: $missing"; $skipCount++ }
+            $row.expected = '(not run)'; $row.actual = '-'
+            $rows += [pscustomobject]$row
+            if ($StrictMissing -and $StopOnFirstFailure) { $aborted = $true; break }
+            continue
+        }
+    }
+
     # --- ROM pinned by its SHA-256 (cases on ROMs that get rebuilt, e.g. the BrokenDev homebrew) -------------
     # A golden only means something for the ROM it was recorded on. NESFab / Project Nested builds are not
     # byte-repeatable, so a rebuild changes the hashes without the emulator changing. Such a case says so
@@ -510,7 +526,8 @@ foreach ($w in $work) {
             'savestate' { Invoke-SaveStateCase -Case $c -RomPath $w.RomPath }
             'benchmark' { Invoke-BenchmarkCase -Case $c -RomPath $w.RomPath }
             'sega-run'  { Invoke-SegaRunCase   -Case $c -RomPath $w.RomPath }
-            default     { throw "Case '$id' has unknown kind '$kind' (expected romtest|session|savestate|benchmark|sega-run)" }
+            'pc-run'    { Invoke-PcRunCase     -Case $c -RomPath $w.RomPath -Roots $w.Roots }
+            default     { throw "Case '$id' has unknown kind '$kind' (expected romtest|session|savestate|benchmark|sega-run|pc-run)" }
         }
     }
     $first      = $runs[0]

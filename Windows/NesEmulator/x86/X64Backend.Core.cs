@@ -255,7 +255,7 @@ public sealed unsafe partial class I386
 
         // ---------------------------------------------------------------------------------------------------------------- blocks
         /// <summary>What the dispatcher (and a helper) knows about a compiled block.</summary>
-        internal sealed class BlockInfo
+        internal sealed partial class BlockInfo   // W3-S6 (partial: the 16-bit Ip span, X64Backend.Hard.cs)
         {
             public nint Native; public int Bytes;
             /// <summary>Offset of the native entry of instruction k.</summary>
@@ -622,6 +622,7 @@ public sealed unsafe partial class I386
             /// this page (a fall-through: the next one; a jump: a marked join) and the budget allows, else out.</summary>
             private void Edge(uint target, bool fall)
             {
+                if (R.C16 && !fall) HardC16Wrap(target);   // W3-S6 (a jump in 16-bit code: the target Ip is masked to 16 bits)
                 Commit();
                 if (InRegion(target, out int j) && (fall && j == K + 1 || Join[j]))
                 {
@@ -705,6 +706,7 @@ public sealed unsafe partial class I386
                     if (kind == DK_INTERP) w = X64Why.InterpForm;
                     else if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind]) w = X64Why.Denied;
                     else if (Be._emit[kind] == null) w = X64Why.NoEmitter;
+                    else if (r.C16 && HardC16Deny(E)) w = X64Why.Declined;   // W3-S6 (16-bit regions: CALL / RET / indirect / x87 stay interpreted)
                     int knf = KnownFrom; _usedKnown = false;
                     if (w == X64Why.None)
                     {
@@ -766,7 +768,7 @@ public sealed unsafe partial class I386
         {
             code = default; why = JitDecline.None; index = -1; detail = -1;
             if (!Available) { why = JitDecline.Unavailable; X64Rt.Count("decline-unavailable"); return false; }
-            if (r.C16) { why = JitDecline.Shape; detail = 16; X64Rt.Count("decline-shape-16bit"); return false; }
+            if (r.C16 && !HardC16Ok(r) /* W3-S6: X86_X64C16 */) { why = JitDecline.Shape; detail = 16; X64Rt.Count("decline-shape-16bit"); return false; }
             try
             {
                 int n = r.Count;
@@ -781,6 +783,7 @@ public sealed unsafe partial class I386
                 int size = a.Length;
                 var bi = new BlockInfo { R = r, Spec = r.Spec != null && r.Spec.Mask != 0 ? r.Spec : null, Entry = new int[n], IpRel = new uint[n], NextRel = new uint[n], Cost = c.Cost, Bytes = size };
                 for (int k = 0; k < n; k++) { bi.IpRel[k] = r.Pas[k] + c.D[k]; bi.NextRel[k] = r.Pas[k] + r.Ins[k].Len + c.D[k]; }
+                if (r.C16) HardC16Block(bi);   // W3-S6
                 nint at = _rt!.Install(a, out string? err);
                 if (at == 0 && err == "arena full" && HardArenaFull(r, out code)) return true;   // W3-S6 (counted, LOUD; X86_X64FULL=interp / flush: a declining block instead of IL)
                 if (at == 0) { why = err == "arena full" ? JitDecline.ArenaFull : JitDecline.Error; X64Rt.Count(err == "arena full" ? "arena-full" : "install-error"); if (why == JitDecline.Error && Interlocked.Increment(ref _installErrors) <= 8) Console.Error.WriteLine($"x86 x64 backend: install of region {r.Start:X8} failed: {err}"); return false; }
@@ -844,6 +847,7 @@ public sealed unsafe partial class I386
                     if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; return JIT_DECLINE; }
                 if (cpu._spm != sp.Spm) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; return JIT_DECLINE; }
             }
+            if (bi.C16 && !HardC16Entry(cpu, bi, entry)) return JIT_DECLINE;   // W3-S6 (16-bit block: all its Ips inside 64 KB in this run)
             byte* h = (byte*)cpu._hAddr;
             if (*(nint*)(h + XTlbX) == 0) FirstEntry(cpu, h);
             uint ipd = cpu.Ip - bi.IpRel[entry];
