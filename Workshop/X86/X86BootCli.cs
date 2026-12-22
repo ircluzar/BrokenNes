@@ -252,7 +252,7 @@ internal static class X86BootCli
                         }
                     }
                     // the stack: 24 dwords
-                    excRing.Enqueue("   stack " + string.Join(" ", Enumerable.Range(0, 24).Select(k => { uint p = Lin(m.Cpu.SegBase[2] + c[4] + (uint)k * 4); return p == 0xffffffff ? "?" : m.Phys32(p).ToString("X8"); })));
+                    excRing.Enqueue("   stack " + string.Join(" ", Enumerable.Range(0, 24).Select(k => { uint p = Lin(m.Cpu.SegBase[2] + m.Cpu.R[4] + (uint)k * 4); return p == 0xffffffff ? "?" : m.Phys32(p).ToString("X8"); })));
                 }
                 excRing.Enqueue($"CR0 {o:X}->{nv:X} at {m.Cpu.SegSel[1]:X4}:{m.Cpu.Ip:X8} EAX {c[0]:X8} EBX {c[3]:X8} ECX {c[1]:X8} EDX {c[2]:X8} ESI {c[6]:X8} EDI {c[7]:X8} EBP {c[5]:X8} ESP {c[4]:X8} cyc {m.Cpu.Cycle}");
                 if (excRing.Count > excKeep) excRing.Dequeue();

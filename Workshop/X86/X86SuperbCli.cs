@@ -158,7 +158,7 @@ internal static class X86SuperbCli
             bool devDiff = Dev && (ba!.N != bb!.N || ba.H != bb.H);
             if (ea != eb || la != lb || devDiff || !sa.AsSpan(0, la).SequenceEqual(sb.AsSpan(0, lb)))
             {
-                Console.WriteLine($"DIFF seed {seed} batch {n} len {len}: {ea} | {eb} ip {a.Ip:X8}/{b.Ip:X8} next {a.NextIp:X8}/{b.NextIp:X8} clock {a.Cycle}/{b.Cycle} cr2 {a.Cr2:X8}/{b.Cr2:X8} exc {a.Excno}/{b.Excno} regs {string.Join(",", a.R.Select(x => x.ToString("X8")))} / {string.Join(",", b.R.Select(x => x.ToString("X8")))} mem {FirstDiff(a.Mem, b.Mem):X}");
+                Console.WriteLine($"DIFF seed {seed} batch {n} len {len}: {ea} | {eb} ip {a.Ip:X8}/{b.Ip:X8} next {a.NextIp:X8}/{b.NextIp:X8} clock {a.Cycle}/{b.Cycle} cr2 {a.Cr2:X8}/{b.Cr2:X8} exc {a.Excno}/{b.Excno} regs {string.Join(",", a.R.ToArray().Select(x => x.ToString("X8")))} / {string.Join(",", b.R.ToArray().Select(x => x.ToString("X8")))} mem {FirstDiff(a.Mem, b.Mem):X}");
                 if (devDiff) Console.WriteLine($"DIFF seed {seed} batch {n}: device accesses {ba!.N}/{bb!.N} hash {ba.H:X16}/{bb.H:X16}");
                 return (false, a);
             }

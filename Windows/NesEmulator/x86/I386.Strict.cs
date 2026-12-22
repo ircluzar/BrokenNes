@@ -61,13 +61,13 @@ public sealed partial class I386
 
     private const uint DR6_BD = 1u << 13, DR6_BS = 1u << 14, DR6_BT = 1u << 15;
 
-    private bool DebugArmed => (Flags & TF) != 0 || (Dr[7] & 0xff) != 0;
+    private bool DebugArmed => (_h.Flags & TF) != 0 || (Dr[7] & 0xff) != 0;
 
     private void StepStrict(int stepcount)
     {
         if (Debug != null && Debug.Stop) return;
         if (InShutdown) return;
-        if ((Flags & IF) != 0 && Intr)
+        if ((_h.Flags & IF) != 0 && Intr)
         {
             Intr = false; Halt = false;
             int no = _bus.AckIrq();
@@ -124,7 +124,7 @@ public sealed partial class I386
         for (; _steps > 0; _steps--)
         {
             uint dr7 = Dr[7];
-            bool rf = (Flags & RF) != 0;
+            bool rf = (_h.Flags & RF) != 0;
             if ((dr7 & 0xff) != 0 && (!rf || Mut("no_rf")))
             {
                 uint lin = SegBase[SEG_CS] + NextIp, hit = 0;
@@ -133,12 +133,12 @@ public sealed partial class I386
                 if (Mut("no_execbp")) hit = 0;
                 if (hit != 0) { Dr[6] = (Dr[6] & ~0xfu) | hit | 0xffff0ff0; Ip = NextIp; Excno = EX_DB; Excerr = 0; _trap = false; StrictDb++; return false; }
             }
-            bool tf = (Flags & TF) != 0;
+            bool tf = (_h.Flags & TF) != 0;
             long isr0 = _isrSeq;
             _dbHit = 0;
             int r = Step1(false);
             if (r == FAIL) return false;
-            if (rf) Flags &= ~RF;
+            if (rf) _h.Flags &= ~RF;
             uint bits = Mut("no_databp") ? 0 : _dbHit;
             if (tf && (_isrSeq == isr0 || Mut("tf_after_int")) && !Mut("no_tf")) bits |= DR6_BS;
             if (bits != 0) { Dr[6] = (Dr[6] & ~0xfu) | bits | 0xffff0ff0; Excno = EX_DB; Excerr = 0; _trap = true; StrictDb++; return false; }
@@ -187,22 +187,22 @@ public sealed partial class I386
 
     private CpuSnap Snap() => new()
     {
-        R = (uint[])R.Clone(), Sel = (uint[])SegSel.Clone(), Base = (uint[])SegBase.Clone(), Lim = (uint[])SegLimit.Clone(), Fl = (uint[])SegFlags.Clone(),
-        Flags = Flags, Ip = Ip, NextIp = NextIp, Cr0 = Cr0, Cr3 = Cr3, Cpl = Cpl, Code16 = Code16, SpMask = SpMask,
+        R = R.ToArray(), Sel = (uint[])SegSel.Clone(), Base = (uint[])SegBase.Clone(), Lim = (uint[])SegLimit.Clone(), Fl = (uint[])SegFlags.Clone(),
+        Flags = _h.Flags, Ip = Ip, NextIp = NextIp, Cr0 = Cr0, Cr3 = Cr3, Cpl = Cpl, Code16 = Code16, SpMask = SpMask,
     };
 
     private void Restore(in CpuSnap s)
     {
-        s.R.CopyTo(R, 0); s.Sel.CopyTo(SegSel, 0); s.Base.CopyTo(SegBase, 0); s.Lim.CopyTo(SegLimit, 0); s.Fl.CopyTo(SegFlags, 0);
-        Flags = s.Flags; Ip = s.Ip; NextIp = s.NextIp; Cr0 = s.Cr0; Cpl = s.Cpl; Code16 = s.Code16; SpMask = s.SpMask;
+        s.R.CopyTo(R); s.Sel.CopyTo(SegSel, 0); s.Base.CopyTo(SegBase, 0); s.Lim.CopyTo(SegLimit, 0); s.Fl.CopyTo(SegFlags, 0);
+        _h.Flags = s.Flags; Ip = s.Ip; NextIp = s.NextIp; Cr0 = s.Cr0; Cpl = s.Cpl; Code16 = s.Code16; SpMask = s.SpMask;
         if (Cr3 != s.Cr3) { Cr3 = s.Cr3; TlbClear(); }
-        SegGen++; _ccMask = 0; _ifLim = true;   // (part 80: CS may have changed)
+        SegGen++; _h.CcMask = 0; _ifLim = true;   // (part 80: CS may have changed)
     }
 
     /// <summary>One delivery attempt; false = it faulted (Excno / Excerr = the new fault) and the CPU is as before the attempt.</summary>
     private bool TryIsr(int no, bool pusherr, int ext)
     {
-        RefreshFlags(); _ccMask = 0;
+        RefreshFlags(); _h.CcMask = 0;
         var s = Snap();
         bool ok;
         try { ok = CallIsr(no, pusherr, ext); }
@@ -218,9 +218,9 @@ public sealed partial class I386
         int first = no;
         for (int guard = 0; guard < 4; guard++)
         {
-            if (fault >= 0 && (Cr0 & 1) != 0 && !(fault == EX_DB && (Dr[6] & 0xf) != 0 && (Dr[6] & DR6_BS) == 0)) Flags |= RF;
+            if (fault >= 0 && (Cr0 & 1) != 0 && !(fault == EX_DB && (Dr[6] & 0xf) != 0 && (Dr[6] & DR6_BS) == 0)) _h.Flags |= RF;
             if (TryIsr(no, pusherr, 1)) return;
-            Flags &= ~RF;
+            _h.Flags &= ~RF;
             int second = Excno;
             ExceptionLog?.Invoke(second, Excerr);
             if (no == EX_DF) { if (Mut("no_shutdown")) Abort("exception 8 delivery failed"); Shutdown(); return; }
@@ -260,7 +260,7 @@ public sealed partial class I386
     private int MovDrStrict(bool write)
     {
         if (!Fetch8(out uint modrm)) return FAIL;
-        if ((Cr0 & 1) != 0 && (Cpl != 0 || (Flags & VM) != 0) && !Mut("no_drcpl")) return K(Throw(EX_GP, 0));
+        if ((Cr0 & 1) != 0 && (Cpl != 0 || (_h.Flags & VM) != 0) && !Mut("no_drcpl")) return K(Throw(EX_GP, 0));
         int reg = (int)((modrm >> 3) & 7), rm = (int)(modrm & 7);
         if (reg == 4 || reg == 5)
         {
@@ -272,9 +272,9 @@ public sealed partial class I386
             Dr[7] &= ~DR6_BD; Dr[6] |= DR6_BD | 0xffff0ff0; StrictDb++;
             return K(Throw0(EX_DB));
         }
-        if (Mut("no_dr6bits")) { if (write) Dr[reg] = R[rm]; else R[rm] = Dr[reg]; return write ? END : OK; }
-        if (!write) { R[rm] = reg == 6 ? Dr[6] | 0xffff0ff0 : reg == 7 ? (Dr[7] & 0xffff23ff) | 0x400 : Dr[reg]; return OK; }
-        uint v = R[rm];
+        if (Mut("no_dr6bits")) { if (write) Dr[reg] = Unsafe.Add(ref _h.R0, rm); else Unsafe.Add(ref _h.R0, rm) = Dr[reg]; return write ? END : OK; }
+        if (!write) { Unsafe.Add(ref _h.R0, rm) = reg == 6 ? Dr[6] | 0xffff0ff0 : reg == 7 ? (Dr[7] & 0xffff23ff) | 0x400 : Dr[reg]; return OK; }
+        uint v = Unsafe.Add(ref _h.R0, rm);
         if (reg == 6) Dr[6] = (v & 0xe00f) | 0xffff0ff0;
         else if (reg == 7) Dr[7] = (v & 0xffff23ff) | 0x400;
         else Dr[reg] = v;
@@ -295,7 +295,7 @@ public sealed partial class I386
     private bool LtrStrict(uint sel)
     {
         sel &= 0xffff;
-        if ((Cr0 & 1) == 0 || (Flags & VM) != 0) return Throw0(EX_UD);
+        if ((Cr0 & 1) == 0 || (_h.Flags & VM) != 0) return Throw0(EX_UD);
         if ((sel & ~3u) == 0) return Throw(EX_GP, 0);
         if ((sel & 4) != 0) return Throw(EX_GP, sel & ~3u);
         if (!ReadDesc(sel, out uint w1, out uint w2)) return false;

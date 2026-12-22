@@ -92,7 +92,7 @@ public sealed partial class I386
         ulong h = 14695981039346656037UL;
         void Add(ulong v) { h = (h ^ v) * 0x9E3779B97F4A7C15UL; h ^= h >> 29; }
         foreach (uint r in R) Add(r);
-        Add(Ip); Add(Flags); Add(Cr0); Add(Cr3); Add((ulong)Cycle); Add(MemSize); Add(SuperB ? 1u : 0u);   // (lists of the two region shapes stay apart)
+        Add(Ip); Add(_h.Flags); Add(Cr0); Add(Cr3); Add((ulong)Cycle); Add(MemSize); Add(SuperB ? 1u : 0u);   // (lists of the two region shapes stay apart)
         var m = MemoryMarshal.Cast<byte, ulong>(Mem.AsSpan(0, (int)MemSize));
         for (int i = 0; i < m.Length; i += 64) Add(m[i]);
         return h;

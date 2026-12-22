@@ -88,12 +88,28 @@ internal static class X86OracleCli
         string st = Arg(args, "--loadstate") ?? throw new ArgumentException("--x86oracle needs --loadstate");
         long total = long.Parse(Arg(args, "--instr") ?? "200000000"); int chunk = int.Parse(Arg(args, "--chunk") ?? "65536"), memEvery = int.Parse(Arg(args, "--memevery") ?? "16");
         bool mutant = args.Contains("--mutant");
+        // --arm A,B (x64 megasprint lane L9; default il,interp = the lockstep below, unchanged): any two of interp | il | x64.
+        // One arm interp: in-process lockstep, A = the other arm (X86_BACKEND is set to it; x64 is REFUSED, exit 64, until L2/L3 land).
+        // il vs x64, a same-arm determinism run, or --trace: each arm runs ALONE in a child process and writes one digest per chunk; the two
+        // traces are compared, and the first differing chunk is replayed per instruction on both (TraceChild / TracePair below).
+        bool armGiven = Arg(args, "--arm") != null;
+        var arms = X86Arms.Parse(args, "il,interp");
+        if (Arg(args, "--armout") != null) return TraceChild(args, arms[0], st, total, chunk, memEvery, mutant);
+        if (arms.Length == 1) throw new ArgumentException("--x86oracle --arm needs two arms (A,B)");
+        if (armGiven)
+        {
+            if (args.Contains("--trace") || arms[0] == arms[1] || (arms[0] != "interp" && arms[1] != "interp")) return TracePair(args, arms);
+            if (arms[0] == "interp") (arms[0], arms[1]) = (arms[1], arms[0]);
+            Environment.SetEnvironmentVariable("X86_BACKEND", arms[0]); Environment.SetEnvironmentVariable("X86_NOJIT", null);
+            if (!I386.ArmAvailable(arms[0], out string armWhy)) return X86Arms.Refuse("x86oracle", armWhy);
+        }
         var log = Arg(args, "--log") is string lp ? new StreamWriter(lp) { AutoFlush = true } : null;
         void Say(string s) { Console.WriteLine("x86oracle: " + s); log?.WriteLine(s); }
         byte[] state = File.ReadAllBytes(st);
         var sw = Stopwatch.StartNew();
         var a = Build(args, state, false); var b = Build(args, state, true);
-        Say($"state {Path.GetFileName(st)} {state.Length >> 20} MB, clock {a.Clock}, chunk {chunk}, total {total}, mutant {mutant}");
+        Say($"state {Path.GetFileName(st)} {state.Length >> 20} MB, clock {a.Clock}, chunk {chunk}, total {total}, mutant {mutant}, arms A {a.Cpu.ArmName} vs B {b.Cpu.ArmName}");
+        if (armGiven && a.Cpu.ArmName != arms[0]) return X86Arms.Refuse("x86oracle", $"arm {arms[0]} REFUSED: machine A runs {a.Cpu.ArmName}");
         if (FullHash(a) != FullHash(b)) { Say("FAIL: the two machines differ right after the load"); return 2; }
         long start = a.Clock, mutAt = start + total / 2; bool mutDone = false;
         byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0;
@@ -118,6 +134,90 @@ internal static class X86OracleCli
         if (I386.JitStats) Say(a.Cpu.JitPipeStat());
         Say($"PASS {a.Clock - start} instructions, {checks} checks, {sw.Elapsed.TotalSeconds:F1} s ({(a.Clock - start) / sw.Elapsed.TotalSeconds / 1e6:F2} M instr/s for the pair)");
         return mutant ? 3 : 0;   // a mutant run that never diverges is a broken net
+    }
+
+    // ---------------- any two arms, each alone in its own process (lane L9) ----------------
+
+    /// <summary>One arm alone: a line per chunk (clock, architectural hash, and every --memevery chunks the RAM + picture hash).
+    /// --finefrom N: chunks before N run silently, then --finecount single instructions, a line each (index, clock, EIP, hash) and, with
+    /// --fineat I, every architectural field before and after instruction I. --mutant: flips a bit of EBX halfway (the parent gives it to arm A only).</summary>
+    private static int TraceChild(string[] args, string arm, string st, long total, int chunk, int memEvery, bool mutant)
+    {
+        int arc = X86Arms.Apply("x86oracle", arm, 0, Environment.GetEnvironmentVariable("X86_JITSTAT") != null); if (arc != 0) return arc;
+        foreach (var kv in (Arg(args, "--armenv") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)) { var p = kv.Split('=', 2); Environment.SetEnvironmentVariable(p[0], p.Length > 1 ? p[1] : "1"); }
+        var m = Build(args, File.ReadAllBytes(st), arm == "interp");
+        if (m.Cpu.ArmName != arm) return X86Arms.Refuse("x86oracle", $"arm {arm} REFUSED: the machine runs {m.Cpu.ArmName}");
+        long fineFrom = long.Parse(Arg(args, "--finefrom") ?? "-1"), fineAt = long.Parse(Arg(args, "--fineat") ?? "-1"); int fineCount = int.Parse(Arg(args, "--finecount") ?? chunk.ToString());
+        using var w = new StreamWriter(Arg(args, "--armout")!);
+        long start = m.Clock, mutAt = start + total / 2; bool mutDone = false; long n = 0;
+        void Mut() { if (mutant && !mutDone && m.Clock >= mutAt) { m.Cpu.R[3] ^= 0x100; mutDone = true; } }
+        while (m.Clock - start < total && m.Stopped == null)
+        {
+            if (n == fineFrom)
+            {
+                m.Batch = 1;
+                for (int i = 0; i < fineCount && m.Stopped == null; i++)
+                {
+                    if (i == fineAt) foreach (var (name, v) in Arch(m)) w.WriteLine($"before {name} {v:X}");
+                    uint ip = m.Cpu.Ip; ulong lin = m.Cpu.SegBase[1] + ip;
+                    if (i == fineAt) w.WriteLine($"bytes {string.Join(" ", Enumerable.Range(0, 12).Select(k => { uint p = Phys(m.Cpu, lin + (ulong)k); return p != 0xffffffffu ? m.Cpu.Mem[p].ToString("X2") : "??"; }))} phys {Phys(m.Cpu, lin):X8} cr3 {m.Cpu.Cr3:X8}");
+                    m.RunClock(1); Mut();
+                    if (i == fineAt) { foreach (var (name, v) in Arch(m)) w.WriteLine($"after {name} {v:X}"); w.WriteLine($"after RAM+VGA {MemHash(m.Cpu.Mem, m.Cpu.MemSize) ^ VHash(m):X16}"); }
+                    else if (fineAt < 0) w.WriteLine($"i {i} clock {m.Clock} eip {ip:X8} arch {ArchHash(m):X16}" + (i % 4096 == 4095 || i == fineCount - 1 ? $" full {FullHash(m):X16}" : ""));
+                }
+                break;
+            }
+            m.RunClock(chunk); Mut(); n++;
+            if (fineFrom < 0) w.WriteLine($"chunk {n} clock {m.Clock} arch {ArchHash(m):X16}" + (n % memEvery == 0 ? $" full {FullHash(m):X16}" : ""));
+        }
+        if (fineFrom < 0)
+        {
+            w.WriteLine($"end clock {m.Clock} full {FullHash(m):X16} stopped {m.Stopped ?? "-"}");
+            w.WriteLine($"# arm {m.Cpu.ArmName}: {m.Clock - start} instructions, compiled regions {m.Cpu.JitCompiled}, {(I386.JitStats ? Cov(m, 0, 0, out _) : "coverage n/a (X86_JITSTAT)")}, declines {m.Cpu.JitDeclines}");
+        }
+        return 0;
+    }
+
+    private static int TracePair(string[] args, string[] arms)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"x86oracle_{Environment.ProcessId}"); Directory.CreateDirectory(dir);
+        try
+        {
+            var pass = new List<string>(); bool mutant = false;
+            for (int i = 0; i < args.Length; i++) { if (args[i] is "--arm" or "--log") { i++; continue; } if (args[i] == "--mutant") { mutant = true; continue; } if (args[i] == "--trace") continue; pass.Add(args[i]); }
+            X86Arms.ChildResult[] Both(string tag, params string[] extra)
+            {
+                var r = new X86Arms.ChildResult[2];
+                System.Threading.Tasks.Parallel.For(0, 2, i => r[i] = X86Arms.RunChild(arms[i], pass.Concat(extra).Concat(new[] { "--arm", arms[i], "--armout", Path.Combine(dir, $"{tag}{i}.txt") }).Concat(i == 0 && mutant ? new[] { "--mutant" } : Array.Empty<string>()), 0, Environment.GetEnvironmentVariable("X86_JITSTAT") != null));
+                return r;
+            }
+            var res = Both("t");
+            for (int i = 0; i < 2; i++)
+            {
+                if (res[i].Rc == X86Arms.RcRefused) { Console.WriteLine(res[i].Out.Trim()); Console.WriteLine($"x86oracle: ARMS {arms[0]} vs {arms[1]}: REFUSED (arm {arms[i]} cannot run in this build); nothing was compared"); return X86Arms.RcRefused; }
+                if (res[i].Rc != 0) { Console.WriteLine($"x86oracle: arm {arms[i]} failed rc {res[i].Rc}: {res[i].Out}"); return 2; }
+            }
+            var ta = File.ReadAllLines(Path.Combine(dir, "t0.txt")); var tb = File.ReadAllLines(Path.Combine(dir, "t1.txt"));
+            int rc = X86Arms.Compare("x86oracle", arms, ta, tb);
+            if (rc == 0) { Console.WriteLine($"x86oracle: {(mutant ? "MUTANT NOT CAUGHT (a broken net)" : "PASS")} trace mode, {ta.Length} lines per arm"); return mutant ? 3 : 0; }
+            // the first chunk that differs, replayed per instruction on both arms
+            var ca = ta.Where(l => l.StartsWith("chunk ")).ToArray(); var cb = tb.Where(l => l.StartsWith("chunk ")).ToArray();
+            int first = 0; while (first < Math.Min(ca.Length, cb.Length) && ca[first] == cb[first]) first++;
+            int from = first; while (from > 0 && !ca[from - 1].Contains(" full ")) from--;   // RAM is only hashed every --memevery chunks: start at the last chunk known equal in full
+            int chunk = int.Parse(Arg(args, "--chunk") ?? "65536"); int count = (first - from + 1) * chunk;
+            Console.WriteLine($"x86oracle: first differing chunk {first + 1}; replaying chunks {from + 1}..{first + 1} per instruction ({count} instructions) on both arms");
+            res = Both("f", "--finefrom", from.ToString(), "--finecount", count.ToString());
+            var fa = File.ReadAllLines(Path.Combine(dir, "f0.txt")); var fb = File.ReadAllLines(Path.Combine(dir, "f1.txt"));
+            int k = 0; while (k < Math.Min(fa.Length, fb.Length) && fa[k] == fb[k]) k++;
+            if (k >= Math.Min(fa.Length, fb.Length)) { Console.WriteLine("x86oracle: no divergence when replayed per instruction (it depends on the batch length / block boundaries: rerun with a smaller --chunk)"); return 4; }
+            Console.WriteLine($"x86oracle: FIRST DIVERGENT INSTRUCTION index {k} of the replay\n    {arms[0],-6} {fa[k]}\n    {arms[1],-6} {fb[k]}");
+            res = Both("d", "--finefrom", from.ToString(), "--finecount", count.ToString(), "--fineat", k.ToString());
+            var da = File.ReadAllLines(Path.Combine(dir, "d0.txt")); var db = File.ReadAllLines(Path.Combine(dir, "d1.txt"));
+            foreach (var l in da.Where(l => l.StartsWith("bytes"))) Console.WriteLine("    " + l);
+            for (int i = 0; i < Math.Min(da.Length, db.Length); i++) if (da[i] != db[i]) Console.WriteLine($"    {arms[0]}: {da[i]}   |   {arms[1]}: {db[i]}");
+            return 1;
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
     private static int Bisect(string[] args, byte[] ckpt, long ckClock, PcMachine a0, PcMachine b0, int chunk, Action<string> Say, Stopwatch sw, long mutAt)

@@ -340,8 +340,8 @@ public sealed partial class I386
             }
             else f = a < b ? CF : a == b ? ZF : 0;
         }
-        Flags = (Flags & ~(CF | PF | AF | ZF | SF | OF)) | f;
-        _ccMask = 0;
+        _h.Flags = (_h.Flags & ~(CF | PF | AF | ZF | SF | OF)) | f;
+        _h.CcMask = 0;
         return true;
     }
     private static bool IsSnan(double d) => double.IsNaN(d) && (BitConverter.DoubleToInt64Bits(d) & 0x0008000000000000L) == 0;
@@ -556,7 +556,7 @@ public sealed partial class I386
 
     // ---- FSTENV / FLDENV / FSAVE / FRSTOR ----
 
-    private bool PmNotV86 => (Cr0 & 1) != 0 && (Flags & VM) == 0;
+    private bool PmNotV86 => (Cr0 & 1) != 0 && (_h.Flags & VM) == 0;
     private int FEnvSize => _opsz16 ? 14 : 28;
 
     private uint FTagWord()
