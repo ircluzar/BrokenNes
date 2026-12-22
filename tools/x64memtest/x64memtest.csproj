@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- x64 megasprint, lane L5 (Mem): runs the lane's directed tests (I386.X64MemSelfTest in Windows/NesEmulator/x86/X64Backend.MemTests.cs)
+       inside a real build, by reflection (the same idea as tools/x64rt):
+         set X86_BACKEND=x64  X86_X64COUNT=1  X86_JITSYNC=1  X86_JITHOT=16
+         dotnet x64memtest.dll <folder>\BrokenNes.Workshop.dll [only=<name part>] [verbose]
+       Exit code = failed tests; 90 = wrong environment; 99 = the test is not in that build. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>X64MemTest</RootNamespace>
+    <AssemblyName>x64memtest</AssemblyName>
+  </PropertyGroup>
+</Project>
