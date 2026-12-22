@@ -8,32 +8,36 @@
 // took 0 chains, made 7.5 times as many block runs as the IL back end (which links under a limit), and still paid for publishing.
 //
 // X86_X64DOS names (comma list; "all" = the parts that won their timed A/B, see the report; "every" = all of them):
-//   lim    CHAINS AND LINKS UNDER A CS LIMIT. What Exec1 tests before it runs a block from the instruction at Ip (Step1 with
-//          X86_ACCFIXMASK part 80, the default): the fetch page of Ip must not run past the CS limit (LimPage: Ip + the bytes left
-//          on its linear page <= limit; then no instruction that starts on the page 16+ bytes before its end can reach the limit,
-//          so no fetch on it can fault and LimNear is false as well). The rule here:
+//   lim    CHAINS AND LINKS UNDER A CS LIMIT. A chain must not skip a test Exec1 makes before it runs a block from the target.
+//          Which tests Exec1's fetch makes of the CS limit depends on X86_ACCFIXMASK (I386.cs: Step1, Peek8, LimNear, LimPage):
+//          PLAIN (no part 10, no part 80: the default mask 2F / 12F). On the cached fetch page Step1 tests nothing of the limit
+//            (the fast fetch path; a block runs from any address 16+ bytes before the page's end). For another page Peek8
+//            translates CS:Ip for one byte: Ip > limit raises #GP; then the page is cached and a block may run. So:
+//            - a chain to the SAME page needs no limit test at all (the interpreter makes none);
+//            - a chain to ANOTHER page (level 2) tests Ip <= SegLimit[CS] in native code (DosCrossLimit), beside the TLB tag
+//              test lane Flow already makes for the same Peek8; a miss leaves to the dispatcher (counted) and Peek8 raises
+//              the fault.
+//          PART 80 (opt-in, X86_ACCFIXMASK=AF / 1AF). Step1 runs a block only from a page that ends inside the limit (LimPage:
+//            Ip + the bytes left on its linear page <= limit; then LimNear is false for every block start on it). So:
 //            THE INVARIANT OF A NATIVE RUN: the page native code is running on ends inside the CS limit.
-//          - It holds at the dispatcher's entry: Exec1 (Step1), the IL's JExitLink and lane S4-link's re-dispatch all test LimPage
-//            before they call Run; FlowChainEnter tests it once more on the live state (DosLimOk) and keeps chaining off for the
-//            run when it does not hold (counted; never reached today: a defensive test).
-//          - A chain to the SAME page keeps it (same page, same CS: the segment registers do not change inside native code).
-//          - A chain to ANOTHER page (level 2) tests it for the target's page in native code, right where the linear address is
-//            formed (DosCrossLimit: Ip + (4095 - (la & 4095)) <= SegLimit[CS], 64-bit so that an Ip near 4 GB fails); a miss
-//            leaves to the dispatcher as any chain miss does (counted), and Exec1 then does what it always did: interprets the
-//            page instruction by instruction and raises #GP where the limit is crossed.
-//          - Lane S4-link's C# lookup (LinkFind) tests the same for its target (DosLimFind), for the cached page and another page.
-//          - After a helper the chain state is kept only while the segment registers are the ones of the entry (SegGen: every
-//            real change of a segment register moves it); after an interpreter step lane S4-link's resume tests the page again.
-//          So "the limit is checked in the chain" for another page and "is part of what the run was entered under" for the same
-//          page. Faults are the interpreter's own: native code never raises one, it leaves before the instruction.
-//          Needs X86_ACCFIXMASK part 80 (the default): without it the interpreter's own limit tests are different ones, and
-//          `lim` is REFUSED (loud) and chaining stays off under a limit, as before.
+//            - It holds at the dispatcher's entry: Exec1, the IL's JExitLink and lane S4-link's re-dispatch test LimPage
+//              before they call Run; FlowChainEnter tests it once more on the live state (DosLimOk) and keeps chaining off
+//              for the run when it does not hold (counted; not reached today: a defensive test).
+//            - A chain to the SAME page keeps it (same page, same CS: segment registers do not change inside native code).
+//            - A chain to ANOTHER page tests it for the target's page in native code (DosCrossLimit: Ip + (4095 - (la & 4095))
+//              <= SegLimit[CS], in 64 bits so that an Ip near 4 GB fails).
+//          BOTH: lane S4-link's C# lookup (LinkFind) makes the same test for its target (DosLimFind). After a helper the chain
+//          state is kept only while the segment registers are the ones of the entry (SegGen: every real change of a segment
+//          register moves it); after an interpreter step lane S4-link's resume tests again on the live state. Faults are the
+//          interpreter's own: native code never raises one, it leaves before the instruction.
+//          Part 10 without part 80 (opt-in, never a default) is not analysed: `lim` is then REFUSED (loud) and chaining stays
+//          off under a limit, as before.
 //   skip   WHERE CHAINING IS OFF FOR A RUN, PAY NOTHING: FlowChainEnter then publishes nothing and sets no TLB tag (the entry
 //          could only be reached by a chain, and no chain is taken under that CS). Without `lim` that is every run under a limit.
 //   sizes  (a tool, no change of code: X86_X64DOS=sizes) machine-code bytes per instruction kind at compile time, printed at exit.
 //
 // PLANTED MUTANTS (tests only): X86_X64DOSMUT=<name> removes ONE test: lim-cross (the native limit test of a chain to another
-// page), lim-find (the C# lookup's), lim-enter (the entry's), lim-gen (the SegGen test after a helper). Each must be caught by
+// page), lim-find (the C# lookup's), lim-enter (the entry's, part 80 only), lim-gen (the SegGen test after a helper). Each must be caught by
 // --x86link test (programs cslim, cslimj) or --x86armfuzz; the report says which are (lim-enter and lim-gen guard states that
 // today's dispatcher cannot produce).
 
@@ -71,7 +75,7 @@ public sealed unsafe partial class I386
             {
                 if (!Has("lim")) return false;
                 if (FlowChain == 0) { Console.Error.WriteLine("x86 x64 backend: X86_X64DOS=lim REFUSED: it needs lane Flow's table (X86_X64CHAIN=1 or 2); `lim` stays OFF in this process"); return false; }
-                if (!AccLimX) { Console.Error.WriteLine("x86 x64 backend: X86_X64DOS=lim REFUSED: X86_ACCFIXMASK has no part 80 (the interpreter's page test of the CS limit); chaining stays OFF under a CS limit in this process"); return false; }
+                if (AccLim && !AccLimX) { Console.Error.WriteLine("x86 x64 backend: X86_X64DOS=lim REFUSED: X86_ACCFIXMASK has part 10 without part 80 (not analysed); chaining stays OFF under a CS limit in this process"); return false; }
                 return true;
             }
             private static bool Say()
@@ -97,7 +101,7 @@ public sealed unsafe partial class I386
         internal static bool DosLimOk(I386 cpu, uint ip)
         {
             if (!DosCfg.Lim) return false;
-            if (cpu.LimPageX(ip, cpu.SegBase[SEG_CS] + ip) && !DosCfg.MEnter) { DosN[DnLimOff]++; return false; }
+            if (AccLimX && cpu.LimPageX(ip, cpu.SegBase[SEG_CS] + ip) && !DosCfg.MEnter) { DosN[DnLimOff]++; return false; }   // (plain mask: Step1 tests nothing on the cached page)
             cpu._dosSegGen = cpu.SegGen; DosN[DnLimOn]++;
             return true;
         }
@@ -117,7 +121,10 @@ public sealed unsafe partial class I386
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool DosLimFind(I386 cpu, uint nextIp, uint la)
         {
-            if (cpu.SegLimit[SEG_CS] == 0xffffffffu || !cpu.LimPageX(nextIp, la) || DosCfg.MFind) return false;
+            uint lim = cpu.SegLimit[SEG_CS];
+            if (lim == 0xffffffffu || DosCfg.MFind) return false;
+            if (AccLimX) { if (!cpu.LimPageX(nextIp, la)) return false; }
+            else if (((ulong)la ^ cpu._ifLaddr) < 4096 - 16 || nextIp <= lim) return false;      // (plain mask: the cached page: no test; another page: Peek8's one byte)
             DosN[DnFindMiss]++; return true;
         }
 
@@ -155,11 +162,18 @@ public sealed unsafe partial class I386
         internal sealed partial class Ctx
         {
             /// <summary>EMITTER HOOK (FlowLeaveDynOrSites, a chain to another page; X86_X64DOS=lim): T3 = the target's linear address,
-            /// <paramref name="nextIp"/> its Ip. Jumps to <paramref name="miss"/> when the target's page runs past the CS limit:
-            /// Ip + (4095 - (la &amp; 4095)) &gt; SegLimit[CS], in 64 bits (as LimPageX). Clobbers T1, T2 and the host flags.</summary>
+            /// <paramref name="nextIp"/> its Ip. Jumps to <paramref name="miss"/> when Exec1 would not run a block there for the CS
+            /// limit: plain mask: Ip &gt; SegLimit[CS] (Peek8's one-byte test); part 80: the target's page runs past the limit,
+            /// Ip + (4095 - (la &amp; 4095)) &gt; SegLimit[CS] in 64 bits (as LimPageX). Clobbers T1, T2 and the host flags.</summary>
             internal void DosCrossLimit(X64R nextIp, int miss)
             {
                 if (DosCfg.MCross) return;
+                if (!AccLimX)
+                {
+                    A.MovRI64(T2, FlowCsLimitAt(Cpu!));
+                    A.AluRM(X64Alu.Cmp, 4, nextIp, new X64M(T2)); A.Jcc(X64Cc.A, miss);
+                    return;
+                }
                 A.MovRR(4, T1, T3); A.AluRI(X64Alu.Or, 4, T1, 4095); A.AluRR(X64Alu.Sub, 4, T1, T3);    // the bytes left on the page after la
                 A.MovRR(4, T2, nextIp); A.AluRR(X64Alu.Add, 8, T1, T2);                                    // the Ip of the page's last byte (64 bits)
                 A.MovRI64(T2, FlowCsLimitAt(Cpu!)); A.MovRM(4, T2, new X64M(T2));
