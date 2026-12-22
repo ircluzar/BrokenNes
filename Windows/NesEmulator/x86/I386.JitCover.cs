@@ -136,7 +136,10 @@ public sealed partial class I386
     // ---------------------------------------------------------------------------------------------------------------- X86_X64DEMOTE
     private static readonly int CvDemoteMin = int.TryParse(Environment.GetEnvironmentVariable("X86_X64DEMOTE"), out int dm) && dm > 0 ? Math.Min(dm, 64) : 0;
     private static readonly bool CvDemoteOn = CvDemoteMin > 0;
-    private static readonly int CvDemoteRuns = int.TryParse(Environment.GetEnvironmentVariable("X86_X64DEMOTERUNS"), out int dr) && dr > 0 ? dr : 4096;
+    /// <summary>X86_X64DEMOTEAGAIN=1 (default off): a region that passed is judged again over its next X86_X64DEMOTERUNS runs, for ever
+    /// (a region can stop paying later: another caller, a segment specialisation that no longer holds).</summary>
+    private static readonly bool CvDemoteAgain = Environment.GetEnvironmentVariable("X86_X64DEMOTEAGAIN") == "1";
+    private static readonly int CvDemoteRuns = int.TryParse(Environment.GetEnvironmentVariable("X86_X64DEMOTERUNS"), out int dr) && dr > 0 ? Math.Clamp(dr, 16, 16384) : 4096;
     /// <summary>X86_X64DEMOTE: regions judged, regions given back to the interpreter, their guest instructions, table entries cleared.</summary>
     public long CvJudged, CvDemoted, CvDemotedInstrs, CvDemotedEntries;
     private static I386? _cvDemCpu;
@@ -163,11 +166,13 @@ public sealed partial class I386
         long s0 = _steps;
         int rc = PcMachine.TimeProbe ? JitRunTimed(code, k) : !JitRunSlow ? (Flat ? JitFlatRun(code, k) : JRun(code, k)) : JitStats ? JitRunCounted(code, k) : JitRunCensus(code, k);
         if (CvMut == 2 && rc == OK && ++_cvMutN == 1000) { _h.R0 ^= 0x100; Console.Error.WriteLine("x86 demote: *** X86_X64CVMUT=2: planted error made (EAX bit 8 flipped) ***"); }
-        if (rc == OK) code.CvRet += (int)Math.Min(1 << 20, s0 - _steps + 1);   // (as JitRunCounted counts Retired; a declined entry retired nothing)
+        if (rc == OK) code.CvRet += (int)Math.Min(1 << 16, s0 - _steps + 1);   // (as JitRunCounted counts Retired; a declined entry retired nothing)
         if (++code.CvRuns < CvDemoteRuns) return rc;
-        code.CvDone = true; CvJudged++;
+        CvJudged++;
+        bool pays = ((long)code.CvRet >= (long)CvDemoteMin * code.CvRuns) != (CvMut == 5);
+        if (pays && CvDemoteAgain) { code.CvRuns = 0; code.CvRet = 0; } else code.CvDone = true;
         if (_cvDemCpu == null) { _cvDemCpu = this; AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(_cvDemCpu?.CvDemoteReport()); } catch (Exception) { } }; }
-        if (((long)code.CvRet >= (long)CvDemoteMin * code.CvRuns) != (CvMut == 5)) return rc;
+        if (pays) return rc;
         CvDemoted++; CvDemotedInstrs += code.Count;
         code.CvRuns = -1;   // (given back: CvVeto reads it)
         foreach (uint pa in code.Addrs)
