@@ -310,7 +310,8 @@ public sealed unsafe partial class I386
             // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
             // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
             Func<string> core = FormSummary;
-            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary();
+            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + Environment.NewLine + HardSummary();   // W3-S6 (+ HardSummary)
+            if (rt != null && HardFull == 2) rt.Arena.Fit = true;   // W3-S6
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file
@@ -781,6 +782,7 @@ public sealed unsafe partial class I386
                 var bi = new BlockInfo { R = r, Spec = r.Spec != null && r.Spec.Mask != 0 ? r.Spec : null, Entry = new int[n], IpRel = new uint[n], NextRel = new uint[n], Cost = c.Cost, Bytes = size };
                 for (int k = 0; k < n; k++) { bi.IpRel[k] = r.Pas[k] + c.D[k]; bi.NextRel[k] = r.Pas[k] + r.Ins[k].Len + c.D[k]; }
                 nint at = _rt!.Install(a, out string? err);
+                if (at == 0 && err == "arena full" && HardArenaFull(r, out code)) return true;   // W3-S6 (counted, LOUD; X86_X64FULL=interp / flush: a declining block instead of IL)
                 if (at == 0) { why = err == "arena full" ? JitDecline.ArenaFull : JitDecline.Error; X64Rt.Count(err == "arena full" ? "arena-full" : "install-error"); if (why == JitDecline.Error && Interlocked.Increment(ref _installErrors) <= 8) Console.Error.WriteLine($"x86 x64 backend: install of region {r.Start:X8} failed: {err}"); return false; }
                 bi.Native = at;
                 int* tab = (int*)at;
@@ -825,10 +827,12 @@ public sealed unsafe partial class I386
         /// </summary>
         public int Run(I386 cpu, in JitBlockCode code, int entry)
         {
+            if (HardFlushDue && cpu != null) HardFlush(cpu);   // W3-S6 (X86_X64FULL=flush; off: a constant false)
             var blocks = _blocks; int slot = (int)code.Handle;
             BlockInfo? bi = (uint)slot < (uint)blocks.Length ? blocks[slot] : null;
             if (bi == null || bi.Native != code.Native || (uint)entry >= (uint)bi.Entry.Length)   // (Native: the slot was given to another block since)
             {
+                if (HardFull != 0 && HardDeclineRun(in code, entry)) return JIT_DECLINE;   // W3-S6 (a region that did not fit: interpreted, counted)
                 if (entry != -1) { RunsBadEntry++; X64Rt.Count("run-bad-entry"); }   // (-1 = "compile only" for the IL backend: nothing to do here)
                 return JIT_DECLINE;
             }
@@ -871,7 +875,7 @@ public sealed unsafe partial class I386
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
                         long cyc = *(long*)(h + XCycle); int st = *(int*)(h + XSteps);
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
-                        int r = cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
+                        int r = HardDevMut != 0 ? HardDevStep(cpu, ipd + (uint)rec.Arg0, cyc, st) /* W3-S6 */ : cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
                         return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
                     }
                     case XC_HELPER:
@@ -879,7 +883,7 @@ public sealed unsafe partial class I386
                         int k = (int)(rec.Arg1 & 0xffff), id = (int)(rec.Arg1 >> 16) & 0xff;
                         RunHelpers++;
                         long cyc = *(long*)(h + XCycle) + bi.Cost[k]; int st = *(int*)(h + XSteps);
-                        int r = ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc);
+                        int r = HardDevMut != 0 ? HardDevHelper(_helpers[id], cpu, bi, k, ref cyc) /* W3-S6 */ : ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc);
                         if (r == HFail) { RunHelperFails++; cpu.Ip = ipd + bi.IpRel[k]; cpu.Cycle = cyc; cpu._steps = st; return FAIL; }   // (JExitFail)
                         st--;
                         if (r != HOk || st <= 0)
