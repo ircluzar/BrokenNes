@@ -108,9 +108,13 @@ public sealed partial class I386
     /// <remarks>Default ON (round 4, DIAMOND 6 interleaved rounds: AoE -1.8%, StarCraft -0.1% (noise), hashes identical); X86_M7LO=0 = the old form.</remarks>
     /// <summary>X86_ACCFIX=1 (x86r-accuracy, default off): 386EX-measured corner cases from SingleStepTests (rotate OF at count = k*width, 16-bit SHLD/SHRD count 17-31, ...).</summary>
     internal static readonly bool AccFix = Environment.GetEnvironmentVariable("X86_ACCFIX") != "0";   // default ON since x86c-accuracy (X86_ACCFIX=0 = the old behaviour)
-    /// <summary>X86_ACCFIXMASK (hex, default AF since x86r5-cslimit = 2F + 80; X86_ACCFIXMASK=2F = the old default): which X86_ACCFIX parts - 40 IDIV byte negative-overflow alias (opt-in), 20 m16:16 pair wraps at 64 KB, 1 rotates, 2 SHLD/SHRD 16-bit, 4 #UD forms, 8 byte SHL/SHR CF, 10 CS-limit fetch cache (opt-in: it changes the AoE 300-frame savestate, cause not yet proven benign), 80 CS-limit check at the boundary only (x86r4-pushesp: the timing-keeping form of 10, see LimNear; default ON since x86r5-cslimit with the per-page flag _ifLim).</summary>
-    private static readonly int AccMask = AccFix ? Convert.ToInt32(Environment.GetEnvironmentVariable("X86_ACCFIXMASK") ?? "2F", 16) : 0;
-    internal static readonly bool AccRot = (AccMask & 1) != 0, AccShd = (AccMask & 2) != 0, AccUd = (AccMask & 4) != 0, AccShb = (AccMask & 8) != 0, AccLim = (AccMask & 0x10) != 0, AccWrp = (AccMask & 0x20) != 0, AccIdv = (AccMask & 0x40) != 0, AccLimX = (AccMask & 0x80) != 0;
+    /// <summary>X86_ACCFIXMASK (hex, default 12F; AF / 1AF = with part 80, opt-in: d85a0b80): which X86_ACCFIX parts - 40 IDIV byte negative-overflow alias (opt-in), 20 m16:16 pair wraps at 64 KB, 1 rotates, 2 SHLD/SHRD 16-bit, 4 #UD forms, 8 byte SHL/SHR CF, 10 CS-limit fetch cache (opt-in: it changes the AoE 300-frame savestate, cause not yet proven benign), 80 CS-limit check at the boundary only (x86r4-pushesp: the timing-keeping form of 10, see LimNear; opt-in, with the per-page flag _ifLim),
+    /// 100 a SIB byte with no index and a scale other than 0 scales the BASE register (i386 models only, Gen 3: 386EX hardware, the SingleStepTests README "Undefined Behavior"
+    /// and about 30 tests in each 67-prefixed file; x86-reffix. X86_ACCFIXMASK=2F = without it).</summary>
+    private static readonly int AccMask = AccFix ? Convert.ToInt32(Environment.GetEnvironmentVariable("X86_ACCFIXMASK") ?? "12F", 16) : 0;
+    internal static readonly bool AccRot = (AccMask & 1) != 0, AccShd = (AccMask & 2) != 0, AccUd = (AccMask & 4) != 0, AccShb = (AccMask & 8) != 0, AccLim = (AccMask & 0x10) != 0, AccWrp = (AccMask & 0x20) != 0, AccIdv = (AccMask & 0x40) != 0, AccLimX = (AccMask & 0x80) != 0, AccSib = (AccMask & 0x100) != 0;
+    /// <summary>X86_ACCFIX part 100 on this CPU (an i386: Gen 3): see <see cref="Modsib32"/>; the decode cache leaves those forms to the interpreter.</summary>
+    private readonly bool _sibBase;
     internal static readonly bool M7Lo = Environment.GetEnvironmentVariable("X86_M7LO") != "0";
     private void TagClear(int e) { for (int h = 0; h < 8; h++) _tlbTag[e + h * TlbSize] = 0xffffffff; }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -148,6 +152,7 @@ public sealed partial class I386
         _hasFpu = !_legacy && model.Fpu; _has486 = !_legacy && model.Ops486; _hasCpuid = !_legacy && model.Cpuid;
         _has586 = !_legacy && model.Ops586; _hasMmx = !_legacy && model.Mmx; _has686 = !_legacy && model.Ops686; _hasSse = !_legacy && model.Sse;
         _old = model.Pre386; _is8086 = _old && gen == 1; _is286 = _old && gen == 2;
+        _sibBase = AccSib && gen == 3;
         _pfx = _old ? OldPrefix : IsPrefix;
         _oldOp = _old ? OldOpTable(model) : null;
         _pqLen = _old && Environment.GetEnvironmentVariable("X86_NOPQ") != "1" ? (model.Bus8 ? 4 : 6) : 0; _pq = _pqLen > 0 ? new byte[8] : null;   // I386.Queue.cs
@@ -802,6 +807,7 @@ public sealed partial class I386
             }
             int i = (int)((sib >> 3) & 7);
             if (i != 4) addr += R[i] << (int)(sib >> 6);
+            else if (sib >= 0x40 && _sibBase && !(b == 5 && mod == 0)) addr <<= (int)(sib >> 6);   // X86_ACCFIX part 100: no index, scale 1-3: the i386 scales the base
         }
         else if (rm == 5 && mod == 0) { if (!Fetch32(out addr)) return false; }
         else
