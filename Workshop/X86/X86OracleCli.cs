@@ -48,8 +48,9 @@ internal static class X86OracleCli
         return h;
     }
 
-    /// <summary>Architectural fields, name + value (lazy flags materialised: the two arms may keep them lazy differently).</summary>
-    private static List<(string, ulong)> Arch(PcMachine m)
+    /// <summary>--compare old: the fields the oracle compared before lane ORC2 (kept to show what the wide list adds; it folds the lazy flags INTO both machines).</summary>
+    private static bool _old;
+    private static List<(string, ulong)> ArchOld(PcMachine m)
     {
         var c = m.Cpu; var l = new List<(string, ulong)>(48);
         string[] rn = { "EAX", "ECX", "EDX", "EBX", "ESP", "EBP", "ESI", "EDI" };
@@ -59,6 +60,54 @@ internal static class X86OracleCli
         l.Add(("CR0", c.Cr0)); l.Add(("CR2", c.Cr2)); l.Add(("CR3", c.Cr3)); l.Add(("CYCLE", (ulong)c.Cycle)); l.Add(("CLOCK", (ulong)m.Clock));
         return l;
     }
+
+    /// <summary>The CPU fields compared after every chunk (lane ORC2: I386.OracleFields = every field of the CPU's save block by name, the x87 / MMX /
+    /// SSE registers, control words, CR4, DR and MSRs included; lazy flags folded in WITHOUT touching either machine) + the machine clock.</summary>
+    private static List<(string, ulong)> Arch(PcMachine m)
+    {
+        if (_old) return ArchOld(m);
+        var l = m.Cpu.OracleFields(); l.Add(("CLOCK", (ulong)m.Clock));
+        return l;
+    }
+
+    // ---------------- the whole machine through its save state (lane ORC2) ----------------
+
+    /// <summary>Where the device blocks start in a save state: "PC83" + version (8), the CPU's fixed block, the RAM size, RAM, the model block.
+    /// Checked against the real bytes at every start: a layout this tool does not know is refused, never guessed.</summary>
+    private static int DevOfs(PcMachine m, byte[] st, out string? bad)
+    {
+        var c = m.Cpu; bad = null;
+        long at = 8 + I386.OracleCpuFixed;
+        if (st.Length < at + 4 || BitConverter.ToUInt32(st, (int)at) != c.MemSize) { bad = $"the RAM size field is not at byte {at} of the save state (the CPU's save block changed: update I386.OracleFields and OracleCpuFixed)"; return -1; }
+        if (BitConverter.ToUInt32(st, 8) != c.R[0] || BitConverter.ToInt64(st, 8 + 242) != c.Cycle) { bad = "EAX / CYCLE are not where the CPU's save block had them"; return -1; }
+        at += 4 + c.MemSize; byte[] model = c.ArmModel();
+        if (st.Length < at + model.Length || !st.AsSpan((int)at, model.Length).SequenceEqual(model)) { bad = $"the model block is not at byte {at} of the save state"; return -1; }
+        return checked((int)(at + model.Length));
+    }
+
+    /// <summary>Two save states by rule R4: whole = byte for byte the same; else the header, the CPU's fixed block with the lazy-flag bytes masked and
+    /// every byte from the device blocks on must be the same (RAM and the model block have their own hashes and fields).</summary>
+    private static bool StateEq(byte[] sa, byte[] sb, int devOfs, out bool whole, out string why)
+    {
+        why = ""; whole = sa.AsSpan().SequenceEqual(sb);
+        if (whole) return true;
+        if (!sa.AsSpan(0, 8).SequenceEqual(sb.AsSpan(0, 8))) { why = "save state header differs"; return false; }
+        int f = 8, n = I386.OracleCpuFixed;
+        for (int i = 0; i < n; i++)
+        {
+            if (i >= I386.OracleCpuFlagsAt && i < I386.OracleCpuFlagsAt + 4) continue;
+            if (i >= I386.OracleCpuLazyAt && i < I386.OracleCpuLazyAt + I386.OracleCpuLazyLen) continue;
+            if (sa[f + i] != sb[f + i]) { why = $"CPU save block byte {i} differs"; return false; }
+        }
+        var da = sa.AsSpan(devOfs); var db = sb.AsSpan(devOfs);
+        if (da.SequenceEqual(db)) return true;
+        int first = -1, cnt = 0, lim = Math.Min(da.Length, db.Length), last = -1;
+        for (int i = 0; i < lim; i++) if (da[i] != db[i]) { if (first < 0) first = i; last = i; cnt++; }
+        why = $"DEVICE STATE differs: save state lengths {sa.Length} / {sb.Length}, {cnt} bytes differ after the CPU block, first at device byte {first} (state byte {devOfs + first}), last at {last}"
+            + (first >= 0 ? $"; A {Convert.ToHexString(da.Slice(first, Math.Min(16, lim - first)))} B {Convert.ToHexString(db.Slice(first, Math.Min(16, lim - first)))}" : "");
+        return false;
+    }
+
     private static ulong ArchHash(PcMachine m) { ulong h = 14695981039346656037UL; foreach (var (_, v) in Arch(m)) { h = Fnv(h, (uint)v); h = Fnv(h, (uint)(v >> 32)); } return h; }
     private static ulong FullHash(PcMachine m) => ArchHash(m) ^ MemHash(m.Cpu.Mem, m.Cpu.MemSize) * 31 ^ VHash(m);
 
@@ -83,11 +132,103 @@ internal static class X86OracleCli
 
     private static ulong VHash(PcMachine m) => MemHash(m.Vga.Ram, (uint)m.Vga.Ram.Length);
 
+    // ---------------- planted errors (lane ORC2) ----------------
+
+    private const string MutKinds = "ebx (the old one: EBX bit 8 between two chunks) | alu | flag | x87 | store (each made by ONE compiled block at its --mutn'th run) | codemark (a compiled immediate rewritten without the code-write mark) | codemark-ctl (the same with the mark: must PASS) | dev (a CMOS RAM byte: device state only) | state:NAME (NAME = one of I386.OracleStateMutants, between two chunks)";
+    private static string? MutKind(string[] args)
+    {
+        int i = Array.IndexOf(args, "--mutant"); if (i < 0) return null;
+        return i + 1 < args.Length && !args[i + 1].StartsWith("--") ? args[i + 1].ToLowerInvariant() : "ebx";
+    }
+
+    private sealed class Mutant
+    {
+        public string Kind = "ebx"; public long At; public bool Done, Armed, Said; public I386.OracleMut Blk = new(); public long EditClock = -1, DoneClock = -1;
+        public bool InBlock => Kind is "alu" or "flag" or "x87" or "store";
+        public bool CodeMark => Kind is "codemark" or "codemark-ctl";
+        public bool Boundary => !InBlock && !CodeMark;
+    }
+
+    private static bool MutBoundary(Mutant mu, PcMachine a)
+    {
+        if (mu.Kind == "ebx") { a.Cpu.R[3] ^= 0x100; return true; }
+        if (mu.Kind == "dev") { a.Cmos.Ram[0x7e] ^= 1; return true; }
+        return mu.Kind.StartsWith("state:") && a.Cpu.OracleMutState(mu.Kind.Substring(6));
+    }
+    private static void MutEdit(Mutant mu, PcMachine a, PcMachine b)
+    {
+        a.Cpu.OracleStaleCode(mu.Blk, marked: mu.Kind == "codemark-ctl");   // machine A: without the mark (the planted error), or with it (the control)
+        b.Cpu.OracleStaleCode(mu.Blk, marked: true);                         // machine B: the guest's RAM changes the same way, properly marked
+    }
+
+    /// <summary>After both machines ran a chunk (first pass) or a step (replay): make / arm / report the planted error.</summary>
+    private static void MutStep(Mutant? mu, PcMachine a, PcMachine b, Action<string>? Say, bool replay)
+    {
+        if (mu == null) return;
+        if (mu.Boundary)
+        {
+            if (!mu.Done && a.Clock >= mu.At)
+            {
+                mu.Done = true; bool ok = MutBoundary(mu, a);
+                if (!replay) { mu.DoneClock = a.Clock; Say?.Invoke(ok ? $"mutant {mu.Kind}: made on machine A between two chunks at clock {a.Clock}" : $"mutant {mu.Kind}: this CPU model has no such state: NOTHING was changed"); }
+            }
+            return;
+        }
+        if (replay)
+        {
+            if (mu.CodeMark && !mu.Done && mu.EditClock >= 0 && a.Clock >= mu.EditClock) { mu.Done = true; MutEdit(mu, a, b); }
+            return;
+        }
+        if (!mu.Armed && a.Clock >= mu.At)
+        {
+            mu.Armed = true; mu.Blk.Kind = mu.CodeMark ? "codemark" : mu.Kind;
+            int n = a.Cpu.OracleMutArm(mu.Blk);
+            Say?.Invoke($"mutant {mu.Kind}: armed at clock {a.Clock}: {n} compiled blocks of machine A ({a.Cpu.ArmName}) wrapped; the first block that reaches run {mu.Blk.N} and meets the condition makes the error, once");
+            return;
+        }
+        if (!mu.Armed || mu.Said) return;
+        if (mu.InBlock && mu.Blk.Fired)
+        {
+            mu.Said = true; mu.DoneClock = a.Clock; a.Cpu.OracleMutDisarm(mu.Blk, keepTarget: true);
+            Say?.Invoke($"mutant {mu.Kind}: MADE inside the chunk ending at clock {a.Clock} by block {mu.Blk.BlockStart:X8} ({mu.Blk.BlockAddrs.Length} instructions, {(mu.Blk.BlockNative ? "x64 native" : "il")}) at its run {mu.Blk.RunAtFire}: entered at cycle {mu.Blk.EntryCycle} IP {mu.Blk.EntryIp:X8}, left at cycle {mu.Blk.ExitCycle} next EIP {mu.Blk.ExitIp:X8}; {mu.Blk.What}");
+        }
+        else if (mu.CodeMark && mu.Blk.BlockAddrs.Length != 0)
+        {
+            mu.Said = true;
+            if (!a.Cpu.OracleStalePick(mu.Blk)) { Say?.Invoke($"mutant {mu.Kind}: block {mu.Blk.BlockStart:X8} has no immediate left to rewrite: NOTHING was changed"); a.Cpu.OracleMutDisarm(mu.Blk, false); return; }
+            byte was = a.Cpu.Mem[mu.Blk.EditAddr];
+            MutEdit(mu, a, b); mu.EditClock = mu.DoneClock = a.Clock; mu.Done = true;
+            a.Cpu.OracleMutDisarm(mu.Blk, keepTarget: false);
+            Say?.Invoke($"mutant {mu.Kind}: at clock {a.Clock} the immediate of the instruction at RAM {mu.Blk.EditInstr:X8} (opcode {a.Cpu.Mem[mu.Blk.EditInstr]:X2}) in compiled block {mu.Blk.BlockStart:X8} ({mu.Blk.BlockAddrs.Length} instructions, run {mu.Blk.N} times since armed) was rewritten on BOTH machines: RAM {mu.Blk.EditAddr:X8} {was:X2} -> {a.Cpu.Mem[mu.Blk.EditAddr]:X2}; machine A {(mu.Kind == "codemark" ? "WITHOUT the code-write mark (its compiled block is stale)" : "with the code-write mark (control)")}");
+        }
+    }
+
+    /// <summary>A replay starts from a checkpoint: put the planted error back into its "not made yet" state (or, for a checkpoint taken after a
+    /// code rewrite, make machine A's block stale again: the load made every block compare its bytes).</summary>
+    private static bool MutReplayStart(Mutant? mu, PcMachine a, long ckClock, Action<string> Say)
+    {
+        if (mu == null) return true;
+        if (mu.Boundary) { mu.Done = mu.DoneClock >= 0 && ckClock >= mu.DoneClock; return true; }
+        if (mu.CodeMark)
+        {
+            if (mu.EditClock < 0) return true;
+            mu.Done = ckClock >= mu.EditClock;
+            if (mu.Done && mu.Kind == "codemark" && !a.Cpu.OracleRestale(mu.Blk)) { Say("  the stale block is no longer installed on machine A: this replay cannot make the error again"); return false; }
+            return true;
+        }
+        if (!mu.Blk.Fired && mu.Blk.Fires == 0) return true;
+        if (!a.Cpu.OracleMutRearm(mu.Blk)) { Say($"  block {mu.Blk.BlockStart:X8} lost its wrapper (compiled again): this replay cannot make the error again"); return false; }
+        return true;
+    }
+
     public static int Run(string[] args)
     {
         string st = Arg(args, "--loadstate") ?? throw new ArgumentException("--x86oracle needs --loadstate");
         long total = long.Parse(Arg(args, "--instr") ?? "200000000"); int chunk = int.Parse(Arg(args, "--chunk") ?? "65536"), memEvery = int.Parse(Arg(args, "--memevery") ?? "16");
-        bool mutant = args.Contains("--mutant");
+        string? mutKind = MutKind(args); bool mutant = mutKind != null;
+        _old = (Arg(args, "--compare") ?? "wide") == "old";
+        if (mutant && mutKind != "ebx" && !(mutKind is "alu" or "flag" or "x87" or "store" or "codemark" or "codemark-ctl" or "dev") && !(mutKind!.StartsWith("state:") && I386.OracleStateMutants.Contains(mutKind.Substring(6))))
+        { Console.WriteLine($"x86oracle: --mutant {mutKind} REFUSED: not one of {MutKinds}; state names: {string.Join(" ", I386.OracleStateMutants)}"); return 2; }
         // --arm A,B (x64 megasprint lane L9; default il,interp = the lockstep below, unchanged): any two of interp | il | x64.
         // One arm interp: in-process lockstep, A = the other arm (X86_BACKEND is set to it; x64 is REFUSED, exit 64, until L2/L3 land).
         // il vs x64, a same-arm determinism run, or --trace: each arm runs ALONE in a child process and writes one digest per chunk; the two
@@ -98,7 +239,11 @@ internal static class X86OracleCli
         if (arms.Length == 1) throw new ArgumentException("--x86oracle --arm needs two arms (A,B)");
         if (armGiven)
         {
-            if (args.Contains("--trace") || arms[0] == arms[1] || (arms[0] != "interp" && arms[1] != "interp")) return TracePair(args, arms);
+            if (args.Contains("--trace") || arms[0] == arms[1] || (arms[0] != "interp" && arms[1] != "interp"))
+            {
+                if (mutant && mutKind != "ebx") { Console.WriteLine($"x86oracle: --mutant {mutKind} REFUSED in trace mode (one process per arm): only ebx there; the planted errors inside compiled code need the lockstep, --arm X,interp"); return 2; }
+                return TracePair(args, arms);
+            }
             if (arms[0] == "interp") (arms[0], arms[1]) = (arms[1], arms[0]);
             Environment.SetEnvironmentVariable("X86_BACKEND", arms[0]); Environment.SetEnvironmentVariable("X86_NOJIT", null);
             if (!I386.ArmAvailable(arms[0], out string armWhy)) return X86Arms.Refuse("x86oracle", armWhy);
@@ -110,7 +255,7 @@ internal static class X86OracleCli
         byte[] state = File.ReadAllBytes(st);
         var sw = Stopwatch.StartNew();
         var a = Build(args, state, false); var b = Build(args, state, true);
-        Say($"state {Path.GetFileName(st)} {state.Length >> 20} MB, clock {a.Clock}, chunk {chunk}, total {total}, mutant {mutant}, arms A {a.Cpu.ArmName} vs B {b.Cpu.ArmName}");
+        Say($"state {Path.GetFileName(st)} {state.Length >> 20} MB, clock {a.Clock}, chunk {chunk}, total {total}, mutant {(mutant ? mutKind : "False")}, arms A {a.Cpu.ArmName} vs B {b.Cpu.ArmName}");
         if (armGiven && a.Cpu.ArmName != arms[0]) return X86Arms.Refuse("x86oracle", $"arm {arms[0]} REFUSED: machine A runs {a.Cpu.ArmName}");
         arms[0] = a.Cpu.ArmName;   // (no --arm: whatever the environment really gives, X86_NOJIT included)
         bool armSay = armGiven || Environment.GetEnvironmentVariable("X86_BACKEND") != null;   // (without either the tool prints what it always did)
@@ -122,19 +267,57 @@ internal static class X86OracleCli
             var (rx, ri) = a.Cpu.ArmRunInstrs();
             return X86Arms.SayNotes("x86oracle", arms[0], X86Arms.Notes(arms[0], bc0, rx < 0 ? -1 : rx - rx0, ri < 0 ? -1 : ri - ri0, a.Cpu.Cycle - cyA0, out _), rc, s => { Console.WriteLine(s); log?.WriteLine(s); });
         }
+        // what is compared (lane ORC2): printed at every start, so nothing is left out silently
+        int devOfs = -1; bool stateCmp = !_old && !args.Contains("--nostatecmp");
+        if (_old) Say("COMPARED (--compare old, the list before lane ORC2): EAX..EDI, IP, EFLAGS (folded INTO both machines), CPL, HALT, 8 segment caches, CR0 CR2 CR3, CYCLE, CLOCK after every chunk; all RAM + VGA memory every --memevery chunks. NOT compared: x87 / MMX / SSE, CR4, DR, MSRs, IDT / GDT, devices");
+        else
+        {
+            Say($"COMPARED after every chunk ({chunk} clock units): {Arch(a).Count} fields:");
+            foreach (string l in a.Cpu.OracleComparedText().Split('\n')) Say("  " + l);
+            Say("  machine: CLOCK (CPU cycles + idle time)");
+            Say($"COMPARED every {memEvery} chunks: all RAM ({a.Cpu.MemSize >> 20} MB) and the VGA / SVGA memory, by hash" + (stateCmp ? "; the two machines' whole SAVE STATES (rule R4): every device block and the disks' changed sectors byte for byte" : "; save states NOT compared (--nostatecmp)"));
+            foreach (string r in I386.OracleRules) if (stateCmp || !r.StartsWith("R4")) Say("  rule " + r);
+        }
+        if (stateCmp)
+        {
+            byte[] s0 = a.SaveState();
+            devOfs = DevOfs(a, s0, out string? bad);
+            if (bad != null) { Say("FAIL: " + bad + ": refusing to compare save states by guesswork"); return 2; }
+            if (!StateEq(s0, b.SaveState(), devOfs, out _, out string w0)) { Say("FAIL: the two machines' save states differ right after the load: " + w0); return 2; }
+            Say($"save state layout checked: {s0.Length} bytes, device blocks from byte {devOfs} ({s0.Length - devOfs} bytes)");
+        }
         if (FullHash(a) != FullHash(b)) { Say("FAIL: the two machines differ right after the load"); return 2; }
-        long start = a.Clock, mutAt = start + total / 2; bool mutDone = false;
-        byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0;
+        long start = a.Clock;
+        Mutant? mu = mutant ? new Mutant { Kind = mutKind!, At = start + long.Parse(Arg(args, "--mutat") ?? (total / 2).ToString()) } : null;
+        if (mu != null) mu.Blk.N = int.Parse(Arg(args, "--mutn") ?? "200");
+        byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0, stateChecks = 0, stateWhole = 0; int batch0 = a.Batch;
         long cy0 = a.Cpu.Cycle, ji0 = a.Cpu.JitInstrsTotal, cyW = cy0, jiW = ji0; double minWin = 101;
         Say($"env JITSTAT {(I386.JitStats ? 1 : 0)} JITHOT {Environment.GetEnvironmentVariable("X86_JITHOT") ?? "default"} JITSYNC {Environment.GetEnvironmentVariable("X86_JITSYNC") ?? "-"} JITCACHE {Environment.GetEnvironmentVariable("X86_JITCACHE") ?? "-"}");
-        void Mut(PcMachine m) { if (mutant && !mutDone && m.Clock >= mutAt) { m.Cpu.R[3] ^= 0x100; mutDone = true; } }
         while (a.Clock - start < total)
         {
-            a.RunClock(chunk); Mut(a); b.RunClock(chunk); n++;
+            a.RunClock(chunk); b.RunClock(chunk); n++;
+            MutStep(mu, a, b, Say, false);
             bool full = n % memEvery == 0; checks++;
             bool eq = ArchHash(a) == ArchHash(b) && (!full || FullHash(a) == FullHash(b));
-            if (!eq) { ArmVerdict(1); return Bisect(args, ckpt, ckClock, a, b, chunk, Say, sw, mutant ? mutAt : -1); }
-            if (full) { ckpt = a.SaveState(); ckClock = a.Clock; }
+            bool devOnly = false; byte[]? sa = null;
+            if (eq && full && stateCmp)
+            {
+                sa = a.SaveState(); stateChecks++;
+                if (!StateEq(sa, b.SaveState(), devOfs, out bool whole, out string why)) { eq = false; devOnly = true; Say($"SAVE STATES differ at clock {a.Clock} (every CPU field, RAM and VGA memory equal): {why}"); }
+                else if (whole) stateWhole++;
+            }
+            if (!eq)
+            {
+                var fa = Arch(a); var fb = Arch(b); var names = new List<string>();
+                for (int i = 0; i < Math.Min(fa.Count, fb.Count); i++) if (fa[i].Item2 != fb[i].Item2) names.Add(fa[i].Item1);
+                bool ramDiff = MemHash(a.Cpu.Mem, a.Cpu.MemSize) != MemHash(b.Cpu.Mem, b.Cpu.MemSize);
+                Say($"DIFFERENCE SEEN at the compare point at clock {a.Clock} ({(full ? "full check" : "field check")}): fields {(names.Count == 0 ? "none" : string.Join(" ", names.Take(24)) + (names.Count > 24 ? $" (+{names.Count - 24})" : ""))}{(full || ramDiff ? $"; RAM {(ramDiff ? "differs" : "equal")}" : "")}{(devOnly ? "; device state differs" : "")}");
+                if (mu != null && mu.InBlock && mu.Blk.Fires > 0) Say($"  the planted error was made at cycle {mu.Blk.ExitCycle}; seen {a.Cpu.Cycle - mu.Blk.ExitCycle} instructions later");
+                if (mu != null && mu.InBlock && mu.Blk.Fires == 0) Say("  NOTE: the planted error had NOT been made yet: this difference is not the mutant's");
+                ArmVerdict(1);
+                return Bisect(args, ckpt, ckClock, a, b, chunk, memEvery, Say, sw, mu, devOnly ? devOfs : -1, batch0, arms);
+            }
+            if (full) { ckpt = sa ?? a.SaveState(); ckClock = a.Clock; }
             if (n % 512 == 0)
             {
                 string w = Cov(a, cyW, jiW, out double wp); if (n > 512) minWin = Math.Min(minWin, wp); cyW = a.Cpu.Cycle; jiW = a.Cpu.JitInstrsTotal;
@@ -144,8 +327,20 @@ internal static class X86OracleCli
         }
         Say($"COVERAGE whole run {Cov(a, cy0, ji0, out _)}; lowest window after the first {(minWin > 100 ? "n/a" : minWin.ToString("F1") + "%")}");
         if (I386.JitStats) Say(a.Cpu.JitPipeStat());
+        if (stateCmp) Say($"SAVE STATES compared {stateChecks} times: byte for byte the same {stateWhole}, the same by rule R4 (only lazy-flag bytes differ) {stateChecks - stateWhole}");
         Say($"PASS {a.Clock - start} instructions, {checks} checks, {sw.Elapsed.TotalSeconds:F1} s ({(a.Clock - start) / sw.Elapsed.TotalSeconds / 1e6:F2} M instr/s for the pair)");
-        return mutant ? 3 : ArmVerdict(0);   // a mutant run that never diverges is a broken net; 65: arm A did not really run its backend
+        if (mu == null) return ArmVerdict(0);   // 65: arm A did not really run its backend
+        if (mu.Kind == "codemark-ctl")
+        {
+            if (mu.EditClock < 0) { Say("CONTROL codemark-ctl: no block was rewritten (none reached --mutn runs with an immediate): NOT a control result"); return 3; }
+            Say("CONTROL codemark-ctl PASS: the same rewrite WITH the code-write mark makes no difference, so the codemark mutant is caught because of the missing mark alone");
+            return ArmVerdict(0);
+        }
+        Say(mu.InBlock ? (mu.Blk.Fires > 0 ? $"MUTANT {mu.Kind} NOT CAUGHT: the error was made (block {mu.Blk.BlockStart:X8}, cycle {mu.Blk.ExitCycle}) and no compare point saw a difference: a broken net, or an error with no effect"
+                : $"MUTANT {mu.Kind} NOT MADE: {(mu.Armed ? $"{mu.Blk.Wrapped} blocks wrapped, {mu.Blk.RunsSeen} runs seen, none met the condition" : "never armed")}")
+            : mu.CodeMark ? (mu.EditClock >= 0 ? $"MUTANT codemark NOT CAUGHT: the stale block {mu.Blk.BlockStart:X8} made no difference (it may never have run that instruction again)" : "MUTANT codemark NOT MADE: no block reached --mutn runs with an immediate")
+            : $"MUTANT {mu.Kind} NOT CAUGHT: a broken net (or this model has no such state)");
+        return 3;   // a mutant run that never diverges is a broken net
     }
 
     // ---------------- any two arms, each alone in its own process (lane L9) ----------------
@@ -173,7 +368,7 @@ internal static class X86OracleCli
                 for (int i = 0; i < fineCount && m.Stopped == null; i++)
                 {
                     if (i == fineAt) foreach (var (name, v) in Arch(m)) w.WriteLine($"before {name} {v:X}");
-                    uint ip = m.Cpu.Ip; ulong lin = m.Cpu.SegBase[1] + ip;
+                    uint ip = m.Cpu.NextIp; ulong lin = m.Cpu.SegBase[1] + ip;   // (the instruction about to run: Ip is the one that ran last)
                     if (i == fineAt) w.WriteLine($"bytes {string.Join(" ", Enumerable.Range(0, 12).Select(k => { uint p = Phys(m.Cpu, lin + (ulong)k); return p != 0xffffffffu ? m.Cpu.Mem[p].ToString("X2") : "??"; }))} phys {Phys(m.Cpu, lin):X8} cr3 {m.Cpu.Cr3:X8}");
                     m.RunClock(1); Mut();
                     if (i == fineAt) { foreach (var (name, v) in Arch(m)) w.WriteLine($"after {name} {v:X}"); w.WriteLine($"after RAM+VGA {MemHash(m.Cpu.Mem, m.Cpu.MemSize) ^ VHash(m):X16}"); }
@@ -200,7 +395,7 @@ internal static class X86OracleCli
         try
         {
             var pass = new List<string>(); bool mutant = false;
-            for (int i = 0; i < args.Length; i++) { if (args[i] is "--arm" or "--log") { i++; continue; } if (args[i] == "--mutant") { mutant = true; continue; } if (args[i] == "--trace") continue; pass.Add(args[i]); }
+            for (int i = 0; i < args.Length; i++) { if (args[i] is "--arm" or "--log") { i++; continue; } if (args[i] == "--mutant") { mutant = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) i++; continue; } if (args[i] == "--trace") continue; pass.Add(args[i]); }
             X86Arms.ChildResult[] Both(string tag, params string[] extra)
             {
                 var r = new X86Arms.ChildResult[2];
@@ -237,44 +432,79 @@ internal static class X86OracleCli
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
-    private static int Bisect(string[] args, byte[] ckpt, long ckClock, PcMachine a0, PcMachine b0, int chunk, Action<string> Say, Stopwatch sw, long mutAt)
+    /// <summary>Find the first instruction after which the two machines differ. WARM (the default): both machines are reloaded IN PLACE from the last
+    /// equal checkpoint, so machine A keeps its compiled blocks (they compare their bytes once after the load) and a difference made by compiled code
+    /// comes back; the step K is divided by 8 down to 1, the board's batch with it so devices interleave the same on both. If the warm replay shows
+    /// no difference, the old COLD replay (two fresh machines per level) is tried. devOfs >= 0: the difference is in device state only, so every step
+    /// also compares the save states.</summary>
+    private static int Bisect(string[] args, byte[] ckpt, long ckClock, PcMachine a, PcMachine b, int chunk, int memEvery, Action<string> Say, Stopwatch sw, Mutant? mu, int devOfs, int batch0, string[] arms)
     {
-        Say($"DIVERGENCE within chunk ending at clock {a0.Clock} (checkpoint {ckClock}); bisecting");
-        // rewind both from the checkpoint and walk at a step K, K halving; the board's batch follows K so devices interleave the same on both arms
-        long lo = ckClock; int k = chunk;
-        PcMachine? a = null, b = null;
-        while (true)
+        Say($"DIVERGENCE within the chunks ending at clock {a.Clock} (last equal checkpoint {ckClock}); bisecting");
+        bool cold = args.Contains("--coldbisect") && (mu == null || mu.Boundary);
+        byte[] ck0 = ckpt; long ckClock0 = ckClock;
+        bool Differ(PcMachine x, PcMachine y) => FullHash(x) != FullHash(y) || (devOfs >= 0 && !StateEq(x.SaveState(), y.SaveState(), devOfs, out _, out _));
+        for (int pass = 0; pass < 2; pass++)
         {
-            k = Math.Max(1, k / 8);
-            a = Build(args, ckpt, false); b = Build(args, ckpt, true);
-            a.Batch = b.Batch = Math.Min(a.Batch, k);
-            while (a.Clock < lo) { long d = lo - a.Clock; a.RunClock(d); b.RunClock(d); }
-            bool found = false; long guard = 0;
-            byte[] last = a.SaveState(); long lastClock = a.Clock;
-            while (guard++ < 1L << 30)
+            ckpt = ck0; ckClock = ckClock0;
+            Say(cold ? "  cold replay: two fresh machines per level (machine A starts with no compiled block)" : "  warm replay: both machines reloaded in place (machine A keeps its compiled blocks)");
+            void Reload(byte[] s) { if (cold) { a = Build(args, s, false); b = Build(args, s, true); } else { a.LoadState(s); b.LoadState(s); } }
+            int k = chunk; bool ok = true; long limit = (long)chunk * (memEvery + 2) * 2;
+            while (ok)
             {
-                byte[] here = a.SaveState(); long hereClock = a.Clock;
-                a.RunClock(k); if (mutAt >= 0 && a.Clock >= mutAt && hereClock < mutAt) a.Cpu.R[3] ^= 0x100; b.RunClock(k);
-                if (FullHash(a) != FullHash(b)) { found = true; last = here; lastClock = hereClock; break; }
-                if (a.Stopped != null) break;
+                k = Math.Max(1, k / 8);
+                Reload(ckpt);
+                a.Batch = b.Batch = Math.Min(batch0, k);
+                if (!MutReplayStart(mu, a, ckClock, Say)) { ok = false; break; }
+                bool found = false; long from = a.Clock;
+                byte[] last = ckpt; long lastClock = ckClock;
+                while (a.Clock - from < limit)
+                {
+                    byte[] here = a.SaveState(); long hereClock = a.Clock;
+                    a.RunClock(k); b.RunClock(k); MutStep(mu, a, b, null, true);
+                    if (Differ(a, b)) { found = true; last = here; lastClock = hereClock; break; }
+                    if (a.Stopped != null) break;
+                }
+                if (!found) { Say($"  step {k}: no divergence when replayed for {a.Clock - from} clock units (batch {a.Batch})"); ok = false; break; }
+                Say($"  step {k}: diverges after clock {lastClock}");
+                ckpt = last; ckClock = lastClock;
+                if (k == 1) break;
             }
-            if (!found) { Say($"  step {k}: no divergence when replayed (timing-dependent / nondeterministic: batch {a.Batch} changed the interleave)"); return 4; }
-            Say($"  step {k}: diverges after clock {lastClock}");
-            ckpt = last; lo = lastClock;
-            if (k == 1) break;
+            if (!ok)
+            {
+                if (!cold && (mu == null || mu.Boundary) && pass == 0) { cold = true; continue; }
+                Say("NOT REPRODUCED when replayed (it depends on the batch length, on background compiling, or on compiled blocks that a replay does not have): rerun with X86_JITSYNC=1 and a smaller --chunk");
+                a.Batch = b.Batch = batch0;
+                return 4;
+            }
+            // report: one instruction from the last equal point on both
+            Reload(ckpt); a.Batch = b.Batch = 1;
+            if (!MutReplayStart(mu, a, ckClock, Say)) return 4;
+            var c = a.Cpu; uint ip = c.NextIp; ulong lin = c.SegBase[1] + ip; uint phys = Phys(c, lin);
+            string bytes = string.Join(" ", Enumerable.Range(0, 12).Select(i => { uint p = Phys(c, lin + (ulong)i); return p != 0xffffffffu ? c.Mem[p].ToString("X2") : "??"; }));
+            long clk0 = a.Clock; var pa = Arch(a);
+            a.RunClock(1); b.RunClock(1); MutStep(mu, a, b, null, true);
+            var fa = Arch(a); var fb = Arch(b);
+            Say($"FIRST DIVERGENT INSTRUCTION at clock {clk0} -> EIP {ip:X8} (CS base {c.SegBase[1]:X8}, bytes {bytes}, through CR3 {c.Cr3:X8}, phys {phys:X8})");
+            int nd = 0;
+            for (int i = 0; i < Math.Min(fa.Count, fb.Count); i++) if (fa[i].Item2 != fb[i].Item2) { nd++; Say($"  {fa[i].Item1}: {arms[0]} {fa[i].Item2:X} {arms[1]} {fb[i].Item2:X} (before: {(i < pa.Count ? pa[i].Item2.ToString("X") : "?")})"); }
+            var ma = a.Cpu.Mem; var mb = b.Cpu.Mem; int shown = 0;
+            for (uint p = 0; p < a.Cpu.MemSize && shown < 16; p++) if (ma[p] != mb[p]) { Say($"  MEM {p:X8}: {arms[0]} {ma[p]:X2} {arms[1]} {mb[p]:X2}"); shown++; }
+            if (VHash(a) != VHash(b)) Say("  VGA picture differs");
+            if (devOfs >= 0 && !StateEq(a.SaveState(), b.SaveState(), devOfs, out _, out string dw)) Say("  " + dw);
+            if (nd == 0 && shown == 0 && devOfs < 0 && VHash(a) == VHash(b)) Say("  (no field, RAM byte or VGA byte differs after this one instruction replayed alone)");
+            Say($"bisect done in {sw.Elapsed.TotalSeconds:F1} s");
+            a.Batch = b.Batch = batch0;
+            if (mu == null) return 1;
+            if (mu.InBlock || mu.Kind == "codemark")
+            {
+                bool inBlk = phys != 0xffffffffu && mu.Blk.InBlock(phys);
+                string exact = mu.Kind == "codemark" ? (phys == mu.Blk.EditInstr ? " (the rewritten instruction itself)" : $" (the rewritten instruction is at {mu.Blk.EditInstr:X8})") : "";
+                Say($"MUTANT {mu.Kind} CAUGHT; BISECTED TO THE BLOCK: {(inBlk ? "YES" : "NO")}: the first divergent instruction (RAM {phys:X8}) is {(inBlk ? "" : "NOT ")}one of the {mu.Blk.BlockAddrs.Length} instructions of block {mu.Blk.BlockStart:X8}{exact}");
+                return inBlk ? 1 : 5;
+            }
+            Say(mu.Kind == "codemark-ctl" ? "CONTROL codemark-ctl FAILED: a marked rewrite must make no difference" : $"MUTANT {mu.Kind} CAUGHT (made between two chunks at clock {mu.DoneClock}; first divergent instruction above = the step at which the replay makes it)");
+            return mu.Kind == "codemark-ctl" ? 6 : 1;
         }
-        // report: one instruction from lastClock on both
-        a = Build(args, ckpt, false); b = Build(args, ckpt, true);
-        var c = a.Cpu; uint ip = c.Ip; ulong lin = c.SegBase[1] + ip;
-        string bytes = string.Join(" ", Enumerable.Range(0, 12).Select(i => { uint p = Phys(c, lin + (ulong)i); return p != 0xffffffffu ? c.Mem[p].ToString("X2") : "??"; }));
-        a.Batch = b.Batch = 1; a.RunClock(1); if (mutAt >= 0 && a.Clock >= mutAt) a.Cpu.R[3] ^= 0x100; b.RunClock(1);
-        var fa = Arch(a); var fb = Arch(b);
-        Say($"FIRST DIVERGENT INSTRUCTION at clock {a.Clock - 1} -> EIP {ip:X8} (CS base {c.SegBase[1]:X8}, bytes {bytes}, through CR3 {c.Cr3:X8}, phys {Phys(c, lin):X8})");
-        for (int i = 0; i < fa.Count; i++) if (fa[i].Item2 != fb[i].Item2) Say($"  {fa[i].Item1}: JIT {fa[i].Item2:X} interp {fb[i].Item2:X}");
-        var ma = a.Cpu.Mem; var mb = b.Cpu.Mem; int shown = 0;
-        for (uint p = 0; p < a.Cpu.MemSize && shown < 16; p++) if (ma[p] != mb[p]) { Say($"  MEM {p:X8}: JIT {ma[p]:X2} interp {mb[p]:X2}"); shown++; }
-        if (VHash(a) != VHash(b)) Say("  VGA picture differs");
-        Say($"bisect done in {sw.Elapsed.TotalSeconds:F1} s");
-        return 1;
+        return 4;
     }
 }
