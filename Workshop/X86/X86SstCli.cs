@@ -81,7 +81,8 @@ internal static class X86SstCli
 
         var bus = new X86TestCli.TestBus();
         // --model 8088 / 8086 / 286: a CPU model (x86old lane) instead of the legacy core of --gen
-        var cpu = Arg(args, "--model") is string mid ? new I386(CpuModel.Parse(mid) ?? throw new ArgumentException("--model " + mid), 16 * 1024 * 1024, bus) : new I386(gen, 16 * 1024 * 1024, bus);
+        I386 NewCpu() => Arg(args, "--model") is string mid ? new I386(CpuModel.Parse(mid) ?? throw new ArgumentException("--model " + mid), 16 * 1024 * 1024, bus) : new I386(gen, 16 * 1024 * 1024, bus);
+        var cpu = NewCpu();
         if (!cpu.SetArm(arm, out string armWhy)) return X86Arms.Refuse("x86sst", armWhy);
         var report = new StringBuilder();
         long total = 0, pass = 0, skipped = 0;
@@ -91,6 +92,9 @@ internal static class X86SstCli
         foreach (var f in files)
         {
             string id = Path.GetFileName(f)[..^7];
+            // a compiled arm: a fresh CPU per file. The compiler never retries an address whose region it could not compile (a form it only
+            // interprets), and the tests reuse addresses: one CPU for the whole suite ends up interpreting nearly everything.
+            if (jitArm && total > 0) { cpu = NewCpu(); cpu.SetArm(arm, out _); }
             var (tests, fileMask) = Parse(f);
             uint flagKeep = is8088 ? Flags8088(meta8088!, id) : FlagsCsv(umask386!, id);
             int n = 0, ok = 0, shown = 0;
