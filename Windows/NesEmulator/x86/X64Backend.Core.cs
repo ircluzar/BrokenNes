@@ -260,6 +260,7 @@ public sealed unsafe partial class I386
             public nint Native; public int Bytes;
             /// <summary>Offset of the native entry of instruction k.</summary>
             public int[] Entry = Array.Empty<int>();
+            internal Dictionary<uint, int>? ReachIx;   // W3-S3 (X86_X64RESUME=2: IpRel -> instruction, made on first use)
             /// <summary>Pas[k] + D[k]: the Ip of instruction k is XIpD + IpRel[k]; NextRel[k] = the same for the address after it.</summary>
             public uint[] IpRel = Array.Empty<uint>(), NextRel = Array.Empty<uint>();
             /// <summary>The Ip of instruction k / of the address after it in the current run (helpers: the IL's IpAt).</summary>
@@ -703,7 +704,7 @@ public sealed unsafe partial class I386
                     Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape;
                     int kind = E.Kind;
                     X64Why w = X64Why.None;
-                    if (kind == DK_INTERP) w = X64Why.InterpForm;
+                    if (kind == DK_INTERP && !ReachOn) w = X64Why.InterpForm;   // W3-S3 (X86_X64FORMS: lane S3's handler decodes it; what it does not know is an InterpForm site as before)
                     else if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind]) w = X64Why.Denied;
                     else if (Be._emit[kind] == null) w = X64Why.NoEmitter;
                     int knf = KnownFrom; _usedKnown = false;
@@ -848,7 +849,7 @@ public sealed unsafe partial class I386
             long cyc0 = cpu.Cycle; int st0 = cpu._steps;
             *(uint*)(h + XIpD) = ipd; *(long*)(h + XCycle) = cyc0; *(int*)(h + XSteps) = st0;
             *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
-            if (LiveSegOn) MemSegSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: the live-segment record, X86_X64LIVESEG)
+            if (LiveSegOn || ReachRec) ReachSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: the live-segment record, X86_X64LIVESEG; + this lane's fields)
             nint at = bi.Native + bi.Entry[entry];
             var rt = _rt!;
             X64ExitRec rec = default;
@@ -876,13 +877,14 @@ public sealed unsafe partial class I386
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
                         int r = cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
+                        if (r == OK && ReachResumeOn && ReachResume(cpu, bi, k, h, ipd, ref at)) continue;   // W3-S3 (X86_X64RESUME: on at instruction k + 1)
                         return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
                     }
                     case XC_HELPER:
                     {
                         int k = (int)(rec.Arg1 & 0xffff), id = (int)(rec.Arg1 >> 16) & 0xff;
                         RunHelpers++;
-                        if (CountOn) ReachHelpers[id]++;   // W3-S3
+                        if (CountOn) ReachHelp(bi, k, id);   // W3-S3
                         long cyc = *(long*)(h + XCycle) + bi.Cost[k]; int st = *(int*)(h + XSteps);
                         int r = ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc);
                         if (r == HFail) { RunHelperFails++; cpu.Ip = ipd + bi.IpRel[k]; cpu.Cycle = cyc; cpu._steps = st; return FAIL; }   // (JExitFail)
@@ -895,7 +897,7 @@ public sealed unsafe partial class I386
                         }
                         *(long*)(h + XCycle) = cyc; *(int*)(h + XSteps) = st;
                         *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
-                        if (LiveSegOn) MemSegSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: a helper may have loaded a segment register)
+                        if (LiveSegOn || ReachRec) ReachSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: a helper may have loaded a segment register)
                         if (FlowChain != 0) FlowChainResume(cpu, h);   // lane Flow: the helper may have written code lines
                         at = (nint)rec.Arg0;
                         continue;

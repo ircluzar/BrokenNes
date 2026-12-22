@@ -616,6 +616,7 @@ public sealed unsafe partial class I386
                     break;
                 case 0xfa: case 0x9b:
                     if (c.Denied("flagop-helper")) return c.Interp(X64Why.Denied);
+                    if (ReachFlagOp(c) != 0) return true;   // W3-S3 (X86_X64FWAIT: CLI / FWAIT natively)
                     c.FlagsTouched(); c.Helper(HidFlagOp);
                     return true;
                 default: return c.Interp();

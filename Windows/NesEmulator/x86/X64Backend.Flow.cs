@@ -271,7 +271,7 @@ public sealed unsafe partial class I386
         internal sealed partial class Ctx
         {
             /// <summary>Is the stack one a native push / pop can use: SS specialised (MemAt) and a 32-bit stack pointer (SpMask FFFFFFFF, checked by the dispatcher before every entry)?</summary>
-            internal bool FlowStack32 => Spec != null && Spec.Spm == 0xffffffffu && MemCan(SEG_SS);
+            internal bool FlowStack32 => (Spec != null ? Spec.Spm == 0xffffffffu : LiveSegOn) && MemCan(SEG_SS);   // W3-S3: a region without a specialisation has a live stack segment with X86_X64LIVESEG (MemStack tests the stack size at run time)
 
             /// <summary>X86_X64COUNT: count event i. CLOBBERS the scratch register (T2 by default) and the host flags.</summary>
             internal void FlowCount(int i, X64R via = T2) { if (CountOn) { A.MovRI64(via, (long)(FlowCnt + i)); A.IncM(8, new X64M(via)); } }
@@ -461,7 +461,7 @@ public sealed unsafe partial class I386
             if (e.O16 || !c.FlowStack32) return c.Interp(e.O16 ? X64Why.Declined : X64Why.MemShape);
             if (c.Denied("flow-call")) return c.Interp(X64Why.Denied);
             a.Lea(4, Ctx.T3, new X64M(X64Map.Esp, -4));
-            if (!c.MemAt(Ctx.T3, SEG_SS, 4, true, out var m)) return c.Interp(c.MemWhy);
+            if (!c.MemStack(Ctx.T3, 4, true, out var m)) return c.Interp(c.MemWhy);   // W3-S3 (MemStack = MemAt on SS + the live stack-size test)
             c.LoadIp(Ctx.T0, c.NextRel + (FlowMut == "call" ? 1u : 0u));        // the return Ip (T0 and T1 are free after MemAt)
             a.MovMR(4, m, Ctx.T0);
             a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, -4));
@@ -483,7 +483,7 @@ public sealed unsafe partial class I386
             if (c.Cpu == null) return c.Interp();                               // (the runtime's own tests: no CPU, no CS limit to read)
             if (c.Denied("flow-ret")) return c.Interp(X64Why.Denied);
             a.MovRR(4, Ctx.T3, X64Map.Esp);
-            if (!c.MemAt(Ctx.T3, SEG_SS, 4, false, out var m)) return c.Interp(c.MemWhy);
+            if (!c.MemStack(Ctx.T3, 4, false, out var m)) return c.Interp(c.MemWhy);   // W3-S3
             a.MovRM(4, Ctx.T0, m);                                              // nip
             if (FlowMut != "retlim")
             {
@@ -540,7 +540,7 @@ public sealed unsafe partial class I386
                 return true;
             }
             a.Lea(4, Ctx.T3, new X64M(X64Map.Esp, -4));
-            if (!c.MemAt(Ctx.T3, SEG_SS, 4, true, out var ms)) return c.Interp(c.MemWhy);
+            if (!c.MemStack(Ctx.T3, 4, true, out var ms)) return c.Interp(c.MemWhy);   // W3-S3
             if (e.Reg == 2 && FlowMut != "callev") { c.LoadIp(Ctx.T1, c.NextRel); a.MovMR(4, ms, Ctx.T1); }
             else a.MovMR(4, ms, Ctx.T0);
             if (!(e.Reg == 6 && FlowMut == "pushev")) a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, -4));
