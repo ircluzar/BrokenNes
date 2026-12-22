@@ -136,6 +136,12 @@ public sealed unsafe partial class I386
         public Action<I386>? RpAct;          // the edit of the kinds added by the fix pass, replayed as made
         public int FpBit = 40;               // x87any: the significand bit of ST(0) that is flipped (40 = one float ulp, 11 = one double ulp)
         public int Wrapped; public long RunsSeen; public int Fires;
+        /// <summary>Why a counted run did not make the error (so "NOT MADE" names its cause): 0 the run did not end normally (fault, exit to the
+        /// interpreter) or ran nothing, 1 the block was under its --mutn'th run, 2 the last instruction run was not one of the block's own (it
+        /// ended inside a block it links to), 3 x87 kinds: the run did not change the x87 state, 4 x87 kinds: ST(0) empty / zero / infinite / NaN,
+        /// 5 x87 kinds: the next instruction is not an x87 one, 6 the kind's own condition otherwise.</summary>
+        public readonly long[] Why = new long[7];
+        public string WhyText() => $"did not end normally {Why[0]}, under --mutn {Why[1]}, ended inside a linked block {Why[2]}, x87 state not changed by the run {Why[3]}, ST(0) empty or special {Why[4]}, next instruction not x87 {Why[5]}, the kind's other condition {Why[6]}";
         internal object? Target;
         internal readonly List<object> Wraps = new();
         // codemark: the edit (made by OracleStaleCode)
@@ -175,6 +181,7 @@ public sealed unsafe partial class I386
             uint fcw0 = c._fcw;
             int rc = real(c, k);
             Runs++; mut.RunsSeen++;
+            if (!mut.Fired && mut.MinEntryCycle < 0 && (rc != OK || c.Cycle == cy0)) mut.Why[0]++;
             if (mut.Fired || rc != OK || c.Cycle == cy0) return rc;   // (Fired: a block this run linked to has just made the error: once is once)
             if (mut.Target != null && !ReferenceEquals(mut.Target, Code)) return rc;
             if (mut.MinEntryCycle >= 0)
@@ -183,10 +190,10 @@ public sealed unsafe partial class I386
                 if (cy0 < mut.FirstExitCycle && c.Cycle >= mut.FirstExitCycle) c.OracleMutReplay(mut);
                 return rc;
             }
-            if (Runs < mut.N) return rc;
+            if (Runs < mut.N) { mut.Why[1]++; return rc; }
             // the run of a block goes on through the blocks it links to: the error is made only where the LAST instruction run is one of this
             // block's own (the inner blocks' wrappers return first, so the block that really ran last makes it)
-            { uint lp = c.OraclePhys(c.SegBase[SEG_CS] + c.Ip); if (lp == 0xffffffffu || Array.IndexOf(((JitCode)Code).Addrs, lp) < 0) return rc; }
+            { uint lp = c.OraclePhys(c.SegBase[SEG_CS] + c.Ip); if (lp == 0xffffffffu || Array.IndexOf(((JitCode)Code).Addrs, lp) < 0) { mut.Why[2]++; return rc; } }
             string? what = null;
             switch (mut.Kind)
             {
@@ -263,7 +270,18 @@ public sealed unsafe partial class I386
                     break;
                 }
             }
-            if (what == null) return rc;
+            if (what == null)
+            {
+                int why = 6;
+                if (OracleX87Kind(mut.Kind))
+                {
+                    bool ch = c._ftop != ftop || c._fempty != fempty || c._fsw != fsw || c._fcw != fcw0; for (int i = 0; i < 8 && !ch; i++) ch = (c._fm[i] ^ c._fe[i]) != _f[i];
+                    int p = c._ftop & 7; uint npa = c.OraclePhys(c.SegBase[SEG_CS] + c.NextIp);
+                    why = !ch ? 3 : !(((c._fempty >> p) & 1) == 0 && (c._fe[p] & 0x7fff) != 0x7fff && c._fm[p] != 0) && mut.Kind is not ("x87cw" or "x87top") ? 4 : !(npa != 0xffffffffu && c.Mem[npa] >= 0xd8 && c.Mem[npa] <= 0xdf) && mut.Kind is not ("x87any" or "x87dc") ? 5 : 6;
+                }
+                mut.Why[why]++;
+                return rc;
+            }
             c.OracleMutPick(mut, this);
             if (mut.Fires == 0) { mut.FirstEntryCycle = cy0; mut.FirstExitCycle = c.Cycle; }
             mut.Fired = true; mut.Fires++; mut.RunAtFire = Runs; mut.EntryCycle = cy0; mut.ExitCycle = c.Cycle; mut.EntryIp = ip0; mut.ExitIp = c.NextIp; mut.What = what;

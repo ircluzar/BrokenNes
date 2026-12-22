@@ -200,7 +200,8 @@ internal static class X86OracleCli
     private sealed class Mutant
     {
         public string Kind = "ebx"; public long At; public bool Done, Armed, Said; public I386.OracleMut Blk = new(); public long EditClock = -1, DoneClock = -1; public int Tries = 1, Dead; public long SaidChunk = -1;
-        public long RunsBefore; public int MadeBefore; public bool Nothing;   // runs seen / errors made by the attempts already retired; a state error this CPU model has no field for
+        public long RunsBefore; public int MadeBefore; public bool Nothing; public long[] WhyBefore = new long[7];
+        public string WhyAll() { var t = new I386.OracleMut(); for (int i = 0; i < 7; i++) t.Why[i] = WhyBefore[i] + Blk.Why[i]; return t.WhyText(); }   // runs seen / errors made by the attempts already retired; a state error this CPU model has no field for
         public bool InBlock => Array.IndexOf(I386.OracleBlockMutants, Kind) >= 0;
         public bool CodeMark => Kind is "codemark" or "codemark-ctl";
         public bool Boundary => !InBlock && !CodeMark;
@@ -410,7 +411,7 @@ internal static class X86OracleCli
                 mu.Dead++; mu.Tries++;
                 Say($"mutant {mu.Kind}: attempt {mu.Dead} LEFT NO TRACE: at the full check at clock {a.Clock} both machines are equal again in every field, all RAM, the VGA memory{(stateCmp ? " and the save states" : "")} ({(mu.InBlock ? "the wrong value was overwritten before anything kept it" : "the stale instruction did not run again, or its result was overwritten")}); arming attempt {mu.Tries} of at most {mutTries}");
                 a.Cpu.OracleMutRetire(mu.Blk);
-                mu.RunsBefore += mu.Blk.RunsSeen; if (mu.Blk.Fires > 0 || mu.EditClock >= 0) mu.MadeBefore++;
+                mu.RunsBefore += mu.Blk.RunsSeen; for (int i = 0; i < 7; i++) mu.WhyBefore[i] += mu.Blk.Why[i]; if (mu.Blk.Fires > 0 || mu.EditClock >= 0) mu.MadeBefore++;
                 mu.Blk = new I386.OracleMut { N = mu.Blk.N, Bit = mu.Blk.Bit, FpBit = mu.Blk.FpBit };
                 mu.Armed = mu.Said = mu.Done = false; mu.EditClock = mu.DoneClock = -1; mu.SaidChunk = -1; mu.At = a.Clock;
             }
@@ -441,8 +442,8 @@ internal static class X86OracleCli
             return ArmVerdict(0);
         }
         Say(mu.InBlock ? (mu.Blk.Fires > 0 ? $"MUTANT {mu.Kind} NOT CAUGHT: the error was made (block {mu.Blk.BlockStart:X8}, cycle {mu.Blk.ExitCycle}) and no compare point saw a difference: a broken net, or an error with no effect ({mu.Tries} attempt(s), {mu.Dead} of them proven to have left no trace)"
-                : mu.MadeBefore > 0 ? $"MUTANT {mu.Kind} NOT CAUGHT: made {mu.MadeBefore} time(s), each PROVEN to have left no trace (every field, RAM, VGA memory and save state equal at the next full check); the last attempt was {(mu.Armed ? "armed and not made" : "not armed")}: {mu.Blk.RunsSeen} runs seen in it, {mu.RunsBefore + mu.Blk.RunsSeen} in all {mu.Tries} attempts"
-                : $"MUTANT {mu.Kind} NOT MADE: {(mu.Armed ? $"{mu.Blk.Wrapped} blocks wrapped, {mu.RunsBefore + mu.Blk.RunsSeen} runs {(I386.OracleX87Kind(mu.Kind) ? "of blocks with x87 opcodes " : mu.Kind == "mmx" ? "of blocks with MMX opcodes " : "")}seen since armed, none met the kind's condition (the run count --mutn {mu.Blk.N} is per block)" : "never armed")}")
+                : mu.MadeBefore > 0 ? $"MUTANT {mu.Kind} NOT CAUGHT: made {mu.MadeBefore} time(s), each PROVEN to have left no trace (every field, RAM, VGA memory and save state equal at the next full check); the last attempt was {(mu.Armed ? "armed and not made" : "not armed")}: {mu.Blk.RunsSeen} runs seen in it, {mu.RunsBefore + mu.Blk.RunsSeen} in all {mu.Tries} attempts; runs that did not make it: {mu.WhyAll()}"
+                : $"MUTANT {mu.Kind} NOT MADE: {(mu.Armed ? $"{mu.Blk.Wrapped} blocks wrapped, {mu.RunsBefore + mu.Blk.RunsSeen} runs {(I386.OracleX87Kind(mu.Kind) ? "of blocks with x87 opcodes " : mu.Kind == "mmx" ? "of blocks with MMX opcodes " : "")}seen since armed, none made the error (--mutn {mu.Blk.N} is per block); why not, by run: {mu.WhyAll()}" : "never armed")}")
             : mu.CodeMark ? (mu.EditClock >= 0 ? $"MUTANT codemark NOT CAUGHT: the stale block {mu.Blk.BlockStart:X8} made no difference (it may never have run that instruction again; {mu.Tries} attempt(s), {mu.Dead} retired after 2 rounds of full checks)" : "MUTANT codemark NOT MADE: no block reached --mutn runs with an immediate")
             : mu.Nothing ? $"MUTANT {mu.Kind} NOT MADE: this CPU model has no such state, nothing was changed (NOT a result about the comparator)"
             : mu.Kind == "state:tlb" ? "CONTROL state:tlb PASS: flushing machine A's TLB between two chunks (rule R3: not machine state) made no difference"
