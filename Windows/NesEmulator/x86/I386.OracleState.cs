@@ -277,6 +277,9 @@ public sealed unsafe partial class I386
         return l;
     }
     public int OracleBlockCount => OracleCodes().Count;
+    /// <summary>--strictflags: the stored EFLAGS word as it is (not folded) and the mask of the flags that are lazy now. Read only.</summary>
+    public uint OracleStoredFlags => _h.Flags & FlagsMask;
+    public uint OracleLazyMask => (uint)_h.CcMask;
 
     /// <summary>Arm a planted error of the given kind (alu | flag | x87 | store | codemark): every compiled block now in the table gets a counting
     /// wrapper around its entry function; the first block that reaches its Nth run since now and meets the kind's condition makes the error,

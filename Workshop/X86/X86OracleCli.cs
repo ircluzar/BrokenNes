@@ -49,7 +49,7 @@ internal static class X86OracleCli
     }
 
     /// <summary>--compare old: the fields the oracle compared before lane ORC2 (kept to show what the wide list adds; it folds the lazy flags INTO both machines).</summary>
-    private static bool _old;
+    private static bool _old, _strict;
     private static List<(string, ulong)> ArchOld(PcMachine m)
     {
         var c = m.Cpu; var l = new List<(string, ulong)>(48);
@@ -67,6 +67,10 @@ internal static class X86OracleCli
     {
         if (_old) return ArchOld(m);
         var l = m.Cpu.OracleFields(); l.Add(("CLOCK", (ulong)m.Clock));
+        // --strictflags (default off): HOW the flags are kept too. Rule R1 compares the flags a guest can read now; but the interpreter's AF
+        // after a logic op / shift is the AF bit of the stored word as of the last fold (--foldtest shows it), so two arms that keep the same
+        // flags lazy in different ways can come apart later. With this the stored word and the lazy mask must be the same as well.
+        if (_strict) { l.Add(("EFLAGS.stored", m.Cpu.OracleStoredFlags)); l.Add(("EFLAGS.lazymask", m.Cpu.OracleLazyMask)); }
         return l;
     }
 
@@ -281,7 +285,7 @@ internal static class X86OracleCli
         string st = Arg(args, "--loadstate") ?? throw new ArgumentException("--x86oracle needs --loadstate");
         long total = long.Parse(Arg(args, "--instr") ?? "200000000"); int chunk = int.Parse(Arg(args, "--chunk") ?? "65536"), memEvery = int.Parse(Arg(args, "--memevery") ?? "16");
         string? mutKind = MutKind(args); bool mutant = mutKind != null;
-        _old = (Arg(args, "--compare") ?? "wide") == "old";
+        _old = (Arg(args, "--compare") ?? "wide") == "old"; _strict = args.Contains("--strictflags");
         if (mutant && mutKind != "ebx" && !(mutKind is "alu" or "flag" or "x87" or "store" or "codemark" or "codemark-ctl" or "dev") && !(mutKind!.StartsWith("state:") && I386.OracleStateMutants.Contains(mutKind.Substring(6))))
         { Console.WriteLine($"x86oracle: --mutant {mutKind} REFUSED: not one of {MutKinds}; state names: {string.Join(" ", I386.OracleStateMutants)}"); return 2; }
         // --arm A,B (x64 megasprint lane L9; default il,interp = the lockstep below, unchanged): any two of interp | il | x64.
@@ -331,6 +335,7 @@ internal static class X86OracleCli
             Say($"COMPARED after every chunk ({chunk} clock units): {Arch(a).Count} fields:");
             foreach (string l in a.Cpu.OracleComparedText().Split('\n')) Say("  " + l);
             Say("  machine: CLOCK (CPU cycles + idle time)");
+            if (_strict) Say("  --strictflags: the stored EFLAGS word (not folded) and the lazy-flag mask as well: the two arms must keep their flags the same way");
             Say($"COMPARED every {memEvery} chunks: all RAM ({a.Cpu.MemSize >> 20} MB) and the VGA / SVGA memory, by hash" + (stateCmp ? "; the two machines' whole SAVE STATES (rule R4): every device block and the disks' changed sectors byte for byte" : "; save states NOT compared (--nostatecmp)"));
             foreach (string r in I386.OracleRules) if (stateCmp || !r.StartsWith("R4")) Say("  rule " + r);
         }
@@ -410,7 +415,7 @@ internal static class X86OracleCli
         if (mu == null) return ArmVerdict(0);   // 65: arm A did not really run its backend
         if (mu.Kind == "state:foldflags")
         {
-            Say("CONTROL state:foldflags PASS: folding the lazy flags into EFLAGS on machine A only (no architectural change) makes no difference: rule R1 hides nothing the machine depends on");
+            Say("CONTROL state:foldflags: folding the lazy flags into EFLAGS on machine A once, between two chunks, made no difference that a compare point of THIS run saw. NOT a proof that the machine does not depend on when flags are folded: --foldtest shows it does (AF after a logic op or shift)");
             return ArmVerdict(0);
         }
         if (mu.Kind == "codemark-ctl")
