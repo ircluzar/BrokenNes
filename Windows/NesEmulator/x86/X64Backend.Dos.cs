@@ -74,6 +74,8 @@ public sealed unsafe partial class I386
             internal static readonly bool MCross = Mut == "lim-cross", MFind = Mut == "lim-find", MEnter = Mut == "lim-enter", MGen = Mut == "lim-gen", MSr = Mut == "sr-reg", MShd = Mut == "shd-d2", MShdSrc = Mut == "shd-src";
             internal static readonly bool Lim = LimInit();
             internal static readonly bool Skip = Has("skip") && FlowChain != 0;
+            /// <summary>skip without lim: FlowChainEnter decides before it reads anything else (X86_X64DOSMUT=skip-slow: the first version, after the table lookup).</summary>
+            internal static readonly bool SkipFast = Skip && !Lim && Mut != "skip-slow";
             internal static readonly bool Sizes = Has("sizes");
             /// <summary>sr: MOV r, Sreg native. shd: SHLD / SHRD r32, r32, imm8 native (the decoder gives them no kind: DK_INTERP).</summary>
             internal static readonly bool Sr = Has("sr"), Shd = Has("shd");

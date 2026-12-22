@@ -185,6 +185,8 @@ public sealed unsafe partial class I386
         /// CPU's chain table as valid at the current code-write generation, and start the run's chain state.</summary>
         internal void FlowChainEnter(I386 cpu, BlockInfo bi, int entry, byte* h, nint at)
         {
+            // W3B-B1-dos (X86_X64DOS=skip without lim): under a CS limit this run takes no chain and publishes nothing: three stores, then out
+            if (DosCfg.SkipFast && cpu.SegLimit[SEG_CS] != 0xffffffffu) { *(nint*)(h + XChain) = 0; *(nint*)(h + XBlk) = 0; FlowChainLimitRuns++; DosN[DnSkip]++; return; }
             nint o = *(nint*)(h + XChainObj);
             FlowCpu fc = o != 0 && GCHandle.FromIntPtr(o).Target is FlowCpu f ? f : FlowCpuNew(cpu, h);
             ulong gen = LinkStamp(cpu);   // W3-S4-link (= cpu._gwGen unless X86_X64LINK=anyspec)
