@@ -1,7 +1,7 @@
 # x86census: which x86 instructions are still interpreted, and why
 
 `X86_INTERPCENSUS=1` (Windows/NesEmulator/x86/I386.InterpCensus.cs, x64 megasprint lane L10) makes `Workshop --x86boot` count
-every Exec1 step that ran no compiled block, by physical address and by reason, per VGA frame. Off by default; off = no code
+every Exec1 step that ran no compiled block, by physical address and by reason, per VGA frame. Off by default; off = by design no code
 left on any path (static readonly test) and no instance field added.
 
     set X86_INTERPCENSUS=1
