@@ -22,9 +22,15 @@ namespace NesEmulator.X86;
 public sealed partial class I386
 {
     private static readonly bool JitRunsStat = Environment.GetEnvironmentVariable("X86_JITRUNSSTAT") == "1";
+    /// <summary>X86_JITRUNSFREEZE=N (measurement control, default off; with or without X86_JITRUNS): N guest instructions after the first new
+    /// head, no further region is asked for (the hot threshold becomes unreachable, the credit stops), so the frames after it carry no
+    /// compile work in either arm of an A/B. One line on stderr when it takes effect. Exact like any other threshold.</summary>
+    private static readonly long JitRunsFreeze = long.TryParse(Environment.GetEnvironmentVariable("X86_JITRUNSFREEZE"), out long jrz) && jrz > 0 ? jrz : 0;
+    private bool _jrFreezeArmed, _jrFrozen;
+    private long _jrCycle0;
     private static readonly bool JitRunsCredit = Environment.GetEnvironmentVariable("X86_JITRUNS") == "1";
     /// <summary>The hook's guard: off = the hook is one untaken static-readonly test on JitVisit's (cold, NoInlining) path.</summary>
-    private static readonly bool JitRunsOn = JitRunsCredit || JitRunsStat;
+    private static readonly bool JitRunsOn = JitRunsCredit || JitRunsStat || JitRunsFreeze > 0;
     private static readonly int JitRunsHot = int.TryParse(Environment.GetEnvironmentVariable("X86_JITRUNSHOT"), out int jrh) && jrh > 0 ? jrh : 0;   // (0: JITHOT; not read here - the order of static initializers across the partial files is not fixed)
     private static readonly int JitRunsFloor = int.TryParse(Environment.GetEnvironmentVariable("X86_JITRUNSFLOOR"), out int jrf) && jrf > 0 ? jrf : 256;
     private static readonly int JitRunsMin = int.TryParse(Environment.GetEnvironmentVariable("X86_JITRUNSMIN"), out int jrm) && jrm > 0 ? jrm : 3;
@@ -52,6 +58,18 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.NoInlining)]
     private int JitRunCreditOf(uint paddr)
     {
+        if (JitRunsFreeze > 0)
+        {
+            if (_jrFrozen) return 0;
+            if (!_jrFreezeArmed) { _jrFreezeArmed = true; _jrCycle0 = Cycle; }
+            else if (Cycle - _jrCycle0 >= JitRunsFreeze)
+            {
+                _jrFrozen = true; _jitHotNow = int.MaxValue;
+                Console.Error.WriteLine($"jitruns: FROZEN after {Cycle - _jrCycle0} instr: posted {JitPosted} installed {JitCompiled} pending {_jitPending} worker-compile {JitEmitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms");
+                return 0;
+            }
+            if (!JitRunsCredit && !JitRunsStat) return 0;
+        }
         int n = JitRunLength(paddr);
         if (JitRunsStat) JrLenHist[n]++;
         if (!JitRunsCredit || n < JitRunsMin) return 0;
@@ -86,6 +104,7 @@ public sealed partial class I386
     private void JitRunsReport()
     {
         var sb = new System.Text.StringBuilder();
+        if (JitRunsFreeze > 0 || _jrFreezeArmed) sb.Append($"jitruns: instr since first head {Cycle - _jrCycle0} frozen {(_jrFrozen ? 1 : 0)} posted {JitPosted}\n");
         sb.Append($"jitruns: on {(JitRunsCredit ? 1 : 0)} hot {JitRunsHot} floor {JitRunsFloor} min {JitRunsMin} heads {JrHeads} credited {JrCredited} creditVisits {JrCreditVisits} evict {JrEvict} evictCode {JrEvictCode} evictWarm {JrEvictWarm}\njitruns: lenhist");
         for (int i = 0; i <= JitRunsMax; i++) if (JrLenHist[i] != 0) sb.Append($" {i}:{JrLenHist[i]}");
         Console.Error.WriteLine(sb.ToString());
