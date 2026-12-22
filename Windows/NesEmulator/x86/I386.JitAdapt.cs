@@ -23,7 +23,10 @@
 //
 // Exactness: only WHEN a region is asked for changes, never what compiled code does (the same class as X86_JITHOT / X86_JITHOTPG /
 // X86_JITBACKP). Off: JitAdapt is a static readonly false, the .NET JIT folds the hook away and JitTry's old expression runs
-// untouched: nothing here is allocated or called. Deterministic with X86_JITSYNC (guest instruction counts only, nothing pending).
+// untouched: nothing here is allocated or called. Deterministic with X86_JITSYNC from a fresh process (guest instruction counts only,
+// nothing pending). Within a process a state load clears this file's tables (JaStateLoaded, the COV-L11 hook in LoadState), but the
+// JIT's own history (JitEntry.Visits, compiled regions) is kept across a state load and a Reset as before, and Reset keeps the page
+// backoff with it: a second load in the same process is not a fresh run, with or without this switch.
 // The visit count itself stays in JitEntry.Visits as before (SuperWarm reads it); the epoch samples live in a side table.
 // Not combined with X86_JITHOTQ (it keeps counting pending entries) or X86_JITHOTPG: with either set the switch stays off, loudly.
 
@@ -57,12 +60,12 @@ public sealed partial class I386
         return true;
     }
 
-    private uint[]? _jaEp;       // by JitIndex: bits 0-7 = the epoch last sampled, 8-15 = distinct epochs sampled, 16-31 = the epoch of the first sample (set fresh at the first sample)
+    private uint[]? _jaEp;       // by JitIndex: bits 0-7 = the epoch last sampled, 8-15 = distinct epochs sampled (0 = none yet), 16-31 = the epoch the count began (set fresh at visit 1 / 2: JaFresh)
     private byte[]? _jaChurn;    // by physical page: invalidations / dropped compiles seen (saturating)
     /// <summary>Counters (printed at exit when on): regions asked for early / by the fixed rule, churn events, samples that were ready
     /// but held back by the queue / by the page's backoff, samples taken.</summary>
-    public long JaEarly, JaFixed, JaChurnEvents, JaHeldQueue, JaHeldChurn, JaSamples, JaWindowResets;
-    public string JitAdaptStat() => $"jitadapt: early {JaEarly} fixed {JaFixed} churn-events {JaChurnEvents} held-by-queue {JaHeldQueue} held-by-churn {JaHeldChurn} samples {JaSamples} window-resets {JaWindowResets} churn-pages {(_jaChurn == null ? 0 : _jaChurn.Count(b => b != 0))}";
+    public long JaEarly, JaFixed, JaChurnEvents, JaHeldQueue, JaHeldChurn, JaSamples, JaWindowResets, JaStateLoads;
+    public string JitAdaptStat() => $"jitadapt: early {JaEarly} fixed {JaFixed} churn-events {JaChurnEvents} held-by-queue {JaHeldQueue} held-by-churn {JaHeldChurn} samples {JaSamples} window-resets {JaWindowResets} state-loads {JaStateLoads} churn-pages {(_jaChurn == null ? 0 : _jaChurn.Count(b => b != 0))}";
 
     /// <summary>JitTry's threshold test with X86_JITADAPT=1 (the entry has no code, is not failed, not pending): counts the visit and
     /// says whether its region is asked for now.</summary>
@@ -70,9 +73,10 @@ public sealed partial class I386
     private bool JaHot(ref JitEntry en, uint paddr, int ji)
     {
         int v = ++en.Visits;
+        if (v <= 2) JaFresh(v, paddr, ji);   // a count begins (whatever X86_JA_SAMPLE / X86_JITHOT are: the slot is never read stale)
         if (v >= _jitHotNow) return JaWindow == 0 || JaInWindow(ji) ? JaCountFixed() : false;
-        if ((v & (JaSample - 1)) != 0 && v != 1) return false;
-        return JaSampleAt(v, paddr, ji);
+        if ((v & (JaSample - 1)) != 0 || v == 1) return false;
+        return JaSampleAt(paddr, ji);
     }
 
     private bool JaCountFixed() { JaFixed++; return true; }
@@ -88,32 +92,38 @@ public sealed partial class I386
         return false;
     }
 
+    /// <summary>The count of an entry begins: visit 1 = counting again from zero (its code was invalidated, or its region was dropped /
+    /// cut at install: a churn event on its page), visit 2 = a new entry (JitVisit starts it at 1) or a count restarted by the window
+    /// rule. Either way the slot is set fresh: no epochs sampled, the window starts now. (Review fix: the slot used to be set at the
+    /// first SAMPLE, which never came for X86_JA_SAMPLE=1 or X86_JA_SAMPLE >= X86_JITHOT, so the window rule read a stale slot.)</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool JaSampleAt(int v, uint paddr, int ji)
+    private void JaFresh(int v, uint paddr, int ji)
+    {
+        if (_jaEp == null) JaInit();
+        if (v == 1)
+        {
+            JaChurnEvents++;
+            uint pg = paddr >> 12;
+            if (pg < (uint)_jaChurn!.Length && _jaChurn[pg] != 255) _jaChurn[pg]++;
+        }
+        _jaEp![ji] = ((uint)(Cycle >> JaShift) & 0xffff) << 16;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool JaSampleAt(uint paddr, int ji)
     {
         if (_jaEp == null) JaInit();
         uint pg = paddr >> 12;
-        if (v == 1)
-        {   // counting again from zero: its code was invalidated, or its region was dropped / cut at install (a new entry starts at 1 and is first seen here at 2)
-            JaChurnEvents++;
-            if (pg < (uint)_jaChurn!.Length && _jaChurn[pg] != 255) _jaChurn[pg]++;
-            if (JaSample != 1) return false;
-        }
         JaSamples++;
         uint ep16 = (uint)(Cycle >> JaShift) & 0xffff, ep = ep16 & 255;
         ref uint s = ref _jaEp![ji];
-        int n;
-        if (v <= JaSample) { n = 1; s = ep | 1 << 8 | ep16 << 16; }   // the first sample of this count: whatever the slot held belonged to an earlier count
-        else
-        {
-            n = (int)(s >> 8) & 255;
-            if ((s & 255) != ep) { if (n < 255) n++; s = (s & 0xffff0000) | ep | (uint)n << 8; }
-            if (JaWindow > 0 && ((ep16 - (s >> 16)) & 0xffff) > (uint)JaWindow)
-            {   // too slow: the count starts again (1, as a new entry: the next visit is not taken for churn; its first sample sets the slot fresh)
-                JaWindowResets++;
-                _je[ji].Visits = 1;
-                return false;
-            }
+        int n = (int)(s >> 8) & 255;
+        if (n == 0 || (s & 255) != ep) { if (n < 255) n++; s = (s & 0xffff0000) | ep | (uint)n << 8; }
+        if (JaWindow > 0 && ((ep16 - (s >> 16)) & 0xffff) > (uint)JaWindow)
+        {   // too slow: the count starts again (1, as a new entry: the next visit is not taken for churn and sets the slot fresh)
+            JaWindowResets++;
+            _je[ji].Visits = 1;
+            return false;
         }
         if (JaEpochs == 0 || n < JaEpochs) return false;
         int k = pg < (uint)_jaChurn!.Length ? _jaChurn[pg] >> Math.Min(JaChurnShift, 7) : 0;
@@ -124,11 +134,34 @@ public sealed partial class I386
         return true;
     }
 
+    // One exit handler for the process, weak references to the machines: a machine made with the switch on is not kept alive by it.
+    private static readonly List<WeakReference<I386>> JaLive = new();
+    private static bool _jaExitHooked;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void JaInit()
     {
         _jaEp = new uint[1 << JitBits];
         _jaChurn = new byte[(MemSize >> 12) + 1];
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(JitAdaptStat());
+        lock (JaLive)
+        {
+            JaLive.RemoveAll(w => !w.TryGetTarget(out _));
+            JaLive.Add(new WeakReference<I386>(this));
+            if (_jaExitHooked) return;
+            _jaExitHooked = true;
+            AppDomain.CurrentDomain.ProcessExit += static (_, _) =>
+            {
+                lock (JaLive) foreach (var w in JaLive) if (w.TryGetTarget(out var c)) Console.Error.WriteLine(c.JitAdaptStat());
+            };
+        }
+    }
+
+    /// <summary>LoadState's COV-L11 hook: another guest state is in memory, so the page backoff and the epoch samples of the previous
+    /// one are dropped (the counters stay: they are per process). Off: nothing was ever allocated, nothing happens.</summary>
+    internal void JaStateLoaded()
+    {
+        if (_jaEp == null) return;
+        Array.Clear(_jaEp); Array.Clear(_jaChurn!);
+        JaStateLoads++;
     }
 }
