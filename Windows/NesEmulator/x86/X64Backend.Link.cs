@@ -298,7 +298,7 @@ public sealed unsafe partial class I386
                 LinkN[LnRunNoEntry]++;
                 if (CountOn)
                 {   // (diagnosis only: what Exec1's JitTry will find there)
-                    int ji = cpu.JitIndex(pa); ref var en = ref cpu._je[ji];
+                    int ji = JitIndex(pa); ref var en = ref cpu._je[ji];
                     var jc0 = en.Used && en.Start == pa ? cpu._jcd[ji] : null;
                     LinkN[jc0 == null ? LnNoCold : jc0.Native ? LnNoNative : LnNoIl]++;
                 }
