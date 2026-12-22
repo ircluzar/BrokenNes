@@ -98,7 +98,7 @@ public sealed partial class I386
     /// A managed backend sets Fn; a native backend sets Native (and may leave Fn null: the front-end then enters through the backend's
     /// dispatcher, IJitBackend.Run).
     /// </summary>
-    private struct JitCompiled
+    private struct JitBlockCode
     {
         public JitBackendKind Backend;
         /// <summary>Managed entry (IL backend): `int Fn(I386 c, int entry)` returning OK / FAIL / JIT_DECLINE / JIT_END; entry -1 only

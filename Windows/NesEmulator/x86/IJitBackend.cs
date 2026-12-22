@@ -42,7 +42,7 @@ public sealed partial class I386
         /// <summary>The reason when Available is false (for the run's report), else null.</summary>
         string? WhyUnavailable { get; }
 
-        /// <summary>The largest Size (JitCompiled.Size, in this backend's unit) one region may have; 0 = no limit. The front-end's
+        /// <summary>The largest Size (JitBlockCode.Size, in this backend's unit) one region may have; 0 = no limit. The front-end's
         /// shrink loop (today's EmitFit) drops the instructions discovered last (JitRegion.Take) and compiles again while the result is
         /// over it, so Compile must still return the over-size code with its true Size rather than decline (decline TooBig only when it
         /// cannot produce the code at all).</summary>
@@ -57,7 +57,7 @@ public sealed partial class I386
         /// The CPU is passed for what is fixed for its lifetime only (the addresses of its pinned state block, lane L1; its helper
         /// table): Compile must not read its registers, memory or TLB.
         /// </summary>
-        bool Compile(I386 cpu, JitRegion r, out JitCompiled code, out JitDecline why, out int index, out int detail);
+        bool Compile(I386 cpu, JitRegion r, out JitBlockCode code, out JitDecline why, out int index, out int detail);
 
         /// <summary>
         /// Enter a compiled block at instruction <paramref name="entry"/> (0..Count-1) and run until it leaves. Returns what JitFn
@@ -66,11 +66,11 @@ public sealed partial class I386
         /// it calls the native entry, performs the helper an exit code asks for in C# (no managed frame under a native one, no
         /// managed exception across one) and re-enters, until a terminal exit. CPU thread only.
         /// </summary>
-        int Run(I386 cpu, in JitCompiled code, int entry);
+        int Run(I386 cpu, in JitBlockCode code, int entry);
 
         /// <summary>The front-end dropped this block (invalidated, replaced, table cleared, CPU disposed): free what Compile took
         /// (arena space, unwind entry). Called once per compiled block, never while it runs. The IL backend's does nothing.
         /// CPU thread only.</summary>
-        void Release(I386 cpu, in JitCompiled code);
+        void Release(I386 cpu, in JitBlockCode code);
     }
 }
