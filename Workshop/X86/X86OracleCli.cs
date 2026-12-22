@@ -192,6 +192,8 @@ internal static class X86OracleCli
         if (replay)
         {
             if (mu.CodeMark && !mu.Done && mu.EditClock >= 0 && a.Clock >= mu.EditClock) { mu.Done = true; MutEdit(mu, a, b); }
+            // (in-block error, and the replay reached its cycle without a run of the block ending there, e.g. through interpreted steps: made here)
+            if (mu.InBlock && mu.Blk.Fires > 0 && !mu.Blk.Fired && a.Cpu.Cycle >= mu.Blk.FirstExitCycle) a.Cpu.OracleMutReplay(mu.Blk);
             return;
         }
         if (!mu.Armed && a.Clock >= mu.At)
@@ -483,9 +485,10 @@ internal static class X86OracleCli
             ckpt = ck0; ckClock = ckClock0;
             Say(cold ? "  cold replay: two fresh machines per level (machine A starts with no compiled block)" : "  warm replay: both machines reloaded in place (machine A keeps its compiled blocks)");
             void Reload(byte[] s) { if (cold) { a = Build(args, s, false); b = Build(args, s, true); } else { a.LoadState(s); b.LoadState(s); } }
-            int k = chunk; bool ok = true; long limit = (long)chunk * (memEvery + 2) * 2;
+            int k = chunk; bool ok = true; long limit = (long)chunk * (memEvery + 2) * 2; int coarse = 0;
             while (ok)
             {
+                int kPrev = k;
                 k = Math.Max(1, k / 8);
                 Reload(ckpt);
                 a.Batch = b.Batch = Math.Min(batch0, k);
@@ -499,27 +502,43 @@ internal static class X86OracleCli
                     if (Differ(a, b)) { found = true; last = here; lastClock = hereClock; break; }
                     if (a.Stopped != null) break;
                 }
-                if (!found) { Say($"  step {k}: no divergence when replayed for {a.Clock - from} clock units (batch {a.Batch})"); ok = false; break; }
+                if (!found)
+                {
+                    Say($"  step {k}: no divergence when replayed for {a.Clock - from} clock units (batch {a.Batch})");
+                    // a finer step that does not show it (the batch length changes what runs compiled): the report is made at the last step that did
+                    if (kPrev < chunk) { coarse = kPrev; Say($"  NARROWED TO {kPrev} clock units after clock {ckClock}, not to one instruction"); break; }
+                    ok = false; break;
+                }
                 Say($"  step {k}: diverges after clock {lastClock}");
                 ckpt = last; ckClock = lastClock;
+                limit = (long)k * 4;   // (the next level looks inside this step only, with slack)
                 if (k == 1) break;
             }
             if (!ok)
             {
                 if (!cold && (mu == null || mu.Boundary) && pass == 0) { cold = true; continue; }
+                if (mu != null && mu.CodeMark && mu.Blk.StaleNone > 0) Say($"  codemark: in {mu.Blk.StaleNone} replay(s) machine A had NO compiled block with the rewritten instruction at the rewrite (the reload at the checkpoint dropped it: the code was not in RAM yet, or not the same), so the replay made no error");
                 Say("NOT REPRODUCED when replayed (it depends on the batch length, on background compiling, or on compiled blocks that a replay does not have): rerun with X86_JITSYNC=1 and a smaller --chunk");
                 a.Batch = b.Batch = batch0;
                 return 4;
             }
             // report: one instruction from the last equal point on both
-            Reload(ckpt); a.Batch = b.Batch = 1;
+            int rk = coarse > 0 ? coarse : 1;
+            // (narrowed to a window only: the instructions machine B runs in it, to place the window against the block)
+            var winPhys = new List<uint>();
+            if (coarse > 0)
+            {
+                Reload(ckpt); b.Batch = 1; long b0 = b.Clock;
+                while (b.Clock - b0 < coarse && winPhys.Count < 4096) { winPhys.Add(Phys(b.Cpu, b.Cpu.SegBase[1] + b.Cpu.NextIp)); long bc = b.Clock; b.RunClock(1); if (b.Clock == bc) break; }
+            }
+            Reload(ckpt); a.Batch = b.Batch = Math.Min(batch0, rk);
             if (!MutReplayStart(mu, a, ckClock, Say)) return 4;
             var c = a.Cpu; uint ip = c.NextIp; ulong lin = c.SegBase[1] + ip; uint phys = Phys(c, lin);
             string bytes = string.Join(" ", Enumerable.Range(0, 12).Select(i => { uint p = Phys(c, lin + (ulong)i); return p != 0xffffffffu ? c.Mem[p].ToString("X2") : "??"; }));
             long clk0 = a.Clock; var pa = Arch(a);
-            a.RunClock(1); b.RunClock(1); MutStep(mu, a, b, null, true);
+            a.RunClock(rk); b.RunClock(rk); MutStep(mu, a, b, null, true);
             var fa = Arch(a); var fb = Arch(b);
-            Say($"FIRST DIVERGENT INSTRUCTION at clock {clk0} -> EIP {ip:X8} (CS base {c.SegBase[1]:X8}, bytes {bytes}, through CR3 {c.Cr3:X8}, phys {phys:X8})");
+            Say($"{(coarse > 0 ? $"FIRST DIVERGENT WINDOW ({coarse} clock units, {winPhys.Count} instructions on {arms[1]}) starts" : "FIRST DIVERGENT INSTRUCTION")} at clock {clk0} -> EIP {ip:X8} (CS base {c.SegBase[1]:X8}, bytes {bytes}, through CR3 {c.Cr3:X8}, phys {phys:X8})");
             int nd = 0;
             for (int i = 0; i < Math.Min(fa.Count, fb.Count); i++) if (fa[i].Item2 != fb[i].Item2) { nd++; Say($"  {fa[i].Item1}: {arms[0]} {fa[i].Item2:X} {arms[1]} {fb[i].Item2:X} (before: {(i < pa.Count ? pa[i].Item2.ToString("X") : "?")})"); }
             var ma = a.Cpu.Mem; var mb = b.Cpu.Mem; int shown = 0;
@@ -533,6 +552,12 @@ internal static class X86OracleCli
             if (mu.InBlock || mu.Kind == "codemark")
             {
                 bool inBlk = phys != 0xffffffffu && mu.Blk.InBlock(phys);
+                if (coarse > 0)
+                {
+                    int hit = winPhys.Count(x => x != 0xffffffffu && mu.Blk.InBlock(x));
+                    Say($"MUTANT {mu.Kind} CAUGHT; BISECTED TO THE BLOCK: {(hit > 0 ? "YES (to a window)" : "NO")}: {hit} of the {winPhys.Count} instructions of the first divergent window ({coarse} clock units) are instructions of block {mu.Blk.BlockStart:X8} ({mu.Blk.BlockAddrs.Length} instructions)");
+                    return hit > 0 ? 1 : 5;
+                }
                 string exact = mu.Kind == "codemark" ? (phys == mu.Blk.EditInstr ? " (the rewritten instruction itself)" : $" (the rewritten instruction is at {mu.Blk.EditInstr:X8})") : "";
                 Say($"MUTANT {mu.Kind} CAUGHT; BISECTED TO THE BLOCK: {(inBlk ? "YES" : "NO")}: the first divergent instruction (RAM {phys:X8}) is {(inBlk ? "" : "NOT ")}one of the {mu.Blk.BlockAddrs.Length} instructions of block {mu.Blk.BlockStart:X8}{exact}");
                 return inBlk ? 1 : 5;

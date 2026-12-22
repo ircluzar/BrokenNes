@@ -111,6 +111,8 @@ public sealed unsafe partial class I386
     {
         public string Kind = "";
         public int N = 1000;                 // the block's run (since arming) at which the error is made
+        public int RpReg = -1, RpFp = -1; public uint RpXor, RpFlag, RpMem = 0xffffffffu; public long FirstExitCycle = -1, ReplayCycle = -1;   // the edit as made the first time, for the replays
+        public int StaleOther, StaleNone;    // codemark replays: the rewrite found another installed block with the instruction / none (nothing stale: no error made)
         public int Bit = 20;                 // alu: the bit of the register that is flipped (bit 0 of a pointer or a counter is too often harmless)
         public bool Fired;
         public long MinEntryCycle = -1;      // replay rule: the first run of Target entered at or after this cycle (and meeting the kind's condition)
@@ -151,17 +153,23 @@ public sealed unsafe partial class I386
             Runs++; mut.RunsSeen++;
             if (mut.Fired || rc != OK || c.Cycle == cy0) return rc;   // (Fired: a block this run linked to has just made the error: once is once)
             if (mut.Target != null && !ReferenceEquals(mut.Target, Code)) return rc;
-            if (mut.MinEntryCycle >= 0 ? cy0 < mut.MinEntryCycle : Runs < mut.N) return rc;
+            if (mut.MinEntryCycle >= 0)
+            {   // a replay: the SAME error again (the recorded edit, not the condition evaluated again: a replay cuts the block's runs differently),
+                // after the run of the block that reaches the cycle at which the first one left it
+                if (cy0 < mut.FirstExitCycle && c.Cycle >= mut.FirstExitCycle) c.OracleMutReplay(mut);
+                return rc;
+            }
+            if (Runs < mut.N) return rc;
             string? what = null;
             switch (mut.Kind)
             {
                 case "alu":
                 {   // a register this run of the block changed AND the next instruction reads (a wrong value nothing reads again is not a difference)
                     int rr = c.OracleNextReads();
-                    if (rr >= 0 && rr != 4 && c.R[rr] != _r[rr]) { uint bit = 1u << (mut.Bit & 31); c.R[rr] ^= bit; what = $"register {rr} (changed by this run of the block: {_r[rr]:X8} -> {c.R[rr] ^ bit:X8}; the next instruction, at EIP {c.NextIp:X8}, reads it) left with bit {mut.Bit & 31} flipped: {c.R[rr]:X8}"; }
+                    if (rr >= 0 && rr != 4 && c.R[rr] != _r[rr]) { uint bit = 1u << (mut.Bit & 31); c.R[rr] ^= bit; mut.RpReg = rr; mut.RpXor = bit; what = $"register {rr} (changed by this run of the block: {_r[rr]:X8} -> {c.R[rr] ^ bit:X8}; the next instruction, at EIP {c.NextIp:X8}, reads it) left with bit {mut.Bit & 31} flipped: {c.R[rr]:X8}"; }
                 }
                     break;
-                case "flag": what = c.OracleFlipFlag(); break;
+                case "flag": { uint f0 = c.GetFlags(); what = c.OracleFlipFlag(); if (what != null) mut.RpFlag = f0 ^ c.GetFlags(); break; }
                 case "x87":
                 {
                     bool ch = c._ftop != ftop || c._fempty != fempty || c._fsw != fsw;
@@ -170,7 +178,7 @@ public sealed unsafe partial class I386
                     // (bit 52: a wrong last bit of the 64-bit significand is rounded away by the next store to a float or double; and only where the
                     // next instruction is an x87 one, so ST(0) is read again)
                     uint npa = c.OraclePhys(c.SegBase[SEG_CS] + c.NextIp); bool nx87 = npa != 0xffffffffu && c.Mem[npa] >= 0xd8 && c.Mem[npa] <= 0xdf;
-                    if (ch && nx87 && ((c._fempty >> p) & 1) == 0 && (c._fe[p] & 0x7fff) != 0x7fff && c._fm[p] != 0) { c._fm[p] ^= 1UL << 52; what = $"x87 ST(0) (physical register {p}; the x87 state was changed by this run of the block, the next instruction at EIP {c.NextIp:X8} is an x87 one) left with significand bit 52 flipped: {c._fe[p]:X4}:{c._fm[p]:X16}"; }
+                    if (ch && nx87 && ((c._fempty >> p) & 1) == 0 && (c._fe[p] & 0x7fff) != 0x7fff && c._fm[p] != 0) { c._fm[p] ^= 1UL << 52; mut.RpFp = p; what = $"x87 ST(0) (physical register {p}; the x87 state was changed by this run of the block, the next instruction at EIP {c.NextIp:X8} is an x87 one) left with significand bit 52 flipped: {c._fe[p]:X4}:{c._fm[p]:X16}"; }
                     break;
                 }
                 case "store":
@@ -179,14 +187,14 @@ public sealed unsafe partial class I386
                     if (sp0 - sp1 == (uint)w)
                     {
                         uint pa = c.OraclePhys(c.SegBase[SEG_SS] + sp1);
-                        if (pa != 0xffffffffu && pa + 4 <= c.MemSize && pa >= 0x1000 && !(pa >= 0xa0000 && pa < 0x100000)) { c.Mem[pa] ^= 1; c.RamWritten(pa, 1); what = $"the {w}-byte value this run of the block pushed at SS:{sp1:X8} (RAM {pa:X8}) left with bit 0 flipped"; }
+                        if (pa != 0xffffffffu && pa + 4 <= c.MemSize && pa >= 0x1000 && !(pa >= 0xa0000 && pa < 0x100000)) { c.Mem[pa] ^= 1; c.RamWritten(pa, 1); mut.RpMem = pa; what = $"the {w}-byte value this run of the block pushed at SS:{sp1:X8} (RAM {pa:X8}) left with bit 0 flipped"; }
                     }
                     break;
                 }
             }
             if (what == null) return rc;
             c.OracleMutPick(mut, this);
-            if (mut.Fires == 0) mut.FirstEntryCycle = cy0;
+            if (mut.Fires == 0) { mut.FirstEntryCycle = cy0; mut.FirstExitCycle = c.Cycle; }
             mut.Fired = true; mut.Fires++; mut.RunAtFire = Runs; mut.EntryCycle = cy0; mut.ExitCycle = c.Cycle; mut.EntryIp = ip0; mut.ExitIp = c.NextIp; mut.What = what;
             return rc;
         }
@@ -203,6 +211,17 @@ public sealed unsafe partial class I386
         if (b0 == 0x89 || b0 == 0x01 || b0 == 0x09 || b0 == 0x21 || b0 == 0x29 || b0 == 0x31 || b0 == 0x39 || b0 == 0x85) return reg;
         return -1;
     }
+    /// <summary>Replay: make the recorded error again, now (the tool calls this too, when a replay reaches the cycle through interpreted steps).</summary>
+    public void OracleMutReplay(OracleMut mut)
+    {
+        if (mut.Fired || mut.Fires == 0) return;
+        if (mut.RpReg >= 0) R[mut.RpReg] ^= mut.RpXor;
+        if (mut.RpFlag != 0) { uint f = GetFlags(); SetFlags(~f & mut.RpFlag, f & mut.RpFlag); }
+        if (mut.RpFp >= 0) _fm[mut.RpFp] ^= 1UL << 52;
+        if (mut.RpMem != 0xffffffffu) { Mem[mut.RpMem] ^= 1; RamWritten(mut.RpMem, 1); }
+        mut.Fired = true; mut.Fires++; mut.ReplayCycle = Cycle;
+    }
+
     private void OracleMutPick(OracleMut mut, OracleWrap w)
     {
         if (mut.Target != null) return;
@@ -281,7 +300,8 @@ public sealed unsafe partial class I386
     /// <summary>Replay: the same error again, by the rule "the first run of the target block entered at or after the cycle it was entered at the first time".</summary>
     public bool OracleMutRearm(OracleMut mut)
     {
-        mut.Fired = false; mut.MinEntryCycle = mut.FirstEntryCycle;
+        mut.MinEntryCycle = mut.FirstEntryCycle;
+        mut.Fired = Cycle >= mut.FirstExitCycle;   // (a checkpoint taken after the error already holds it)
         if (mut.Target is not JitCode code) return false;
         return code.Fn?.Target is OracleWrap;   // (false: the block was compiled again or dropped: the wrapper is gone)
     }
@@ -307,6 +327,12 @@ public sealed unsafe partial class I386
         Mem[mut.EditAddr] ^= mut.EditXor;
         if (marked) RamWritten(mut.EditAddr, 1);
         else if (mut.Target is JitCode code && _jcd[JitIndex(code.Start)] == code) JitStamp(code);   // (the block takes the generations of now without comparing its bytes)
+        else
+        {   // (a replay whose reload dropped the picked block: whichever installed block holds the instruction now is the stale one)
+            mut.StaleOther = 0;
+            foreach (var c2 in OracleCodes()) if (Array.IndexOf(c2.Addrs, mut.EditInstr) >= 0) { JitStamp(c2); mut.StaleOther++; }
+            if (mut.StaleOther == 0) mut.StaleNone++;
+        }
     }
 
     /// <summary>codemark, replay from a checkpoint taken AFTER the rewrite (the load made every block compare its bytes): the target block is stamped
