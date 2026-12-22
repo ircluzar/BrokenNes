@@ -123,7 +123,11 @@ internal static partial class X86ArmFuzzCli
         string? refCache = Arg(args, "--refcache"); int cacheHits = 0; if (refCache != null) Directory.CreateDirectory(refCache);
         var exeInfo = new FileInfo(typeof(NesEmulator.X86.I386).Assembly.Location is { Length: > 0 } al ? al : Environment.ProcessPath!);
         string exeStamp = $"{exeInfo.Length:X}{exeInfo.LastWriteTimeUtc.Ticks:X}";
-        (string, string?)[] GenEnv(NetGen g, (string k, string? v)[] extra) => NetTemplateKeys.Select(k => (k, (string?)null)).Concat(g.Env.Select(e => (e.k, (string?)e.v))).Append(("X86_ARMFUZZ_NOARENAFULL", "1")).Concat(extra.Select(e => (e.k, e.v))).ToArray();
+        // An x64 child whose native arena fills up compiles its later regions on the IL back end: not an x64 result. The mix generator fills the
+        // default 64 MB inside one shard, so the net gives its children 256 MB and makes a full arena a failure (X86_ARMFUZZ_NOARENAFULL, lane S2).
+        // A switch list that sets the arena or its policy itself (X86_X64ARENA, X86_X64FULL: lane S6-hard's flush tests) is left alone.
+        bool arenaGiven = sw.Concat(kill).Any(e => e.k is "X86_X64ARENA" or "X86_X64FULL");
+        (string, string?)[] GenEnv(NetGen g, (string k, string? v)[] extra) => NetTemplateKeys.Select(k => (k, (string?)null)).Concat(g.Env.Select(e => (e.k, (string?)e.v))).Concat(arenaGiven ? Array.Empty<(string, string?)>() : new[] { ("X86_ARMFUZZ_NOARENAFULL", (string?)"1"), ("X86_X64ARENA", "256") }).Concat(extra.Select(e => (e.k, e.v))).ToArray();
         void AddRun(NetGen g, string key, string arm, bool fresh, (string k, string? v)[] extra, int n)
         {
             var ar = runs.GetOrAdd(g.Name + "|" + key, _ => new ArmRun());
