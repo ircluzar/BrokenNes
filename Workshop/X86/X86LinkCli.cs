@@ -196,7 +196,7 @@ internal static class X86LinkCli
     private sealed class Prog { public string Name = ""; public byte[] Img = Array.Empty<byte>(); public uint Hlt; }
 
     private static readonly string[] TestNames = { "remap", "remapjmp", "invlpg", "smc-target", "smc-source", "smc-far", "pgoff", "csbase", "dsbase", "retflip", "ptwrite",
-        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16", "pgmix" };
+        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16", "pgmix", "cslim", "cslimhot" };   // (cslim, cslimhot: lane B1-dos)
 
     /// <summary>
     /// One directed program. Every one has the same frame: a loop of <c>rounds</c> rounds; a round runs an inner loop of
@@ -545,6 +545,47 @@ internal static class X86LinkCli
                     x.Jmp(f);
                     x.DecMem(Inner); x.Jnz(it);
                     if (pass == 0) x.AddMemImm(f + 6, 0x01000100);
+                }
+                break;
+            }
+            case "cslim": case "cslimhot":
+            {   // W3B-B1-dos. The loop and its far function run under CS 08 (flat, 4 GB) and under CS 38 (base cb, a byte-granular
+                // limit) in turn: the same physical code, compiled, published and chained under the flat segment first. The limit
+                // is drawn from the seed: inside the function's first instruction, before its RET, before the function, exactly at
+                // the end of the function's page, or pages beyond. Where the limit cuts the function the interpreter raises #GP
+                // (handler 13: add 10000h to [Acc], restore ESP, go on in main); a chain or link taken without the limit test runs
+                // the function through. Edge kinds: CALL rel + RET (a computed chain back) or JMP rel there and back (static chains).
+                // cslimhot: the limited segment runs the loop FIRST in every round (its blocks are compiled under the limit).
+                const uint Hnd = 0x7400, SaveEsp = Data + 0x30, Resume = Data + 0x34;
+                bool jmp = rng.Next(2) == 0, same = rng.Next(4) == 0;
+                uint cb = Code + (rng.Next(2) == 0 ? 0u : 0x10u * (uint)rng.Next(0x100));
+                uint lp = Code + 0x4000 + (uint)rng.Next(0x700);
+                uint f = same ? (lp & ~0xfffu) + 0xC00 + (uint)rng.Next(0x300) : FarA + off;
+                uint fI = f - cb;
+                uint pageEnd = (f | 0xfff) - cb;
+                uint lim = rng.Next(7) switch { 0 => fI + 3, 1 => fI + 9, 2 => fI - 1, 3 => pageEnd, 4 => pageEnd + 0x2000, 5 => pageEnd - 1, _ => pageEnd + 1 };
+                byte[] d = { (byte)lim, (byte)(lim >> 8), (byte)cb, (byte)(cb >> 8), (byte)(cb >> 16), 0x9B, (byte)(0x40 | lim >> 16 & 15), (byte)(cb >> 24) };
+                Array.Copy(d, 0, m, Gdt + 0x38, 8);
+                P32(m, Sys, 0x3f | Gdt << 16);                                             // (the GDT limit covers selector 38)
+                var hd = new Asm(m, Hnd);
+                hd.AddMemImm(Acc, 0x10000).B(0x8B, 0x25).D(SaveEsp).B(0x68).D(0x202).B(0x9D).B(0x6A, 0x08).B(0xFF, 0x35).D(Resume).B(0xCB);
+                P32(m, Idt + 13 * 8, (Hnd & 0xffff) | 0x08 << 16); P32(m, Idt + 13 * 8 + 4, 0x8E00 | Hnd & 0xffff0000);
+                var l = new Asm(m, lp);
+                l.MovMemImm(Inner, (uint)inner);
+                l.B(0xEB, 0x00);
+                uint it = l.At;
+                var t = new Asm(m, f);
+                t.AddMemImm(Acc, 1);
+                if (jmp) { l.Jmp(f); t.Jmp(l.At); } else { l.Call(f); t.B(0xC3); }
+                l.B(0x40);                                                                 // inc eax
+                l.DecMem(Inner); l.Jnz(it);
+                l.B(0xCB);                                                                 // retf
+                x.B(0x89, 0x25).D(SaveEsp);                                                // mov [SaveEsp], esp
+                for (int ph = 0; ph < 2; ph++)
+                {
+                    bool limited = (ph == 1) != (name == "cslimhot");
+                    x.MovMemImm(Resume, x.At + 10 + 7);
+                    if (limited) x.B(0x9A).D(lp - cb).B(0x38, 0x00); else x.B(0x9A).D(lp).B(0x08, 0x00);
                 }
                 break;
             }

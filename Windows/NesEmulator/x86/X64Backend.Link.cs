@@ -281,6 +281,7 @@ public sealed unsafe partial class I386
         {
             if (nextIp > 0xfffffff0u) { LinkN[LnRunTop]++; return false; }                // (Exec1's LimNear: never a block from there)
             uint la = cpu.SegBase[SEG_CS] + nextIp, pa; bool cross = false, pg = (cpu.Cr0 & CR0_PG) != 0;
+            if (DosCfg.Lim && DosLimFind(cpu, nextIp, la)) return false;   // W3B-B1-dos: X86_X64DOS=lim (the target's page runs past the CS limit)
             if (((ulong)la ^ cpu._ifLaddr) < 4096 - 16) pa = cpu._ifXaddr ^ la;           // the fetch page is cached for it: Step1's fast path
             else
             {   // another page: lane Flow's level 2 (FlowCross): the read tag of this CPL holds the target's linear page
@@ -402,7 +403,7 @@ public sealed unsafe partial class I386
                 LinkN[LnStepFall]++;
                 go = true;
             }
-            else if (LinkCfg.Run && cpu.SegLimit[SEG_CS] == 0xffffffffu)
+            else if (LinkCfg.Run && (cpu.SegLimit[SEG_CS] == 0xffffffffu || DosCfg.Lim /* W3B-B1-dos: LinkFind tests the target's page */))
             {   // elsewhere: lane Flow's table (the fetch page and the code-write generation are tested there, on the live state)
                 var fc = lc.Fc ?? LinkFc(lc, h);
                 if (fc == null) { LinkN[LnStepElse]++; return false; }
@@ -418,7 +419,7 @@ public sealed unsafe partial class I386
             {   // lane Flow's run state: the generation of now; chains only under a 4 GB CS limit (the step may have changed CS)
                 *(ulong*)(h + XGwGen) = LinkStamp(cpu);
                 var fc = lc.Fc ?? LinkFc(lc, h);
-                *(nint*)(h + XChain) = fc != null && cpu.SegLimit[SEG_CS] == 0xffffffffu ? (nint)fc.Tab : 0;
+                *(nint*)(h + XChain) = fc != null && (cpu.SegLimit[SEG_CS] == 0xffffffffu || DosLimOk(cpu, next) /* W3B-B1-dos */) ? (nint)fc.Tab : 0;
             }
             return true;
         }

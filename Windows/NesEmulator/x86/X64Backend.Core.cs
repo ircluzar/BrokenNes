@@ -697,6 +697,7 @@ public sealed unsafe partial class I386
                 {
                     K = k; E = r.Ins[k]; Pa = r.Pas[k]; Pe = Pa + E.Len;
                     A.Bind(B[k]);
+                    int dosAt = A.Length;   // W3B-B1-dos (X86_X64DOS=sizes)
                     list?.Add((k, A.Length));
                     if (!fell || Join[k]) Known = Kn.None;
                     Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape;
@@ -721,6 +722,7 @@ public sealed unsafe partial class I386
                     {
                         A.MovRI(4, X64Map.ExitArg0, IpRel); A.MovRI(4, X64Map.ExitArg1, k | (int)w << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); A.JmpTo(Rt.ExitStub);
                         OutOfLine++; Interlocked.Increment(ref SitesInterp[kind, (int)w]);
+                        if (DosCfg.Sizes) DosSize(E, Mem, A.Length - dosAt, false);   // W3B-B1-dos
                         fell = false;
                         continue;
                     }
@@ -731,9 +733,11 @@ public sealed unsafe partial class I386
                     if (_usedKnown) for (int i = knf + 1; i <= k; i++) EntryStub[i] = true;
                     Native++; Interlocked.Increment(ref SitesNative[kind]);
                     if (!Ended) Edge(Pe, true);
+                    if (DosCfg.Sizes) DosSize(E, Mem, A.Length - dosAt, true);   // W3B-B1-dos
                     fell = Fell;
                 }
                 // the cold part: restart stubs (interpret instruction k) and budget-out leaves, then the stubs of entries that must not run natively
+                int dosCold = A.Length;   // W3B-B1-dos
                 var entryStub = new int[N];
                 for (int k = 0; k < N; k++) if (EntryStub[k]) { entryStub[k] = A.NewLabel(); Cold.Add((entryStub[k], k, X64Why.Flags, 0, 0)); }
                 foreach (var cs in Cold)
@@ -747,6 +751,7 @@ public sealed unsafe partial class I386
                 A.Align(16);
                 for (int k = 0; k < N; k++) A.Set32(4 + 4 * k, A.LabelPos(EntryStub[k] ? entryStub[k] : B[k]));
                 if (list != null) List(list);
+                if (DosCfg.Sizes) { Interlocked.Add(ref DosSzCold, A.Length - dosCold); Interlocked.Add(ref DosSzHead, 4 + 4 * N + 15 & ~15); Interlocked.Add(ref DosSzTotal, A.Length); Interlocked.Increment(ref DosSzRegions); }   // W3B-B1-dos
             }
 
             private void List(List<(int K, int At)> at)

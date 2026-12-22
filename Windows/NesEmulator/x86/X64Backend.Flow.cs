@@ -191,7 +191,7 @@ public sealed unsafe partial class I386
             *(ulong*)(h + XGwGen) = gen; *(nint*)(h + XBlk) = 0; fc.LastP = 0;
             // chains only while the CS limit is 4 GB: then no fetch at any Ip can fault on the limit, which is the one test of Exec1's
             // fetch a chain to the fetched page would skip. (CS does not change inside a native run.) Else XChain = 0: counted.
-            if (cpu.SegLimit[SEG_CS] == 0xffffffffu) *(nint*)(h + XChain) = (nint)fc.Tab; else { *(nint*)(h + XChain) = 0; FlowChainLimitRuns++; }
+            if (cpu.SegLimit[SEG_CS] == 0xffffffffu || DosLimOk(cpu, cpu.Ip) /* W3B-B1-dos: X86_X64DOS=lim */) *(nint*)(h + XChain) = (nint)fc.Tab; else { *(nint*)(h + XChain) = 0; FlowChainLimitRuns++; if (DosCfg.Skip) { DosN[DnSkip]++; return; } /* W3B-B1-dos: X86_X64DOS=skip */ }
             var code = cpu._jitCur;
             if (code == null || code.Start != bi.R.Start) { FlowChainNoPublish++; return; }   // (not entered through the front-end's lookup: nothing to publish; a lost chain, never an interpreter fallback: counted)
             uint pa = bi.R.Pas[entry];
@@ -241,7 +241,7 @@ public sealed unsafe partial class I386
         /// <summary>DISPATCHER HOOK 3 (Run, before it re-enters native code after a helper): the helper ran C#, which may have written
         /// code lines: chains go on only against the generation of now.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void FlowChainResume(I386 cpu, byte* h) { *(ulong*)(h + XGwGen) = LinkStamp(cpu) /* W3-S4-link */; if (cpu.SegLimit[SEG_CS] != 0xffffffffu) *(nint*)(h + XChain) = 0; }
+        internal static void FlowChainResume(I386 cpu, byte* h) { *(ulong*)(h + XGwGen) = LinkStamp(cpu) /* W3-S4-link */; if (cpu.SegLimit[SEG_CS] != 0xffffffffu && !DosLimKeep(cpu) /* W3B-B1-dos */) *(nint*)(h + XChain) = 0; }
 
         /// <summary>LOOPE / LOOPNE native (default since the fix pass: the directed templates reach the form and catch the mutant loopz).
         /// X86_X64LOOPZ=0: the interpreter's, counted Declined (as before the fix pass).</summary>
@@ -358,6 +358,7 @@ public sealed unsafe partial class I386
                 if ((sites == null || sites.Count == 0) && !chain) { FlowCount(leftCounter); LeaveDyn(nextIp); return; }
                 Commit();                                                                       // (host flags: LE = the budget is used up)
                 int dyn = A.NewLabel(), kmiss = CountOn ? A.NewLabel() : dyn, gmiss = CountOn ? A.NewLabel() : dyn, tmiss = CountOn ? A.NewLabel() : dyn;
+                int lmiss = CountOn && DosCfg.Lim ? A.NewLabel() : dyn;   // W3B-B1-dos
                 if (!mutNoBudget && FlowMut != "chainbud") A.Jcc(X64Cc.LE, dyn);
                 if (sites != null && sites.Count > 0)
                 {
@@ -382,6 +383,7 @@ public sealed unsafe partial class I386
                         int lookup = A.NewLabel();
                         A.Jcc(X64Cc.B, lookup);
                         A.MovRI64(T3, FlowCsBaseAt(Cpu)); A.MovRM(4, T3, new X64M(T3)); A.AluRR(X64Alu.Add, 4, T3, nextIp);              // la = CS base + Ip (the CS limit is 4 GB: XChain != 0)
+                        if (DosCfg.Lim) DosCrossLimit(nextIp, lmiss);   // W3B-B1-dos: X86_X64DOS=lim (or under a limit: the target's page ends inside it)
                         A.MovRR(4, T1, T3); A.ShiftRI(X64Sh.Shr, 4, T1, 12);                                                              // the linear page
                         A.MovRR(4, T2, T1); A.AluRI(X64Alu.And, 4, T2, TlbSize - 1);
                         A.AluRM(X64Alu.Cmp, 4, T1, new X64M(X64Map.Tlb, T2, 4, 0)); if (FlowMut != "chaintag") A.Jcc(X64Cc.NE, tmiss);
@@ -398,7 +400,7 @@ public sealed unsafe partial class I386
                     A.MovRM(8, T3, St(XGwGen)); A.AluMR(X64Alu.Cmp, 8, new X64M(T1, 8), T3); if (FlowMut != "chaingen") A.Jcc(X64Cc.NE, gmiss);
                     A.MovRR(4, T2, nextIp); A.AluRM(X64Alu.Sub, 4, T2, new X64M(T1, 24));       // the target's Ip - its IpRel
                     FlowChainGo(chainCounter);
-                    if (CountOn) { A.Bind(kmiss); FlowKeyMiss(T3); A.Jmp(dyn); A.Bind(gmiss); FlowCount(11); A.Jmp(dyn); A.Bind(tmiss); FlowCount(12); }
+                    if (CountOn) { A.Bind(kmiss); FlowKeyMiss(T3); A.Jmp(dyn); A.Bind(gmiss); FlowCount(11); A.Jmp(dyn); A.Bind(tmiss); FlowCount(12); if (DosCfg.Lim) { A.Jmp(dyn); A.Bind(lmiss); FlowCount(14); } /* W3B-B1-dos */ }
                 }
                 A.Bind(dyn);
                 FlowCount(leftCounter);
