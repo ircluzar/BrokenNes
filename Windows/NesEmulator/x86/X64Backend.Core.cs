@@ -66,6 +66,14 @@
 //                                             true: branch on `host`. False: not available here -> `return c.Interp(X64Why.Flags)`.
 //    Host flags do not live across instructions (the core's clock and budget code changes them), and c.* services change them.
 //    A CMP / TEST form ends with c.Fold() (the interpreter folds a taken JZ / JNZ rel8 into the compare, with the spin skip).
+//    (Clarified by lane CORE VERIFY, no change of meaning.) c.FlagOp is COMPILE-TIME knowledge: after FlagOp(SUB / ADD / AND / OR / XOR)
+//    the core assumes the record in memory IS that operation's on EVERY path that falls through to the next instruction (jumps are safe:
+//    a join forgets what is known). So the stores of the fields and of FlagOp must be executed unconditionally. A form that writes the record only on some run-time paths (a shift whose count may be 0, REP CMPS / SCAS with
+//    ECX = 0, CMPXCHG-like forms with two records, ADC / SBB whose CcOp depends on the carry) calls c.FlagsTouched() AFTER its last
+//    FlagOp, or writes the record through Ctx.FlagMem and calls c.FlagsTouched(). Forgetting it gives wrong conditions in the next
+//    Jcc / SETcc / ADC of the same block, and X86_X64COND=dyn hides it. X86_X64COND=check finds it: every use of the knowledge first
+//    tests the record in memory (CcOp, CcMask); a mismatch restarts the consumer in the interpreter (so the run stays exact) and is
+//    counted as KnownBad, with a LOUD line in the run's report. Run the fuzz with X86_X64COND=check when you add a flag producer.
 //
 // 6. CONTROL FLOW. Ip is not a register: an instruction's Ip is known at compile time relative to the entry (c.IpRel).
 //      c.Branch(X64Cc taken, uint targetPa)   a conditional edge: taken -> clock, budget, the target (inside the region or out); not
@@ -136,7 +144,10 @@ internal enum X64Why : byte
     Guard = 9,
     /// <summary>X86_X64GUARD=force.</summary>
     Forced = 10,
-    Count = 11,
+    /// <summary>Run time, X86_X64COND=check only: a handler used the core's compile-time knowledge of the flag record, but the record in memory was
+    /// not that operation's (a producer wrote it on some paths only and did not call c.FlagsTouched(): a handler bug, contract 5).</summary>
+    KnownBad = 11,
+    Count = 12,
 }
 
 public sealed unsafe partial class I386
@@ -170,6 +181,20 @@ public sealed unsafe partial class I386
 
         /// <summary>X86_X64COND=dyn: Ctx.Cond / LoadCF never use what the core knows about the flag producer (the run-time test everywhere).</summary>
         internal static readonly bool CondDyn = Environment.GetEnvironmentVariable("X86_X64COND") == "dyn";
+        /// <summary>X86_X64COND=check (lane CORE VERIFY): every use of the compile-time flag knowledge is verified against the record in memory first;
+        /// a mismatch -> the consumer is interpreted, counted as X64Why.KnownBad (a handler broke contract 5). Default off.</summary>
+        internal static readonly bool CondCheck = Environment.GetEnvironmentVariable("X86_X64COND") == "check";
+        /// <summary>X86_X64MUT=1..5 (lane CORE VERIFY; TEST ONLY, default 0): one PLANTED DEFECT in the core, to show that the gates catch a wrong backend
+        /// (as X86_TWINMUT does for the IL compiler): 1 stale flag knowledge (a logic producer is remembered as a SUB), 2 the clock (LEA costs one
+        /// unit more), 3 the budget (an edge leaves one instruction late), 4 the register map (a store to AH..BH goes to AL..BL), 5 the run-time
+        /// SF test (bit 30 of CcDst). Loud at start; the run's results are WRONG by design.</summary>
+        internal static readonly int Mut = ParseMut();
+        private static int ParseMut()
+        {
+            if (!int.TryParse(Environment.GetEnvironmentVariable("X86_X64MUT"), out int m) || m == 0) return 0;
+            Console.Error.WriteLine($"*** x86 x64 backend: X86_X64MUT={m}: a PLANTED DEFECT is active in the native backend (test only): results are WRONG by design ***");
+            return m;
+        }
 
         private static bool[]? ParseOnly(string? s)
         {
@@ -216,6 +241,8 @@ public sealed unsafe partial class I386
             for (int k = 0; k < 256; k++) for (int w = 1; w < (int)X64Why.Count; w++) { long v = RunInterp[k, w]; if (v > 0) runs.Add((v, $" {DkName(k)}/{(X64Why)w}={v}")); }
             foreach (var s in runs.OrderByDescending(x => x.N).Take(40)) sb.Append(s.T);
             if (runs.Count == 0) sb.Append(" none");
+            { long kb = 0; for (int k = 0; k < 256; k++) kb += RunInterp[k, (int)X64Why.KnownBad];
+              if (CondCheck) { sb.AppendLine(); sb.Append(kb == 0 ? "x86 x64 X86_X64COND=check: 0 uses of stale flag knowledge" : $"*** x86 x64 X86_X64COND=check: {kb} uses of STALE FLAG KNOWLEDGE (KnownBad above, by the CONSUMER's kind): a flag producer earlier in those blocks wrote the record on some paths only without c.FlagsTouched() (contract 5). WITHOUT the check these would have been WRONG RESULTS ***"); } }
             if (CountOn)
             {
                 long tot = 0; for (int k = 0; k < 512; k++) tot += NativeDone[k];
@@ -270,7 +297,7 @@ public sealed unsafe partial class I386
         private readonly Emitter?[] _emit = new Emitter?[256];
         private readonly nint[] _helpers = new nint[256];   // delegate*<I386, BlockInfo, int, ref long, int>
         private readonly X64Runtime? _rt;
-        private readonly bool _isShared;
+        private readonly bool _isShared, _gated;
         public long Compiles, RunsBadEntry, Released;
         private int _installErrors;
 
@@ -278,7 +305,7 @@ public sealed unsafe partial class I386
         /// <summary>(Tests: a backend over its own runtime, or over none.)</summary>
         internal X64Backend(X64Runtime? rt)
         {
-            _rt = rt;
+            _rt = rt; _gated = rt != null && rt.Gated;
             RegisterAlu(); RegisterAlu2(); RegisterMem(); RegisterStr(); RegisterFlow(); RegisterFpu();
             X64Rt.Extra = FormSummary;
         }
@@ -383,6 +410,7 @@ public sealed unsafe partial class I386
                 if (bits == 32) A.MovRR(4, G(n), src);
                 else if (bits == 16) A.MovRR(2, G(n), src);
                 else if (n < 4) A.MovRR(1, G(n), src);
+                else if (Mut == 4) A.MovRR(1, G(n - 4), src);   // (planted defect 4)
                 else { A.XchgLH(n - 4); A.MovRR(1, G(n - 4), src); A.XchgLH(n - 4); }
             }
 
@@ -435,12 +463,23 @@ public sealed unsafe partial class I386
             {
                 A.MovMI(4, St(HotState.OfsCcOp), (int)op); A.MovMI(4, St(HotState.OfsCcMask), unchecked((int)mask));
                 Known = op == Cc.SUB && mask == ALL ? Kn.Sub : op == Cc.ADD && mask == ALL ? Kn.Add : op is Cc.AND or Cc.OR or Cc.XOR && mask == LOGIC ? Kn.Logic : Kn.None;
+                if (Mut == 1 && Known == Kn.Logic) Known = Kn.Sub;   // (planted defect 1)
                 KnownBits = bits; KnownFrom = K;
             }
             /// <summary>The handler changed Flags or the record without FlagOp (or does not know what a helper did).</summary>
             public void FlagsTouched() => Known = Kn.None;
             /// <summary>The operands of a lazy-flag field, for handlers that need to read the record (ADC's CF ...): [State + HotState.OfsXxx].</summary>
             public static X64M FlagMem(int hotStateOfs) => St(hotStateOfs);
+
+            /// <summary>X86_X64COND=check: is the record in memory what the core believes (Known)? No -> Restart(KnownBad). Clobbers T2 and the host flags.</summary>
+            private void CheckKnown(Kn kn)
+            {
+                if (!CondCheck) return;
+                int bad = Restart(X64Why.KnownBad);
+                A.AluMI(X64Alu.Cmp, 4, St(HotState.OfsCcMask), unchecked((int)(kn == Kn.Logic ? LOGIC : ALL))); A.Jcc(X64Cc.NE, bad);
+                if (kn == Kn.Logic) { A.MovRM(4, T2, St(HotState.OfsCcOp)); A.AluRI(X64Alu.Sub, 4, T2, (int)Cc.AND); A.AluRI(X64Alu.Cmp, 4, T2, 2); A.Jcc(X64Cc.A, bad); }
+                else { A.AluMI(X64Alu.Cmp, 4, St(HotState.OfsCcOp), (int)(kn == Kn.Sub ? Cc.SUB : Cc.ADD)); A.Jcc(X64Cc.NE, bad); }
+            }
 
             /// <summary>
             /// Guest condition cc (0..15: O NO B AE E NE BE A S NS P NP L GE LE G) into the host flags (contract 5). True: branch on
@@ -460,6 +499,7 @@ public sealed unsafe partial class I386
                 cc &= 15; host = (X64Cc)cc;
                 int sz = KnownBits / 8;
                 var kn = CondDyn ? Kn.None : Known;
+                if (kn != Kn.None) CheckKnown(kn);
                 switch (kn)
                 {
                     case Kn.Sub: A.MovRM(4, T2, St(HotState.OfsCcSrc1)); A.AluRM(X64Alu.Cmp, sz, T2, St(HotState.OfsCcSrc2)); _usedKnown = true; return true;
@@ -475,7 +515,7 @@ public sealed unsafe partial class I386
                     A.Bind(lazy);
                     A.MovRM(4, T2, St(HotState.OfsCcDst));
                     if (cc < 8) { A.AluRI(X64Alu.Cmp, 4, T2, 1); A.AluRR(X64Alu.Sbb, 4, T2, T2); }   // (-1 when CcDst == 0)
-                    else A.ShiftRI(X64Sh.Shr, 4, T2, 31);
+                    else A.ShiftRI(X64Sh.Shr, 4, T2, Mut == 5 ? 30 : 31);   // (30: planted defect 5)
                     A.Bind(done);
                     A.TestRR(4, T2, T2);
                     host = (cc & 1) == 0 ? X64Cc.NE : X64Cc.E;
@@ -508,6 +548,7 @@ public sealed unsafe partial class I386
             {
                 int sz = KnownBits / 8;
                 var kn = CondDyn ? Kn.None : Known;
+                if (kn != Kn.None) CheckKnown(kn);
                 if (kn == Kn.Logic) { A.AluRR(X64Alu.Xor, 4, dst, dst); _usedKnown = true; return; }
                 if (kn is Kn.Sub or Kn.Add)
                 {
@@ -566,7 +607,7 @@ public sealed unsafe partial class I386
             private void Commit()
             {
                 if (CountOn) { A.MovRI64(T2, (long)(NativeDone + E.Kind + (Mem ? 256 : 0))); A.IncM(8, new X64M(T2)); }
-                A.AluMI(X64Alu.Add, 8, St(XCycle), Cost[K]);
+                A.AluMI(X64Alu.Add, 8, St(XCycle), Cost[K] + (Mut == 2 && E.Kind == DK_LEA ? 1 : 0));   // (+: planted defect 2)
                 A.AluMI(X64Alu.Sub, 4, St(XSteps), 1);
             }
             private void LeaveCode(uint nextRel)
@@ -581,7 +622,7 @@ public sealed unsafe partial class I386
                 if (InRegion(target, out int j) && (fall && j == K + 1 || Join[j]))
                 {
                     int leave = A.NewLabel(); Cold.Add((leave, K, X64Why.None, target + D[K], 1));
-                    A.Jcc(X64Cc.LE, leave);
+                    A.Jcc(Mut == 3 ? X64Cc.L : X64Cc.LE, leave);   // (L: planted defect 3)
                     if (fall && j == K + 1) Fell = true; else A.Jmp(B[j]);
                 }
                 else LeaveCode(target + D[K]);
@@ -808,7 +849,7 @@ public sealed unsafe partial class I386
             RunEntries++;
             for (;;)
             {
-                int rc = RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);
+                int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
                 switch (rc)
                 {
                     case XC_LEAVE:
@@ -864,7 +905,7 @@ public sealed unsafe partial class I386
             byte* h = StateForTests();
             *(uint*)(h + XIpD) = 0; *(long*)(h + XCycle) = 0; *(int*)(h + XSteps) = 1 << 30;
             X64ExitRec rec = default;
-            int rc = _rt!.Enter(h, bi.Native + bi.Entry[entry], &rec);
+            int rc = _gated ? _rt!.EnterGated(h, bi.Native + bi.Entry[entry], &rec) : _rt!.Enter(h, bi.Native + bi.Entry[entry], &rec);
             return rc is XC_LEAVE or XC_LEAVE_IP ? OK : rc == XC_STEP ? JIT_DECLINE : rc;
         }
 
