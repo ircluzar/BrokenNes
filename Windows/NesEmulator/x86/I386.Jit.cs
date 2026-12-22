@@ -2047,6 +2047,10 @@ public sealed partial class I386
                     // SHL / SHR / SAR inline (as Grp2): x = E, y = count & 31, nothing at all when y is 0
                     int ck = op & 3;
                     var skip = il.DefineLabel();
+                    // X86_ACCFIX part 8 (as Grp2; the inline form lacked it until x86-reffix: found by --x86armfuzz, SST D2.4 / D2.5): a byte SHL / SHR by 16 or 24
+                    // leaves CF = the old bit 0 / bit 7. shb: 0 = the plain rule, 1 = the count is 16 or 24 (known here), 2 = the count is CL (tested as it runs).
+                    int shb = !AccShb || bits != 8 || e.Reg == 7 ? 0 : ck == 2 ? 2 : ck == 0 && (e.Imm & 0x1f) is 16 or 24 ? 1 : 0;
+                    void Shb16() { Ld(Y); I4(0x17); Op(OpCodes.And); I4(0x10); Op(OpCodes.Ceq); }   // 1 when y (1..31) is 16 or 24
                     if (ck == 0) U4(e.Imm); else if (ck == 1) Op(OpCodes.Ldc_I4_1); else LdReg(8, 1);
                     I4(0x1f); Op(OpCodes.And); Stl(Y);
                     ReadE(); Stl(A);   // read even when nothing shifts (as Grp2)
@@ -2055,7 +2059,12 @@ public sealed partial class I386
                     {   // _ccDst = Sext(x << y); _ccDst2 = (x >> (bits - y)) & 1
                         Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shl); SextTop(bits); Stl(D);
                         StF(FDst, () => Ld(D));
-                        StF(FDst2, () => { Ld(A); I4(bits); Ld(Y); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
+                        StF(FDst2, () =>
+                        {
+                            if (shb == 1) { Ld(A); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); return; }   // (x & 1)
+                            Ld(A); I4(bits); Ld(Y); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And);
+                            if (shb == 2) { Ld(A); Shb16(); Op(OpCodes.And); Op(OpCodes.Or); }   // (the plain rule gives 0 at 16 / 24) | (x & 1 when y is 16 or 24)
+                        });
                         StF(FOp, () => I4((int)Cc.SHL));
                     }
                     else if (e.Reg == 5)
@@ -2063,7 +2072,12 @@ public sealed partial class I386
                         StF(FSrc1, () => { Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Shl); SextTop(bits); });
                         Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); SextTop(bits); Stl(D);
                         StF(FDst, () => Ld(D));
-                        StF(FDst2, () => { Ld(A); Ld(Y); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
+                        StF(FDst2, () =>
+                        {
+                            if (shb == 1) { Ld(A); I4(7); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); return; }   // ((x >> 7) & 1)
+                            Ld(A); Ld(Y); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And);
+                            if (shb == 2) { Ld(A); I4(7); Op(OpCodes.Shr_Un); Shb16(); Op(OpCodes.And); Op(OpCodes.Or); }   // | ((x >> 7) & 1 when y is 16 or 24)
+                        });
                         StF(FOp, () => I4((int)Cc.SHR));
                     }
                     else
