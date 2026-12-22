@@ -53,7 +53,7 @@ internal static class X86SstCli
         // --arm A,B: both arms in child processes, their per-test results compared line by line (x64megasprint lane L9, X86Arms.cs).
         var arms = X86Arms.Parse(args, "interp");
         // (pair mode: BOTH arms run each test --reps 3 times, so a test that already fails by writing outside its listed RAM leaves the same marks on both)
-        if (arms.Length == 2) return X86Arms.Pair("x86sst", Arg(args, "--reps") == null ? args.Concat(new[] { "--reps", "3" }).ToArray() : args, arms, 1, true, keyed: true);
+        if (arms.Length == 2) return X86Arms.Pair("x86sst", (Arg(args, "--reps") == null ? args.Concat(new[] { "--reps", "3" }) : args).Append("--freshfile").ToArray(), arms, 1, true, keyed: true);
         string arm = arms[0]; jitArm = arm != "interp"; jitRan = jitTests = 0; reps = int.Parse(Arg(args, "--reps") ?? (jitArm ? "3" : "1"));
         // a compiled arm compiles the test's ONE instruction (X86_JITMAX=1 unless set): what follows it in memory is not part of the test
         if (jitArm && Environment.GetEnvironmentVariable("X86_JITMAX") == null) Environment.SetEnvironmentVariable("X86_JITMAX", "1");
@@ -94,7 +94,7 @@ internal static class X86SstCli
             string id = Path.GetFileName(f)[..^7];
             // a compiled arm: a fresh CPU per file. The compiler never retries an address whose region it could not compile (a form it only
             // interprets), and the tests reuse addresses: one CPU for the whole suite ends up interpreting nearly everything.
-            if (jitArm && total > 0) { cpu = NewCpu(); cpu.SetArm(arm, out _); }
+            if ((jitArm || args.Contains("--freshfile")) && total > 0) { cpu = NewCpu(); cpu.SetArm(arm, out _); }   // (--freshfile: pair mode gives it to both arms)
             var (tests, fileMask) = Parse(f);
             uint flagKeep = is8088 ? Flags8088(meta8088!, id) : FlagsCsv(umask386!, id);
             int n = 0, ok = 0, shown = 0;
