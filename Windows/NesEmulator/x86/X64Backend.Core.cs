@@ -220,7 +220,7 @@ public sealed unsafe partial class I386
         /// <summary>X86_X64COUNT: [kind + 256 when the instruction has a ModRM memory operand] natively completed instructions (native memory: blocks increment it).</summary>
         internal static readonly long* NativeDone = (long*)NativeMemory.AllocZeroed(512 * sizeof(long));
 
-        /// <summary>The per-form lines of a run's report (appended to X64Rt.Summary by I386.BackendSummary through X64Rt.Extra).</summary>
+        /// <summary>The per-form lines of a run's report (X64Rt.AddSummary("core", ...): printed with X64Rt.Summary by I386.BackendSummary).</summary>
         internal static string FormSummary()
         {
             var sb = new System.Text.StringBuilder();
@@ -307,10 +307,10 @@ public sealed unsafe partial class I386
         {
             _rt = rt; _gated = rt != null && rt.Gated;
             RegisterAlu(); RegisterAlu2(); RegisterMem(); RegisterStr(); RegisterFlow(); RegisterFpu();
-            // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
-            // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
-            Func<string> core = FormSummary;
-            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary();
+            // The run report's lane lines: X64Rt's registry (lane C1-core; see X64Rt.AddSummary for why no order of lanes can loop). The three
+            // below keep the report's text and order as they were on the wave 2 join; a new lane calls X64Rt.AddSummary("name", fn) from its
+            // own Register* and needs no line here.
+            X64Rt.AddSummary("core", FormSummary); X64Rt.AddSummary("str", StrSummary); X64Rt.AddSummary("fpu", FpuSummary);
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file

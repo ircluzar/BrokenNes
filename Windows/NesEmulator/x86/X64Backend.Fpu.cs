@@ -70,7 +70,6 @@ public sealed unsafe partial class I386
         internal static readonly long* FpuNativeRun = (long*)NativeMemory.AllocZeroed(128 * sizeof(long));
         internal static long MmxHelperRun;
         private static int _fpuSaid;
-        private static Func<string>? _fpuExtra, _fpuPrev;
 
         partial void RegisterFpu()
         {
@@ -121,16 +120,8 @@ public sealed unsafe partial class I386
             return sb.ToString();
         }
 
-        /// <summary>(Every backend's constructor sets X64Rt.Extra to the core's FormSummary: put this lane's lines behind whatever is there.)</summary>
-        private static void FpuHookSummary()
-        {
-            return;   // TRIAL join: the core's constructor prints FpuSummary (see X64Backend.Core.cs)
-#pragma warning disable CS0162
-            var cur = X64Rt.Extra;
-            if (cur != null && ReferenceEquals(cur, _fpuExtra)) return;
-            _fpuPrev = cur;
-            X64Rt.Extra = _fpuExtra ??= () => (_fpuPrev != null ? _fpuPrev() + Environment.NewLine : "") + FpuSummary();
-        }
+        /// <summary>This lane's lines in the run report (lane C1-core: X64Rt's registry; the name is listed once however often this is called).</summary>
+        private static void FpuHookSummary() => X64Rt.AddSummary("fpu", FpuSummary);
 
         // ================================================================================================================ the pins
         /// <summary>What native x87 code needs to know about one CPU: the weak handle whose slot holds the object's address, and the
@@ -487,7 +478,6 @@ public sealed unsafe partial class I386
             bool mem = e.Mod != 3;
             int op = e.Op;
             FpuHelperRun[(mem ? 0 : 64) | (op & 7) << 3 | e.Reg]++;
-            if (!ReferenceEquals(X64Rt.Extra, _fpuExtra)) FpuHookSummary();   // (a backend made later put the core's summary back)
             if (mem) cyc -= cpu.JFpuNmRefund();
             cpu.JPrep(b.Ip(cpu, k), b.NextIp(cpu, k), b.Pa(k) + e.Len, e.O16, e.A16, mem ? e.Seg : e.SegRaw, e.Mod, e.Reg, e.Rm, mem ? HelperEa(cpu, e) : 0);
             if (!cpu.JFpu(op)) return HFail;
@@ -514,7 +504,6 @@ public sealed unsafe partial class I386
             bool mem = e.Mod != 3;
             int op = e.Op;
             MmxHelperRun++;
-            if (!ReferenceEquals(X64Rt.Extra, _fpuExtra)) FpuHookSummary();
             if (mem) cyc -= cpu.JMmxNmRefund();
             cpu.JPrep(b.Ip(cpu, k), b.NextIp(cpu, k), b.Pa(k) + e.Len, e.O16, e.A16, mem ? e.Seg : e.SegRaw, e.Mod, e.Reg, e.Rm, mem ? HelperEa(cpu, e) : 0);
             if (!cpu.JMmx(op, op is >= 0x71 and <= 0x73 ? (int)e.Imm : -1)) return HFail;

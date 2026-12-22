@@ -877,8 +877,32 @@ internal static class X64Rt
     public static void Count(string what) { lock (_counts) { _counts.TryGetValue(what, out long n); _counts[what] = n + 1; } }
     public static long Counted(string what) { lock (_counts) return _counts.TryGetValue(what, out long n) ? n : 0; }
 
-    /// <summary>More lines for the report (lane core: the per-form counters).</summary>
-    public static Func<string>? Extra;
+    // ---- the run report's lines: a REGISTRY (lane C1-core; replaces the single delegate `Extra`).
+    // Before, every lane put its lines "behind whatever is there" by capturing the delegate and replacing it. Two lanes doing that (Str and
+    // Fpu) ended up calling each other for ever: stack overflow in the ProcessExit report, the process never exited (reports/TRIAL.md 2.1).
+    // Now a lane calls AddSummary(name, fn) and nothing else. Why no order of lanes can loop:
+    //   - there is no getter: a source cannot capture another source, so the only way from one source to another is Summary();
+    //   - Summary() refuses to run sources while one is running on this thread (said in the text and counted: "report-nested");
+    //   - a name is in the list once: registering again (any number of times, from any thread) replaces the function in place.
+    // Lines come in the order of FIRST registration (the core's constructor registers core, str, fpu: the report text is as before).
+    // A source that throws is named in the report and counted (LineErrors): no line is dropped silently.
+    private static readonly List<(string Name, Func<string> Fn)> _lines = new();
+    [ThreadStatic] private static string? _lineNow;
+    /// <summary>Report line sources that threw (each is also named in the report).</summary>
+    public static long LineErrors;
+    /// <summary>More lines for the run's report, under a name (a lane's). Safe to call again and again: the name is listed once.</summary>
+    public static void AddSummary(string name, Func<string> fn)
+    {
+        ArgumentNullException.ThrowIfNull(name); ArgumentNullException.ThrowIfNull(fn);
+        lock (_lines)
+        {
+            for (int i = 0; i < _lines.Count; i++) if (_lines[i].Name == name) { _lines[i] = (name, fn); return; }
+            _lines.Add((name, fn));
+        }
+    }
+    /// <summary>Tests only: take the list out (and put one back).</summary>
+    internal static (string Name, Func<string> Fn)[] SwapLinesForTests((string Name, Func<string> Fn)[]? put)
+    { lock (_lines) { var old = _lines.ToArray(); _lines.Clear(); if (put != null) _lines.AddRange(put); return old; } }
     /// <summary>One line for a run's report.</summary>
     public static string Summary()
     {
@@ -891,7 +915,15 @@ internal static class X64Rt
         }
         lock (_counts) foreach (var kv in _counts.OrderBy(k => k.Key, StringComparer.Ordinal)) sb.Append($"; {kv.Key} {kv.Value}");
         if (Deny.Any) sb.Append("; ").Append(Deny.Describe());
-        if (Extra != null) { try { sb.AppendLine().Append(Extra()); } catch (Exception) { } }
+        if (_lineNow != null) { Count("report-nested"); return sb.Append($"; (report asked for from inside line source '{_lineNow}': the lane lines are NOT repeated)").ToString(); }
+        (string Name, Func<string> Fn)[] ls; lock (_lines) ls = _lines.ToArray();
+        foreach (var (name, fn) in ls)
+        {
+            _lineNow = name;
+            try { string t = fn(); if (!string.IsNullOrEmpty(t)) sb.AppendLine().Append(t); }
+            catch (Exception e) { Interlocked.Increment(ref LineErrors); sb.AppendLine().Append($"x86 x64 report: line source '{name}' FAILED ({e.GetType().Name}: {e.Message}); its lines are missing"); }
+            finally { _lineNow = null; }
+        }
         return sb.ToString();
     }
 
@@ -993,6 +1025,7 @@ public sealed partial class I386
                 ("encoder-exec", () => EncoderExec(seed)),
                 ("mxcsr", MxcsrTest),
                 ("deny", DenyTest),
+                ("report-registry", ReportRegistryTest),
                 ("arena-failure", ArenaFailure),
 #if !X64RT_ALONE
                 ("kill-switch", KillSwitchTest),
@@ -1629,6 +1662,60 @@ public sealed partial class I386
         }
 
 #endif
+
+        // ---------------------------------------------------------------- the run report's line registry: no order of lanes can loop
+        private static void ReportRegistryTest()
+        {
+            var saved = X64Rt.SwapLinesForTests(null);
+            try
+            {
+                // four "lanes": two plain ones, one that throws, one that asks for the whole report from inside its own line (what the
+                // old chained delegates did to each other)
+                var src = new (string Name, Func<string> Fn)[]
+                {
+                    ("laneA", () => "line-of-A"), ("laneB", () => "line-of-B"),
+                    ("laneC", () => throw new InvalidOperationException("planted")),
+                    ("laneD", () => "line-of-D saw " + (X64Rt.Summary().Contains("line-of-") ? "OTHER LINES" : "no lane lines")),
+                };
+                int orders = 0, good = 0; string firstBad = "";
+                var perm = new int[] { 0, 1, 2, 3 };
+                do
+                {
+                    orders++;
+                    X64Rt.SwapLinesForTests(null);
+                    foreach (int i in perm) X64Rt.AddSummary(src[i].Name, src[i].Fn);
+                    // every lane hooks again, several times, in the other order and from other threads (lane Fpu hooked again from its helpers)
+                    for (int round = 0; round < 3; round++) foreach (int i in perm.Reverse()) X64Rt.AddSummary(src[i].Name, src[i].Fn);
+                    var ts = Enumerable.Range(0, 4).Select(t => new Thread(() => { for (int n = 0; n < 200; n++) X64Rt.AddSummary(src[(t + n) & 3].Name, src[(t + n) & 3].Fn); })).ToArray();
+                    foreach (var t in ts) t.Start(); foreach (var t in ts) t.Join();
+                    string text = ""; long e0 = Interlocked.Read(ref X64Rt.LineErrors), n0 = X64Rt.Counted("report-nested");
+                    var run = new Thread(() => text = X64Rt.Summary(), 128 << 10);   // (a small stack: a loop would overflow at once; it must simply end)
+                    run.Start(); bool ended = run.Join(5000);
+                    int Times(string s) => text.Split(s).Length - 1;
+                    string[] want = perm.Select(i => src[i].Name switch { "laneA" => "line-of-A", "laneB" => "line-of-B", "laneC" => "line source 'laneC' FAILED", _ => "line-of-D saw no lane lines" }).ToArray();
+                    int at = 0; bool inOrder = true; foreach (string w in want) { int j = text.IndexOf(w, at, StringComparison.Ordinal); if (j < 0) { inOrder = false; break; } at = j + w.Length; }
+                    bool ok = ended && inOrder && Times("line-of-A") == 1 && Times("line-of-B") == 1 && Times("line-of-D") == 1 && Times("FAILED") == 1 && Times("NOT repeated") == 0
+                        && Interlocked.Read(ref X64Rt.LineErrors) == e0 + 1 && X64Rt.Counted("report-nested") == n0 + 1 && X64Rt.SwapLinesForTests(null).Length == 4;
+                    if (ok) good++; else if (firstBad.Length == 0) firstBad = $"order {string.Join(",", perm)}: ended {ended}, text: {text}";
+                } while (NextPerm(perm));
+                Check(orders == 24 && good == 24, $"all 24 orders of 4 lanes (each hooked 4 times + 800 times from 4 threads): the report ends, every line is there once, in the order of first registration; a lane that throws is named and counted; a lane that asks for the report from inside gets no lane lines ({good} of {orders} good) {firstBad}");
+                // the old pattern itself, as far as it can still be written: "my lines behind whatever is there", by two lanes, hooked again and again
+                X64Rt.SwapLinesForTests(null);
+                for (int n = 0; n < 50; n++) { X64Rt.AddSummary("str", () => X64Rt.Summary() + "+str"); X64Rt.AddSummary("fpu", () => X64Rt.Summary() + "+fpu"); }
+                string both = ""; var th = new Thread(() => both = X64Rt.Summary(), 128 << 10); th.Start();
+                Check(th.Join(5000) && both.Split("+str").Length == 2 && both.Split("+fpu").Length == 2, "two lanes that each put the whole report in front of their own line (the wave 2 clash) end, each line once");
+                X64Rt.SwapLinesForTests(null);
+                Check(!X64Rt.Summary().Contains('\n'), "an empty registry adds no line");
+            }
+            finally { X64Rt.SwapLinesForTests(saved); }
+        }
+        private static bool NextPerm(int[] a)
+        {
+            int i = a.Length - 2; while (i >= 0 && a[i] >= a[i + 1]) i--;
+            if (i < 0) return false;
+            int j = a.Length - 1; while (a[j] <= a[i]) j--;
+            (a[i], a[j]) = (a[j], a[i]); Array.Reverse(a, i + 1, a.Length - i - 1); return true;
+        }
 
         // ---------------------------------------------------------------- forced garbage collections while native code runs
         private static volatile bool _gcStop; private static long _cbCalls;
