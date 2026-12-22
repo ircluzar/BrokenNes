@@ -77,6 +77,7 @@ internal static class Program
         if (args.Length > 0 && args[0].Equals("--x86cpu", StringComparison.OrdinalIgnoreCase)) return X86.X86CpuCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86oracle", StringComparison.OrdinalIgnoreCase)) return X86.X86OracleCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86superb", StringComparison.OrdinalIgnoreCase)) return X86.X86SuperbCli.Run(args);
+        if (args.Length > 0 && args[0].Equals("--x86armfuzz", StringComparison.OrdinalIgnoreCase)) return X86.X86ArmFuzzCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86p6", StringComparison.OrdinalIgnoreCase)) return X86.X86P6Cli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86strict", StringComparison.OrdinalIgnoreCase)) return X86.X86StrictCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86sse", StringComparison.OrdinalIgnoreCase)) return X86.X86SseCli.Run(args);
