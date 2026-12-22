@@ -1750,7 +1750,7 @@ namespace X64Rt.Recipes
 
         public static int Run(List<string> args, Assembly? real)
         {
-            long n = 2_000_000; int threads = Math.Max(1, Environment.ProcessorCount - 1); ulong seed = 1; string? only = null, md = null; bool edges = true, mxTest = false, nan = false, canary = false; long twinN = real != null ? 2_000_000 : 0;
+            long n = 2_000_000; int threads = Math.Max(1, Environment.ProcessorCount - 1); ulong seed = 1; string? only = null, md = null; bool edges = true, mxTest = false, nan = false, canary = false, bench = false; long twinN = real != null ? 2_000_000 : 0;
             foreach (string s in args.Skip(1))
             {
                 if (s.StartsWith("n=")) n = long.Parse(s.Substring(2));
@@ -1762,6 +1762,7 @@ namespace X64Rt.Recipes
                 else if (s == "mx=1") mxTest = true;
                 else if (s == "nan=1") nan = true;
                 else if (s == "canary=1") canary = true;
+                else if (s == "bench=1") bench = true;
                 else if (s.StartsWith("twin=")) twinN = long.Parse(s.Substring(5));
                 else { Console.Error.WriteLine("x64rt fpu: unknown argument " + s); return 98; }
             }
@@ -1783,6 +1784,7 @@ namespace X64Rt.Recipes
             if (twinN > 0 && real != null) diffs += TwinCheck(real, twinN, seed);
             if (nan) NanOrder(mk);
             if (canary) diffs += Canary(mk, seed);
+            if (bench) { Bench(mk); return 0; }
 
             var families = Forms.Select(f => f.Family).Distinct().ToArray();
             var total = new Stat[Forms.Count]; for (int i = 0; i < total.Length; i++) total[i] = new Stat();
@@ -1835,6 +1837,67 @@ namespace X64Rt.Recipes
             if (md != null) File.WriteAllText(md, sbm.ToString());
             Console.WriteLine($"x64rt fpu: TOTAL vectors {total.Sum(s => s.Vec)}, differences {diffs}, {sw.Elapsed.TotalSeconds:F0} s: {(diffs == 0 ? "PASS" : "FAIL")}");
             return (int)Math.Min(100, diffs);
+        }
+
+        /// <summary>bench=1: ns per x87 instruction of four short game-like sequences, native recipes (one native loop, the helper guard before
+        /// every instruction) against the same operations on the reference model (its methods called one by one: no address translation,
+        /// no decode, so it is a LOWER bound of today's helper path). Indicative only; run alone on the PC.</summary>
+        private static void Bench(Func<Ref> mk)
+        {
+            const int B0 = 0x5A0, K = 20_000_000;
+            var v = Variants[0];
+            var seqs = new (string Name, int N, Action<Env> Native, Action<Ref, float[], double[], int[]> Model)[]
+            {
+                ("dot2: FLD m32, FMUL m32, FLD m32, FMUL m32, FADDP ST(1), FSTP m32", 6,
+                    e => { G(e); e.F.FldMem(X64FpuMem.M32Real, e.At(B0), e.Slow); G(e); e.F.ArithMem(X64FpuMem.M32Real, 1, e.At(B0 + 4), e.Slow); G(e); e.F.FldMem(X64FpuMem.M32Real, e.At(B0 + 8), e.Slow);
+                           G(e); e.F.ArithMem(X64FpuMem.M32Real, 1, e.At(B0 + 12), e.Slow); G(e); e.F.ArithReg(6, 0, 1, e.Slow); G(e); e.F.FstMem(X64FpuMem.M32Real, e.Out0M, true, e.Slow); },
+                    (r, f, d, n) => { r.FPush(f[0]); r.FxArith(1, f[1]); r.FPush(f[2]); r.FxArith(1, f[3]); r.FpuReg(6, 0, 1); if (r.FStVal32(out uint b)) { n[4] = (int)b; r.FPop(); } }),
+                ("int: FILD m32, FMUL m64, FISTP m32", 3,
+                    e => { G(e); e.F.FldMem(X64FpuMem.M32Int, e.At(B0 + 16), e.Slow); G(e); e.F.ArithMem(X64FpuMem.M64Real, 1, e.At(B0 + 24), e.Slow); G(e); e.F.FistMem(32, e.Out0M, true, e.Slow); },
+                    (r, f, d, n) => { r.LongToExt(n[0], out ulong m, out ushort se); r.FPushRaw(m, se); r.FxArith(1, d[0]); if (r.FIntVal(32, out long q)) { n[4] = (int)q; r.FPop(); } }),
+                ("cmp: FLD m32, FCOMP m32, FNSTSW AX", 3,
+                    e => { G(e); e.F.FldMem(X64FpuMem.M32Real, e.At(B0), e.Slow); G(e); e.F.ArithMem(X64FpuMem.M32Real, 3, e.At(B0 + 4), e.Slow); e.F.Guard(e.Slow, false); e.F.Fnstsw(e.R.D); e.A.MovMR(8, e.Out0M, e.R.D); },
+                    (r, f, d, n) => { r.FPush(f[0]); r.FxArith(3, f[1]); n[4] = (int)r.Status; }),
+                ("xch: FLD m32, FLD m32, FXCH ST(1), FSUBP ST(1), FSTP m32", 5,
+                    e => { G(e); e.F.FldMem(X64FpuMem.M32Real, e.At(B0), e.Slow); G(e); e.F.FldMem(X64FpuMem.M32Real, e.At(B0 + 4), e.Slow); G(e); e.F.Fxch(1, false, e.Slow); G(e); e.F.ArithReg(6, 5, 1, e.Slow); G(e); e.F.FstMem(X64FpuMem.M32Real, e.Out0M, true, e.Slow); },
+                    (r, f, d, n) => { r.FPush(f[0]); r.FPush(f[1]); r.FpuReg(1, 1, 1); r.FpuReg(6, 5, 1); if (r.FStVal32(out uint b)) { n[4] = (int)b; r.FPop(); } }),
+                ("xch, cache swapped: the same with Fxch(swapCache: true)", 5,
+                    e => { G(e); e.F.FldMem(X64FpuMem.M32Real, e.At(B0), e.Slow); G(e); e.F.FldMem(X64FpuMem.M32Real, e.At(B0 + 4), e.Slow); G(e); e.F.Fxch(1, true, e.Slow); G(e); e.F.ArithReg(6, 5, 1, e.Slow); G(e); e.F.FstMem(X64FpuMem.M32Real, e.Out0M, true, e.Slow); },
+                    (r, f, d, n) => { r.FPush(f[0]); r.FPush(f[1]); r.FpuReg(1, 1, 1); r.FpuReg(6, 5, 1); if (r.FStVal32(out uint b)) { n[4] = (int)b; r.FPop(); } }),
+            };
+            static void G(Env e) => e.F.Guard(e.Slow);
+            float[] fv = { 1.25f, 3.5f, -0.75f, 2.125f }; double[] dv = { 0.3333333333333333 }; int[] nv = { 123457, 0, 0, 0, 0 };
+            byte* c = (byte*)NativeMemory.AlignedAlloc(CtxSize, 64);
+            Console.WriteLine($"BENCH ({K} loops x 5 runs each; ns per x87 instruction: min / median / max). Model = {mk().GetType().Name}");
+            foreach (var q in seqs)
+            {
+                nint fn = Build(v, e =>
+                {
+                    int top = e.A.NewLabel();
+                    e.A.MovRM(4, X64R.RSI, e.At(EaIn));
+                    e.A.Bind(top);
+                    q.Native(e);
+                    e.A.DecR(4, X64R.RSI); e.A.Jcc(X64Cc.NE, top);
+                });
+                var tn = new double[5]; var tm = new double[5]; ulong outN = 0; int outM = 0; int exit = 0;
+                for (int rep = 0; rep < 5; rep++)
+                {
+                    new Span<byte>(c, CtxSize).Clear();
+                    *(int*)(c + v.L.Empty) = 0xff; *(uint*)(c + v.L.Fcw) = 0x37f; *(uint*)(c + v.L.Cr0) = 0x80000031;
+                    for (int i = 0; i < 4; i++) *(float*)(c + B0 + 4 * i) = fv[i];
+                    *(int*)(c + B0 + 16) = nv[0]; *(double*)(c + B0 + 24) = dv[0]; *(uint*)(c + EaIn) = K;
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    ((delegate* unmanaged<byte*, void>)fn)(c);
+                    tn[rep] = sw.Elapsed.TotalMilliseconds * 1e6 / ((double)K * q.N); outN = *(ulong*)(c + Out0); exit = *(int*)(c + Exit);
+                    Ref r = mk(); r.Empty = 0xff; r.Top = 0; r.Fcw = 0x37f; r.Fsw = 0; r.Cr0 = 0x80000031;
+                    sw.Restart();
+                    for (int k = 0; k < K; k++) q.Model(r, fv, dv, nv);
+                    tm[rep] = sw.Elapsed.TotalMilliseconds * 1e6 / ((double)K * q.N); outM = nv[4];
+                }
+                Array.Sort(tn); Array.Sort(tm);
+                Console.WriteLine($"BENCH {q.Name}: native {tn[0]:F2} / {tn[2]:F2} / {tn[4]:F2} ns, model {tm[0]:F2} / {tm[2]:F2} / {tm[4]:F2} ns, ratio {tm[2] / tn[2]:F2}x; exit {exit}, results {(uint)outN:X8} / {(uint)outM:X8} {((uint)outN == (uint)outM && exit == 0 ? "equal" : "DIFFERENT")}");
+            }
+            NativeMemory.AlignedFree(c);
         }
 
         /// <summary>The driver's own check: ten deliberately wrong recipes, each of which must be caught.</summary>
