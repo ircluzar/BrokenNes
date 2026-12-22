@@ -103,6 +103,8 @@ internal static class X86OracleCli
             Environment.SetEnvironmentVariable("X86_BACKEND", arms[0]); Environment.SetEnvironmentVariable("X86_NOJIT", null);
             if (!I386.ArmAvailable(arms[0], out string armWhy)) return X86Arms.Refuse("x86oracle", armWhy);
         }
+        else { if (X86Arms.EnvArm("x86oracle") is not string ea) return X86Arms.RcRefused; arms[0] = ea; arms[1] = "interp"; }   // (no --arm: A is what X86_BACKEND really gives)
+        var bc0 = I386.ArmBackendNow();
         var log = Arg(args, "--log") is string lp ? new StreamWriter(lp) { AutoFlush = true } : null;
         void Say(string s) { Console.WriteLine("x86oracle: " + s); log?.WriteLine(s); }
         byte[] state = File.ReadAllBytes(st);
@@ -110,6 +112,16 @@ internal static class X86OracleCli
         var a = Build(args, state, false); var b = Build(args, state, true);
         Say($"state {Path.GetFileName(st)} {state.Length >> 20} MB, clock {a.Clock}, chunk {chunk}, total {total}, mutant {mutant}, arms A {a.Cpu.ArmName} vs B {b.Cpu.ArmName}");
         if (armGiven && a.Cpu.ArmName != arms[0]) return X86Arms.Refuse("x86oracle", $"arm {arms[0]} REFUSED: machine A runs {a.Cpu.ArmName}");
+        arms[0] = a.Cpu.ArmName;   // (no --arm: whatever the environment really gives, X86_NOJIT included)
+        bool armSay = armGiven || Environment.GetEnvironmentVariable("X86_BACKEND") != null;   // (without either the tool prints what it always did)
+        // what machine A really ran natively / on il after a fallback, printed next to every verdict (the divergence report too)
+        var (rx0, ri0) = a.Cpu.ArmRunInstrs(); long cyA0 = a.Cpu.Cycle;
+        int ArmVerdict(int rc)
+        {
+            if (!armSay) return rc;
+            var (rx, ri) = a.Cpu.ArmRunInstrs();
+            return X86Arms.SayNotes("x86oracle", arms[0], X86Arms.Notes(arms[0], bc0, rx < 0 ? -1 : rx - rx0, ri < 0 ? -1 : ri - ri0, a.Cpu.Cycle - cyA0, out _), rc, s => { Console.WriteLine(s); log?.WriteLine(s); });
+        }
         if (FullHash(a) != FullHash(b)) { Say("FAIL: the two machines differ right after the load"); return 2; }
         long start = a.Clock, mutAt = start + total / 2; bool mutDone = false;
         byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0;
@@ -121,7 +133,7 @@ internal static class X86OracleCli
             a.RunClock(chunk); Mut(a); b.RunClock(chunk); n++;
             bool full = n % memEvery == 0; checks++;
             bool eq = ArchHash(a) == ArchHash(b) && (!full || FullHash(a) == FullHash(b));
-            if (!eq) return Bisect(args, ckpt, ckClock, a, b, chunk, Say, sw, mutant ? mutAt : -1);
+            if (!eq) { ArmVerdict(1); return Bisect(args, ckpt, ckClock, a, b, chunk, Say, sw, mutant ? mutAt : -1); }
             if (full) { ckpt = a.SaveState(); ckClock = a.Clock; }
             if (n % 512 == 0)
             {
@@ -133,7 +145,7 @@ internal static class X86OracleCli
         Say($"COVERAGE whole run {Cov(a, cy0, ji0, out _)}; lowest window after the first {(minWin > 100 ? "n/a" : minWin.ToString("F1") + "%")}");
         if (I386.JitStats) Say(a.Cpu.JitPipeStat());
         Say($"PASS {a.Clock - start} instructions, {checks} checks, {sw.Elapsed.TotalSeconds:F1} s ({(a.Clock - start) / sw.Elapsed.TotalSeconds / 1e6:F2} M instr/s for the pair)");
-        return mutant ? 3 : 0;   // a mutant run that never diverges is a broken net
+        return mutant ? 3 : ArmVerdict(0);   // a mutant run that never diverges is a broken net; 65: arm A did not really run its backend
     }
 
     // ---------------- any two arms, each alone in its own process (lane L9) ----------------
@@ -145,7 +157,9 @@ internal static class X86OracleCli
     {
         int arc = X86Arms.Apply("x86oracle", arm, 0, Environment.GetEnvironmentVariable("X86_JITSTAT") != null); if (arc != 0) return arc;
         foreach (var kv in (Arg(args, "--armenv") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)) { var p = kv.Split('=', 2); Environment.SetEnvironmentVariable(p[0], p.Length > 1 ? p[1] : "1"); }
+        var bc0 = I386.ArmBackendNow();
         var m = Build(args, File.ReadAllBytes(st), arm == "interp");
+        var (rx0, ri0) = m.Cpu.ArmRunInstrs(); long cyA0 = m.Cpu.Cycle;
         if (m.Cpu.ArmName != arm) return X86Arms.Refuse("x86oracle", $"arm {arm} REFUSED: the machine runs {m.Cpu.ArmName}");
         long fineFrom = long.Parse(Arg(args, "--finefrom") ?? "-1"), fineAt = long.Parse(Arg(args, "--fineat") ?? "-1"); int fineCount = int.Parse(Arg(args, "--finecount") ?? chunk.ToString());
         using var w = new StreamWriter(Arg(args, "--armout")!);
@@ -174,6 +188,8 @@ internal static class X86OracleCli
         {
             w.WriteLine($"end clock {m.Clock} full {FullHash(m):X16} stopped {m.Stopped ?? "-"}");
             w.WriteLine($"# arm {m.Cpu.ArmName}: {m.Clock - start} instructions, compiled regions {m.Cpu.JitCompiled}, {(I386.JitStats ? Cov(m, 0, 0, out _) : "coverage n/a (X86_JITSTAT)")}, declines {m.Cpu.JitDeclines}");
+            var (rx, ri) = m.Cpu.ArmRunInstrs();
+            foreach (var nl in X86Arms.Notes(arm, bc0, rx < 0 ? -1 : rx - rx0, ri < 0 ? -1 : ri - ri0, m.Cpu.Cycle - cyA0, out _)) w.WriteLine(nl);
         }
         return 0;
     }
@@ -200,6 +216,7 @@ internal static class X86OracleCli
             var ta = File.ReadAllLines(Path.Combine(dir, "t0.txt")); var tb = File.ReadAllLines(Path.Combine(dir, "t1.txt"));
             int rc = X86Arms.Compare("x86oracle", arms, ta, tb);
             if (rc == 0) { Console.WriteLine($"x86oracle: {(mutant ? "MUTANT NOT CAUGHT (a broken net)" : "PASS")} trace mode, {ta.Length} lines per arm"); return mutant ? 3 : 0; }
+            if (rc == X86Arms.RcInvalid) { Console.WriteLine($"x86oracle: the traces are identical but an arm did not run its backend: NOT a pass for {arms[0]} vs {arms[1]}"); return rc; }
             // the first chunk that differs, replayed per instruction on both arms
             var ca = ta.Where(l => l.StartsWith("chunk ")).ToArray(); var cb = tb.Where(l => l.StartsWith("chunk ")).ToArray();
             int first = 0; while (first < Math.Min(ca.Length, cb.Length) && ca[first] == cb[first]) first++;

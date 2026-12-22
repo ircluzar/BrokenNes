@@ -17,6 +17,41 @@ namespace BrokenNes.Workshop.X86;
 internal static class X86Arms
 {
     public const int RcRefused = 64;
+    /// <summary>The arms compared equal (or the one arm passed) but an arm did not run what its name says (an x64 arm with no native code: every
+    /// region fell back to il, or the seam-test stub): the result is NOT a result for that arm. A real difference still returns 1.</summary>
+    public const int RcInvalid = 65;
+    public const string InvalidTag = "#!INVALID ";
+
+    /// <summary>The note lines of one arm for an --armout file ('#': printed by <see cref="Compare"/>, not compared) or for the console: what ran
+    /// compiled, natively, on il after a fallback, and (InvalidTag) why the run does not count as that arm. since: the process counters before the run;
+    /// run: instructions run in x64 / il regions (I386.ArmRunInstrs of the CPUs, -1 = not counted); cycles: all instructions.</summary>
+    public static List<string> Notes(string arm, I386.ArmBackendCounts since, long runX64, long runIl, long cycles, out string? invalid)
+    {
+        var l = new List<string> { "# " + I386.ArmBackendNote(arm, I386.ArmBackendNow() - since, runX64, runIl, cycles, out invalid) };
+        if (invalid != null) l.Add($"{InvalidTag}arm {arm}: {invalid}");
+        return l;
+    }
+
+    /// <summary>Print an arm's notes; returns <see cref="RcInvalid"/> when the arm is invalid and rc was 0, else rc.</summary>
+    public static int SayNotes(string tool, string arm, List<string> notes, int rc, Action<string>? say = null)
+    {
+        say ??= Console.WriteLine; bool bad = false;
+        foreach (var n in notes)
+        {
+            if (n.StartsWith(InvalidTag)) { bad = true; say($"{tool}: *** INVALID as an {arm} result: {n[InvalidTag.Length..]} *** (exit {(rc == 0 ? RcInvalid : rc)})"); }
+            else say($"{tool}: {n[1..].Trim()}");
+        }
+        return bad && rc == 0 ? RcInvalid : rc;
+    }
+
+    /// <summary>A tool run without --arm on its compiled default: the arm X86_BACKEND really gives ("il" / "x64"), or null after a loud refusal
+    /// (X86_BACKEND names a backend this process cannot run: the caller returns <see cref="RcRefused"/>; an il run is never reported as x64).</summary>
+    public static string? EnvArm(string tool)
+    {
+        if (I386.ArmFromEnv(out string arm, out string why)) return arm;
+        Refuse(tool, why + " (no --arm was given: the arm comes from X86_BACKEND)");
+        return null;
+    }
     private static readonly string[] Names = { "interp", "il", "x64" };
 
     /// <summary>The JIT switches a child must not inherit by accident (the parent sets what the arm needs).</summary>
@@ -124,7 +159,20 @@ internal static class X86Arms
     /// keyed: the lines are a SET of results (one arm having an extra line must not shift every later one): lines only one arm has are listed.</summary>
     public static int Compare(string tool, string[] arms, string[] a, string[] b, bool keyed = false)
     {
-        foreach (var (arm, ls) in new[] { (arms[0], a), (arms[1], b) }) foreach (var l in ls.Where(x => x.StartsWith('#'))) Console.WriteLine($"{tool}: [{arm}] {l[1..].Trim()}");
+        var inval = new List<string>();
+        foreach (var (arm, ls) in new[] { (arms[0], a), (arms[1], b) }) foreach (var l in ls.Where(x => x.StartsWith('#')))
+        {
+            if (l.StartsWith(InvalidTag)) { inval.Add(l[InvalidTag.Length..]); Console.WriteLine($"{tool}: [{arm}] *** INVALID: {l[InvalidTag.Length..]} ***"); }
+            else Console.WriteLine($"{tool}: [{arm}] {l[1..].Trim()}");
+        }
+        int rc0 = Compare0(tool, arms, a, b, keyed);
+        if (inval.Count == 0) return rc0;
+        Console.WriteLine($"{tool}: ARMS {arms[0]} vs {arms[1]}: INVALID COMPARISON: {string.Join("; ", inval)}. The verdict above compares what really ran, it is NOT a result for the arm named (exit {(rc0 == 0 ? RcInvalid : rc0)})");
+        return rc0 == 0 ? RcInvalid : rc0;
+    }
+
+    private static int Compare0(string tool, string[] arms, string[] a, string[] b, bool keyed)
+    {
         a = a.Where(x => !x.StartsWith('#')).ToArray(); b = b.Where(x => !x.StartsWith('#')).ToArray();
         if (keyed)
         {
