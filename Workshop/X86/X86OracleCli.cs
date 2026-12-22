@@ -200,8 +200,8 @@ internal static class X86OracleCli
     private sealed class Mutant
     {
         public string Kind = "ebx"; public long At; public bool Done, Armed, Said; public I386.OracleMut Blk = new(); public long EditClock = -1, DoneClock = -1; public int Tries = 1, Dead; public long SaidChunk = -1;
-        public long RunsBefore; public int MadeBefore; public bool Nothing; public long[] WhyBefore = new long[7];
-        public string WhyAll() { var t = new I386.OracleMut(); for (int i = 0; i < 7; i++) t.Why[i] = WhyBefore[i] + Blk.Why[i]; return t.WhyText(); }   // runs seen / errors made by the attempts already retired; a state error this CPU model has no field for
+        public long RunsBefore; public int MadeBefore; public bool Nothing; public long[] WhyBefore = new long[8]; public HashSet<uint> DeadBlocks = new();
+        public string WhyAll() { var t = new I386.OracleMut(); for (int i = 0; i < 8; i++) t.Why[i] = WhyBefore[i] + Blk.Why[i]; return t.WhyText(); }   // runs seen / errors made by the attempts already retired; a state error this CPU model has no field for
         public bool InBlock => Array.IndexOf(I386.OracleBlockMutants, Kind) >= 0;
         public bool CodeMark => Kind is "codemark" or "codemark-ctl";
         public bool Boundary => !InBlock && !CodeMark;
@@ -357,7 +357,7 @@ internal static class X86OracleCli
         if (FullHash(a) != FullHash(b)) { Say("FAIL: the two machines differ right after the load"); return 2; }
         long start = a.Clock;
         Mutant? mu = mutant ? new Mutant { Kind = mutKind!, At = start + long.Parse(Arg(args, "--mutat") ?? (total / 2).ToString()) } : null;
-        if (mu != null) { mu.Blk.N = int.Parse(Arg(args, "--mutn") ?? "200"); mu.Blk.Bit = int.Parse(Arg(args, "--mutbit") ?? "20"); mu.Blk.FpBit = int.Parse(Arg(args, "--x87bit") ?? "40"); }
+        if (mu != null) { mu.Blk.N = int.Parse(Arg(args, "--mutn") ?? (mutKind != null && (I386.OracleX87Kind(mutKind) || mutKind == "mmx") ? "20" : "200")); mu.Blk.Bit = int.Parse(Arg(args, "--mutbit") ?? "20"); mu.Blk.FpBit = int.Parse(Arg(args, "--x87bit") ?? "40"); }
         // a chunk under the board's batch: the batch is lowered to it on BOTH machines (a batch is the least the board runs), and said
         int batchDef = a.Batch; if (chunk < batchDef) a.Batch = b.Batch = Math.Max(1, chunk);
         byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0, stateChecks = 0, stateWhole = 0; int batch0 = a.Batch;
@@ -409,10 +409,11 @@ internal static class X86OracleCli
             {   // an error that left no trace: both machines are equal in every compared thing (fields, RAM, VGA memory, save states) AFTER it
                 // was made (codemark: for 2 full rounds of checks, then the stale block gets its mark). It is said, counted, and a new one is armed.
                 mu.Dead++; mu.Tries++;
-                Say($"mutant {mu.Kind}: attempt {mu.Dead} LEFT NO TRACE: at the full check at clock {a.Clock} both machines are equal again in every field, all RAM, the VGA memory{(stateCmp ? " and the save states" : "")} ({(mu.InBlock ? "the wrong value was overwritten before anything kept it" : "the stale instruction did not run again, or its result was overwritten")}); arming attempt {mu.Tries} of at most {mutTries}");
+                Say($"mutant {mu.Kind}: attempt {mu.Dead} LEFT NO TRACE: at the full check at clock {a.Clock} both machines are equal again in every field, all RAM, the VGA memory{(stateCmp ? " and the save states" : "")} ({(mu.InBlock ? "the wrong value was overwritten before anything kept it" : "the stale instruction did not run again, or its result was overwritten")}); arming attempt {mu.Tries} of at most {mutTries}, to be made by another block");
                 a.Cpu.OracleMutRetire(mu.Blk);
-                mu.RunsBefore += mu.Blk.RunsSeen; for (int i = 0; i < 7; i++) mu.WhyBefore[i] += mu.Blk.Why[i]; if (mu.Blk.Fires > 0 || mu.EditClock >= 0) mu.MadeBefore++;
-                mu.Blk = new I386.OracleMut { N = mu.Blk.N, Bit = mu.Blk.Bit, FpBit = mu.Blk.FpBit };
+                mu.RunsBefore += mu.Blk.RunsSeen; for (int i = 0; i < 8; i++) mu.WhyBefore[i] += mu.Blk.Why[i];
+                if (mu.InBlock && mu.Blk.Fires > 0) mu.DeadBlocks.Add(mu.Blk.BlockStart); if (mu.Blk.Fires > 0 || mu.EditClock >= 0) mu.MadeBefore++;
+                mu.Blk = new I386.OracleMut { N = mu.Blk.N, Bit = mu.Blk.Bit, FpBit = mu.Blk.FpBit, Skip = mu.DeadBlocks };
                 mu.Armed = mu.Said = mu.Done = false; mu.EditClock = mu.DoneClock = -1; mu.SaidChunk = -1; mu.At = a.Clock;
             }
             if (full) { ckpt = sa ?? a.SaveState(); ckClock = a.Clock; }
