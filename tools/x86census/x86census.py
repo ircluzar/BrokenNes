@@ -207,6 +207,7 @@ def split(a):
         ts = open(a.summary).read()
         m = re.search(r"interpcensus: timed: Exec1 \d+ ms, interpreted steps (\d+) ms", ts); interp_ms = float(m.group(1)) if m else None
         m = re.search(r"interpreted steps (\d+), out-of-line", ts); interp_n = int(m.group(1)) if m else None
+        m = re.search(r"interpcensus: Exec1 steps (\d+)", ts); steps = int(m.group(1)) if m and not steps else steps
         icen = re.findall(r"interpcensus: timed reason +(\d+) (\S+) +([\d.]+) ms raw, +([\d.]+) ns/step raw", ts)
     else:
         m = re.search(r"timeprobe: steps without a compiled block (\d+), (\d+) ms", t)
