@@ -35,6 +35,12 @@ public sealed partial class I386
         return (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Min(v, hi));
     }
     private static readonly bool CvStat = Environment.GetEnvironmentVariable("X86_X64COLDSTAT") == "1";
+    /// <summary>X86_X64CVMUT=n (tests only, default 0): a planted error in this file's code, to prove a tool catches it.
+    /// 1: the 1000th lookup answered from the bitmap flips a bit of EAX. 2: the 1000th judged run flips a bit of EAX.
+    /// 3: JitRegister's marks are left out (the bitmap misses compiled code). 4: a real lookup counts 1 visit, not N.
+    /// 5: the demote test is inverted (the regions that pay are given back).</summary>
+    private static readonly int CvMut = int.TryParse(Environment.GetEnvironmentVariable("X86_X64CVMUT"), out int cm) ? cm : 0;
+    private long _cvMutN;
     private static readonly int CvSample = CvPick();
     private static readonly bool CvOn = CvSample > 1;
     private static readonly int CvShift = int.TryParse(Environment.GetEnvironmentVariable("X86_X64COLDSHIFT"), out int cs) ? Math.Clamp(cs, 2, 12) : 4;
@@ -86,6 +92,7 @@ public sealed partial class I386
             if ((_cvTick += 0x9E3779B9u) >= CvThresh)
             {
                 if (CvStat) CvSkips++;
+                if (CvMut == 1 && ++_cvMutN == 1000) { _h.R0 ^= 0x100; Console.Error.WriteLine("x86 coldsample: *** X86_X64CVMUT=1: planted error made (EAX bit 8 flipped) ***"); }
                 if (CvSeenOn) { var sn = _cvSeen!; uint si = paddr >> 5; if (si < (uint)sn.Length) sn[si] |= (byte)(1 << (int)((paddr >> 2) & 7)); }
                 if (JtWhyOn) _jtWhy = 5;
                 _seqArm = true;   // (what JitTry does for an entry still counting, or new)
@@ -110,7 +117,7 @@ public sealed partial class I386
         }
         int rc = JitTry(paddr);
         ref var en = ref _je[ji];
-        if (rc == JIT_DECLINE && en.Used && en.Start == paddr && !en.Failed && !en.Pending && _jcd[ji] == null && en.Visits > 0) en.Visits += CvSample - 1;
+        if (rc == JIT_DECLINE && en.Used && en.Start == paddr && !en.Failed && !en.Pending && _jcd[ji] == null && en.Visits > 0 && CvMut != 4) en.Visits += CvSample - 1;
         return rc;
     }
 
@@ -124,7 +131,7 @@ public sealed partial class I386
         if (i < (uint)b.Length) b[i] |= (byte)(1 << (int)((pa >> CvShift) & 7));
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void CvMarkAll(uint[] pas) { foreach (uint pa in pas) CvMark(pa); }
+    private void CvMarkAll(uint[] pas) { if (CvMut == 3) return; foreach (uint pa in pas) CvMark(pa); }
 
     // ---------------------------------------------------------------------------------------------------------------- X86_X64DEMOTE
     private static readonly int CvDemoteMin = int.TryParse(Environment.GetEnvironmentVariable("X86_X64DEMOTE"), out int dm) && dm > 0 ? Math.Min(dm, 64) : 0;
@@ -155,11 +162,12 @@ public sealed partial class I386
     {
         long s0 = _steps;
         int rc = PcMachine.TimeProbe ? JitRunTimed(code, k) : !JitRunSlow ? (Flat ? JitFlatRun(code, k) : JRun(code, k)) : JitStats ? JitRunCounted(code, k) : JitRunCensus(code, k);
+        if (CvMut == 2 && rc == OK && ++_cvMutN == 1000) { _h.R0 ^= 0x100; Console.Error.WriteLine("x86 demote: *** X86_X64CVMUT=2: planted error made (EAX bit 8 flipped) ***"); }
         if (rc == OK) code.CvRet += (int)Math.Min(1 << 20, s0 - _steps + 1);   // (as JitRunCounted counts Retired; a declined entry retired nothing)
         if (++code.CvRuns < CvDemoteRuns) return rc;
         code.CvDone = true; CvJudged++;
         if (_cvDemCpu == null) { _cvDemCpu = this; AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(_cvDemCpu?.CvDemoteReport()); } catch (Exception) { } }; }
-        if ((long)code.CvRet >= (long)CvDemoteMin * code.CvRuns) return rc;
+        if (((long)code.CvRet >= (long)CvDemoteMin * code.CvRuns) != (CvMut == 5)) return rc;
         CvDemoted++; CvDemotedInstrs += code.Count;
         code.CvRuns = -1;   // (given back: CvVeto reads it)
         foreach (uint pa in code.Addrs)
