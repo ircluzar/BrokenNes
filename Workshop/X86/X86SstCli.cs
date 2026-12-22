@@ -52,7 +52,7 @@ internal static class X86SstCli
         // (compile threshold 1, synchronous; each test runs 3 times from its initial state: visit, compile, run compiled; the third is checked).
         // --arm A,B: both arms in child processes, their per-test results compared line by line (x64megasprint lane L9, X86Arms.cs).
         var arms = X86Arms.Parse(args, "interp");
-        if (arms.Length == 2) return X86Arms.Pair("x86sst", args, arms, 1, true);
+        if (arms.Length == 2) return X86Arms.Pair("x86sst", args, arms, 1, true, keyed: true);
         string arm = arms[0]; jitArm = arm != "interp"; jitRan = jitTests = 0;
         // a compiled arm compiles the test's ONE instruction (X86_JITMAX=1 unless set): what follows it in memory is not part of the test
         if (jitArm && Environment.GetEnvironmentVariable("X86_JITMAX") == null) Environment.SetEnvironmentVariable("X86_JITMAX", "1");
