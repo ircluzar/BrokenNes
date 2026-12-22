@@ -1263,7 +1263,7 @@ namespace X64Rt.Recipes
         {
             public string Name = "", Family = "", Row = "";
             public Action<Env> Emit = null!; public RefOp Ref = null!; public Gen Gen;
-            public bool NoGuard, NoWait, ReadsSt0, Pushes; public int StI = -1;
+            public bool NoGuard, NoWait, ReadsSt0, Pushes, Div; public int StI = -1;
             public Func<Ref, Io, bool>? PlainExtra; public bool NeverPlain;
             public nint[] Fn = new nint[Variants.Length]; public nint FnMx;
             public int Inline, Instr, Bytes, Index;
@@ -1274,10 +1274,10 @@ namespace X64Rt.Recipes
         private static bool IeMasked(Ref r) => (r.Fcw & 1) != 0;
 
         private static void Add(string family, string row, string name, Action<Env> emit, RefOp rf, Gen gen = Gen.None, bool st0 = false, int sti = -1, bool pushes = false,
-            bool noWait = false, bool noGuard = false, Func<Ref, Io, bool>? plain = null, bool neverPlain = false)
+            bool noWait = false, bool noGuard = false, Func<Ref, Io, bool>? plain = null, bool neverPlain = false, bool div = false)
         {
             Action<Env> full = noGuard ? emit : e => { e.F.Guard(e.Slow, !noWait); emit(e); };
-            Forms.Add(new Form { Family = family, Row = row, Name = name, Emit = full, Ref = rf, Gen = gen, ReadsSt0 = st0, StI = sti, Pushes = pushes, NoWait = noWait, NoGuard = noGuard, PlainExtra = plain, NeverPlain = neverPlain, Index = Forms.Count });
+            Forms.Add(new Form { Family = family, Row = row, Name = name, Emit = full, Ref = rf, Gen = gen, ReadsSt0 = st0, StI = sti, Pushes = pushes, NoWait = noWait, NoGuard = noGuard, PlainExtra = plain, NeverPlain = neverPlain, Div = div, Index = Forms.Count });
         }
 
         private static double OperandOf(X64FpuMem kind, ulong raw) => kind switch
@@ -1299,7 +1299,7 @@ namespace X64Rt.Recipes
                         int esc_ = esc, reg_ = reg, i_ = i;
                         string nm = esc == 0 ? $"{opn[reg]} ST,ST({i})" : $"{opn[reg >= 4 ? reg ^ 1 : reg]}{(esc == 6 ? "P" : "")} ST({i}),ST";
                         Add("arith-reg", $"{(esc == 0 ? "D8" : esc == 4 ? "DC" : "DE")} {opn[esc == 0 ? reg : reg >= 4 ? reg ^ 1 : reg]}{(esc == 6 ? "P" : "")} reg", nm,
-                            e => e.F.ArithReg(esc_, reg_, i_, e.Slow), (Ref r, ref Io io) => r.FpuReg(esc_, reg_, i_), st0: true, sti: i);
+                            e => e.F.ArithReg(esc_, reg_, i_, e.Slow), (Ref r, ref Io io) => r.FpuReg(esc_, reg_, i_), st0: true, sti: i, div: reg >= 6);
                     }
             // ---- arithmetic and compare, memory forms
             foreach (var kind in new[] { X64FpuMem.M32Real, X64FpuMem.M64Real, X64FpuMem.M16Int, X64FpuMem.M32Int })
@@ -1311,7 +1311,7 @@ namespace X64Rt.Recipes
                     string op = (kind is X64FpuMem.M16Int or X64FpuMem.M32Int ? "FI" + opn[reg].Substring(1) : opn[reg]) + " " + kind.ToString().ToLowerInvariant();
                     Func<Ref, Io, bool>? pl = reg >= 6 && g is Gen.I16 or Gen.I32 ? (r, io) => OperandOf(kind_, io.In0) != 0 && !(reg_ == 7 && false) : null;
                     Add(reg is 2 or 3 ? "compare" : "arith-mem", $"{esc} {op}", $"{esc} /{reg} {op}",
-                        e => e.F.ArithMem(kind_, reg_, e.In0M, e.Slow), (Ref r, ref Io io) => r.FxArith(reg_, OperandOf(kind_, io.In0)), g, st0: true, plain: pl);
+                        e => e.F.ArithMem(kind_, reg_, e.In0M, e.Slow), (Ref r, ref Io io) => r.FxArith(reg_, OperandOf(kind_, io.In0)), g, st0: true, plain: pl, div: reg >= 6);
                 }
             // ---- compares, register forms
             for (int i = 0; i < 8; i++)
@@ -1480,7 +1480,7 @@ namespace X64Rt.Recipes
             ulong r = g.Next();
             ulong exp = (ulong)(1023 - 40 + (int)(r % 81));
             ulong man = g.Next() & 0xfffffffffffffUL;
-            switch ((r >> 20) & 7) { case 0: man &= ~0x1fffffffUL; break; case 1: man &= 0xfff0000000000UL; break; case 2: man = 0; break; }
+            switch ((r >> 20) & 7) { case 0: man &= ~0x1fffffffUL; break; case 1: man &= 0xfff0000000000UL; break; case 2: man = 0; break; case 3: if (((r >> 23) & 1) != 0) return D((r >> 63) << 63); break; }   // (1 in 16: a signed zero)
             return D((r >> 63) << 63 | exp << 52 | man);
         }
         private static double GenD(ref Rng g)
@@ -1600,24 +1600,26 @@ namespace X64Rt.Recipes
             return sb.ToString();
         }
 
-        private static bool PlainReg(Ref r, int i)
+        /// <summary>A plain register: not empty, and a normal number within 2^-100 .. 2^100 or (unless <paramref name="nonZero"/>) a signed zero.</summary>
+        private static bool PlainReg(Ref r, int i, bool nonZero)
         {
             int p = r.Phys(i);
             if (((r.Empty >> p) & 1) != 0) return false;
             int e = r.Fe[p] & 0x7fff;
+            if (r.Fm[p] == 0 && e == 0) return !nonZero;
             return (r.Fm[p] >> 63) != 0 && e >= 0x3fff - 100 && e <= 0x3fff + 100;
         }
         private static bool IsPlain(Form f, Ref r, in Io io)
         {
             if (f.NeverPlain) return false;
             if (!f.NoGuard && ((r.Fcw & 0x3f) != 0x3f)) return false;
-            if (f.ReadsSt0 && !PlainReg(r, 0)) return false;
-            if (f.StI >= 0 && !PlainReg(r, f.StI)) return false;
+            if (f.ReadsSt0 && !PlainReg(r, 0, f.Div)) return false;
+            if (f.StI >= 0 && !PlainReg(r, f.StI, f.Div)) return false;
             if (f.Pushes && ((r.Empty >> ((r.Top - 1) & 7)) & 1) == 0) return false;
             switch (f.Gen)
             {
-                case Gen.F32: { uint e = (U32(io.In0) >> 23) & 0xff; if (e < 127 - 60 || e > 127 + 60) return false; break; }
-                case Gen.F64: { ulong e = (io.In0 >> 52) & 0x7ff; if (e < 1023 - 100 || e > 1023 + 100) return false; break; }
+                case Gen.F32: { uint e = (U32(io.In0) >> 23) & 0xff; if ((U32(io.In0) & 0x7fffffff) == 0) { if (f.Div) return false; } else if (e < 127 - 60 || e > 127 + 60) return false; break; }
+                case Gen.F64: { ulong e = (io.In0 >> 52) & 0x7ff; if ((io.In0 << 1) == 0) { if (f.Div) return false; } else if (e < 1023 - 100 || e > 1023 + 100) return false; break; }
             }
             return f.PlainExtra == null || f.PlainExtra(r, io);
         }
