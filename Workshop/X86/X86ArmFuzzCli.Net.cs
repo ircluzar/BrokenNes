@@ -1,0 +1,308 @@
+// T1-tests: THE STANDARD TEST NET of the x64 megasprint. One command, one verdict line.
+//
+//   BrokenNes.Workshop.exe --x86net quick|full [--sw "K=V;K=V"] [--arms il,x64,x64sw] [--only GEN,GEN] [--first S] [--scale F]
+//                          [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill "K=V;K=V"] [--work DIR] [--out FILE]
+//
+// It runs EVERY program generator the sprint has against the interpreter, on the il arm, the x64 arm and (with --sw) the x64 arm with
+// that switch list, each on a FRESH CPU per program and on a CPU that keeps its HISTORY (256 programs per CPU), split over the cores
+// (one single-threaded child process per worker; shards of 256 programs), and prints one line: "x86net: VERDICT PASS|FAIL ...".
+//
+// GENERATORS (X86ArmFuzzCli.*.cs; the switch each one sets is in Gens below):
+//   stock     the random-block generator of lane L9
+//   flow      lane L6's flow templates          flowfar  ... with the far-page routines (remap loop, stale block, late edge)
+//   flowlim   ... under a CS with a limit       reach    lane S3-reach's templates
+//   revs3     the review of S3's 18 templates   revs3t16 its template 16 alone (code page remapped, then MOV CR3)
+//   revs3t17  its template 17 alone (first MMX instruction after x87 state changes)
+//   revs3t7   its template 7 at 60% (the flags routine on boundary operands)
+//   flags     lane S2-flags' templates          revs2    the review of S2's templates (stretches entered in the middle)
+//   revs1     the review of S1's templates (spin loops, long stretches, SMC, segment / paging changes, CLI / STI / HLT)
+//   mix       flow + reach + revs3 + revs2 + revs1 (without the long stretches) in one program
+//   link      the directed programs of --x86link test (lane S4-link, its review, lane B1-dos): a separate tool, run as a leg
+//   pc16      the directed 16-bit floppies of lane S6-hard (UAT/pc16/d16.bin, d16pte.bin) through --x86boot: end states against
+//             the interpreter's and against the recorded ones
+//
+// LEVELS: quick = under 5 minutes on a fleet PC (4 threads); full = every generator on every arm, fresh and with history.
+// --scale F multiplies the program counts. --first S moves the seed range (default 1: the same programs every time).
+//
+// VERDICT: PASS only when every leg compared every program equal, no child failed, no x64 leg ran without native code, and under
+// 1% of a leg's programs hit the time cap. A leg that could not run (no pc16 images, --x86link missing) is a SKIP and is named.
+//
+// --kill "K=V": the PLANTED-ERROR mode. The switches are set on every arm but the interpreter (a planted error of a back end);
+// the legs run in seed order and the run stops at the first shard that differs: "x86net: KILL K=V: CAUGHT by <leg> seed <n>".
+// With no difference: "SURVIVED". Exit 0 = caught, 1 = survived. (The table of every lane's planted errors: tools/x64sprint/t1.)
+//
+// On a tree without REFFIX 2affd3e0 the il legs (and x64 legs whose regions fall back to il) show the known byte SHL / SAL / SHR by
+// 16 or 24 difference; the net reports it as it is (--arms x64 leaves the il legs out; X86_JITSHB=1 in --sw is the fix of lane L2).
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace BrokenNes.Workshop.X86;
+
+internal static partial class X86ArmFuzzCli
+{
+    private sealed record NetGen(string Name, (string k, string v)[] Env, int Quick, int Full, bool QuickFresh, bool Il, string What);
+
+    /// <summary>Every template switch a generator may set (all of them are cleared for a child, then the generator's own are set).</summary>
+    private static readonly string[] NetTemplateKeys =
+    {
+        "X86_ARMFUZZ_FLOW", "X86_ARMFUZZ_FLOWPCT", "X86_ARMFUZZ_FLOWONLY", "X86_ARMFUZZ_FLOWLIM", "X86_ARMFUZZ_FLOWFAR", "X86_ARMFUZZ_REACH", "X86_ARMFUZZ_REACHPCT", "X86_ARMFUZZ_REACHONLY",
+        "X86_ARMFUZZ_REVS3", "X86_ARMFUZZ_REVS3PCT", "X86_ARMFUZZ_REVS3ONLY", "X86_ARMFUZZ_FLAGS", "X86_ARMFUZZ_FLAGSPCT", "X86_ARMFUZZ_REVS1", "REVS1", "X86_ARMFUZZ_REVS2", "X86_REVGEN",
+        "X86_ARMFUZZ_TAPSEED", "X86_ARMFUZZ_TAPAT", "X86_ARMFUZZ_TAPFINE", "X86_ARMFUZZ_TAPMEM", "X86_ARMFUZZ_TAPFINEAT",
+    };
+
+    // (program counts per arm and mode: quick / full; QuickFresh: the quick level also runs it on fresh CPUs; Il: the il arm runs it)
+    private static readonly NetGen[] NetGens =
+    {
+        new("stock", Array.Empty<(string, string)>(), 512, 8192, true, true, "the random-block generator"),
+        new("flow", new[] { ("X86_ARMFUZZ_FLOW", "1") }, 256, 4096, false, true, "lane L6 flow templates"),
+        new("flowfar", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_FLOWFAR", "2") }, 256, 2048, true, false, "L6 far-page routines (remap, stale block, late edge)"),
+        new("flowlim", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_FLOWLIM", "1") }, 128, 2048, false, false, "L6 templates under a CS limit"),
+        new("reach", new[] { ("X86_ARMFUZZ_REACH", "1") }, 256, 4096, false, true, "lane S3-reach templates"),
+        new("revs3", new[] { ("X86_ARMFUZZ_REVS3", "1") }, 256, 4096, true, true, "review of S3: 18 templates"),
+        new("revs3t16", new[] { ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS3ONLY", "16") }, 64, 768, false, false, "review of S3: code page remapped + MOV CR3"),
+        new("revs3t17", new[] { ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS3ONLY", "17") }, 128, 1024, false, false, "review of S3: first MMX instruction after x87 state changes"),
+        new("revs3t7", new[] { ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS3ONLY", "7"), ("X86_ARMFUZZ_REVS3PCT", "60") }, 128, 4096, false, false, "review of S3: flags routine on boundary operands"),
+        new("flags", new[] { ("X86_ARMFUZZ_FLAGS", "1") }, 256, 4096, false, true, "lane S2-flags templates"),
+        new("revs2", new[] { ("X86_ARMFUZZ_REVS2", "1") }, 256, 4096, false, true, "review of S2: stretches entered in the middle"),
+        new("revs1", new[] { ("X86_ARMFUZZ_REVS1", "31") }, 256, 2048, false, false, "review of S1: spin, long stretches, SMC, segments / paging, CLI / STI / HLT"),
+        new("mix", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_REACH", "1"), ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS2", "1"), ("X86_ARMFUZZ_REVS1", "29") }, 256, 4096, true, true, "flow + reach + revs3 + revs2 + revs1 in one program"),
+    };
+
+    private sealed class NetLeg
+    {
+        public string Id = "", Gen = "", Arm = "", Kind = "fuzz"; public bool Fresh; public int Programs;
+        public int Equal, Different, Missing, Capped; public string Note = "", Fail = "", Skip = ""; public List<int> BadSeeds = new(); public double Secs; public string Ends = "";
+        public bool Ok => Fail.Length == 0 && Skip.Length == 0;
+    }
+
+    private static (string k, string? v)[] NetParseEnv(string? s, string opt) =>
+        (s ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(kv => { int q = kv.IndexOf('='); if (q <= 0) throw new ArgumentException(opt + ": K=V;K=V"); return (kv[..q], (string?)kv[(q + 1)..]); }).ToArray();
+
+    public static int RunNet(string[] args)
+    {
+        string level = args.Length > 1 ? args[1].ToLowerInvariant() : "";
+        if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} full {g.Full,5}  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test (S4-link, its review, B1-dos)\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
+        if (level is not ("quick" or "full")) { Console.WriteLine("--x86net quick|full|list [--sw \"K=V;K=V\"] [--arms il,x64,x64sw] [--only GEN,..] [--first S] [--scale F] [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill \"K=V\"] [--work DIR] [--out FILE]"); return 2; }
+        bool full = level == "full";
+        var sw = NetParseEnv(Arg(args, "--sw"), "--sw"); var kill = NetParseEnv(Arg(args, "--kill"), "--kill"); bool killMode = kill.Length > 0;
+        var armSet = (Arg(args, "--arms") ?? (sw.Length > 0 ? "il,x64,x64sw" : "il,x64")).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var a in armSet) if (a is not ("il" or "x64" or "x64sw")) throw new ArgumentException("--arms: il, x64, x64sw");
+        if (armSet.Contains("x64sw") && sw.Length == 0) throw new ArgumentException("--arms x64sw needs --sw");
+        var only = Arg(args, "--only")?.Split(',');
+        int jobs = int.Parse(Arg(args, "--jobs") ?? Environment.ProcessorCount.ToString()), first = int.Parse(Arg(args, "--first") ?? "1"), capSec = int.Parse(Arg(args, "--cap") ?? "30");
+        double scale = double.Parse(Arg(args, "--scale") ?? "1", System.Globalization.CultureInfo.InvariantCulture);
+        string dir = Path.Combine(Arg(args, "--work") ?? Path.GetTempPath(), $"x86net_{Environment.ProcessId}"); Directory.CreateDirectory(dir);
+        var report = new StringBuilder(); var sayLock = new object();
+        void Say(string s) { lock (sayLock) { Console.WriteLine(s); report.AppendLine(s); } }
+        string swText = string.Join(";", sw.Select(e => e.k + "=" + e.v)), killText = string.Join(";", kill.Select(e => e.k + "=" + e.v));
+        var swAll = Stopwatch.StartNew();
+        Say($"x86net: level {level}, generator v{GenVersion}, arms {string.Join(",", armSet)}{(sw.Length > 0 ? " (x64sw = x64 + " + swText + ")" : "")}, seeds from {first}, scale {scale}, {jobs} workers, time cap {capSec} s per program{(killMode ? ", PLANTED ERROR " + killText : "")}");
+
+        // refuse here, loudly, before any work: an arm this build cannot run
+        foreach (string a in armSet.Select(a => a == "x64sw" ? "x64" : a).Distinct())
+        {
+            string pf = Path.Combine(dir, "probe.txt");
+            var probe = X86Arms.RunChild(a, new[] { "--x86armfuzz", "--child", "--arm", a, "--seeds", "0", "--armout", pf }, 2, true);
+            if (probe.Rc == X86Arms.RcRefused) { Say(probe.Out.Trim()); Say($"x86net: VERDICT REFUSED level {level}: arm {a} cannot run in this build; nothing was compared"); try { Directory.Delete(dir, true); } catch { } return X86Arms.RcRefused; }
+        }
+
+        // ---------------- the fuzz legs: (generator, arm, fresh / history), in shards of 256 programs; the interpreter once per generator
+        var cfg = new Cfg(new[] { "x64", "interp" }, 2, true, 2, dir, jobs, 256, false, capSec, null);
+        var legs = new List<NetLeg>(); var tasks = new List<(int order, Action run)>(); var cts = new CancellationTokenSource();
+        var runs = new ConcurrentDictionary<string, ArmRun>();   // "gen|armkey" -> its lines
+        (string, string?)[] GenEnv(NetGen g, (string k, string? v)[] extra) => NetTemplateKeys.Select(k => (k, (string?)null)).Concat(g.Env.Select(e => (e.k, (string?)e.v))).Append(("X86_ARMFUZZ_NOARENAFULL", "1")).Concat(extra.Select(e => (e.k, e.v))).ToArray();
+        void AddRun(NetGen g, string key, string arm, bool fresh, (string k, string? v)[] extra, int n)
+        {
+            var ar = runs.GetOrAdd(g.Name + "|" + key, _ => new ArmRun());
+            for (int f = 0, si = 0; f < n; f += 256, si++)
+            {
+                int ff = first + f, nn = Math.Min(256, n - f), order = si;
+                tasks.Add((order * 4 + (arm == "interp" ? 0 : 1), () =>
+                {
+                    var r = RunArm(cfg with { Shard = nn }, arm, ff, nn, null, GenEnv(g, extra), 1, $"{g.Name}_{key}", fresh);
+                    lock (ar) { foreach (var kv in r.Lines) ar.Lines[kv.Key] = kv.Value; ar.Stats.AddRange(r.Stats); ar.Capped.AddRange(r.Capped); ar.Err += r.Err; }
+                }));
+            }
+        }
+        var genCount = new Dictionary<string, int>();
+        foreach (var g in NetGens)
+        {
+            if (only != null && !only.Contains(g.Name)) continue;
+            int n = Math.Max(16, (int)((full ? g.Full : g.Quick) * scale)); genCount[g.Name] = n; bool any = false;
+            foreach (string a in armSet)
+            {
+                if (a == "il" && !full && !g.Il) continue;
+                foreach (bool fresh in new[] { false, true })
+                {
+                    if (fresh && !full && !g.QuickFresh) continue;
+                    if (fresh && killMode && !full) continue;   // (a planted error is looked for with history first: the quick kill level is the history legs)
+                    string key = a + (fresh ? "-fresh" : "-hist");
+                    var extra = (a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(kill).ToArray();
+                    AddRun(g, key, a == "x64sw" ? "x64" : a, fresh, extra, n);
+                    legs.Add(new NetLeg { Id = $"{g.Name}/{key}", Gen = g.Name, Arm = key, Fresh = fresh, Programs = n }); any = true;
+                }
+            }
+            if (any) AddRun(g, "interp", "interp", false, Array.Empty<(string, string?)>(), n);
+        }
+
+        // ---------------- the link leg(s) and the 16-bit floppies: other tools of this exe, one process (or one pair) each
+        var procEnvAll = sw.Concat(kill).ToArray();
+        (int rc, string o, double secs) Self(IEnumerable<string> a, IEnumerable<(string k, string? v)> env, int limitSec)
+        {
+            var psi = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = dir };
+            foreach (var x in a) psi.ArgumentList.Add(x);
+            foreach (string k in psi.Environment.Keys.Where(k => k.StartsWith("X86_", StringComparison.OrdinalIgnoreCase)).ToList()) psi.Environment.Remove(k);
+            psi.Environment["X86_NONIC"] = "1";
+            foreach (var (k, v) in env) if (v == null) psi.Environment.Remove(k); else psi.Environment[k] = v;
+            var t = Stopwatch.StartNew(); using var p = Process.Start(psi)!;
+            var eo = p.StandardError.ReadToEndAsync(); var so = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(limitSec * 1000)) { try { p.Kill(true); } catch { } p.WaitForExit(); return (-9, "(time limit of " + limitSec + " s: killed)", t.Elapsed.TotalSeconds); }
+            p.WaitForExit();
+            return (p.ExitCode, (so.Wait(20000) ? so.Result : "") + (eo.Wait(20000) ? eo.Result : ""), t.Elapsed.TotalSeconds);
+        }
+        if (!args.Contains("--nolink") && (only == null || only.Contains("link")) && armSet.Any(a => a != "il"))
+        {
+            foreach (string a in armSet.Where(a => a != "il"))
+                foreach (bool fresh in new[] { false, true })
+                {
+                    if (fresh && !full) continue;
+                    var leg = new NetLeg { Id = $"link/{a}-{(fresh ? "fresh" : "hist")}", Gen = "link", Arm = a, Kind = "link", Fresh = fresh };
+                    legs.Add(leg);
+                    int seeds = Math.Max(2, (int)((full ? 40 : 6) * scale));
+                    tasks.Add((1, () =>
+                    {
+                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", seeds.ToString(), "--first", first.ToString() }; if (fresh) la.Add("--fresh");
+                        var (rc, o, secs) = Self(la, (a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(kill), full ? 3600 : 600);
+                        var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+                        leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x86link")) ?? lines.LastOrDefault() ?? "";
+                        if (rc != 0) { leg.Fail = $"rc {rc}"; leg.Different = lines.Count(l => l.StartsWith("<") || l.Contains(" != ")); if (killMode) cts.Cancel(); }
+                    }));
+                }
+        }
+        string? pc16 = Arg(args, "--pc16");
+        if (pc16 == null) for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null && pc16 == null; d = d.Parent) { if (File.Exists(Path.Combine(d.FullName, "pc16", "d16.bin"))) pc16 = Path.Combine(d.FullName, "pc16"); else if (File.Exists(Path.Combine(d.FullName, "UAT", "pc16", "d16.bin"))) pc16 = Path.Combine(d.FullName, "UAT", "pc16"); }
+        var pcState = new ConcurrentDictionary<string, string>();
+        var pcRuns = new List<(string img, string arm, (string k, string? v)[] env)>();
+        if (!args.Contains("--nopc16") && (only == null || only.Contains("pc16")))
+        {
+            foreach (var (img, baseEnv, gold) in new[] { ("d16", Array.Empty<(string, string?)>(), "EA29225D6039FA16"), ("d16pte", new[] { ("X86_PTEDCACHE", (string?)"1") }, "148AC442CB42270A") })
+            {
+                var arms = new List<(string arm, (string k, string? v)[] env)> { ("interp", new[] { ("X86_NOJIT", (string?)"1") }) };
+                (string, string?)[] J(string be, params (string, string?)[] more) => new[] { ("X86_BACKEND", (string?)be), ("X86_JITSYNC", "1"), ("X86_JITHOT", "2") }.Concat(more).ToArray();
+                if (armSet.Contains("il")) arms.Add(("il", J("il").Concat(kill).ToArray()));
+                if (armSet.Contains("x64")) { arms.Add(("x64", J("x64").Concat(kill).ToArray())); arms.Add(("x64-c16", J("x64", ("X86_X64C16", "1")).Concat(kill).ToArray())); }
+                if (armSet.Contains("x64sw")) { arms.Add(("x64sw", J("x64").Concat(sw).Concat(kill).ToArray())); arms.Add(("x64sw-c16", J("x64", ("X86_X64C16", "1")).Concat(sw).Concat(kill).ToArray())); }
+                foreach (var (arm, env) in arms)
+                {
+                    var leg = new NetLeg { Id = $"pc16/{img}-{arm}", Gen = "pc16", Arm = arm, Kind = "pc16", Programs = 1 };
+                    legs.Add(leg);
+                    if (pc16 == null) { leg.Skip = "no pc16 images (UAT/pc16/d16.bin; --pc16 DIR)"; continue; }
+                    tasks.Add((0, () =>
+                    {
+                        string tag = $"{img}_{arm}", disk = Path.Combine(dir, tag + ".img"), st = Path.Combine(dir, tag + ".bin");
+                        var b = File.ReadAllBytes(Path.Combine(pc16, img + ".bin")); var padded = new byte[Math.Max(1474560, b.Length)]; b.CopyTo(padded, 0); File.WriteAllBytes(disk, padded);
+                        var (rc, o, secs) = Self(new[] { "--x86boot", "--floppy", disk, "--frames", "900", "--savestate", st }, baseEnv.Concat(env).Append(("X86_BACKENDSTAT", "1")), 900);
+                        leg.Secs = secs;
+                        string sha = File.Exists(st) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(st)))[..16] : "(no state)";
+                        try { File.Delete(disk); File.Delete(st); } catch { }
+                        pcState[tag] = sha; leg.Note = "state " + sha;
+                        if (rc != 0) leg.Fail = $"rc {rc}";
+                        else if (sha != gold) leg.Fail = $"end state {sha}, recorded {gold}";
+                        if (leg.Fail.Length > 0) { leg.Different = 1; if (killMode) cts.Cancel(); } else leg.Equal = 1;
+                    }));
+                }
+            }
+        }
+
+        // ---------------- run: one worker per core; the fuzz shards in seed order (the planted-error mode stops at the first shard that differs)
+        var doneShards = new ConcurrentDictionary<string, int>(); string? killHit = null;
+        void CheckKill()
+        {   // (called after every task in the planted-error mode: any seed that both the leg and the interpreter have, and that differs)
+            foreach (var leg in legs.Where(l => l.Kind == "fuzz"))
+            {
+                if (!runs.TryGetValue(leg.Gen + "|" + leg.Arm, out var ra) || !runs.TryGetValue(leg.Gen + "|interp", out var rb)) continue;
+                KeyValuePair<int, string>[] la; lock (ra) la = ra.Lines.ToArray();
+                string err; lock (ra) err = ra.Err;
+                lock (rb) foreach (var kv in la) if (rb.Lines.TryGetValue(kv.Key, out var lb) && lb != kv.Value && !IsCap(lb)) { killHit ??= $"{leg.Id} seed {kv.Key}{(IsCap(kv.Value) ? " (the arm hit the time cap alone)" : "")}"; cts.Cancel(); return; }
+                if (err.Length > 0) { killHit ??= $"{leg.Id}: a child failed: {err.Trim()}"; cts.Cancel(); return; }
+            }
+        }
+        var ordered = tasks.OrderBy(t => t.order).ToList();
+        try
+        {
+            Parallel.ForEach(ordered, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, jobs), CancellationToken = cts.Token }, t => { if (cts.IsCancellationRequested) return; t.run(); if (killMode) CheckKill(); });
+        }
+        catch (OperationCanceledException) { }
+
+        // ---------------- compare and judge
+        long totalPrograms = 0, totalDiff = 0, totalMissing = 0, totalCapped = 0; int invalid = 0;
+        foreach (var leg in legs.Where(l => l.Kind == "fuzz"))
+        {
+            var ra = runs[leg.Gen + "|" + leg.Arm]; var rb = runs[leg.Gen + "|interp"]; string arm = leg.Arm.StartsWith("il") ? "il" : "x64";
+            for (int s = first; s < first + leg.Programs; s++)
+            {
+                bool ha = ra.Lines.TryGetValue(s, out var la), hb = rb.Lines.TryGetValue(s, out var lb);
+                if (IsCap(la) || IsCap(lb)) { leg.Capped++; continue; }
+                if (!ha || !hb) { leg.Missing++; continue; }
+                if (la == lb) leg.Equal++; else { leg.Different++; leg.BadSeeds.Add(s); }
+            }
+            if (cts.IsCancellationRequested) { leg.Missing = 0; }   // (a stopped run: what was not run is not "missing")
+            string? invalidWhy = null; string note = ra.Stats.Count > 0 ? ArmNote(arm, ra, out invalidWhy) : "(no counters)";
+            var ends = new Dictionary<string, long>();
+            foreach (var l in ra.Stats) { var tk = l.Split(' '); int i = Array.IndexOf(tk, "ends"); if (i >= 0 && i + 1 < tk.Length) foreach (var e in tk[i + 1].Split(',')) { var kv = e.Split(':'); if (kv.Length == 2) ends[kv[0]] = ends.GetValueOrDefault(kv[0]) + long.Parse(kv[1]); } }
+            long endsAll = Math.Max(1, ends.Values.Sum());
+            leg.Ends = $"done {100.0 * ends.GetValueOrDefault("done") / endsAll:F0}%" + string.Concat(ends.Where(e => e.Key != "done").OrderByDescending(e => e.Value).Take(3).Select(e => $" {e.Key} {100.0 * e.Value / endsAll:F0}%"));
+            leg.Secs = ra.Stats.Sum(l => { var tk = l.Split(' '); int i = Array.IndexOf(tk, "secs"); return i >= 0 ? double.Parse(tk[i + 1], System.Globalization.CultureInfo.InvariantCulture) : 0; });
+            leg.Note = note;
+            if (!cts.IsCancellationRequested)
+            {
+                if (leg.Different > 0) leg.Fail = $"{leg.Different} different (seeds {string.Join(",", leg.BadSeeds.Take(8))}{(leg.BadSeeds.Count > 8 ? ",..." : "")})";
+                else if (leg.Missing > 0) leg.Fail = $"{leg.Missing} programs without a result";
+                else if (ra.Err.Length + rb.Err.Length > 0) leg.Fail = "a child failed: " + (ra.Err + rb.Err).Trim();
+                else if (invalidWhy != null && arm == "x64") { leg.Fail = "INVALID as an x64 run: " + invalidWhy; invalid++; }
+                else if (leg.Capped * 100 > leg.Programs) leg.Fail = $"{leg.Capped} of {leg.Programs} programs hit the time cap (over 1%)";
+            }
+            totalPrograms += leg.Equal + leg.Different; totalDiff += leg.Different; totalMissing += leg.Missing; totalCapped += leg.Capped;
+        }
+        foreach (var leg in legs.Where(l => l.Kind != "fuzz")) { totalDiff += leg.Fail.Length > 0 ? 1 : 0; }
+
+        if (killMode)
+        {
+            if (killHit == null) { var f = legs.FirstOrDefault(l => l.Kind != "fuzz" && l.Fail.Length > 0); if (f != null) killHit = $"{f.Id}: {f.Fail}"; }
+            if (killHit == null) { var f = legs.FirstOrDefault(l => l.Kind == "fuzz" && (l.Different > 0)); if (f != null) killHit = $"{f.Id} seed {f.BadSeeds.FirstOrDefault()}"; }
+            foreach (var leg in legs.Where(l => l.Skip.Length > 0)) Say($"x86net:   SKIP {leg.Id,-22} {leg.Skip}");
+            Say(killHit != null
+                ? $"x86net: KILL {killText}: CAUGHT at level {level} by {killHit}; {swAll.Elapsed.TotalSeconds:F0} s"
+                : $"x86net: KILL {killText}: SURVIVED level {level} ({totalPrograms} programs equal on {legs.Count(l => l.Kind == "fuzz")} fuzz legs, {legs.Count(l => l.Kind != "fuzz" && l.Ok)} other legs equal, {legs.Count(l => l.Skip.Length > 0)} skipped); {swAll.Elapsed.TotalSeconds:F0} s");
+            try { Directory.Delete(dir, true); } catch { }
+            if (Arg(args, "--out") is string kop) File.WriteAllText(kop, report.ToString());
+            return killHit != null ? 0 : 1;
+        }
+
+        foreach (var leg in legs)
+        {
+            string st = leg.Skip.Length > 0 ? "SKIP" : leg.Fail.Length > 0 ? "FAIL" : "pass";
+            if (leg.Kind == "fuzz") Say($"x86net:   {st} {leg.Id,-22} {leg.Equal,5} of {leg.Programs,5} equal, {leg.Different} different, {leg.Missing} missing, {leg.Capped} capped; {leg.Secs,5:F0} s; ends: {leg.Ends}; {leg.Note}{(leg.Fail.Length > 0 ? "  *** " + leg.Fail + " ***" : "")}");
+            else Say($"x86net:   {st} {leg.Id,-22} {leg.Secs,5:F0} s; {leg.Note}{(leg.Skip.Length > 0 ? "  (" + leg.Skip + ")" : "")}{(leg.Fail.Length > 0 ? "  *** " + leg.Fail + " ***" : "")}");
+        }
+        foreach (var leg in legs.Where(l => l.Kind == "fuzz" && l.Different > 0).Take(6))
+        {
+            var g = NetGens.First(x => x.Name == leg.Gen); string armName = leg.Arm.StartsWith("il") ? "il" : "x64";
+            Say($"x86net:   replay {leg.Id}: {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v))} --x86armfuzz --arm {armName},interp{(leg.Fresh ? " --freshA" : "")}{(leg.Arm.StartsWith("x64sw") ? $" --envA \"{swText}\"" : "")} --first {first + (leg.BadSeeds[0] - first) / 256 * 256} --seeds 256 --shard 256 --jobs 2");
+        }
+        int nFail = legs.Count(l => l.Fail.Length > 0), nSkip = legs.Count(l => l.Skip.Length > 0), nPass = legs.Count - nFail - nSkip;
+        bool pass = nFail == 0;
+        Say($"x86net: VERDICT {(pass ? "PASS" : "FAIL")} level {level}{(sw.Length > 0 ? " sw [" + swText + "]" : "")}: legs {nPass} pass, {nFail} FAIL, {nSkip} skipped; {totalPrograms} programs compared, {totalDiff} different, {totalMissing} missing, {totalCapped} capped, {invalid} invalid x64 legs; {swAll.Elapsed.TotalSeconds:F0} s{(nFail > 0 ? "; failed: " + string.Join(", ", legs.Where(l => l.Fail.Length > 0).Take(12).Select(l => l.Id)) : "")}{(nSkip > 0 ? "; skipped: " + string.Join(", ", legs.Where(l => l.Skip.Length > 0).Select(l => l.Id).Take(6)) : "")}");
+        try { Directory.Delete(dir, true); } catch { }
+        if (Arg(args, "--out") is string op) File.WriteAllText(op, report.ToString());
+        return pass ? 0 : 1;
+    }
+}

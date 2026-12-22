@@ -29,7 +29,7 @@ namespace BrokenNes.Workshop.X86;
 /// batch: what a wrong exit / sync would leave), E = a mutant switch inside the IL compiler (X86_TWINMUT, X86_M7LOMUT; il arm only).</para>
 /// Exit 0 = no difference (or every mutant caught), 1 = differences (or a mutant missed), 64 = an arm was refused.
 /// </summary>
-internal static class X86ArmFuzzCli
+internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed templates of the lanes and of their reviews live in X86ArmFuzzCli.*.cs)
 {
     private const int MemSize = 0x400000;
     /// <summary>Bumped whenever the generator changes what a seed means (a report names it with its seeds).</summary>
@@ -481,13 +481,14 @@ internal static class X86ArmFuzzCli
         {
             uint stub = Stubs + n * 8, gate = Idt + n * 8;
             Put(gate, (int)(stub & 0xff), (int)(stub >> 8), 0x08, 0, 0, 0x8E, 0, 0);
-            if (n is 3 or 4 or (>= 0x20 and <= 0x27) or (>= 0x30 and <= 0x33)) { Put(stub, 0xFF, 0x05); P32(stub + 2, Cnt + (n & 0x1f) * 4); m[stub + 6] = 0xCF; }   // inc dword [Cnt + ..]; iretd
+            if (n is 3 or 4 or (>= 0x20 and <= 0x27) or (>= 0x30 and <= 0x33)) { Put(stub, 0xFF, 0x05); P32(stub + 2, (RevS1 & 1) != 0 && n is >= 0x20 and <= 0x27 ? SpinCnt : Cnt + (n & 0x1f) * 4); m[stub + 6] = 0xCF; }   // inc dword [Cnt + ..]; iretd
             else Put(stub, 0xF4, 0xEB, 0xFD);                                                                                                                        // hlt; jmp to it
         }
         P32(Sys, 0x27 | Gdt << 16); P32(Sys + 4, Gdt >> 16); P32(Sys + 8, 0x7ff | Idt << 16); P32(Sys + 12, Idt >> 16);
         P32(Pd, Pt | 7);
         for (uint i = 0; i < 1024; i++) P32(Pt + i * 4, i << 12 | 7);
         P32(Pt + (Unmapped >> 12) * 4, 0);
+        if (FlowOn) FlowTables(p, rng);   // L6 flow hook
 
         // functions, last first (a function calls only later ones), spread over the code pages
         int nf = 3 + rng.Next(5); var fAt = new uint[nf]; var fRet8 = new bool[nf]; int loopVar = 1;
@@ -501,6 +502,7 @@ internal static class X86ArmFuzzCli
             for (int i = 0; i < items && g.B.Count < 0x700; i++)
             {
                 if (i == probeAt) Probe(g, p);
+                if (!S2fOn || !S2fItem(g, ref loopVar))   // S2 flags hook (X86_ARMFUZZ_FLAGS: X86ArmFuzzCli.S2Flags.cs)
                 Item(g, p, f, nf, fAt, fRet8, ref loopVar);
             }
             if (fRet8[f]) { g.Db(0xC2); g.Site(S_RETIMM, g.B.Count); g.Db(8, 0); } else g.Db(0xC3);
@@ -530,6 +532,7 @@ internal static class X86ArmFuzzCli
             Call(x, rng.Next(nf), fAt, fRet8);
             if (rng.Next(3) == 0) x.Simple();
         }
+        if (FlowFar != 0) FlowFarMain(x, p);   // L6 flow hook
         x.Db(0xFF, 0x0D).D32(Vars).Db(0x0F, 0x85).D32(top - (x.Here + 4));                                   // dec [rounds]; jnz top
         p.MainHlt = x.Here; x.Db(0xF4, 0xEB, 0xFD);
         if (x.B.Count > 0xF00) throw new InvalidOperationException("main too long");
@@ -540,8 +543,9 @@ internal static class X86ArmFuzzCli
         while (sum < 40000)
         {
             int k = rng.Next(10), n = k == 0 ? 1 : k == 1 ? 2 + rng.Next(4) : k < 4 ? 6 + rng.Next(35) : k < 7 ? 41 + rng.Next(260) : 301 + rng.Next(1700);
-            bl.Add(n); il.Add(rng.Next(8) == 0); sum += n;
+            bl.Add(n); il.Add(rng.Next(RevS1 != 0 ? 2 : 8) == 0); sum += n;   // (REV-S1: an interrupt before every second batch)
         }
+        if (S2fOn) S2fSchedule(rng, bl, il);   // S2 flags hook
         p.Batch = bl.ToArray(); p.Irq = il.ToArray();
         return p;
     }
@@ -575,6 +579,12 @@ internal static class X86ArmFuzzCli
 
     private static void Item(Gen g, Prog p, int f, int nf, uint[] fAt, bool[] fRet8, ref int loopVar)
     {
+        // the directed templates (every one behind its own switch, default off: no random number is drawn and the stock generator is unchanged)
+        if (FlowOn && g.Rnd(100) < FlowPct && FlowItem(g, p, f, nf, fAt, fRet8)) return;   // L6 flow hook (X86_ARMFUZZ_FLOW)
+        if (ReachOn && g.Rnd(100) < ReachPct && ReachItem(g, p)) return;   // S3 reach hook (X86_ARMFUZZ_REACH)
+        if (RevOn && g.Rnd(100) < RevPct && RevItem(g, p)) return;   // review of S3 (X86_ARMFUZZ_REVS3)
+        if (RevS1 != 0 && g.B.Count < 0x500 && g.Rnd(4) == 0 && RevS1Item(g)) return;   // review of S1 (X86_ARMFUZZ_REVS1 = bits)
+        if (RevS2Gen && g.One(4) && !g.RegOnly && RevS2Item(g, ref loopVar)) return;   // review of S2 (X86_ARMFUZZ_REVS2)
         int k = g.Rnd(100);
         if (k < 68) { g.Simple(); return; }
         if (k < 76)
@@ -688,6 +698,7 @@ internal static class X86ArmFuzzCli
                             uint ip = cpu.NextIp;
                             uint cl0 = cpu.R[1] & 0xff; cpu.Step(1);
                             tap!.W!.WriteLine($"fine {i} eip {ip:X8} cl {cl0:X2} cycle {cpu.Cycle} arch {cpu.ArmDigest():X16} win {Win(cpu):X16} bus {bus.H:X16}");
+                            if (int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPFINEAT"), out int tfa) && (i == tfa || i == tfa - 1)) foreach (var (name, v) in cpu.ArmFields()) tap.W.WriteLine($"ffield {i} {name} {v:X}");   // (review of S3)
                         }
                     }
                     else
@@ -751,6 +762,39 @@ internal static class X86ArmFuzzCli
 
     // ---------------- the child: one arm, a range of seeds ----------------
 
+    /// <summary>Exit code of a child that stopped at its time cap (the parent starts another child after the capped seed).</summary>
+    private const int RcCapped = 67;
+
+    /// <summary>The per-program time cap (--cap SECONDS, default 30 from the parent, 0 = none). A program is not allowed to hold a shard for ever
+    /// (seed 207064 with lane S3's templates patches a byte and leaves REP LODSW with ECX about 1.6e9, on both arms alike). The CPU has no
+    /// way to stop inside one Step, so the child writes "seed cap", flushes and EXITS with rc 67; the parent starts a new child at the next
+    /// seed. A capped seed is never compared: the parent counts it ("capped") and names it, and a mutant that alone is capped is CAUGHT.</summary>
+    private sealed class CapWatch
+    {
+        private readonly StreamWriter _w; private readonly long _ticks; private int _seed = -1; private long _t0;
+        public CapWatch(StreamWriter w, int sec)
+        {
+            _w = w; _ticks = sec * Stopwatch.Frequency;
+            if (sec <= 0) return;
+            new System.Threading.Thread(() =>
+            {
+                for (; ; )
+                {
+                    System.Threading.Thread.Sleep(200);
+                    lock (this)
+                    {
+                        if (_seed < 0 || Stopwatch.GetTimestamp() - _t0 < _ticks) continue;
+                        _w.WriteLine($"{_seed} cap"); _w.WriteLine($"#capped {_seed} after {sec} s"); _w.Flush();
+                        Environment.Exit(RcCapped);
+                    }
+                }
+            }) { IsBackground = true }.Start();
+        }
+        public void Start(int seed) { lock (this) { _t0 = Stopwatch.GetTimestamp(); _seed = seed; } }
+        /// <summary>(call inside lock (this), with the result line written in the same lock)</summary>
+        public void Done() { _seed = -1; }
+    }
+
     private static int Child(string[] args, string arm)
     {
         int first = int.Parse(Arg(args, "--first") ?? "0"), seeds = int.Parse(Arg(args, "--seeds") ?? "100"), passes = int.Parse(Arg(args, "--passes") ?? "2");
@@ -763,6 +807,7 @@ internal static class X86ArmFuzzCli
         using var w = new StreamWriter(outPath);
         if (Arg(args, "--dump") is string ds)
         {
+            w.AutoFlush = true;   // (review of S3: a run that never ends still leaves its trace)
             var p = Generate(int.Parse(ds)); var rig = rigs[0]; rig.Fresh(p.Dev);
             var tap = new Tap { W = w, At = int.Parse(Arg(args, "--at") ?? "-1"), Fine = int.Parse(Arg(args, "--fine") ?? "-1"), MemOut = Arg(args, "--memout") };
             // the same history as the campaign run is NOT replayed (a fresh CPU): a difference that needs blocks left by earlier seeds shows as "no difference when replayed alone"
@@ -770,6 +815,7 @@ internal static class X86ArmFuzzCli
             return 0;
         }
         long points = 0, instr = 0; int na = 0; var ends = new Dictionary<string, int>();
+        var cap = new CapWatch(w, int.Parse(Arg(args, "--cap") ?? "0"));
         var sw = Stopwatch.StartNew(); var bc0 = I386.ArmBackendNow();
         for (int s = first; s < first + seeds; s++)
         {
@@ -777,10 +823,15 @@ internal static class X86ArmFuzzCli
             var rig = rigs[p.Dev ? 1 : 0];
             if (rig.Cpu == null || rig.Uses >= 256 || fresh) rig.Fresh(p.Dev);
             rig.Uses++;
-            var (h, pts, ins, end, applied) = RunCase(rig, p, passes, mut, null);
+            Tap? rtap = null;   // (review of S3) X86_ARMFUZZ_TAPSEED=n: the trace of seed n INSIDE its shard (with the blocks earlier seeds left), to <armout>.tap
+            if (int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPSEED"), out int tsd) && tsd == s)
+                rtap = new Tap { W = new StreamWriter(outPath + ".tap") { AutoFlush = true }, At = int.Parse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPAT") ?? "-1"), Fine = int.Parse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPFINE") ?? "-1"), MemOut = Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPMEM") is string tm ? outPath + tm : null };
+            cap.Start(s);
+            var (h, pts, ins, end, applied) = RunCase(rig, p, passes, mut, rtap);
+            rtap?.W?.Dispose();
             points += pts; instr += ins; if (mut != null && !applied) na++;
             string ek = end.StartsWith("abort") ? "abort" : end.StartsWith("hlt@") ? "hlt-elsewhere" : end; ends[ek] = ends.GetValueOrDefault(ek) + 1;
-            w.WriteLine($"{s} {pts} {ins} {h:X16}{(mut != null && !applied ? " na" : "")}");
+            lock (cap) { cap.Done(); w.WriteLine($"{s} {pts} {ins} {h:X16}{(mut != null && !applied ? " na" : "")}"); }
         }
         foreach (var r in rigs) r.Bank();
         long ji = rigs.Sum(r => r.JitInstr);
@@ -802,7 +853,7 @@ internal static class X86ArmFuzzCli
         {
             // (the parent already gave this process the arm's environment; set again so a hand-run child is the same)
             int arc = X86Arms.Apply("x86armfuzz", arms[0], hot, stat); if (arc != 0) return arc;
-            return Child(args, arms[0]);
+            return S2fStrict(Child(args, arms[0]), arms[0]);   // S2 flags hook (X86_ARMFUZZ_NOARENAFULL=1: a child whose arena filled up is not an x64 result)
         }
         if (arms.Length == 1 && args.Contains("--freshA")) arms = new[] { arms[0], arms[0] };   // --arm X --freshA: X on a fresh CPU per program against X with its history
         if (arms.Length != 2) throw new ArgumentException("--x86armfuzz --arm needs two arms (A,B)");
@@ -815,7 +866,10 @@ internal static class X86ArmFuzzCli
         string dir = Path.Combine(Arg(args, "--work") ?? Path.GetTempPath(), $"x86armfuzz_{Environment.ProcessId}"); Directory.CreateDirectory(dir);
         var report = new StringBuilder();
         void Say(string s) { Console.WriteLine(s); report.AppendLine(s); }
-        var cfg = new Cfg(arms, hot, stat, passes, dir, jobs, shard, args.Contains("--freshA"));
+        // --cap SECONDS: the per-program time cap (default 30, 0 = none; see CapWatch). --envA "K=V;K=V": switches of arm A's processes only
+        // (an x64 arm with a switch list, or a planted error of the back end, against a reference arm that never sees them).
+        var envA = (Arg(args, "--envA") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(kv => { int q = kv.IndexOf('='); if (q <= 0) throw new ArgumentException("--envA: K=V;K=V"); return (kv[..q], (string?)kv[(q + 1)..]); }).ToArray();
+        var cfg = new Cfg(arms, hot, stat, passes, dir, jobs, shard, args.Contains("--freshA"), int.Parse(Arg(args, "--cap") ?? "30"), envA);
         int rc;
         try
         {
@@ -827,31 +881,46 @@ internal static class X86ArmFuzzCli
         return rc;
     }
 
-    private sealed record Cfg(string[] Arms, int Hot, bool Stat, int Passes, string Dir, int Jobs, int Shard, bool FreshA = false);
+    private sealed record Cfg(string[] Arms, int Hot, bool Stat, int Passes, string Dir, int Jobs, int Shard, bool FreshA = false, int Cap = 30, (string, string?)[]? EnvA = null);
 
-    private sealed class ArmRun { public readonly Dictionary<int, string> Lines = new(); public readonly List<string> Stats = new(); public string Err = ""; }
+    private sealed class ArmRun { public readonly Dictionary<int, string> Lines = new(); public readonly List<string> Stats = new(); public readonly List<int> Capped = new(); public string Err = ""; }
+    private static bool IsCap(string? l) => l != null && l.EndsWith(" cap");
 
     /// <summary>One arm over [first, first + seeds), in shards of child processes; extraEnv / mut for a mutant arm.</summary>
-    private static ArmRun RunArm(Cfg c, string arm, int first, int seeds, string? mut, (string, string?)[]? extraEnv, int par, string tag, bool fresh = false)
+    private static ArmRun RunArm(Cfg c, string arm, int first, int seeds, string? mut, (string, string?)[]? extraEnv, int par, string tag, bool fresh = false, bool armA = false)
     {
         var res = new ArmRun(); var shards = new List<(int f, int n)>();
+        if (armA && c.EnvA is { Length: > 0 }) extraEnv = c.EnvA.Concat(extraEnv ?? Array.Empty<(string, string?)>()).ToArray();
         for (int f = first; f < first + seeds; f += c.Shard) shards.Add((f, Math.Min(c.Shard, first + seeds - f)));
         Parallel.ForEach(shards, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, par) }, sh =>
         {
-            string file = Path.Combine(c.Dir, $"{tag}_{arm}_{sh.f}.txt");
-            var a = new List<string> { "--x86armfuzz", "--child", "--arm", arm, "--first", sh.f.ToString(), "--seeds", sh.n.ToString(), "--passes", c.Passes.ToString(), "--hot", c.Hot.ToString(), "--armout", file };
-            if (!c.Stat) a.Add("--nostat");
-            if (mut != null) { a.Add("--mut"); a.Add(mut); }
-            if (fresh) a.Add("--fresh");
-            var r = X86Arms.RunChild(arm, a, c.Hot, c.Stat, extraEnv);
-            lock (res)
+            // (a child that stops at the time cap of a program exits with rc 67 after naming the seed: the rest of the shard runs in a new child)
+            int f = sh.f, n = sh.n, part = 0;
+            while (n > 0)
             {
-                if (r.Rc != 0) res.Err += $"[{arm} shard {sh.f}: rc {r.Rc}: {string.Join(" | ", r.Out.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).TakeLast(4))}] ";
-                if (File.Exists(file))
+                string file = Path.Combine(c.Dir, $"{tag}_{arm}_{sh.f}_{part++}.txt");
+                var a = new List<string> { "--x86armfuzz", "--child", "--arm", arm, "--first", f.ToString(), "--seeds", n.ToString(), "--passes", c.Passes.ToString(), "--hot", c.Hot.ToString(), "--armout", file, "--cap", c.Cap.ToString() };
+                if (!c.Stat) a.Add("--nostat");
+                if (mut != null) { a.Add("--mut"); a.Add(mut); }
+                if (fresh) a.Add("--fresh");
+                var r = X86Arms.RunChild(arm, a, c.Hot, c.Stat, extraEnv);
+                int capped = -1;
+                lock (res)
                 {
-                    foreach (var l in File.ReadAllLines(file)) { if (l.StartsWith('#')) res.Stats.Add(l); else { int sp = l.IndexOf(' '); if (sp > 0) res.Lines[int.Parse(l[..sp])] = l; } }
-                    try { File.Delete(file); } catch { }
+                    if (File.Exists(file))
+                    {
+                        foreach (var l in File.ReadAllLines(file))
+                        {
+                            if (l.StartsWith("#capped ")) { capped = int.Parse(l.Split(' ')[1]); res.Capped.Add(capped); }
+                            else if (l.StartsWith('#')) res.Stats.Add(l);
+                            else { int sp = l.IndexOf(' '); if (sp > 0) res.Lines[int.Parse(l[..sp])] = l; }
+                        }
+                        try { File.Delete(file); } catch { }
+                    }
+                    if (r.Rc != 0 && !(r.Rc == RcCapped && capped >= f)) res.Err += $"[{arm} shard {sh.f}: rc {r.Rc}: {string.Join(" | ", r.Out.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).TakeLast(4))}] ";
                 }
+                if (r.Rc != RcCapped || capped < f) break;
+                n = f + n - (capped + 1); f = capped + 1;
             }
         });
         return res;
@@ -893,19 +962,21 @@ internal static class X86ArmFuzzCli
     {
         var sw = Stopwatch.StartNew();
         ArmRun? ra = null, rb = null;
-        Parallel.Invoke(() => ra = RunArm(c, c.Arms[0], first, seeds, null, null, c.Jobs / 2, "a", c.FreshA), () => rb = RunArm(c, c.Arms[1], first, seeds, null, null, c.Jobs / 2, "b"));
+        Parallel.Invoke(() => ra = RunArm(c, c.Arms[0], first, seeds, null, null, c.Jobs / 2, "a", c.FreshA, true), () => rb = RunArm(c, c.Arms[1], first, seeds, null, null, c.Jobs / 2, "b"));
         Say($"x86armfuzz: generator v{GenVersion}, arms {c.Arms[0]} vs {c.Arms[1]}, seeds {first}..{first + seeds - 1}, passes {c.Passes}, hot {c.Hot}, stat {(c.Stat ? 1 : 0)}{(c.FreshA ? ", arm A on a fresh CPU per program (history check)" : "")}, {sw.Elapsed.TotalSeconds:F0} s");
         Say($"x86armfuzz: [{c.Arms[0]}] {StatSum(ra!)}");
         Say($"x86armfuzz: [{c.Arms[1]}] {StatSum(rb!)}");
         var invalidArms = ArmNotes(c, new[] { ra!, rb! }, Say);
         if (ra!.Err.Length + rb!.Err.Length > 0) Say($"x86armfuzz: CHILD ERRORS {ra.Err}{rb.Err}");
-        var bad = new List<int>(); int missing = 0;
+        var bad = new List<int>(); int missing = 0; var capped = new List<int>();
         for (int s = first; s < first + seeds; s++)
         {
             bool ha = ra.Lines.TryGetValue(s, out var la), hb = rb.Lines.TryGetValue(s, out var lb);
+            if (IsCap(la) || IsCap(lb)) { capped.Add(s); continue; }   // (never compared: see CapWatch)
             if (!ha || !hb) { missing++; continue; }
             if (la != lb) bad.Add(s);
         }
+        if (capped.Count > 0) Say($"x86armfuzz: {capped.Count} programs hit the time cap of {c.Cap} s on an arm ({c.Arms[0]}: {ra.Capped.Count}, {c.Arms[1]}: {rb.Capped.Count}) and were NOT compared (seeds {string.Join(",", capped.Take(20))}{(capped.Count > 20 ? ",..." : "")})");
         if (missing > 0) Say($"x86armfuzz: {missing} seeds have no result from one arm (a child crashed): counted as differences");
         // every difference is replayed and classified (the first --detail of them in full)
         // (byte SHL/SAL/SHR by 16/24: the IL front end's inline form; fixed behind X86_JITSHB=1 in x64-L2, default off)
@@ -913,7 +984,7 @@ internal static class X86ArmFuzzCli
         foreach (int s in bad.Take(maxClassify)) { string cl = Detail(c, s, null, null, Say, di++ >= detail); if (!classes.TryGetValue(cl, out var l)) classes[cl] = l = new List<int>(); l.Add(s); }
         foreach (var kv in classes.OrderByDescending(k => k.Value.Count)) Say($"x86armfuzz: DIFFERENCE CLASS [{kv.Key}]: {kv.Value.Count} programs (seeds {string.Join(",", kv.Value.Take(12))}{(kv.Value.Count > 12 ? ",..." : "")})");
         if (bad.Count > maxClassify) Say($"x86armfuzz: {bad.Count - maxClassify} more differences not classified (--classify N)");
-        Say($"x86armfuzz: RESULT {seeds - missing - bad.Count} of {seeds} programs equal on both arms, {bad.Count} DIFFERENT{(bad.Count > 0 ? " (seeds " + string.Join(",", bad.Take(40)) + (bad.Count > 40 ? ",..." : "") + ")" : "")}, {missing} missing");
+        Say($"x86armfuzz: RESULT {seeds - missing - bad.Count - capped.Count} of {seeds} programs equal on both arms, {bad.Count} DIFFERENT{(bad.Count > 0 ? " (seeds " + string.Join(",", bad.Take(40)) + (bad.Count > 40 ? ",..." : "") + ")" : "")}, {missing} missing, {capped.Count} capped");
         int rc = bad.Count == 0 && missing == 0 && ra.Err.Length + rb.Err.Length == 0 ? 0 : 1;
         if (invalidArms.Count > 0)
         {
@@ -929,14 +1000,14 @@ internal static class X86ArmFuzzCli
         var sw = Stopwatch.StartNew();
         // the reference arm once, and the control: arm A without a mutant must equal it on these very seeds
         ArmRun? rb = null, ctl = null;
-        Parallel.Invoke(() => rb = RunArm(c, c.Arms[1], first, cases, null, null, c.Jobs / 2, "ref", true), () => ctl = RunArm(c, c.Arms[0], first, cases, null, null, c.Jobs / 2, "ctl", true));
-        int ctlBad = Enumerable.Range(first, cases).Count(s => !ctl!.Lines.TryGetValue(s, out var x) || !rb!.Lines.TryGetValue(s, out var y) || x != y);
+        Parallel.Invoke(() => rb = RunArm(c, c.Arms[1], first, cases, null, null, c.Jobs / 2, "ref", true), () => ctl = RunArm(c, c.Arms[0], first, cases, null, null, c.Jobs / 2, "ctl", true, true));
+        int ctlBad = Enumerable.Range(first, cases).Count(s => !ctl!.Lines.TryGetValue(s, out var x) || !rb!.Lines.TryGetValue(s, out var y) || (x != y && !IsCap(x) && !IsCap(y)));
         // the compiler's own mutants (E) count events across programs (1 device access in 1000): those runs keep their CPU from program to program, as
         // the campaign does, and have their own control in that very shape (one process, the CPU kept)
         int ctl2Bad = 0;
         if (list.Any(m => m.Kind == 'E') && c.Arms[0] == "il")
         {
-            var ctl2 = RunArm(c with { Shard = cases }, c.Arms[0], first, cases, null, null, 1, "ctl2");
+            var ctl2 = RunArm(c with { Shard = cases }, c.Arms[0], first, cases, null, null, 1, "ctl2", false, true);
             ctl2Bad = Enumerable.Range(first, cases).Count(s => !ctl2.Lines.TryGetValue(s, out var x) || !rb!.Lines.TryGetValue(s, out var y) || x != y);
         }
         ctlBad += ctl2Bad;
@@ -949,12 +1020,13 @@ internal static class X86ArmFuzzCli
             var m = list[i];
             if (m.Kind == 'E' && c.Arms[0] != "il") { rows[i] = $"  SKIP    {m.Name,-22} (a switch of the IL compiler: arm A is {c.Arms[0]})"; lock (rows) skipped++; return; }
             var one = c with { Shard = cases };
-            var ra = RunArm(one, c.Arms[0], first, cases, m.Kind == 'E' ? null : m.Name, m.Kind == 'E' ? new[] { (m.EnvK!, (string?)m.EnvV) } : null, 1, "m" + i, m.Kind != 'E');
+            var ra = RunArm(one, c.Arms[0], first, cases, m.Kind == 'E' ? null : m.Name, m.Kind == 'E' ? new[] { (m.EnvK!, (string?)m.EnvV) } : null, 1, "m" + i, m.Kind != 'E', true);
             int applied = 0, hit = 0, firstHit = -1;
             for (int s = first; s < first + cases; s++)
             {
                 if (!ra.Lines.TryGetValue(s, out var la)) { applied++; hit++; if (firstHit < 0) firstHit = s; continue; }   // (the mutant crashed the child: caught)
                 if (la.EndsWith(" na")) continue;
+                if (rb!.Lines.TryGetValue(s, out var lr) && IsCap(lr)) continue;   // (the reference hit the time cap: nothing to compare with; a mutant that ALONE is capped is caught below)
                 applied++;
                 if (!rb!.Lines.TryGetValue(s, out var lb) || la != lb) { hit++; if (firstHit < 0) firstHit = s; }
             }
@@ -988,7 +1060,7 @@ internal static class X86ArmFuzzCli
             if (!c.Stat) a.Add("--nostat");
             if (i == 0 && mut != null) { a.Add("--mut"); a.Add(mut); }
             a.AddRange(extra);
-            var r = X86Arms.RunChild(c.Arms[i], a, c.Hot, c.Stat, i == 0 ? env : null);
+            var r = X86Arms.RunChild(c.Arms[i], a, c.Hot, c.Stat, i == 0 ? (c.EnvA ?? Array.Empty<(string, string?)>()).Concat(env ?? Array.Empty<(string, string?)>()) : null, c.Cap > 0 ? c.Cap * 4 + 60 : 0);
             var l = File.Exists(f) ? File.ReadAllLines(f) : new[] { $"(no output, rc {r.Rc}: {r.Out.Trim()})" };
             try { File.Delete(f); } catch { }
             return l;
