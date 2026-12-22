@@ -5,7 +5,14 @@
 // Off (the default): every test is on a static readonly bool that is false, so the .NET JIT folds the calls away; no instance field is
 // added to I386 (all state here is static), so the field layout and the machine code of every method are as without this file.
 // On: counts only by default; with X86_TIMEPROBE=1 as well, wall ticks per reason and per address (the probe's own cost is printed).
-// Deterministic with X86_JITSYNC=1: two runs print the same hash. One census per process (the first CPU that runs owns it).
+// Deterministic with X86_JITSYNC=1: two runs print the same hash. One census per process (the first CPU that runs owns it; a second
+// CPU is not censused, which is logged once).
+// With other switches (nothing here is silent; IcInit prints one line per case):
+//   X86_JITCENSUS    refused: the interpreted census stays off and says so (IcSwitch in I386.Census.cs); the JIT census keeps its data.
+//   X86_TIMEPROBE=1  Step1Icen replaces Step1Timed and fills the probe's own counters the same way (Step1Calls, InterpTicks / InterpCount
+//                    by first byte, WhyTicks / WhyCount with the probe's slots: 0 = no lookup / page miss, 1-6 JitTry's decline path).
+//   X86_IPAGE=1      Step1's LinkPage step is done here first (same call, same arguments), so the reason is classified on the page
+//                    state Step1 really sees.
 //
 // Output (X86_INTERPCENSUS_OUT=prefix, default "interpcensus"; read by tools/x86census/x86census.py):
 //   prefix.frames.csv   one row per frame: steps, block runs, instructions retired in blocks, interpreted steps by reason, addresses
@@ -54,7 +61,7 @@ public sealed partial class I386
     private static I386? _icCpu;
     private static Vga? _icVga;
     private static int _icVgaFrame, _icFrame, _icAddrFrame, _icNewFrame;
-    private static bool _icRan;
+    private static bool _icRan, _icOtherCpu;
     private static long _icSteps, _icRuns, _icRetired, _icStepsF, _icRunsF, _icRetiredF, _icProbeCalls;
     private static readonly long[] _icTot = new long[IR_COLS], _icWarm = new long[IR_COLS], _icF = new long[IR_COLS], _icTicks = new long[IR_COLS];
     private static long _icWarmSteps, _icWarmRuns, _icWarmRetired, _icBlockTicks;
@@ -72,15 +79,29 @@ public sealed partial class I386
         _icFramesOut.WriteLine("frame,exec1_steps,block_runs,retired_in_blocks,interp_steps," + string.Join(",", IcReason) + ",addresses,new_addresses");
         AppDomain.CurrentDomain.ProcessExit += (_, _) => IcFinish();
         Console.Error.WriteLine($"interpcensus: on (X86_INTERPCENSUS=1), out {IcOut}.*, warm window from frame {IcWarm}, timed {PcMachine.TimeProbe}, jitsync {Environment.GetEnvironmentVariable("X86_JITSYNC") ?? "-"}");
+        if (PcMachine.TimeProbe) Console.Error.WriteLine("interpcensus: X86_TIMEPROBE=1 is also on: Exec1 steps go through the census step (Step1Icen), not Step1Timed. The timeprobe's own lines (Exec1 steps, steps without a compiled block, by decline path, top by first byte) are filled by the census step with the same slots; its times include nothing of the census bookkeeping, but Exec1's total does.");
+        if (JitStats || PcMachine.TimeProbe) Console.Error.WriteLine("interpcensus: X86_TIMEPROBE / X86_JITSTAT run blocks through their own wrappers: a block that declines in its prologue is counted as a block run here, not as prologue_decline.");
+        if (IPageLink) Console.Error.WriteLine("interpcensus: X86_IPAGE=1 is also on: the census step links the fetch page first, exactly as Step1 does, and classifies on the linked page.");
     }
 
     /// <summary>Exec1's step under the interpreted census: as Step1(true), plus the count of a step that ran no compiled block.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private int Step1Icen()
     {
-        if (_icCpu != this) { if (_icCpu != null) return Step1(true); IcInit(); }
+        if (_icCpu != this)
+        {
+            if (_icCpu != null)
+            {
+                if (!_icOtherCpu) { _icOtherCpu = true; Console.Error.WriteLine("interpcensus: a second CPU is running in this process: it is NOT censused (one census per process, the first CPU owns it); its steps run uncounted" + (PcMachine.TimeProbe ? " and unseen by X86_TIMEPROBE" : "")); }
+                return Step1(true);
+            }
+            IcInit();
+        }
         if (_icVga != null && _icVga.FrameCount != _icVgaFrame) IcFrameEnd();
         uint laddr = SegBase[SEG_CS] + NextIp;
+        if (IPageLink && ((ulong)laddr ^ _ifLaddr) >= 4096 - 16) LinkPage(laddr, NextIp);   // X86_IPAGE=1: Step1's own first step, done here (Step1 then finds the page linked and does not repeat it)
+        int b = PcMachine.TimeProbe ? ((ulong)laddr ^ _ifLaddr) < 4096 - 16 ? Mem[(_ifXaddr ^ laddr) % (uint)Mem.Length] : 256 : 0;   // (the timeprobe's first-byte slot, as Step1Timed)
+        if (PcMachine.TimeProbe) Step1Calls++;
         bool hit = ((ulong)laddr ^ _ifLaddr) < 4096 - 16 && !LimNear(NextIp);
         uint paddr = 0; int pre = -1;
         if (hit)
@@ -107,7 +128,11 @@ public sealed partial class I386
         else if ((Cr0 & CR0_PG) == 0) key = laddr;
         else { uint lp = laddr >> 12; int te = TlbIdx(lp); key = _tlbLpgno[te] == lp ? _tlbXaddr[te] ^ laddr : 1UL << 32 | laddr; }   // (bit 32: a linear address, page not found without side effects)
         IcCount(key, laddr, why, dt);
-        if (PcMachine.TimeProbe) { WhyTicks[Math.Min(why, 7)] += dt; WhyCount[Math.Min(why, 7)]++; _icProbeCalls += 2; }
+        if (PcMachine.TimeProbe)
+        {   // the timeprobe's own tables, with its slots: 0 = no lookup / page miss (skip-run, page edge, uncached, gated), 1-6 = JitTry's decline path, 7 = prologue decline
+            int slot = why <= IR_PROLOGUE ? why : 0;
+            InterpTicks[b] += dt; InterpCount[b]++; WhyTicks[slot] += dt; WhyCount[slot]++; _icProbeCalls += 2;
+        }
         return r;
     }
 

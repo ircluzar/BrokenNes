@@ -14,7 +14,15 @@ public sealed partial class I386
     /// <summary>X86_JITCENSUS: the exit / decline / helper / TLB census (Workshop --x86boot prints the window X86_CENSUSWIN, default 600-1800).</summary>
     public static readonly bool Census = Environment.GetEnvironmentVariable("X86_JITCENSUS") != null;
     /// <summary>X86_INTERPCENSUS=1: the per-address census of interpreted steps (I386.InterpCensus.cs; declared here, above its readers below).</summary>
-    public static readonly bool InterpCensus = Environment.GetEnvironmentVariable("X86_INTERPCENSUS") == "1";
+    public static readonly bool InterpCensus = IcSwitch();
+    /// <summary>X86_INTERPCENSUS=1 together with X86_JITCENSUS is refused, loudly: both wrap the same Exec1 step and block-run sites, so the JIT census would lose its data.</summary>
+    private static bool IcSwitch()
+    {
+        if (Environment.GetEnvironmentVariable("X86_INTERPCENSUS") != "1") return false;
+        if (!Census) return true;
+        Console.Error.WriteLine("interpcensus: REFUSED: X86_INTERPCENSUS=1 and X86_JITCENSUS are both set. The two censuses wrap the same sites and cannot run together: the JIT census runs, the interpreted census is OFF and writes no files. Run them in two separate runs.");
+        return false;
+    }
     /// <summary>JitTry records its decline path in _jtWhy (X86_TIMEPROBE or a census).</summary>
     private static readonly bool JtWhyOn = PcMachine.TimeProbe || Census || InterpCensus;
     /// <summary>A compiled block entered from Exec1 goes through a counting wrapper (X86_JITSTAT or the census).</summary>

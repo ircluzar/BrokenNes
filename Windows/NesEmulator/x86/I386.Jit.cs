@@ -252,7 +252,8 @@ public sealed partial class I386
             JitRegister(v);
             int j2 = JitIndex(en.Start);
             ref var e2 = ref _je[j2];
-            if (e2.Used && _jcd[j2] == v) { _jitCur = v; if (InterpCensus) return IcRun(v, e2.K);   /* COV-L10 hook */ if (Census) CenS(CS_INVVARIANT); return Flat && !Census ? JitFlatRun(v, e2.K) : v.Fn(this, e2.K); }
+            if (InterpCensus && e2.Used && _jcd[j2] == v) { _jitCur = v; return IcRun(v, e2.K); }   // COV-L10 hook
+            if (e2.Used && _jcd[j2] == v) { _jitCur = v; if (Census) CenS(CS_INVVARIANT); return Flat && !Census ? JitFlatRun(v, e2.K) : v.Fn(this, e2.K); }
         }
         _jcd[ji] = null; en.Visits = 0; en.Failed = false; en.Pending = false;
         return JIT_DECLINE;
