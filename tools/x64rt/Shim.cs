@@ -1,7 +1,10 @@
 // The few I386 members the seam files (IJitBackend.cs, JitRegion.cs) and X64Backend.cs name, so that the runtime can be compiled and
 // tested alone. Shapes copied from I386.Jit.cs / I386.Cache.cs / I386.Super.cs / I386.Exec.cs; only what is named is here.
-// (Once the emitter lanes' partial files need more of I386 than this, use the real-build mode: see x64rt.csproj.)
+// (The emitter core and the lane files are not compiled here any more: see x64rt.csproj. HotState.Size is the size of the bare
+// state block the start probe clears; the real one is I386.Hot.cs and the real-build mode checks the real layout.)
 namespace NesEmulator.X86;
+
+internal static class HotState { public const int Size = 256; }
 
 public sealed partial class I386
 {

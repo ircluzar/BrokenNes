@@ -14,10 +14,14 @@
     <AssemblyName>x64rt</AssemblyName>
     <NesRoot>..\..\Windows\NesEmulator\</NesRoot>
     <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
+    <DefineConstants>$(DefineConstants);X64RT_ALONE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Lane C1-core: ONLY the runtime file (encoder, arena, stubs, dispatcher, their tests), with X64RT_ALONE. The emitter core and the
+         lane files (X64Backend.*.cs) need all of I386 and are NOT compiled here: their tests run in the real-build mode ("- <dll>").
+         Before, the glob pulled them in and the shim could not follow (15 errors on the wave 2 join). What this build may name of the
+         emulator is the shim (Shim.cs) and nothing else; UAT/x64-tools.ps1 builds and runs it, so a break shows at once. -->
     <Compile Include="$(NesRoot)x86\X64Backend.cs" Link="x86\X64Backend.cs" />
-    <Compile Include="$(NesRoot)x86\X64Backend.*.cs" Link="x86\%(Filename)%(Extension)" />
     <Compile Include="$(NesRoot)x86\IJitBackend.cs" Link="x86\IJitBackend.cs" />
     <Compile Include="$(NesRoot)x86\JitRegion.cs" Link="x86\JitRegion.cs" />
   </ItemGroup>

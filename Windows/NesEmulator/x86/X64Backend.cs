@@ -372,8 +372,10 @@ internal sealed class X64Layout
     /// <summary>The entry stub saves MXCSR and loads 0x1F80 (round to nearest, every exception masked); the exit stub restores it.</summary>
     public bool PinMxcsr = Environment.GetEnvironmentVariable("X86_X64MXCSR") == "1";
     public X64M GuestReg(int n) => R < 0 ? throw new InvalidOperationException("x64: the state layout has no registers") : new X64M(X64Map.State, R + 4 * n);
+#if !X64RT_ALONE   // (tools/x64rt compiles THIS file alone with X64RT_ALONE: nothing of the emitter core or of I386 is there)
     /// <summary>The layout of I386's pinned block (HotState + the X-record of X64Backend.Core.cs).</summary>
     public static X64Layout Hot() => new() { MemPtr = HotState.OfsMem, TlbPtr = I386.X64XTlbR, R = HotState.OfsR };
+#endif
 }
 
 /// <summary>What a block left with: the exit stub fills Arg0 (rdx) and Arg1 (r8); the dispatcher fills Code.</summary>
@@ -397,7 +399,9 @@ internal sealed class X64Options
         string? wx = Environment.GetEnvironmentVariable("X86_X64WX");
         if (wx != null) o.Wx = wx.Equals("flip", StringComparison.OrdinalIgnoreCase) ? X64Wx.Flip : X64Wx.Dual;
         o.Fail = Environment.GetEnvironmentVariable("X86_X64FAIL");
+#if !X64RT_ALONE
         o.Layout = X64Layout.Hot();   // (the process-wide runtime runs blocks on I386's pinned block)
+#endif
         return o;
     }
 }
@@ -990,8 +994,10 @@ public sealed partial class I386
                 ("mxcsr", MxcsrTest),
                 ("deny", DenyTest),
                 ("arena-failure", ArenaFailure),
+#if !X64RT_ALONE
                 ("kill-switch", KillSwitchTest),
                 ("backend-seam", BackendSeam),
+#endif
                 ("gc-stress-dual", () => GcStress(X64Wx.Dual, gcSeconds)),
                 ("gc-stress-flip", () => GcStress(X64Wx.Flip, gcSeconds / 2)),
             };
@@ -1494,6 +1500,7 @@ public sealed partial class I386
             _note = $" (address space change after 600 starts: {(after - before) >> 20} MB)";
         }
 
+#if !X64RT_ALONE   // the two tests that need the backend class (X64Backend.Core.cs): real-build mode only
         // ---------------------------------------------------------------- the kill switch: loud, counted, the backend says Unavailable
         private static void KillSwitchTest()
         {
@@ -1620,6 +1627,8 @@ public sealed partial class I386
             Check(last == JitDecline.ArenaFull && held.Count > 10 && X64Rt.Counted("arena-full") >= 1, $"a full arena declines with ArenaFull after {held.Count} big blocks");
             foreach (var t in held) be.Release(null!, t);
         }
+
+#endif
 
         // ---------------------------------------------------------------- forced garbage collections while native code runs
         private static volatile bool _gcStop; private static long _cbCalls;
