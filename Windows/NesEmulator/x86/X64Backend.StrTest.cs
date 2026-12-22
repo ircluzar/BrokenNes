@@ -230,8 +230,10 @@ public sealed unsafe partial class I386
                     bool WrapOk(int seg) => seg != 0 || !p.Xd || last;
                     if (r.Next(5) == 0)
                     {
-                        if (usesSi && WrapOk(segS)) si = df ? (uint)r.Next(0x40) : 0x10000 - (uint)r.Next(1, 0x40);
-                        if (usesDi && WrapOk(segD)) di = df ? (uint)r.Next(0x40) : 0x10000 - (uint)r.Next(1, 0x40);
+                        // (half of them exactly at the edge: the last element that fits, so the advance itself wraps)
+                        uint Edge() => r.Next(2) == 0 ? (df ? 0u : 0x10000 - (uint)p.N) : df ? (uint)r.Next(0x40) : 0x10000 - (uint)r.Next(1, 0x40);
+                        if (usesSi && WrapOk(segS)) si = Edge();
+                        if (usesDi && WrapOk(segD)) di = Edge();
                     }
                     si = si & 0xffff | (uint)r.Next(0x10000) << 16; di = di & 0xffff | (uint)r.Next(0x10000) << 16;
                     if (p.Rep != 0) cnt = cnt & 0xffff | (uint)r.Next(0x10000) << 16;

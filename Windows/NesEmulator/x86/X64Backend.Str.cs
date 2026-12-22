@@ -24,7 +24,7 @@
 //             guards of the FIRST element (c.MemAt for the source, then for the destination): nothing is done yet, so a failure
 //             restarts the whole instruction in the interpreter, exactly
 //             DF = 0 and both segments are flat (or Win98's expand-down flat) in this region:
-//                 k = min(eCX, elements to the end of the page of either operand, 16-bit addressing: to offset 10000h)
+//                 k = min(eCX (CX), elements to the end of the page of either operand); 16-bit addressing wraps at a page end
 //                 k >= 2, and for a store no code line under the k elements: THE BULK STEP on the host (rep movs / rep stos / repe,
 //                 repne cmps / scas with rsi, rdi, rcx saved around it; LODS: the last element); m = the elements done
 //             else single: one element (either direction); m = 1
@@ -69,11 +69,11 @@ public sealed unsafe partial class I386
         /// <summary>X86_X64STRMUT: a planted error (tests only). Names: movs-dir (MOVS ignores DF), movs-bulk (the bulk copy leaves
         /// its last element), stos-di (eDI one element short after a bulk fill), cmps-rec (the record's operands exchanged), scas-stop
         /// (the bulk compare stops on the opposite condition), lods-last (the bulk LODS takes the element after the last),
-        /// rep-codemark (no code-line test under a bulk store), rep-a16 (no 64 KB bound of a 16-bit bulk step), cmps-bulk-last (the
+        /// rep-codemark (no code-line test under a bulk store), rep-cx16 (a 16-bit bulk step counts with ECX), cmps-bulk-last (the
         /// record of a bulk compare from the element after the last), stos-a16 (STOS with a 16-bit address advances EDI), rep-charge
         /// (the clock of a native REP step charged for one iteration too many).</summary>
         private static readonly string StrMut = (Environment.GetEnvironmentVariable("X86_X64STRMUT") ?? "").Trim().ToLowerInvariant();
-        internal static readonly string[] StrMutNames = { "movs-dir", "movs-bulk", "stos-di", "cmps-rec", "scas-stop", "lods-last", "rep-codemark", "rep-a16", "cmps-bulk-last", "stos-a16", "rep-charge" };
+        internal static readonly string[] StrMutNames = { "movs-dir", "movs-bulk", "stos-di", "cmps-rec", "scas-stop", "lods-last", "rep-codemark", "rep-cx16", "cmps-bulk-last", "stos-a16", "rep-charge" };
         private static readonly bool StrCountOn = Environment.GetEnvironmentVariable("X86_X64STRCOUNT") == "1";
         // counters: [kind * 8 + j]; j: 0 native instructions without REP, 1 native REP instructions completed, 2 bulk steps, 3 bulk elements,
         // 4 single-element steps of REP forms, 5 REP forms continued in the helper
@@ -313,7 +313,7 @@ public sealed unsafe partial class I386
             if (fast)
             {
                 a.TestMI(4, Ctx.FlagMem(HotState.OfsFlags), (int)DF); a.Jcc(X64Cc.NE, single);
-                // T1 = k = min(eCX, elements to the page end of both operands, 16-bit addressing: to offset 10000h)
+                // T1 = k = min(eCX, elements to the page end of both operands)
                 a.MovRR(4, Ctx.T1, Ctx.T3); a.AluRI(X64Alu.And, 4, Ctx.T1, 4095);
                 if (usesSi && usesDi)
                 {
@@ -322,16 +322,11 @@ public sealed unsafe partial class I386
                 }
                 a.NegR(4, Ctx.T1); a.AluRI(X64Alu.Add, 4, Ctx.T1, 4096);
                 if (lg != 0) a.ShiftRI(X64Sh.Shr, 4, Ctx.T1, lg);
-                if (a16)
+                // (16-bit addressing: offset 10000h needs no test of its own. Both segments have a page-aligned base (PageWide), so the
+                // wrap of SI / DI is at a page end and the page room above already stops there.)
+                if (a16 && StrMut != "rep-cx16")
                 {
-                    void Room16(int reg)
-                    {
-                        a.MovzxRR(4, Ctx.T2, 2, Ctx.G(reg)); a.NegR(4, Ctx.T2); a.AluRI(X64Alu.Add, 4, Ctx.T2, 0x10000);
-                        if (lg != 0) a.ShiftRI(X64Sh.Shr, 4, Ctx.T2, lg);
-                        a.AluRR(X64Alu.Cmp, 4, Ctx.T1, Ctx.T2); a.CmovRR(4, X64Cc.A, Ctx.T1, Ctx.T2);
-                    }
-                    if (StrMut != "rep-a16") { if (usesSi) Room16(6); if (usesDi) Room16(7); }
-                    a.MovzxRR(4, Ctx.T2, 2, X64R.RCX);
+                    a.MovzxRR(4, Ctx.T2, 2, X64R.RCX);                 // the count is CX
                     a.AluRR(X64Alu.Cmp, 4, Ctx.T1, Ctx.T2); a.CmovRR(4, X64Cc.A, Ctx.T1, Ctx.T2);
                 }
                 else { a.AluRR(X64Alu.Cmp, 4, Ctx.T1, X64R.RCX); a.CmovRR(4, X64Cc.A, Ctx.T1, X64R.RCX); }
