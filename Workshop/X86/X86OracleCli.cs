@@ -605,6 +605,7 @@ internal static class X86OracleCli
                     if (hit && lastEq == ckClock) win = Math.Max(4L * chunk, (hitClock - lastEq) * 2);
                 }
             }
+            bool noReplay = false; long lastReal = 0;
             int k = chunk; bool ok = true, anyFound = false; long limit = win > 0 ? win : Math.Max((long)chunk * (memEvery + 2) * 2, (seenClock - ckClock) * 2 + 4L * chunk); int coarse = 0;
             // (every step saves a state and hashes all RAM: the first level takes at most about 512 steps over the window, whatever the chunk)
             while ((long)k / 8 * 512 < limit && k < (1 << 24)) k *= 8;
@@ -614,7 +615,11 @@ internal static class X86OracleCli
                 k = Math.Max(1, k / 8);
                 Reload(ckpt);
                 a.Batch = b.Batch = Math.Min(batch0, k);
-                if (!MutReplayStart(mu, a, ckClock, Say)) { ok = false; break; }
+                if (!MutReplayStart(mu, a, ckClock, Say))
+                {   // (a level above already found the window: that result stands, as a window)
+                    if (anyFound) { coarse = kPrev; noReplay = true; Say($"  NARROWED TO the {lastReal} clock units after clock {ckClock} (step {kPrev}), not to one instruction: the replay that found this window used the error up (a stale block is dropped once a marked write reaches it, and a reload in place cannot bring a dropped block back)"); break; }
+                    ok = false; break;
+                }
                 bool found = false; long from = a.Clock;
                 byte[] last = ckpt; long lastClock = ckClock;
                 while (a.Clock - from < limit)
@@ -632,7 +637,7 @@ internal static class X86OracleCli
                     ok = false; break;
                 }
                 Say($"  step {k}: diverges after clock {lastClock} (this step really ran {a.Clock - lastClock} clock units)");
-                ckpt = last; ckClock = lastClock; anyFound = true;
+                ckpt = last; ckClock = lastClock; anyFound = true; lastReal = a.Clock - lastClock;
                 limit = Math.Max((long)k * 4, (a.Clock - lastClock) * 2);   // (the next level looks inside this step only, by its REAL length, with slack)
                 if (k == 1) break;
             }
@@ -651,7 +656,16 @@ internal static class X86OracleCli
             if (coarse > 0)
             {
                 Reload(ckpt); b.Batch = 1; long b0 = b.Clock;
-                while (b.Clock - b0 < coarse && winPhys.Count < 4096) { winPhys.Add(Phys(b.Cpu, b.Cpu.SegBase[1] + b.Cpu.NextIp)); long bc = b.Clock; b.RunClock(1); if (b.Clock == bc) break; }
+                while (b.Clock - b0 < (noReplay ? lastReal : coarse) && winPhys.Count < 16384) { winPhys.Add(Phys(b.Cpu, b.Cpu.SegBase[1] + b.Cpu.NextIp)); long bc = b.Clock; b.RunClock(1); if (b.Clock == bc) break; }
+            }
+            if (noReplay && mu != null)
+            {
+                int hit = winPhys.Count(x => x != 0xffffffffu && mu.Blk.InBlock(x)); bool ed = mu.CodeMark && winPhys.Contains(mu.Blk.EditInstr);
+                Say($"FIRST DIVERGENT WINDOW: the {lastReal} clock units after clock {ckClock} ({winPhys.Count} instructions on {arms[1]}); not replayed once more, so no field list");
+                Say($"bisect done in {sw.Elapsed.TotalSeconds:F1} s");
+                a.Batch = b.Batch = batch0;
+                Say($"MUTANT {mu.Kind} CAUGHT; BISECTED TO THE BLOCK: {(hit > 0 ? "YES (to a window)" : "NO")}: {hit} of the {winPhys.Count} instructions of the first divergent window are instructions of block {mu.Blk.BlockStart:X8} ({mu.Blk.BlockAddrs.Length} instructions){(mu.CodeMark ? (ed ? "; the rewritten instruction runs in the window" : "; the rewritten instruction does not run in the window") : "")}");
+                return hit > 0 ? 1 : 5;
             }
             Reload(ckpt); a.Batch = b.Batch = Math.Min(batch0, rk);
             if (!MutReplayStart(mu, a, ckClock, Say)) return 4;
