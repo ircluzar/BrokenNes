@@ -37,8 +37,11 @@
 //
 // SWITCHES (all read once; none changes anything unless a caller starts the runtime, which nothing in the core does yet):
 //   X86_X64ARENA=<MB>      arena size, default 64, 1..1024 (rel32 reach and the unwind table's RVAs need it under 2 GB)
-//   X86_X64WX=dual|flip    dual (default): two views, any thread may install code. flip: one view, pages flipped RW <-> RX; code
-//                          may then be installed only on the thread that started the runtime (needs X86_JITSYNC)
+//   X86_X64WX=dual|flip    dual (default): two views, any thread may install code. flip: one view, pages flipped RW <-> RX under
+//                          the arena's gate: a lock that a thread also holds while it runs native code (X64Runtime.EnterGated), so
+//                          no page is flipped under running code and any thread may install (lane CORE VERIFY: before, a write was
+//                          allowed to the thread that STARTED the runtime, which with background compiling is not the thread that
+//                          runs the code: StarCraft died with an access violation and the process hung)
 //   X86_X64DENY=<list>     forms sent back to IL / the interpreter (see X64Rt.Deny); every hit is counted
 //   X86_X64KILL=1          the kill switch by hand: the backend refuses to start, loudly
 //   X86_X64FAIL=<stage>    test only: make the start fail at reserve | commit | map | protect | unwind | probe
@@ -93,6 +96,16 @@ internal sealed class X64Asm
     public int Length => _n;
     public ReadOnlySpan<byte> Span => _b.AsSpan(0, _n);
     public void Reset() { _n = 0; _labels.Clear(); _fix.Clear(); _rel.Clear(); _relocated = false; }
+    /// <summary>A point to come back to (lane core: a handler that gave up after writing some code): everything emitted, every label made
+    /// and every relocation recorded after <see cref="Mark"/> is dropped by <see cref="Rewind"/>. A label made BEFORE the mark must not have
+    /// been bound after it.</summary>
+    public readonly record struct Mk(int N, int Labels, int Fix, int Rel);
+    public Mk Mark() => new(_n, _labels.Count, _fix.Count, _rel.Count);
+    public void Rewind(Mk m)
+    {
+        for (int i = 0; i < m.Labels; i++) if (_labels[i] > m.N) throw new InvalidOperationException("x64: rewind over a label bound after the mark");
+        _n = m.N; _labels.RemoveRange(m.Labels, _labels.Count - m.Labels); _fix.RemoveRange(m.Fix, _fix.Count - m.Fix); _rel.RemoveRange(m.Rel, _rel.Count - m.Rel);
+    }
 
     // ---- raw
     public void Byte(int v) { if (_n == _b.Length) Array.Resize(ref _b, _b.Length * 2); _b[_n++] = (byte)v; }
@@ -140,6 +153,19 @@ internal sealed class X64Asm
         }
         if (mod == 1) Byte(m.Disp); else if (mod == 2) I32(m.Disp);
     }
+
+    // ---- the legacy byte registers (no REX prefix): 0..3 = AL CL DL BL, 4..7 = AH CH DH BH. These are the GUEST's 8-bit register numbers,
+    // and with the identity map (X64Map) the host's too, so a guest 8-bit register-register form is re-encoded as it is.
+    /// <summary>opcode /r, both operands legacy byte registers (reg may also be a /n).</summary>
+    public void RRb(int opc, int reg, int rm) { if ((reg | rm) >> 3 != 0) throw new ArgumentException("x64: legacy byte register 0..7"); Opc(opc); Byte(0xC0 | (reg & 7) << 3 | rm & 7); }
+    /// <summary>opcode /r, a legacy byte register with a memory operand that needs no REX prefix (base and index below r8), else throws.</summary>
+    public void RMb(int opc, int reg, in X64M m)
+    {
+        if (reg >> 3 != 0 || (int)m.Base >= 8 || m.HasIndex && (int)m.Index >= 8) throw new ArgumentException("x64: a legacy byte register form cannot carry a REX prefix");
+        Opc(opc); ModRmMem(reg, m);
+    }
+    /// <summary>xchg low, high of guest register 0..3 (AL/AH ... BL/BH): no flags.</summary>
+    public void XchgLH(int r) { if (r >> 2 != 0) throw new ArgumentException("x64: register 0..3"); Byte(0x86); Byte(0xC0 | (r + 4) << 3 | r); }
 
     // ---- moves
     public void MovRR(int size, X64R dst, X64R src) => RR(size, size == 1 ? 0x88 : 0x89, (int)src, (int)dst, size == 1, size == 1);
@@ -301,25 +327,32 @@ internal sealed class X64Asm
 }
 
 /// <summary>
-/// The register map: which host register holds what while a block runs. The entry stub saves every callee-saved general register, so
-/// a block may use all of these without saving anything. SKELETON: the guest registers live in the state block ([State + R + 4 * n]);
-/// the three Cache registers are for the emitter lanes to keep hot guest registers or flags in (their choice, requested through L3).
+/// The register map (lane core, 2026-12-21; replaces lane L3's skeleton map): the IDENTITY map. While native code runs, the guest's
+/// EAX ECX EDX EBX EBP ESI EDI live in the host's rax rcx rdx rbx rbp rsi rdi and ESP in r15d. The entry stub loads them from the pinned
+/// state block (HotState.R) and the exit stub stores them back, so C# only ever sees real state. Rules every emitter keeps:
+///   - bits 63..32 of a guest register's host register are ALWAYS 0: write them only with 32-bit operations (which zero the upper half)
+///     or 8 / 16-bit ones (which leave it). Effective addresses can then be formed with 64-bit address registers and a 32-bit result.
+///   - r14 (state), r12 (RAM), r13 (TLB tags) and rsp are never written by a block.
+///   - T0..T3 (r8..r11) are dead at every instruction boundary; who may use which inside an instruction is in X64Backend.Core.cs.
+///   - no push / pop / call / ret in a block (the frame rule of the file header); xmm0-xmm5 are free, xmm6-xmm15 are not saved.
 /// </summary>
 internal static class X64Map
 {
-    /// <summary>The pinned CPU state block (lane L1). Never overwritten.</summary>
-    public const X64R State = X64R.RBX;
-    /// <summary>Guest RAM base (Mem), the TLB tag table (_tlbTag), the code marks (_codeMark): loaded by the entry stub when the layout
-    /// says where they are; never overwritten by a block.</summary>
-    public const X64R Mem = X64R.R12, Tlb = X64R.R13, Mark = X64R.R14;
-    /// <summary>The step budget (st) while a block runs.</summary>
-    public const X64R Steps = X64R.R15;
-    /// <summary>Callee-saved, free for the emitters (guest register / flag cache).</summary>
-    public const X64R Cache0 = X64R.RSI, Cache1 = X64R.RDI, Cache2 = X64R.RBP;
-    /// <summary>Scratch: not kept across a helper call. RCX is also the shift count, RAX / RDX the multiply and divide pair.</summary>
-    public static readonly X64R[] Scratch = { X64R.RAX, X64R.RCX, X64R.RDX, X64R.R8, X64R.R9, X64R.R10, X64R.R11 };
-    /// <summary>What the exit stub reads: the exit code, and two arguments for the dispatcher.</summary>
-    public const X64R ExitCode = X64R.RAX, ExitArg0 = X64R.RDX, ExitArg1 = X64R.R8;
+    /// <summary>The pinned CPU state block (HotState, I386.Hot.cs). Never overwritten.</summary>
+    public const X64R State = X64R.R14;
+    /// <summary>Guest RAM base (HotState.Mem).</summary>
+    public const X64R Mem = X64R.R12;
+    /// <summary>The read-tag half of _tlbTag for the current CPL (the X-record's XTlbR, set by the dispatcher before every entry).</summary>
+    public const X64R Tlb = X64R.R13;
+    /// <summary>Guest ESP.</summary>
+    public const X64R Esp = X64R.R15;
+    /// <summary>The host register of guest register 0..7 (EAX ECX EDX EBX ESP EBP ESI EDI).</summary>
+    public static readonly X64R[] Guest = { X64R.RAX, X64R.RCX, X64R.RDX, X64R.RBX, X64R.R15, X64R.RBP, X64R.RSI, X64R.RDI };
+    /// <summary>Temporaries, dead at every instruction boundary.</summary>
+    public const X64R T0 = X64R.R8, T1 = X64R.R9, T2 = X64R.R10, T3 = X64R.R11;
+    /// <summary>What the exit stub reads: the exit code, and two arguments for the dispatcher (they are T0..T2: the guest registers are
+    /// still live at an exit).</summary>
+    public const X64R ExitCode = X64R.R8, ExitArg0 = X64R.R9, ExitArg1 = X64R.R10;
 
     /// <summary>The frame under a block (see the file header): bytes the entry stub takes below its eight pushes.</summary>
     public const int FrameSize = 0x38;
@@ -328,17 +361,19 @@ internal static class X64Map
     public static X64M Slot(int at) => new(X64R.RSP, at);
 }
 
-/// <summary>Where things are in the pinned CPU state block (lane L1 owns the block; -1 = not there yet). The entry stub loads the
-/// pointer registers of X64Map from the three pointer offsets; the emitters address the rest as [State + offset].</summary>
+/// <summary>Where things are in the pinned CPU state block (-1 = not there: the runtime's own tests run on a bare block). The entry stub
+/// loads the pointer registers of X64Map and the eight guest registers from it; the exit stub stores the guest registers back.</summary>
 internal sealed class X64Layout
 {
-    /// <summary>Offsets of the 8-byte addresses of guest RAM, the TLB tag table and the code marks.</summary>
-    public int MemPtr = -1, TlbPtr = -1, MarkPtr = -1;
+    /// <summary>Offsets of the 8-byte addresses of guest RAM and of the current CPL's read-tag half of the TLB tag table.</summary>
+    public int MemPtr = -1, TlbPtr = -1;
     /// <summary>Offset of the guest general registers (8 x 4 bytes, EAX first).</summary>
     public int R = -1;
     /// <summary>The entry stub saves MXCSR and loads 0x1F80 (round to nearest, every exception masked); the exit stub restores it.</summary>
     public bool PinMxcsr = Environment.GetEnvironmentVariable("X86_X64MXCSR") == "1";
-    public X64M GuestReg(int n) => R < 0 ? throw new InvalidOperationException("x64: the state layout has no registers yet (lane L1)") : new X64M(X64Map.State, R + 4 * n);
+    public X64M GuestReg(int n) => R < 0 ? throw new InvalidOperationException("x64: the state layout has no registers") : new X64M(X64Map.State, R + 4 * n);
+    /// <summary>The layout of I386's pinned block (HotState + the X-record of X64Backend.Core.cs).</summary>
+    public static X64Layout Hot() => new() { MemPtr = HotState.OfsMem, TlbPtr = I386.X64XTlbR, R = HotState.OfsR };
 }
 
 /// <summary>What a block left with: the exit stub fills Arg0 (rdx) and Arg1 (r8); the dispatcher fills Code.</summary>
@@ -362,6 +397,7 @@ internal sealed class X64Options
         string? wx = Environment.GetEnvironmentVariable("X86_X64WX");
         if (wx != null) o.Wx = wx.Equals("flip", StringComparison.OrdinalIgnoreCase) ? X64Wx.Flip : X64Wx.Dual;
         o.Fail = Environment.GetEnvironmentVariable("X86_X64FAIL");
+        o.Layout = X64Layout.Hot();   // (the process-wide runtime runs blocks on I386's pinned block)
         return o;
     }
 }
@@ -395,7 +431,8 @@ internal sealed unsafe class X64Arena : IDisposable
     private nint _section;
     private readonly long _size;
     private long _top, _committed;
-    private readonly int _owner = Environment.CurrentManagedThreadId;
+    /// <summary>Flip mode only (else null): held by a writer while pages are read+write, and by a thread while it runs code in the arena.</summary>
+    public readonly object? Gate;
     private readonly Dictionary<int, Stack<int>> _free = new();
     private readonly string? _fail;
     private readonly object _lock = new();
@@ -409,7 +446,7 @@ internal sealed unsafe class X64Arena : IDisposable
     public long Live, Allocs, Frees, Reused, Flushes, Flips, Patches;   // (Live: bytes in blocks not freed)
     public bool Contains(nint a) => (ulong)(a - (nint)_rx) < (ulong)_size;
 
-    private X64Arena(long size, X64Wx wx, string? fail) { _size = size; Wx = wx; _fail = fail; }
+    private X64Arena(long size, X64Wx wx, string? fail) { _size = size; Wx = wx; _fail = fail; Gate = wx == X64Wx.Flip ? new object() : null; }
 
     /// <summary>Reserve the arena. Null and <paramref name="why"/> when the system refuses (or the test hook says so): nothing is left behind.</summary>
     public static X64Arena? Create(X64Options o, out string? why)
@@ -477,7 +514,7 @@ internal sealed unsafe class X64Arena : IDisposable
     {
         int n = Round(bytes);
         if (!Contains(at) || (at - (nint)_rx & Class - 1) != 0) throw new ArgumentException("x64 arena: free of an address that is not a block");
-        if (_rw != null || Environment.CurrentManagedThreadId == _owner) Fill(at, n, 0xCC);   // (flip mode, another thread: it cannot write; the block was never run)
+        Fill(at, n, 0xCC);
         lock (_lock)
         {
             if (!_free.TryGetValue(n, out var st)) _free[n] = st = new Stack<int>();
@@ -490,13 +527,12 @@ internal sealed unsafe class X64Arena : IDisposable
         if (_disposed) throw new ObjectDisposedException("x64 arena");
         long off = at - (nint)_rx;
         if (off < 0 || len < 0 || off + len > _committed) throw new ArgumentException("x64 arena: write outside the committed arena");
-        if (_rw == null && Environment.CurrentManagedThreadId != _owner)
-            throw new InvalidOperationException("x64 arena: X86_X64WX=flip installs code only on the thread that started the runtime (use X86_JITSYNC, or the default X86_X64WX=dual)");
     }
     private byte* Open(nint at, int len)
     {
         if (_rw != null) return _rw + (at - (nint)_rx);
-        uint old; if (_fail == "protect" || VirtualProtect((void*)at, (nuint)len, PAGE_READWRITE, &old) == 0) throw new InvalidOperationException($"x64 arena: VirtualProtect to read+write failed ({Err(_fail == "protect")})");
+        Monitor.Enter(Gate!);   // (flip: until Close, no thread runs code in the arena)
+        uint old; if (_fail == "protect" || VirtualProtect((void*)at, (nuint)len, PAGE_READWRITE, &old) == 0) { Monitor.Exit(Gate!); throw new InvalidOperationException($"x64 arena: VirtualProtect to read+write failed ({Err(_fail == "protect")})"); }
         Flips++;
         return (byte*)at;
     }
@@ -504,7 +540,9 @@ internal sealed unsafe class X64Arena : IDisposable
     {
         if (_rw == null)
         {
-            uint old; if (VirtualProtect((void*)at, (nuint)len, PAGE_EXECUTE_READ, &old) == 0) throw new InvalidOperationException($"x64 arena: VirtualProtect back to read+execute failed (error {Marshal.GetLastPInvokeError()})");
+            try { uint old; if (VirtualProtect((void*)at, (nuint)len, PAGE_EXECUTE_READ, &old) == 0) throw new InvalidOperationException($"x64 arena: VirtualProtect back to read+execute failed (error {Marshal.GetLastPInvokeError()})"); FlushInstructionCache(GetCurrentProcess(), (void*)at, (nuint)len); Flushes++; }
+            finally { Monitor.Exit(Gate!); }
+            return;
         }
         FlushInstructionCache(GetCurrentProcess(), (void*)at, (nuint)len); Flushes++;
     }
@@ -582,6 +620,8 @@ internal sealed unsafe class X64Runtime : IDisposable
     public readonly X64Layout Layout;
     /// <summary>The exit stub: a block leaves with `mov eax, code; jmp ExitStub` (X64Asm.JmpTo).</summary>
     public nint ExitStub { get; private set; }
+    /// <summary>The same with the exit code in eax (right after a call to a C helper that returns it; the arguments are whatever r9 / r10 hold).</summary>
+    public nint ExitStubRax { get; private set; }
     /// <summary>The entry stub and what the unwind tables cover (tests).</summary>
     public nint EnterStub { get; private set; }
     public nint BlocksBase { get; private set; }
@@ -611,7 +651,7 @@ internal sealed unsafe class X64Runtime : IDisposable
             p.MovRI(8, X64Map.ExitArg0, 0x1122334455667788); p.MovRI(8, X64Map.ExitArg1, -2); p.MovRI(4, X64Map.ExitCode, ProbeCode); p.JmpTo(rt.ExitStub);
             nint at = rt.Install(p, out why);
             if (at == 0) { why = "probe block: " + why; rt.Dispose(); return null; }
-            byte* st = stackalloc byte[64];
+            byte* st = stackalloc byte[HotState.Size]; new Span<byte>(st, HotState.Size).Clear();   // (the stubs read and write the layout's registers and pointers)
             int rc = rt.Run(st, at, null, out var rec);
             if (o.Fail == "probe") rc = -1;
             if (rc != ProbeCode || rec.Arg0 != 0x1122334455667788 || rec.Arg1 != unchecked((ulong)-2L))
@@ -631,7 +671,7 @@ internal sealed unsafe class X64Runtime : IDisposable
     /// </summary>
     private bool BuildStubs(X64Options o, out string? why)
     {
-        const int TableAt = 0, UnwindA = 0x20, UnwindB = 0x40, EnterAt = 0x60;
+        const int TableAt = 0, UnwindA = 0x20, UnwindB = 0x40, EnterAt = 0x80;
         X64R[] saved = { X64R.RBX, X64R.RBP, X64R.RSI, X64R.RDI, X64R.R12, X64R.R13, X64R.R14, X64R.R15 };
         var a = new X64Asm();
         for (int i = 0; i < EnterAt; i++) a.Byte(0);
@@ -642,24 +682,29 @@ internal sealed unsafe class X64Runtime : IDisposable
         int prolog = a.Length - EnterAt;
         a.MovMR(8, X64Map.Slot(X64Map.SlotExitRec), X64R.R8);
         a.MovRR(8, X64Map.State, X64R.RCX);
+        a.MovRR(8, X64R.R11, X64R.RDX);
         var l = o.Layout;
         if (l.MemPtr >= 0) a.MovRM(8, X64Map.Mem, new X64M(X64Map.State, l.MemPtr));
         if (l.TlbPtr >= 0) a.MovRM(8, X64Map.Tlb, new X64M(X64Map.State, l.TlbPtr));
-        if (l.MarkPtr >= 0) a.MovRM(8, X64Map.Mark, new X64M(X64Map.State, l.MarkPtr));
         if (l.PinMxcsr) { a.Stmxcsr(X64Map.Slot(X64Map.SlotMxcsr)); a.MovMI(4, X64Map.Slot(X64Map.SlotMxcsrNew), 0x1F80); a.Ldmxcsr(X64Map.Slot(X64Map.SlotMxcsrNew)); }
-        a.JmpR(X64R.RDX);
+        if (l.R >= 0) for (int g = 0; g < 8; g++) a.MovRM(4, X64Map.Guest[g], l.GuestReg(g));   // the guest registers, last (rcx / rdx were the arguments)
+        a.JmpR(X64R.R11);
         int enterEnd = a.Length;
         a.Int3(); a.Align(64);   // (at least one byte: function 1 begins one byte BEFORE the exit stub, because the unwinder takes a jump to a
                                  // function's own first byte for a tail call, and every block ends in a jump to the exit stub)
-        // exit stub: eax = code, rdx = arg0, r8 = arg1
+        // exit stub: r8d = code, r9 = arg0, r10 = arg1 (X64Map.ExitCode / ExitArg0 / ExitArg1)
         int exitAt = a.Length;
+        if (l.R >= 0) for (int g = 0; g < 8; g++) a.MovMR(4, l.GuestReg(g), X64Map.Guest[g]);   // the guest registers, first
         a.MovRM(8, X64R.RCX, X64Map.Slot(X64Map.SlotExitRec));
-        a.MovMR(8, new X64M(X64R.RCX, 0), X64R.RDX);
-        a.MovMR(8, new X64M(X64R.RCX, 8), X64R.R8);
+        a.MovMR(8, new X64M(X64R.RCX, 0), X64Map.ExitArg0);
+        a.MovMR(8, new X64M(X64R.RCX, 8), X64Map.ExitArg1);
         if (l.PinMxcsr) a.Ldmxcsr(X64Map.Slot(X64Map.SlotMxcsr));
+        a.MovRR(4, X64R.RAX, X64Map.ExitCode);
         a.AluRI(X64Alu.Add, 8, X64R.RSP, X64Map.FrameSize);
         for (int i = saved.Length - 1; i >= 0; i--) a.Pop(saved[i]);
         a.Ret();
+        int exitRaxAt = a.Length;   // the exit stub for code that comes back from a C helper with the exit code in eax
+        a.MovRR(4, X64Map.ExitCode, X64R.RAX); a.Byte(0xE9); a.I32(exitAt - (a.Length + 4));
         a.Align(64);
         if (codes.Count * 2 + 4 > UnwindB - UnwindA) { why = "unwind codes do not fit"; return false; }
 
@@ -679,7 +724,7 @@ internal sealed unsafe class X64Runtime : IDisposable
         if (at0 == 0) return false;
         if (at0 != Arena.Base) { why = "the stubs are not at the arena's start"; return false; }
         Arena.Write(at0, img);
-        EnterStub = at0 + EnterAt; ExitStub = at0 + exitAt; BlocksBase = ExitStub - 1;
+        EnterStub = at0 + EnterAt; ExitStub = at0 + exitAt; ExitStubRax = at0 + exitRaxAt; BlocksBase = ExitStub - 1;
         _enter = (delegate* unmanaged<byte*, byte*, X64ExitRec*, int>)EnterStub;
         _enterFast = (delegate* unmanaged[SuppressGCTransition]<byte*, byte*, X64ExitRec*, int>)EnterStub;
         _table = (void*)(at0 + TableAt);
@@ -722,13 +767,22 @@ internal sealed unsafe class X64Runtime : IDisposable
         Runs++;
         for (;;)
         {
-            int code = _enter(state, (byte*)entry, &r);
+            int code = Gated ? EnterGated(state, entry, &r) : _enter(state, (byte*)entry, &r);
             if ((uint)code <= TerminalMax) { r.Code = code; rec = r; return code; }
             entry = Serve(code, owner, state, &r);
             if (entry == 0) { rec = r; return r.Code; }
         }
     }
     public int Run(byte* state, nint entry, object? owner) => Run(state, entry, owner, out _);
+
+    /// <summary>One raw entry, no dispatch (lane core's own dispatcher, X64Backend.Core.cs): the exit code as the block gave it, its two
+    /// arguments in <paramref name="rec"/>. Enter: the thread is in preemptive mode meanwhile. EnterFast: no transition (the block must
+    /// be bounded by the step budget and call nothing managed).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public int Enter(byte* state, nint entry, X64ExitRec* rec) => _enter(state, (byte*)entry, rec);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] public int EnterFast(byte* state, nint entry, X64ExitRec* rec) => _enterFast(state, (byte*)entry, rec);
+    /// <summary>X86_X64WX=flip: every entry must be EnterGated (the arena's gate is held while the code runs, so no installer flips a page under it).</summary>
+    public bool Gated => Arena.Gate != null;
+    [MethodImpl(MethodImplOptions.NoInlining)] public int EnterGated(byte* state, nint entry, X64ExitRec* rec) { lock (Arena.Gate!) return _enter(state, (byte*)entry, rec); }
 
     /// <summary>The same without the switch to preemptive mode (cheaper per entry: no transition frame). The block then runs with garbage
     /// collection held off, so it must be SHORT (bounded by the step budget) and must not call back into managed code (no
@@ -739,7 +793,7 @@ internal sealed unsafe class X64Runtime : IDisposable
         Runs++;
         for (;;)
         {
-            int code = _enterFast(state, (byte*)entry, &r);
+            int code = Gated ? EnterGated(state, entry, &r) : _enterFast(state, (byte*)entry, &r);
             if ((uint)code <= TerminalMax) { r.Code = code; rec = r; return code; }
             entry = Serve(code, owner, state, &r);
             if (entry == 0) { rec = r; return r.Code; }
@@ -819,6 +873,8 @@ internal static class X64Rt
     public static void Count(string what) { lock (_counts) { _counts.TryGetValue(what, out long n); _counts[what] = n + 1; } }
     public static long Counted(string what) { lock (_counts) return _counts.TryGetValue(what, out long n) ? n : 0; }
 
+    /// <summary>More lines for the report (lane core: the per-form counters).</summary>
+    public static Func<string>? Extra;
     /// <summary>One line for a run's report.</summary>
     public static string Summary()
     {
@@ -831,6 +887,7 @@ internal static class X64Rt
         }
         lock (_counts) foreach (var kv in _counts.OrderBy(k => k.Key, StringComparer.Ordinal)) sb.Append($"; {kv.Key} {kv.Value}");
         if (Deny.Any) sb.Append("; ").Append(Deny.Describe());
+        if (Extra != null) { try { sb.AppendLine().Append(Extra()); } catch (Exception) { } }
         return sb.ToString();
     }
 
@@ -895,134 +952,6 @@ internal static class X64Rt
 
 public sealed partial class I386
 {
-    /// <summary>
-    /// The native x64 backend behind lane L2's seam. SKELETON (lane L3): it starts the runtime, lays a block out (an entry table, then
-    /// the code of each instruction in order, then a common tail), asks the emitter registered for each instruction's DEntry Kind,
-    /// and declines the whole region (Form, counted by the front-end) when there is none: no emitter is registered here, lanes
-    /// L4-L7 add theirs in the partial files through the Register* hooks below.
-    ///
-    /// A block in the arena: [int32 count][int32 offset of instruction k from the block start] x count, padded to 16; then the code.
-    /// JitBlockCode.Native = the block's address, Handle = its allocated size (for Release), Size = its code bytes.
-    /// </summary>
-    private sealed unsafe partial class X64Backend : IJitBackend
-    {
-        /// <summary>What an emitter gets: the encoder, the region, the instruction, and the labels of every instruction and of the tail.</summary>
-        internal sealed class Ctx
-        {
-            public X64Asm A = null!;
-            public JitRegion R = null!;
-            public X64Runtime Rt = null!;
-            public I386? Cpu;
-            /// <summary>The instruction being emitted.</summary>
-            public int K;
-            /// <summary>Label of instruction k's first byte (an entry point, and the target of jumps inside the region).</summary>
-            public int[] At = Array.Empty<int>();
-            /// <summary>Why the emitter returned false: Form (it does not do this form), Denied, Shape; and a detail.</summary>
-            public JitDecline Why = JitDecline.Form;
-            public int Detail = -1;
-            /// <summary>Instructions the emitter sent out of line (a helper or an interpreter exit), for JitBlockCode.OutOfLineInstrs.</summary>
-            public int OutOfLine;
-            /// <summary>Leave the block: mov eax, code; jmp exit stub (state must be as Exec1 would have left it).</summary>
-            public void Exit(int code) { A.MovRI(4, X64Map.ExitCode, code); A.JmpTo(Rt.ExitStub); }
-        }
-
-        /// <summary>An emitter: write instruction c.K's code; fall through to the next instruction's label. False = decline (c.Why).</summary>
-        internal delegate bool Emitter(Ctx c);
-
-        private readonly Emitter?[] _emit = new Emitter?[256];
-        private readonly X64Runtime? _rt;
-        private readonly bool _isShared;
-        private readonly byte* _scratchState;   // SKELETON: a private zeroed block until lane L1's pinned state exists (StateOf)
-        public long Compiles, RunsBadEntry, Released;
-        private int _installErrors;
-
-        public X64Backend() : this(X64Rt.Shared) { _isShared = true; }
-        /// <summary>(Tests: a backend over its own runtime, or over none.)</summary>
-        internal X64Backend(X64Runtime? rt)
-        {
-            _rt = rt;
-            _scratchState = (byte*)NativeMemory.AllocZeroed(4096);
-            RegisterAlu(); RegisterMem(); RegisterFlow(); RegisterFpu();
-        }
-
-        // the emitter lanes' hooks: each registers its Kinds with Register(kind, emitter) in its own file
-        ~X64Backend() { NativeMemory.Free(_scratchState); }
-
-        partial void RegisterAlu();
-        partial void RegisterMem();
-        partial void RegisterFlow();
-        partial void RegisterFpu();
-        internal void Register(int kind, Emitter e) { if (_emit[kind] != null) throw new InvalidOperationException($"x64: two emitters for DEntry Kind {kind}"); _emit[kind] = e; }
-
-        public JitBackendKind Kind => JitBackendKind.X64;
-        public string Name => "x64";
-        public bool Available => _rt != null && (!_isShared || X64Rt.WhyUnavailable == null);
-        public string? WhyUnavailable => Available ? null : X64Rt.WhyUnavailable ?? "the native runtime did not start";
-        /// <summary>Machine-code bytes per region. Generous: the arena, not the host JIT, is the limit here.</summary>
-        public int SizeMax => 1 << 20;
-
-        /// <summary>The state block a block runs on. SKELETON: lane L1's pinned block is not there yet; until then every CPU shares
-        /// the backend's scratch block (nothing reads guest state through it yet).</summary>
-        private byte* StateOf(I386? cpu) => _scratchState;
-        internal byte* StateForTests() => _scratchState;
-
-        public bool Compile(I386 cpu, JitRegion r, out JitBlockCode code, out JitDecline why, out int index, out int detail)
-        {
-            code = default; why = JitDecline.None; index = -1; detail = -1;
-            if (!Available) { why = JitDecline.Unavailable; X64Rt.Count("decline-unavailable"); return false; }
-            try
-            {
-                int n = r.Count;
-                var a = new X64Asm();
-                var c = new Ctx { A = a, R = r, Rt = _rt!, Cpu = cpu, At = new int[n] };
-                a.I32(n); for (int k = 0; k < n; k++) a.I32(0);
-                a.Align(16, 0);
-                for (int k = 0; k < n; k++) c.At[k] = a.NewLabel();
-                for (int k = 0; k < n; k++)
-                {
-                    int kind = r.Ins[k].Kind;
-                    a.Bind(c.At[k]); c.K = k; c.Why = JitDecline.Form; c.Detail = kind;
-                    if (X64Rt.Deny.Kind(kind)) { why = JitDecline.Denied; index = k; detail = kind; return false; }
-                    var e = _emit[kind];
-                    if (e == null) { why = JitDecline.Form; index = k; detail = kind; return false; }
-                    if (!e(c)) { why = c.Why == JitDecline.None ? JitDecline.Form : c.Why; index = k; detail = c.Detail; return false; }
-                }
-                c.Exit(OK);   // the tail: the last instruction fell through (SKELETON: lane L6 replaces it with the real region exit)
-                a.Align(16);
-                int size = a.Length;
-                for (int k = 0; k < n; k++) a.Set32(4 + 4 * k, a.LabelPos(c.At[k]));   // the entry table
-                nint at = _rt!.Install(a, out string? err);
-                if (at == 0) { why = err == "arena full" ? JitDecline.ArenaFull : JitDecline.Error; X64Rt.Count(err == "arena full" ? "arena-full" : "install-error"); if (why == JitDecline.Error && Interlocked.Increment(ref _installErrors) <= 8) Console.Error.WriteLine($"x86 x64 backend: install of region {r.Start:X8} failed: {err}"); return false; }
-                code = new JitBlockCode { Backend = JitBackendKind.X64, Native = at, Handle = size, Size = size - (4 + 4 * n + 15 & ~15), NativeInstrs = n - c.OutOfLine, OutOfLineInstrs = c.OutOfLine };
-                Interlocked.Increment(ref Compiles);
-                return true;
-            }
-            catch (Exception e)
-            {
-                why = JitDecline.Error; X64Rt.Count("compile-error");
-                Console.Error.WriteLine($"x86 x64 backend: Compile of region {r.Start:X8} threw {e.GetType().Name}: {e.Message}");
-                return false;
-            }
-        }
-
-        public int Run(I386 cpu, in JitBlockCode code, int entry)
-        {
-            int* tab = (int*)code.Native;
-            if ((uint)entry >= (uint)tab[0])
-            {
-                if (entry != -1) { RunsBadEntry++; X64Rt.Count("run-bad-entry"); }   // (-1 = "compile only" for the IL backend: nothing to do here)
-                return JIT_DECLINE;
-            }
-            return _rt!.Run(StateOf(cpu), code.Native + tab[1 + entry], cpu);
-        }
-
-        public void Release(I386 cpu, in JitBlockCode code)
-        {
-            if (code.Native == 0 || _rt == null) return;
-            _rt.Free(code.Native, (int)code.Handle); Released++;
-        }
-    }
-
     /// <summary>
     /// The runtime's own tests (lane L3's exit: the empty-block round trip, the arena-failure path, the forced-GC stress), run by
     /// tools/x64rt. Arguments: `quick` (a short stress), `gc=&lt;seconds&gt;`, `seed=&lt;n&gt;`, `only=&lt;test name part&gt;`. Returns the
@@ -1160,8 +1089,10 @@ public sealed partial class I386
             Check(threw, "a write outside the arena is refused");
             if (wx == X64Wx.Flip)
             {
-                Exception? ex = null; var t = new Thread(() => { try { a.Write(p2, new byte[] { 1 }); } catch (Exception e) { ex = e; } }); t.Start(); t.Join();
-                Check(ex is InvalidOperationException, "flip mode refuses a write from another thread");
+                Exception? ex = null; var t = new Thread(() => { try { a.Write(p2, new byte[] { 0x90 }); } catch (Exception e) { ex = e; } }); t.Start(); t.Join();
+                Check(ex == null && *(byte*)p2 == 0x90 && X64Arena.ProtectOf(p2) == 0x20, "flip mode takes a write from another thread (under the gate) and the page is read+execute again");
+                bool free = Monitor.TryEnter(a.Gate!); if (free) Monitor.Exit(a.Gate!);
+                Check(free, "the gate is free after the write");
             }
             else
             {
@@ -1252,7 +1183,7 @@ public sealed partial class I386
             var a = new X64Asm();
             for (int i = 0; i < 40; i++) a.Nop(4);
             a.CallAbs64((nint)(delegate* unmanaged<int>)&UnwindProbe);
-            a.JmpTo(rt.ExitStub);   // (the helper's 1 is the exit code. The return address is AT a jump to the exit stub: the worst case for the unwinder)
+            a.JmpTo(rt.ExitStubRax);   // (the helper's 1 is the exit code. The return address is AT a jump to the exit stub: the worst case for the unwinder)
             nint blk = rt.Install(a, out _);
             uint* e1 = (uint*)RtlLookupFunctionEntry((ulong)blk + 20, &ib, null);
             Check(e1 != null && ib == (ulong)rt.Arena.Base && e1[0] == (uint)(rt.BlocksBase - rt.Arena.Base) && e1[1] == (uint)rt.Arena.Size, "a block's address has the arena-wide function entry");
@@ -1608,12 +1539,11 @@ public sealed partial class I386
         }
 
         // ---------------------------------------------------------------- the seam: IJitBackend over a region
-        private const byte TestKind = 250, TestKindDecline = 251;
+        private const byte TestKind = 250, TestKindDecline = 251, TestKindNone = 252;
         private static void BackendSeam()
         {
-            using var rt = Rt(X64Wx.Dual, bytes: 4 << 20);
+            using var rt = Rt(X64Wx.Dual, bytes: 16 << 20);
             long stubs = rt.Arena.Live;
-            static long stubsOf(X64Runtime r, in JitBlockCode kept) => 192 + ((int)kept.Handle + 63 & ~63);
             IJitBackend be = new X64Backend(rt);
             var xb = (X64Backend)be;
             X64Rt.Deny.Parse(null);   // (this test's expectations are for an empty deny list; the environment's is put back in step 2)
@@ -1622,23 +1552,28 @@ public sealed partial class I386
             Check(be.Compile(null!, new JitRegion(), out var empty, out var why, out _, out _) && empty.Native != 0 && empty.Backend == JitBackendKind.X64 && empty.NativeInstrs == 0, $"an empty region compiles ({why})");
             Check(be.Run(null!, empty, -1) == JIT_DECLINE && xb.RunsBadEntry == 0, "entry -1 declines (the IL backend's 'compile only')");
             Check(be.Run(null!, empty, 0) == JIT_DECLINE && xb.RunsBadEntry == 1 && X64Rt.Counted("run-bad-entry") >= 1, "an entry past the end declines and is counted");
-            // 2. a real instruction of today's decoder has no emitter yet: the region is declined with its Kind (no silent fallback)
-            var r1 = new JitRegion { Start = 0x1000, Pas = new uint[] { 0x1000, 0x1002 }, Ins = new[] { new DEntry { Kind = TestKind }, new DEntry { Kind = 3 } }, Lo = 0x1000, Hi = 0x1004 };
+            // 2. a form without an emitter, a form whose emitter gives up, and a denied Kind: each compiles to an interpreter site (counted),
+            //    never to a silent fallback, and whatever the emitter wrote before giving up is gone
+            var r1 = new JitRegion { Start = 0x1000, Pas = new uint[] { 0x1000, 0x1002 }, Ins = new[] { new DEntry { Kind = TestKind, Len = 2 }, new DEntry { Kind = TestKindNone, Len = 2 } }, Lo = 0x1000, Hi = 0x1004 };
             xb.Register(TestKind, c => { c.A.AluMI(X64Alu.Add, 8, new X64M(X64Map.State, 0), 1); return true; });
-            xb.Register(TestKindDecline, c => { c.Why = JitDecline.Shape; c.Detail = 77; return false; });
-            long live0 = rt.Arena.Live;
-            Check(!be.Compile(null!, r1, out var none, out why, out int index, out int detail) && why == JitDecline.Form && index == 1 && detail == 3 && none.Native == 0, $"a form without an emitter declines the region: {why} instr {index} kind {detail}");
-            Check(rt.Arena.Live == live0, "a declined region leaves nothing in the arena");
-            r1.Ins[1].Kind = TestKindDecline;
-            Check(!be.Compile(null!, r1, out _, out why, out index, out detail) && why == JitDecline.Shape && index == 1 && detail == 77, "an emitter's own decline comes through with its reason");
-            X64Rt.Deny.Parse("k" + TestKind);
-            Check(!be.Compile(null!, r1, out _, out why, out index, out detail) && why == JitDecline.Denied && index == 0 && detail == TestKind && X64Rt.Deny.KindHits[TestKind] >= 1, "X86_X64DENY sends a Kind back: Denied, counted");
+            xb.Register(TestKindDecline, c => { c.A.AluMI(X64Alu.Add, 8, new X64M(X64Map.State, 0), 100); return c.Interp(X64Why.Guard); });
+            long* st = (long*)xb.StateForTests();
+            long n0 = X64Backend.SitesInterp[TestKindNone, (int)X64Why.NoEmitter];
+            Check(be.Compile(null!, r1, out var b1, out why, out _, out _) && b1.NativeInstrs == 1 && b1.OutOfLineInstrs == 1 && X64Backend.SitesInterp[TestKindNone, (int)X64Why.NoEmitter] == n0 + 1, $"a form without an emitter is an interpreter site, counted ({why})");
+            *st = 0; Check(be.Run(null!, b1, 0) == JIT_DECLINE && *st == 1, "the block runs up to it and asks for the interpreter there");
+            r1.Ins[1].Kind = TestKindDecline; n0 = X64Backend.SitesInterp[TestKindDecline, (int)X64Why.Guard];
+            Check(be.Compile(null!, r1, out var b2, out why, out _, out _) && b2.NativeInstrs == 1 && b2.OutOfLineInstrs == 1 && X64Backend.SitesInterp[TestKindDecline, (int)X64Why.Guard] == n0 + 1, "an emitter that gives up is an interpreter site with its reason");
+            *st = 0; Check(be.Run(null!, b2, 0) == JIT_DECLINE && *st == 1, "and what it had emitted is gone");
+            X64Rt.Deny.Parse("k" + TestKind); n0 = X64Backend.SitesInterp[TestKind, (int)X64Why.Denied];
+            Check(be.Compile(null!, r1, out var b3, out why, out _, out _) && b3.NativeInstrs == 0 && b3.OutOfLineInstrs == 2 && X64Backend.SitesInterp[TestKind, (int)X64Why.Denied] == n0 + 1 && X64Rt.Deny.KindHits[TestKind] >= 1, "X86_X64DENY sends a Kind to the interpreter: Denied, counted");
+            *st = 0; Check(be.Run(null!, b3, 0) == JIT_DECLINE && *st == 0, "and nothing of it runs natively");
             X64Rt.Deny.Parse(Environment.GetEnvironmentVariable("X86_X64DENY"));
+            be.Release(null!, b1); be.Release(null!, b2); be.Release(null!, b3);
             // 3. a region of N test instructions: every instruction is an entry point (entry k runs N - k of them), then OK
             const int N = 37;
-            var rn = new JitRegion { Start = 0x2000, Pas = Enumerable.Range(0, N).Select(i => (uint)(0x2000 + i)).ToArray(), Ins = Enumerable.Repeat(new DEntry { Kind = TestKind }, N).ToArray(), Lo = 0x2000, Hi = 0x2000 + N };
-            Check(be.Compile(null!, rn, out var blk, out why, out _, out _) && blk.NativeInstrs == N && blk.OutOfLineInstrs == 0 && blk.Size > 0 && blk.Handle >= blk.Size, $"a region of {N} instructions compiles ({why}, {blk.Size} bytes)");
-            long* st = (long*)xb.StateForTests(); bool all = true;
+            var rn = new JitRegion { Start = 0x2000, Pas = Enumerable.Range(0, N).Select(i => (uint)(0x2000 + i)).ToArray(), Ins = Enumerable.Repeat(new DEntry { Kind = TestKind, Len = 1 }, N).ToArray(), Lo = 0x2000, Hi = 0x2000 + N };
+            Check(be.Compile(null!, rn, out var blk, out why, out _, out _) && blk.NativeInstrs == N && blk.OutOfLineInstrs == 0 && blk.Size > 0, $"a region of {N} instructions compiles ({why}, {blk.Size} bytes)");
+            bool all = true;
             for (int k = 0; k < N; k++) { *st = 0; int rc = be.Run(null!, blk, k); all &= rc == OK && *st == N - k; }
             Check(all, "each of its entries runs from that instruction to the end and returns OK");
             // 4. shrink: Take() gives a smaller region that compiles the same way
@@ -1647,9 +1582,9 @@ public sealed partial class I386
             *st = 0; Check(be.Run(null!, blk2, 0) == OK && *st == N / 2, "which runs");
             // 5. Release gives the space back; compile + release 20000 times does not grow the arena
             be.Compile(null!, rn, out var first, out _, out _, out _); be.Release(null!, first);
-            long used0 = rt.Arena.Used;
+            long used0 = rt.Arena.Used, rel0 = xb.Released;
             for (int i = 0; i < 20000; i++) { be.Compile(null!, rn, out var t, out _, out _, out _); be.Release(null!, t); }
-            Check(rt.Arena.Used == used0 && xb.Released == 20001, $"20000 compile + release pairs reuse the same space (used {rt.Arena.Used} = {used0})");
+            Check(rt.Arena.Used == used0 && xb.Released == rel0 + 20000, $"20000 compile + release pairs reuse the same space (used {rt.Arena.Used} = {used0})");
             be.Release(null!, blk); be.Release(null!, blk2); be.Release(null!, empty);
             Check(rt.Arena.Live == stubs, $"after releasing everything only the stubs are live ({rt.Arena.Live} bytes)");
             // 6. compiling from worker threads at once is safe (dual mode)
@@ -1659,21 +1594,28 @@ public sealed partial class I386
             all = blocks.Count == 2400 && blocks.Select(b => b.Native).Distinct().Count() == 2400;
             foreach (var b in blocks) { *st = 0; all &= be.Run(null!, b, 5) == OK && *st == N - 5; }
             Check(okThreads == 8 && all, "8 threads compiled 2400 blocks at once: all distinct, all run");
-            // 7. X86_X64WX=flip: a worker thread cannot install (pages would flip under running code): declined as Error, loudly, counted
+            // 7. X86_X64WX=flip: any thread installs, under the arena's gate, which the running thread holds while it is in native code (lane CORE
+            //    VERIFY: the old rule 'only the thread that started the runtime' crashed StarCraft with background compiling)
             {
                 using var frt = Rt(X64Wx.Flip, bytes: 1 << 20);
                 var fb = new X64Backend(frt); fb.Register(TestKind, c => { c.A.Nop(); return true; });
-                bool onOwner = fb.Compile(null!, rn, out var fo, out _, out _, out _), onWorker = true; JitDecline fw = JitDecline.None;
-                long e0 = X64Rt.Counted("install-error"); var err0 = Console.Error; var sw = new StringWriter(); Console.SetError(sw);
-                var wt = new Thread(() => onWorker = fb.Compile(null!, rn, out _, out fw, out _, out _)); wt.Start(); wt.Join();
-                Console.SetError(err0);
-                Check(onOwner && fb.Run(null!, fo, 0) == OK, "flip mode: the owner thread compiles and runs");
-                Check(!onWorker && fw == JitDecline.Error && X64Rt.Counted("install-error") == e0 + 1 && sw.ToString().Contains("X86_JITSYNC"), $"flip mode: a worker thread's Compile is declined (Error), counted and explained: {sw.ToString().Trim()}");
-                Check(frt.Arena.Live == stubsOf(frt, fo), "and leaves nothing behind in the arena");
+                bool onOwner = fb.Compile(null!, rn, out var fo, out _, out _, out _), onWorker = false; JitDecline fw = JitDecline.None; JitBlockCode wo = default;
+                var wt = new Thread(() => onWorker = fb.Compile(null!, rn, out wo, out fw, out _, out _)); wt.Start(); wt.Join();
+                Check(onOwner && fb.Run(null!, fo, 0) == OK, "flip mode: the starting thread compiles and runs");
+                Check(onWorker && fw == JitDecline.None && fb.Run(null!, wo, 0) == OK, $"flip mode: a worker thread's Compile installs too (under the gate), and its block runs ({fw})");
+                // a worker installs and releases blocks as fast as it can while this thread runs one: no page is flipped under running code
+                bool stop = false; long made = 0, failed = 0;
+                var churn = new Thread(() => { while (!Volatile.Read(ref stop)) { if (fb.Compile(null!, rn, out var x, out _, out _, out _)) { made++; fb.Release(null!, in x); } else failed++; } }) { IsBackground = true };
+                churn.Start();
+                long ran = 0, badRun = 0; var fsw = System.Diagnostics.Stopwatch.StartNew();
+                try { while (fsw.ElapsedMilliseconds < 400) { if (fb.Run(null!, fo, 0) != OK) badRun++; ran++; } }
+                finally { Volatile.Write(ref stop, true); churn.Join(); }
+                Check(badRun == 0 && ran > 100 && made > 10 && failed == 0, $"flip mode: {ran} runs while a worker made and released {made} blocks ({failed} failed, {badRun} wrong exits)");
+                Check(X64Arena.ProtectOf(fo.Native) == 0x20, "and the code page is read+execute at the end");
             }
             // 8. the arena fills up: ArenaFull, not an exception
             var held = new List<JitBlockCode>(); JitDecline last = JitDecline.None;
-            var bigR = new JitRegion { Start = 0x3000, Pas = Enumerable.Range(0, 2000).Select(i => (uint)(0x3000 + i)).ToArray(), Ins = Enumerable.Repeat(new DEntry { Kind = TestKind }, 2000).ToArray() };
+            var bigR = new JitRegion { Start = 0x3000, Pas = Enumerable.Range(0, 2000).Select(i => (uint)(0x3000 + i)).ToArray(), Ins = Enumerable.Repeat(new DEntry { Kind = TestKind, Len = 1 }, 2000).ToArray() };
             while (be.Compile(null!, bigR, out var t, out last, out _, out _)) held.Add(t);
             Check(last == JitDecline.ArenaFull && held.Count > 10 && X64Rt.Counted("arena-full") >= 1, $"a full arena declines with ArenaFull after {held.Count} big blocks");
             foreach (var t in held) be.Release(null!, t);
@@ -1713,9 +1655,9 @@ public sealed partial class I386
             nint blkA = rt.Install(a, out _);
             // block B: calls a managed helper (which allocates and forces collections) and goes on using its registers after it
             var b = new X64Asm();
-            b.MovRI(8, X64R.RSI, 0x1111); b.MovRI(8, X64R.RDI, 0x2222); b.MovRI(8, X64R.RBP, 0x3333); b.MovRI(8, X64R.R12, 0x4444); b.MovRI(8, X64R.R13, 0x5555); b.MovRI(8, X64R.R14, 0x6666); b.MovRI(8, X64R.R15, 0x7777);
+            b.MovRI(8, X64R.RSI, 0x1111); b.MovRI(8, X64R.RDI, 0x2222); b.MovRI(8, X64R.RBP, 0x3333); b.MovRI(8, X64R.R12, 0x4444); b.MovRI(8, X64R.R13, 0x5555); b.MovRI(8, X64R.RBX, 0x6666); b.MovRI(8, X64R.R15, 0x7777);   // (r14 is the state pointer)
             b.MovRR(8, X64R.RCX, X64Map.State); b.CallAbs64((nint)(delegate* unmanaged<long*, void>)&GcCallback);
-            b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RDI); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RBP); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R12); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R13); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R14); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R15);
+            b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RDI); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RBP); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R12); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R13); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RBX); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R15);
             b.AluMR(X64Alu.Add, 8, new X64M(X64Map.State, 16), X64R.RSI);   // st[2] += 0x1111 + ... + 0x7777 (callee-saved registers survive the helper)
             b.AluMI(X64Alu.Add, 8, new X64M(X64Map.State, 32), 1);
             b.MovRI(4, X64Map.ExitCode, 2); b.JmpTo(rt.ExitStub);
@@ -1735,11 +1677,13 @@ public sealed partial class I386
                 new(() => { while (!_gcStop) { GC.Collect(0, GCCollectionMode.Forced, false); Interlocked.Increment(ref collections); Thread.Sleep(0); } }),
             };
             for (int t = 0; t < 2; t++) threads.Add(new(() => { var keep = new object[256]; var r = new Random(t); while (!_gcStop) { keep[r.Next(256)] = new byte[r.Next(16, 20000)]; Interlocked.Increment(ref churned); } }));
-            // (dual only) a thread that installs and frees blocks in the arena while the others run code in it
+            // a thread that installs and frees blocks in the arena while the main thread runs code in it (flip: through the arena's gate)
             long installs = 0;
-            if (wx == X64Wx.Dual) threads.Add(new(() => { while (!_gcStop) { var x = new X64Asm(); for (int i = 0; i < 50; i++) x.Nop(4); x.MovRI(4, X64Map.ExitCode, 1); x.JmpTo(rt.ExitStub); nint at = rt.Install(x, out _); if (at != 0) { rt.Free(at, x.Length); installs++; } } }));
-            foreach (var t in threads) t.Start();
+            threads.Add(new(() => { while (!_gcStop) { var x = new X64Asm(); for (int i = 0; i < 50; i++) x.Nop(4); x.MovRI(4, X64Map.ExitCode, 1); x.JmpTo(rt.ExitStub); nint at = rt.Install(x, out _); if (at != 0) { rt.Free(at, x.Length); installs++; } } }));
+            foreach (var t in threads) { t.IsBackground = true; t.Start(); }   // (background: a check that throws must not leave the process hanging on them)
             long nA = 0, nB = 0, nC = 0, bad = 0; var sw = System.Diagnostics.Stopwatch.StartNew(); _svc = 0;
+            try
+            {
             while (sw.Elapsed.TotalSeconds < seconds)
             {
                 for (int i = 0; i < 200; i++)
@@ -1752,7 +1696,8 @@ public sealed partial class I386
                 }
                 var junk = new long[100]; junk[0] = st[0];   // the managed side allocates too
             }
-            _gcStop = true; foreach (var t in threads) t.Join();
+            }
+            finally { _gcStop = true; foreach (var t in threads) t.Join(); }   // (always: lane core's report, two hung self-test processes)
             long n = nA * 2000, tri = (long)((Int128)n * (n + 1) / 2);
             Check(bad == 0, $"{bad} wrong exit codes");
             Check(st[0] == n && st[1] == tri && nat[1] == 3 * n, $"block A: {nA} runs, state exact (count {st[0]} of {n}, sum {(st[1] == tri ? "ok" : "WRONG")}, native {(nat[1] == 3 * n ? "ok" : "WRONG")})");
@@ -1763,7 +1708,7 @@ public sealed partial class I386
             Check((long*)Unsafe.AsPointer(ref pinned[0]) == st, "the pinned state block did not move");
             int g2 = GC.CollectionCount(2) - gen2Before, g0 = GC.CollectionCount(0) - gen0Before;
             Check(g2 >= 10, $"forced collections really ran meanwhile ({g2} gen2, {g0} gen0)");
-            _note = $" ({seconds:0.#} s: {nA + nB + nC} native runs, {g2} gen2 + {g0} gen0 collections, {_cbCalls} helper calls, {churned} churn allocations{(wx == X64Wx.Dual ? $", {installs} concurrent installs" : "")})";
+            _note = $" ({seconds:0.#} s: {nA + nB + nC} native runs, {g2} gen2 + {g0} gen0 collections, {_cbCalls} helper calls, {churned} churn allocations, {installs} concurrent installs)";
             GC.KeepAlive(noise); NativeMemory.Free(nat);
         }
         private static readonly int[] rngSizes = { 24, 100, 4000, 64, 9000, 300 };
