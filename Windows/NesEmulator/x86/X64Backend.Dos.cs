@@ -34,11 +34,16 @@
 //          off under a limit, as before.
 //   skip   WHERE CHAINING IS OFF FOR A RUN, PAY NOTHING: FlowChainEnter then publishes nothing and sets no TLB tag (the entry
 //          could only be reached by a chain, and no chain is taken under that CS). Without `lim` that is every run under a limit.
+//   sr     MOV r32 / r16, Sreg IN NATIVE CODE (DosEmitMovSr): the selector is read from the CPU's pinned SegSel array (lane L7's
+//          pin). Was a helper call = a full exit and entry; Quake DOS's timer routine makes 6 per call (12.0 M per 2000 frames).
+//   shd    SHLD / SHRD r32, r32, imm8 IN NATIVE CODE (DosEmitInterp): the decoder has no kind for them (DK_INTERP), so every one
+//          was an interpreter step (6.0 M per 2000 frames in Quake DOS). The lazy flag record is written as ShldShrd writes it.
 //   sizes  (a tool, no change of code: X86_X64DOS=sizes) machine-code bytes per instruction kind at compile time, printed at exit.
 //
-// PLANTED MUTANTS (tests only): X86_X64DOSMUT=<name> removes ONE test: lim-cross (the native limit test of a chain to another
+// PLANTED MUTANTS (tests only): X86_X64DOSMUT=<name>: sr-reg (the next segment register's selector), shd-d2 (CcDst2 shifted by count,
+// not count - 1: a wrong CF), shd-src (another source register); and <name> removes ONE test: lim-cross (the native limit test of a chain to another
 // page), lim-find (the C# lookup's), lim-enter (the entry's, part 80 only), lim-gen (the SegGen test after a helper). Each must be caught by
-// --x86link test (programs cslim, cslimj) or --x86armfuzz; the report says which are (lim-enter and lim-gen guard states that
+// --x86link test (programs cslim, cslimhot, shdsr); the report says which are (lim-enter and lim-gen guard states that
 // today's dispatcher cannot produce).
 
 using System.Runtime.CompilerServices;
@@ -93,7 +98,7 @@ public sealed unsafe partial class I386
         internal static string DosSummary()
         {
             var n = DosN;
-            return $"x86 x64 dos (X86_X64DOS={DosCfg.Env}): native runs entered under a CS limit under 4 GB: with chaining on {n[DnLimOn]}, with chaining off (the entry's page runs past the limit) {n[DnLimOff]}; chains to another page refused by the native limit test (X86_X64COUNT=1 only) {FlowCnt[14]}; C# lookups refused by the limit test {n[DnFindMiss]}; chain state dropped after a helper (segment registers changed) {n[DnGenDrop]}; entries not published because chaining was off for the run (skip) {n[DnSkip]}";
+            return $"x86 x64 dos (X86_X64DOS={DosCfg.Env}): native runs entered under a CS limit under 4 GB: with chaining on {n[DnLimOn]}, with chaining off (the entry's page runs past the limit) {n[DnLimOff]}; chains to another page refused by the native limit test (X86_X64COUNT=1 only) {FlowCnt[14]}; C# lookups refused by the limit test {n[DnFindMiss]}; chain state dropped after a helper (segment registers changed) {n[DnGenDrop]}; entries not published because chaining was off for the run (skip) {n[DnSkip]}; compile time: MOV r, Sreg sites native {DosSrSites} / left to the helper {DosSrHelper} (sr), SHLD / SHRD sites native {DosShdSites} (shd)";
         }
 
         /// <summary>FlowChainEnter / lane S4-link's resume, under a CS limit below 4 GB: may the run that goes on at Ip
