@@ -3,6 +3,8 @@
 // pmret, check_ioperm, larsl_helper, verrw_helper), commit 2c1205c, BSD-3-Clause, Copyright (c) 2024-2025, Chunhui He.
 // See x86/THIRD_PARTY_NOTICES.md.
 
+using System.Runtime.CompilerServices;
+
 namespace NesEmulator.X86;
 
 public sealed partial class I386
@@ -22,8 +24,8 @@ public sealed partial class I386
 
         Try1(Translate(ref m, 2, SEG_TR, 0x20, 4, 0), "ts"); Store32(ref m, NextIp);
         RefreshFlags();
-        Try1(Translate(ref m, 2, SEG_TR, 0x24, 4, 0), "ts"); Store32(ref m, swType == TS_IRET ? Flags & ~NT : Flags);
-        for (int i = 0; i < 8; i++) { Try1(Translate(ref m, 2, SEG_TR, (uint)(0x28 + 4 * i), 4, 0), "ts"); Store32(ref m, R[i]); }
+        Try1(Translate(ref m, 2, SEG_TR, 0x24, 4, 0), "ts"); Store32(ref m, swType == TS_IRET ? _h.Flags & ~NT : _h.Flags);
+        for (int i = 0; i < 8; i++) { Try1(Translate(ref m, 2, SEG_TR, (uint)(0x28 + 4 * i), 4, 0), "ts"); Store32(ref m, Unsafe.Add(ref _h.R0, i)); }
         for (int i = 0; i < 6; i++) { Try1(Translate(ref m, 2, SEG_TR, (uint)(0x48 + 4 * i), 4, 0), "ts"); Store32(ref m, SegSel[i]); }
 
         if (swType == TS_JMP || swType == TS_IRET)   // clear the busy bit
@@ -46,16 +48,16 @@ public sealed partial class I386
         Cr0 |= 1 << 3; // TS
 
         Try1(Translate(ref m, 1, SEG_TR, 0x60, 4, 0), "ts"); Try1(SetSeg(SEG_LDT, Load32(ref m)), "ts");
-        for (int i = 0; i < 8; i++) { Try1(Translate(ref m, 1, SEG_TR, (uint)(0x28 + 4 * i), 4, 0), "ts"); R[i] = Load32(ref m); }
+        for (int i = 0; i < 8; i++) { Try1(Translate(ref m, 1, SEG_TR, (uint)(0x28 + 4 * i), 4, 0), "ts"); Unsafe.Add(ref _h.R0, i) = Load32(ref m); }
         for (int i = 0; i < 6; i++) { Try1(Translate(ref m, 1, SEG_TR, (uint)(0x48 + 4 * i), 4, 0), "ts"); Try1(SetSeg(i, Load32(ref m)), "ts"); }
         Try1(Translate(ref m, 1, SEG_TR, 0x20, 4, 0), "ts"); NextIp = Load32(ref m);
         Try1(Translate(ref m, 1, SEG_TR, 0x24, 4, 0), "ts");
-        Flags = Load32(ref m); Flags &= FlagsMask; Flags |= 2;
-        _ccMask = 0;
+        _h.Flags = Load32(ref m); _h.Flags &= FlagsMask; _h.Flags |= 2;
+        _h.CcMask = 0;
         if (swType == TS_CALL)
         {
             Try1(Translate(ref m, 2, SEG_TR, 0, 4, 0), "ts"); Store32(ref m, oldtss);
-            Flags |= NT;
+            _h.Flags |= NT;
         }
         Try1(Translate(ref m, 1, SEG_TR, 0x1c, 4, 0), "ts"); Cr3 = Load32(ref m);
         TlbClear();
@@ -86,7 +88,7 @@ public sealed partial class I386
             if (!isjmp)
             {
                 var m1 = new OptAddr(); var m2 = new OptAddr();
-                uint sp = R[4];
+                uint sp = Unsafe.Add(ref _h.R0, 4);
                 if (opsz16)
                 {
                     if (!Translate(ref m1, 2, SEG_SS, (sp - 2) & spMask, 2, 0) || !Translate(ref m2, 2, SEG_SS, (sp - 4) & spMask, 2, 0)) return false;
@@ -135,7 +137,7 @@ public sealed partial class I386
         {
             // more privilege
             var msp0 = new OptAddr(); var mss0 = new OptAddr();
-            uint oldss = SegSel[SEG_SS], oldsp = R[4];
+            uint oldss = SegSel[SEG_SS], oldsp = Unsafe.Add(ref _h.R0, 4);
             var pars = new uint[31];
             uint sm = SsMask();
             for (int i = 0; i < wc; i++)
@@ -147,13 +149,13 @@ public sealed partial class I386
             if ((SegFlags[SEG_TR] & 8) == 0)
             {
                 if (!Translate(ref msp0, 1, SEG_TR, 2 + 4 * (uint)newdpl, 2, 0) || !Translate(ref mss0, 1, SEG_TR, 4 + 4 * (uint)newdpl, 2, 0)) return false;
-                R[4] = Load16(ref msp0);
+                Unsafe.Add(ref _h.R0, 4) = Load16(ref msp0);
                 if (!SetSeg(SEG_SS, Load16(ref mss0))) return false;
             }
             else
             {
                 if (!Translate(ref msp0, 1, SEG_TR, 4 + 8 * (uint)newdpl, 4, 0) || !Translate(ref mss0, 1, SEG_TR, 8 + 8 * (uint)newdpl, 4, 0)) return false;
-                R[4] = Load32(ref msp0);
+                Unsafe.Add(ref _h.R0, 4) = Load32(ref msp0);
                 if (!SetSeg(SEG_SS, Load32(ref mss0))) return false;
             }
             sm = SsMask();
@@ -161,7 +163,7 @@ public sealed partial class I386
             {
                 uint n = gate16 ? 2u : 4u; int sz = (int)n;
                 var m1 = new OptAddr(); var m2 = new OptAddr(); var m3 = new OptAddr(); var m4 = new OptAddr();
-                uint sp = R[4];
+                uint sp = Unsafe.Add(ref _h.R0, 4);
                 Try1(Translate(ref m1, 2, SEG_SS, (sp - n * 1) & sm, sz, 0), "pmcall");
                 Try1(Translate(ref m2, 2, SEG_SS, (sp - n * 2) & sm, sz, 0), "pmcall");
                 Try1(Translate(ref m3, 2, SEG_SS, (sp - n * (3 + (uint)wc)) & sm, sz, 0), "pmcall");
@@ -184,7 +186,7 @@ public sealed partial class I386
             if (!isjmp)
             {
                 var m1 = new OptAddr(); var m2 = new OptAddr();
-                uint sp = R[4], sm = SsMask();
+                uint sp = Unsafe.Add(ref _h.R0, 4), sm = SsMask();
                 uint n = gate16 ? 2u : 4u; int sz = (int)n;
                 if (!Translate(ref m1, 2, SEG_SS, (sp - n) & sm, sz, 0) || !Translate(ref m2, 2, SEG_SS, (sp - 2 * n) & sm, sz, 0)) return false;
                 Store(sz * 8, ref m1, SegSel[SEG_CS]); Store(sz * 8, ref m2, NextIp);
@@ -217,11 +219,11 @@ public sealed partial class I386
         if (!p) { Throw(EX_NP, sel & ~3u); return 0; }
         if (!conforming && dpl < Cpl)
         {
-            if ((Flags & VM) == 0) return 2;
+            if ((_h.Flags & VM) == 0) return 2;
             if (dpl != 0) { Throw(EX_GP, (sel & ~3u) | (uint)ext); return 0; }
             return 3;
         }
-        if ((Flags & VM) != 0) { Throw(EX_GP, (sel & ~3u) | (uint)ext); return 0; }
+        if ((_h.Flags & VM) != 0) { Throw(EX_GP, (sel & ~3u) | (uint)ext); return 0; }
         if (conforming || dpl == Cpl) return 1;
         Throw(EX_GP, (sel & ~3u) | (uint)ext);
         return 0;
@@ -240,16 +242,16 @@ public sealed partial class I386
             uint w1 = Load32(ref m);
             uint newcs = w1 >> 16, newip = w1 & 0xffff;
             var m1 = new OptAddr(); var m2 = new OptAddr(); var m3 = new OptAddr();
-            uint sp = R[4];
+            uint sp = Unsafe.Add(ref _h.R0, 4);
             Try1(TranslateLaddr(ref m1, 2, SegBase[SEG_SS] + ((sp - 2) & spMask), 2, 0), "rm isr");   // (no limit check: a real-mode frame push wraps, as before)
             Try1(TranslateLaddr(ref m2, 2, SegBase[SEG_SS] + ((sp - 4) & spMask), 2, 0), "rm isr");   // (no limit check: a real-mode frame push wraps, as before)
             Try1(TranslateLaddr(ref m3, 2, SegBase[SEG_SS] + ((sp - 6) & spMask), 2, 0), "rm isr");   // (no limit check: a real-mode frame push wraps, as before)
-            RefreshFlags(); _ccMask = 0;
-            Store16(ref m1, _is8086 ? Flags | 0xf000 : Flags); Store16(ref m2, SegSel[SEG_CS]); Store16(ref m3, Ip);   // (8086 / 8088: FLAGS bits 12-15 read as 1)
+            RefreshFlags(); _h.CcMask = 0;
+            Store16(ref m1, _is8086 ? _h.Flags | 0xf000 : _h.Flags); Store16(ref m2, SegSel[SEG_CS]); Store16(ref m3, Ip);   // (8086 / 8088: FLAGS bits 12-15 read as 1)
             SetSp(sp - 6, spMask);
             Try1(SetSeg(SEG_CS, newcs), "rm isr cs");
             NextIp = newip; Ip = newip;
-            Flags &= ~(IF | TF);
+            _h.Flags &= ~(IF | TF);
             return true;
         }
 
@@ -275,7 +277,7 @@ public sealed partial class I386
             if (pusherr)
             {
                 var m1 = new OptAddr();
-                uint sp = R[4], sm = SsMask();
+                uint sp = Unsafe.Add(ref _h.R0, 4), sm = SsMask();
                 if (!Translate(ref m1, 2, SEG_SS, (sp - 4) & sm, 4, Cpl)) return false;
                 Store32(ref m1, Excerr);
                 SetSp(sp - 4, sm);
@@ -296,13 +298,13 @@ public sealed partial class I386
             case 1: // same level
             {
                 var m1 = new OptAddr(); var m2 = new OptAddr(); var m3 = new OptAddr(); var m4 = new OptAddr();
-                uint sp = R[4], sm = SsMask();
+                uint sp = Unsafe.Add(ref _h.R0, 4), sm = SsMask();
                 if (!Translate(ref m1, 2, SEG_SS, (sp - n) & sm, sz, 0)) return false;
                 if (!Translate(ref m2, 2, SEG_SS, (sp - n * 2) & sm, sz, 0)) return false;
                 if (!Translate(ref m3, 2, SEG_SS, (sp - n * 3) & sm, sz, 0)) return false;
                 if (pusherr && !Translate(ref m4, 2, SEG_SS, (sp - n * 4) & sm, sz, 0)) return false;
-                RefreshFlags(); _ccMask = 0;
-                Store(bits, ref m1, Flags); Store(bits, ref m2, SegSel[SEG_CS]); Store(bits, ref m3, Ip);
+                RefreshFlags(); _h.CcMask = 0;
+                Store(bits, ref m1, _h.Flags); Store(bits, ref m2, SegSel[SEG_CS]); Store(bits, ref m3, Ip);
                 if (pusherr) { Store(bits, ref m4, Excerr); SetSp(sp - n * 4, sm); }
                 else SetSp(sp - n * 3, sm);
                 gcs = (gcs & ~3u) | (uint)Cpl;
@@ -312,7 +314,7 @@ public sealed partial class I386
             {
                 var msp0 = new OptAddr(); var mss0 = new OptAddr();
                 int newpl = csdpl;
-                uint oldss = SegSel[SEG_SS], oldsp = R[4], newss, newsp;
+                uint oldss = SegSel[SEG_SS], oldsp = Unsafe.Add(ref _h.R0, 4), newss, newsp;
                 if ((SegFlags[SEG_TR] & 8) != 0)
                 {
                     if (!Translate(ref msp0, 1, SEG_TR, 4 + 8 * (uint)newpl, 4, 0) || !Translate(ref mss0, 1, SEG_TR, 8 + 8 * (uint)newpl, 4, 0)) return false;
@@ -323,18 +325,18 @@ public sealed partial class I386
                     if (!Translate(ref msp0, 1, SEG_TR, 2 + 4 * (uint)newpl, 2, 0) || !Translate(ref mss0, 1, SEG_TR, 4 + 4 * (uint)newpl, 2, 0)) return false;
                     newsp = Load16(ref msp0); newss = Load16(ref mss0);
                 }
-                R[4] = newsp;
+                Unsafe.Add(ref _h.R0, 4) = newsp;
                 if (!SetSeg(SEG_SS, newss)) return false;
-                uint sm = SsMask(), sp = R[4];
+                uint sm = SsMask(), sp = Unsafe.Add(ref _h.R0, 4);
                 Span<OptAddr> mm = stackalloc OptAddr[6];
                 for (int i = 0; i < 5; i++) if (!Translate(ref mm[i], 2, SEG_SS, (sp - n * (uint)(i + 1)) & sm, sz, 0)) return false;
                 if (pusherr && !Translate(ref mm[5], 2, SEG_SS, (sp - n * 6) & sm, sz, 0)) return false;
                 Store(bits, ref mm[0], oldss); Store(bits, ref mm[1], oldsp);
-                RefreshFlags(); _ccMask = 0;
-                Store(bits, ref mm[2], Flags); Store(bits, ref mm[3], SegSel[SEG_CS]); Store(bits, ref mm[4], Ip);
+                RefreshFlags(); _h.CcMask = 0;
+                Store(bits, ref mm[2], _h.Flags); Store(bits, ref mm[3], SegSel[SEG_CS]); Store(bits, ref mm[4], Ip);
                 if (pusherr) Store(bits, ref mm[5], Excerr);
                 uint used = n * (pusherr ? 6u : 5u);
-                if (gate16) SetSp(sp - used, sm); else R[4] = sp - used;
+                if (gate16) SetSp(sp - used, sm); else Unsafe.Add(ref _h.R0, 4) = sp - used;
                 gcs = (gcs & ~3u) | (uint)newpl;
                 break;
             }
@@ -344,38 +346,38 @@ public sealed partial class I386
                 if (gate16) Abort("v86 isr: 16-bit gate");
                 if ((SegFlags[SEG_TR] & 8) == 0) Abort("v86 isr: 16-bit TSS");
                 var msp0 = new OptAddr(); var mss0 = new OptAddr();
-                uint oldss = SegSel[SEG_SS], oldsp = R[4];
+                uint oldss = SegSel[SEG_SS], oldsp = Unsafe.Add(ref _h.R0, 4);
                 if (!Translate(ref msp0, 1, SEG_TR, 4, 4, 0) || !Translate(ref mss0, 1, SEG_TR, 8, 4, 0)) return false;
                 uint newsp = Load32(ref msp0), newss = Load32(ref mss0) & 0xffff;
-                uint oldflags = Flags;
-                Flags &= ~VM;
-                R[4] = newsp;
-                if (!SetSeg(SEG_SS, newss)) { Flags = oldflags; R[4] = oldsp; return false; }
-                uint sm = SsMask(), sp = R[4];
+                uint oldflags = _h.Flags;
+                _h.Flags &= ~VM;
+                Unsafe.Add(ref _h.R0, 4) = newsp;
+                if (!SetSeg(SEG_SS, newss)) { _h.Flags = oldflags; Unsafe.Add(ref _h.R0, 4) = oldsp; return false; }
+                uint sm = SsMask(), sp = Unsafe.Add(ref _h.R0, 4);
                 Span<OptAddr> mm = stackalloc OptAddr[10];
                 for (int i = 0; i < 9; i++) Try1(Translate(ref mm[i], 2, SEG_SS, (sp - 4 * (uint)(i + 1)) & sm, 4, 0), "v86 isr");
                 if (pusherr && !Translate(ref mm[9], 2, SEG_SS, (sp - 40) & sm, 4, 0)) return false;
                 Store32(ref mm[0], SegSel[SEG_GS]); Store32(ref mm[1], SegSel[SEG_FS]);
                 Store32(ref mm[2], SegSel[SEG_DS]); Store32(ref mm[3], SegSel[SEG_ES]);
                 Store32(ref mm[4], oldss); Store32(ref mm[5], oldsp);
-                RefreshFlags(); _ccMask = 0;
-                Store32(ref mm[6], Flags | VM);
+                RefreshFlags(); _h.CcMask = 0;
+                Store32(ref mm[6], _h.Flags | VM);
                 Store32(ref mm[7], SegSel[SEG_CS]); Store32(ref mm[8], Ip);
                 if (pusherr) { Store32(ref mm[9], Excerr); SetSp(sp - 40, sm); }
                 else SetSp(sp - 36, sm);
                 gcs = gcs & ~3u;
                 Try1(SetSeg(SEG_DS, 0), "v86"); Try1(SetSeg(SEG_ES, 0), "v86"); Try1(SetSeg(SEG_FS, 0), "v86"); Try1(SetSeg(SEG_GS, 0), "v86");
-                Flags &= ~(TF | RF | NT);
+                _h.Flags &= ~(TF | RF | NT);
                 Try1(SetSeg(SEG_CS, gcs), "v86 cs");
                 NextIp = gip; Ip = gip;
-                if (gt == 6 || gt == 0xe) Flags &= ~IF;
+                if (gt == 6 || gt == 0xe) _h.Flags &= ~IF;
                 return true;
             }
         }
         Try1(SetSeg(SEG_CS, gcs), "isr cs");
         NextIp = gip; Ip = gip;
-        Flags &= ~(TF | RF | NT);
-        if (gt == 6 || gt == 0xe) Flags &= ~IF;
+        _h.Flags &= ~(TF | RF | NT);
+        if (gt == 6 || gt == 0xe) _h.Flags &= ~IF;
         return true;
     }
 
@@ -406,8 +408,8 @@ public sealed partial class I386
     {
         if (isiret)
         {
-            if ((Flags & VM) != 0) return Throw(EX_GP, 0);
-            if ((Flags & NT) != 0)
+            if ((_h.Flags & VM) != 0) return Throw(EX_GP, 0);
+            if ((_h.Flags & NT) != 0)
             {
                 var m = new OptAddr();
                 if (!Translate(ref m, 1, SEG_TR, 0, 2, 0)) return false;
@@ -419,7 +421,7 @@ public sealed partial class I386
         }
 
         var m1 = new OptAddr(); var m2 = new OptAddr(); var m3 = new OptAddr(); var m4 = new OptAddr(); var m5 = new OptAddr();
-        uint spMask = SsMask(), sp = R[4], oldflags = Flags, newip, newcs, newflags = 0;
+        uint spMask = SsMask(), sp = Unsafe.Add(ref _h.R0, 4), oldflags = _h.Flags, newip, newcs, newflags = 0;
         if (opsz16)
         {
             if (!Translate(ref m1, 1, SEG_SS, sp & spMask, 2, 0) || !Translate(ref m2, 1, SEG_SS, (sp + 2) & spMask, 2, 0)) return false;
@@ -452,7 +454,7 @@ public sealed partial class I386
             if (!Translate(ref m4, 1, SEG_SS, (sp + 12) & spMask, 4, 0) || !Translate(ref m5, 1, SEG_SS, (sp + 16) & spMask, 4, 0)
                 || !Translate(ref mes, 1, SEG_SS, (sp + 20) & spMask, 4, 0) || !Translate(ref mds, 1, SEG_SS, (sp + 24) & spMask, 4, 0)
                 || !Translate(ref mfs, 1, SEG_SS, (sp + 28) & spMask, 4, 0) || !Translate(ref mgs, 1, SEG_SS, (sp + 32) & spMask, 4, 0)) return false;
-            Flags = newflags;
+            _h.Flags = newflags;
             Try1(SetSeg(SEG_CS, newcs), "iret v86");
             SetSp(sp + 12, spMask);
             NextIp = newip & 0xffff;
@@ -470,7 +472,7 @@ public sealed partial class I386
             if (rpl == Cpl)
             {
                 if (!PmiretCheckCs(newcs, false)) return false;
-                if (isiret) Flags = newflags;
+                if (isiret) _h.Flags = newflags;
                 Try1(SetSeg(SEG_CS, newcs), "ret cs");
                 SetSp(sp + (opsz16 ? 4u : 8u) + (uint)off, spMask);
                 NextIp = newip;
@@ -490,7 +492,7 @@ public sealed partial class I386
                     newsp = Load32(ref m4); newss = Load32(ref m5);
                 }
                 if (!isiret) newsp += (uint)off;
-                if (isiret) Flags = newflags;
+                if (isiret) _h.Flags = newflags;
                 Try1(SetSeg(SEG_CS, newcs), "ret outer cs");
                 Try1(SetSeg(SEG_SS, newss), "ret outer ss");
                 SetSp(newsp, SsMask());
@@ -498,14 +500,14 @@ public sealed partial class I386
                 ClearSegs();
             }
         }
-        if (isiret) _ccMask = 0;
+        if (isiret) _h.CcMask = 0;
         return true;
     }
 
     private bool CheckIoperm(int port, int bits)
     {
         bool allow = true;
-        if ((Cr0 & 1) != 0 && (Cpl > GetIOPL() || (Flags & VM) != 0))
+        if ((Cr0 & 1) != 0 && (Cpl > GetIOPL() || (_h.Flags & VM) != 0))
         {
             allow = false;
             if (SegLimit[SEG_TR] >= 103)
@@ -533,7 +535,7 @@ public sealed partial class I386
     {
         res = 0; zf = false;
         sel &= 0xffff;
-        if ((Cr0 & 1) == 0 || (Flags & VM) != 0) return Throw0(EX_UD);
+        if ((Cr0 & 1) == 0 || (_h.Flags & VM) != 0) return Throw0(EX_UD);
         if ((sel & ~3u) == 0) return true;
         if (!ReadDesc(sel, out uint w1, out uint w2)) return true;   // a bad selector clears ZF, no fault
         if (((w2 >> 12) & 1) != 0)
@@ -561,7 +563,7 @@ public sealed partial class I386
     {
         zf = false;
         sel &= 0xffff;
-        if ((Cr0 & 1) == 0 || (Flags & VM) != 0) return Throw0(EX_UD);
+        if ((Cr0 & 1) == 0 || (_h.Flags & VM) != 0) return Throw0(EX_UD);
         if ((sel & ~3u) == 0) return true;
         if (!ReadDesc(sel, out _, out uint w2)) return true;
         if (((w2 >> 12) & 1) == 0) return true;

@@ -277,7 +277,7 @@ public sealed partial class I386
 
     [MethodImpl(MethodImplOptions.NoInlining)] private int OpIncReg(int reg) { IncDecReg(_opsz16 ? 16 : 32, reg, false); return OK; }
     [MethodImpl(MethodImplOptions.NoInlining)] private int OpDecReg(int reg) { IncDecReg(_opsz16 ? 16 : 32, reg, true); return OK; }
-    [MethodImpl(MethodImplOptions.NoInlining)] private int OpPushReg(int reg) => _opsz16 ? K(Push(16, R[reg] & 0xffff)) : K(Push(32, R[reg]));
+    [MethodImpl(MethodImplOptions.NoInlining)] private int OpPushReg(int reg) => _opsz16 ? K(Push(16, Unsafe.Add(ref _h.R0, reg) & 0xffff)) : K(Push(32, Unsafe.Add(ref _h.R0, reg)));
     [MethodImpl(MethodImplOptions.NoInlining)] private int OpPopReg(int reg) => K(PopReg(_opsz16 ? 16 : 32, reg));
     [MethodImpl(MethodImplOptions.NoInlining)]
     private int OpJcc8(int b1)
@@ -421,24 +421,24 @@ public sealed partial class I386
         int cf;
         switch (op)
         {
-            case 0: _ccSrc1 = Sext(bits, a); _ccSrc2 = Sext(bits, b); _ccDst = Sext(bits, _ccSrc1 + _ccSrc2); _ccOp = (int)Cc.ADD; _ccMask = ALL; break;
-            case 1: _ccDst = Sext(bits, a | b); _ccOp = (int)Cc.OR; _ccMask = LOGIC; break;
+            case 0: _h.CcSrc1 = Sext(bits, a); _h.CcSrc2 = Sext(bits, b); _h.CcDst = Sext(bits, _h.CcSrc1 + _h.CcSrc2); _h.CcOp = (int)Cc.ADD; _h.CcMask = ALL; break;
+            case 1: _h.CcDst = Sext(bits, a | b); _h.CcOp = (int)Cc.OR; _h.CcMask = LOGIC; break;
             case 2:
                 cf = GetCF();
-                _ccSrc1 = Sext(bits, a); _ccSrc2 = Sext(bits, b); _ccDst = Sext(bits, _ccSrc1 + _ccSrc2 + (uint)cf);
-                _ccOp = (int)(cf != 0 ? Cc.ADC : Cc.ADD); _ccMask = ALL; break;
+                _h.CcSrc1 = Sext(bits, a); _h.CcSrc2 = Sext(bits, b); _h.CcDst = Sext(bits, _h.CcSrc1 + _h.CcSrc2 + (uint)cf);
+                _h.CcOp = (int)(cf != 0 ? Cc.ADC : Cc.ADD); _h.CcMask = ALL; break;
             case 3:
                 cf = GetCF();
-                _ccSrc1 = Sext(bits, a); _ccSrc2 = Sext(bits, b); _ccDst = Sext(bits, _ccSrc1 - _ccSrc2 - (uint)cf);
-                _ccOp = (int)(cf != 0 ? Cc.SBB : Cc.SUB); _ccMask = ALL; break;
-            case 4: _ccDst = Sext(bits, a & b); _ccOp = (int)Cc.AND; _ccMask = LOGIC; break;
-            case 6: _ccDst = Sext(bits, a ^ b); _ccOp = (int)Cc.XOR; _ccMask = LOGIC; break;
-            default: _ccSrc1 = Sext(bits, a); _ccSrc2 = Sext(bits, b); _ccDst = Sext(bits, _ccSrc1 - _ccSrc2); _ccOp = (int)Cc.SUB; _ccMask = ALL; break; // SUB, CMP
+                _h.CcSrc1 = Sext(bits, a); _h.CcSrc2 = Sext(bits, b); _h.CcDst = Sext(bits, _h.CcSrc1 - _h.CcSrc2 - (uint)cf);
+                _h.CcOp = (int)(cf != 0 ? Cc.SBB : Cc.SUB); _h.CcMask = ALL; break;
+            case 4: _h.CcDst = Sext(bits, a & b); _h.CcOp = (int)Cc.AND; _h.CcMask = LOGIC; break;
+            case 6: _h.CcDst = Sext(bits, a ^ b); _h.CcOp = (int)Cc.XOR; _h.CcMask = LOGIC; break;
+            default: _h.CcSrc1 = Sext(bits, a); _h.CcSrc2 = Sext(bits, b); _h.CcDst = Sext(bits, _h.CcSrc1 - _h.CcSrc2); _h.CcOp = (int)Cc.SUB; _h.CcMask = ALL; break; // SUB, CMP
         }
-        return _ccDst;
+        return _h.CcDst;
     }
 
-    private void SetSub(int bits, uint a, uint b) { _ccSrc1 = Sext(bits, a); _ccSrc2 = Sext(bits, b); _ccDst = Sext(bits, _ccSrc1 - _ccSrc2); _ccOp = (int)Cc.SUB; _ccMask = ALL; }
+    private void SetSub(int bits, uint a, uint b) { _h.CcSrc1 = Sext(bits, a); _h.CcSrc2 = Sext(bits, b); _h.CcDst = Sext(bits, _h.CcSrc1 - _h.CcSrc2); _h.CcOp = (int)Cc.SUB; _h.CcMask = ALL; }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool AluEG(int op, int bits) => bits == 8 ? AluEG8(op) : bits == 16 ? AluEG16(op) : AluEG32(op);
@@ -462,7 +462,7 @@ public sealed partial class I386
         if (_ifPaddr == 0) return;
         uint op = P8(_ifPaddr);
         if ((op & ~1u) != 0x74) return;
-        if ((_ccDst == 0) ^ ((op & 1) != 0))
+        if ((_h.CcDst == 0) ^ ((op & 1) != 0))
         {
             NextIp += Sext8(P8(_ifPaddr + 1)) + 2;
             if (Code16) NextIp &= 0xffff;
@@ -532,11 +532,11 @@ public sealed partial class I386
     {
         int cf = GetCF();
         uint x = Sext(bits, ReadE(bits));
-        _ccDst = Sext(bits, dec ? x - 1 : x + 1);
-        _ccOp = (int)(dec ? (bits == 8 ? Cc.DEC8 : bits == 16 ? Cc.DEC16 : Cc.DEC32) : (bits == 8 ? Cc.INC8 : bits == 16 ? Cc.INC16 : Cc.INC32));
-        Flags = SetBit(Flags, cf != 0, CF);
-        _ccMask = PF | AF | ZF | SF | OF;
-        WriteE(bits, _ccDst);
+        _h.CcDst = Sext(bits, dec ? x - 1 : x + 1);
+        _h.CcOp = (int)(dec ? (bits == 8 ? Cc.DEC8 : bits == 16 ? Cc.DEC16 : Cc.DEC32) : (bits == 8 ? Cc.INC8 : bits == 16 ? Cc.INC16 : Cc.INC32));
+        _h.Flags = SetBit(_h.Flags, cf != 0, CF);
+        _h.CcMask = PF | AF | ZF | SF | OF;
+        WriteE(bits, _h.CcDst);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -544,11 +544,11 @@ public sealed partial class I386
     {
         int cf = GetCF();
         uint x = Sext(bits, LReg(bits, reg));
-        _ccDst = Sext(bits, dec ? x - 1 : x + 1);
-        _ccOp = (int)(dec ? (bits == 16 ? Cc.DEC16 : Cc.DEC32) : (bits == 16 ? Cc.INC16 : Cc.INC32));
-        Flags = SetBit(Flags, cf != 0, CF);
-        _ccMask = PF | AF | ZF | SF | OF;
-        SReg(bits, reg, _ccDst);
+        _h.CcDst = Sext(bits, dec ? x - 1 : x + 1);
+        _h.CcOp = (int)(dec ? (bits == 16 ? Cc.DEC16 : Cc.DEC32) : (bits == 16 ? Cc.INC16 : Cc.INC32));
+        _h.Flags = SetBit(_h.Flags, cf != 0, CF);
+        _h.CcMask = PF | AF | ZF | SF | OF;
+        SReg(bits, reg, _h.CcDst);
     }
 
     /// <summary>Group 2 shifts and rotates on E (0 ROL 1 ROR 2 RCL 3 RCR 4/6 SHL 5 SHR 7 SAR) by count <paramref name="b"/>.</summary>
@@ -574,9 +574,9 @@ public sealed partial class I386
                     int cf1, of1;
                     if (op == 0) { cf1 = (int)(res & 1); of1 = (int)(res >> 31) ^ cf1; }
                     else { cf1 = (int)((res >> (bits - 1)) & 1); of1 = (int)(((res ^ (res << 1)) >> (bits - 1)) & 1); }
-                    Flags = SetBit(Flags, cf1 != 0, CF);
-                    Flags = SetBit(Flags, of1 != 0, OF);
-                    _ccMask &= ~(CF | OF);
+                    _h.Flags = SetBit(_h.Flags, cf1 != 0, CF);
+                    _h.Flags = SetBit(_h.Flags, of1 != 0, OF);
+                    _h.CcMask &= ~(CF | OF);
                 }
                 break;
             }
@@ -585,9 +585,9 @@ public sealed partial class I386
                 int y = (int)((b & 0x1f) % (uint)(bits + 1));
                 if (y == 0 && AccRot && (b & 0x1f) != 0)
                 {   // X86_ACCFIX: RCL by a nonzero multiple of width+1: value and CF stay, OF = MSB ^ CF (386EX, SST D2.2/D3.2)
-                    Flags = SetBit(Flags, (((x >> (bits - 1)) & 1) ^ (uint)GetCF()) != 0, OF);
-                    Flags = SetBit(Flags, GetCF() != 0, CF);
-                    _ccMask &= ~(CF | OF);
+                    _h.Flags = SetBit(_h.Flags, (((x >> (bits - 1)) & 1) ^ (uint)GetCF()) != 0, OF);
+                    _h.Flags = SetBit(_h.Flags, GetCF() != 0, CF);
+                    _h.CcMask &= ~(CF | OF);
                 }
                 if (y != 0)
                 {
@@ -595,9 +595,9 @@ public sealed partial class I386
                     uint res = Sext(bits, (x << y) | (cf << (y - 1)) | (y != 1 ? x >> (bits + 1 - y) : 0));
                     int cf1 = (int)((x >> (bits - y)) & 1);
                     int of1 = (int)(res >> 31) ^ cf1;
-                    Flags = SetBit(Flags, cf1 != 0, CF);
-                    Flags = SetBit(Flags, of1 != 0, OF);
-                    _ccMask &= ~(CF | OF);
+                    _h.Flags = SetBit(_h.Flags, cf1 != 0, CF);
+                    _h.Flags = SetBit(_h.Flags, of1 != 0, OF);
+                    _h.CcMask &= ~(CF | OF);
                     WriteE(bits, res);
                 }
                 break;
@@ -607,9 +607,9 @@ public sealed partial class I386
                 int y = (int)((b & 0x1f) % (uint)(bits + 1));
                 if (y == 0 && AccRot && (b & 0x1f) != 0)
                 {   // X86_ACCFIX: RCR by a nonzero multiple of width+1: value and CF stay, OF = the top two bits XORed
-                    Flags = SetBit(Flags, (((x ^ (x << 1)) >> (bits - 1)) & 1) != 0, OF);
-                    Flags = SetBit(Flags, GetCF() != 0, CF);
-                    _ccMask &= ~(CF | OF);
+                    _h.Flags = SetBit(_h.Flags, (((x ^ (x << 1)) >> (bits - 1)) & 1) != 0, OF);
+                    _h.Flags = SetBit(_h.Flags, GetCF() != 0, CF);
+                    _h.CcMask &= ~(CF | OF);
                 }
                 if (y != 0)
                 {
@@ -617,9 +617,9 @@ public sealed partial class I386
                     uint res = Sext(bits, (x >> y) | (cf << (bits - y)) | (y != 1 ? x << (bits + 1 - y) : 0));
                     int cf1 = (int)((Sext(bits, x << (bits - y)) >> (bits - 1)) & 1);
                     int of1 = (int)(((res ^ (res << 1)) >> (bits - 1)) & 1);
-                    Flags = SetBit(Flags, cf1 != 0, CF);
-                    Flags = SetBit(Flags, of1 != 0, OF);
-                    _ccMask &= ~(CF | OF);
+                    _h.Flags = SetBit(_h.Flags, cf1 != 0, CF);
+                    _h.Flags = SetBit(_h.Flags, of1 != 0, OF);
+                    _h.CcMask &= ~(CF | OF);
                     WriteE(bits, res);
                 }
                 break;
@@ -633,11 +633,11 @@ public sealed partial class I386
                 int y = (int)(b & 0x1f);
                 if (y != 0)
                 {
-                    _ccDst = Sext(bits, x << y);
-                    _ccDst2 = AccShb && bits == 8 && (y == 16 || y == 24) ? x & 1   // X86_ACCFIX: a byte SHL by 16 / 24 leaves CF = the old bit 0 (other counts 9-31: 0; 386EX, SST D2.4)
+                    _h.CcDst = Sext(bits, x << y);
+                    _h.CcDst2 = AccShb && bits == 8 && (y == 16 || y == 24) ? x & 1   // X86_ACCFIX: a byte SHL by 16 / 24 leaves CF = the old bit 0 (other counts 9-31: 0; 386EX, SST D2.4)
                         : (x >> (bits - y)) & 1;
-                    _ccOp = (int)Cc.SHL; _ccMask = LOGIC;
-                    WriteE(bits, _ccDst);
+                    _h.CcOp = (int)Cc.SHL; _h.CcMask = LOGIC;
+                    WriteE(bits, _h.CcDst);
                 }
                 break;
             }
@@ -646,12 +646,12 @@ public sealed partial class I386
                 int y = (int)(b & 0x1f);
                 if (y != 0)
                 {
-                    _ccSrc1 = Sext(bits, (x >> y) << 1);   // OF = the result's bit (width-2), for every count (= the old MSB at count 1; 386EX hardware, SingleStepTests D2.5)
-                    _ccDst = Sext(bits, x >> y);
-                    _ccDst2 = AccShb && bits == 8 && (y == 16 || y == 24) ? (x >> 7) & 1   // X86_ACCFIX: a byte SHR by 16 / 24 leaves CF = the old bit 7 (SST D2.5)
+                    _h.CcSrc1 = Sext(bits, (x >> y) << 1);   // OF = the result's bit (width-2), for every count (= the old MSB at count 1; 386EX hardware, SingleStepTests D2.5)
+                    _h.CcDst = Sext(bits, x >> y);
+                    _h.CcDst2 = AccShb && bits == 8 && (y == 16 || y == 24) ? (x >> 7) & 1   // X86_ACCFIX: a byte SHR by 16 / 24 leaves CF = the old bit 7 (SST D2.5)
                         : (x >> (y - 1)) & 1;
-                    _ccOp = (int)Cc.SHR; _ccMask = LOGIC;
-                    WriteE(bits, _ccDst);
+                    _h.CcOp = (int)Cc.SHR; _h.CcMask = LOGIC;
+                    WriteE(bits, _h.CcDst);
                 }
                 break;
             }
@@ -661,10 +661,10 @@ public sealed partial class I386
                 int y = (int)(b & 0x1f);
                 if (y != 0)
                 {
-                    _ccDst = (uint)(sx >> y);
-                    _ccDst2 = (uint)((sx >> (y - 1)) & 1);
-                    _ccOp = (int)Cc.SAR; _ccMask = LOGIC;
-                    WriteE(bits, _ccDst);
+                    _h.CcDst = (uint)(sx >> y);
+                    _h.CcDst2 = (uint)((sx >> (y - 1)) & 1);
+                    _h.CcOp = (int)Cc.SAR; _h.CcMask = LOGIC;
+                    WriteE(bits, _h.CcDst);
                 }
                 break;
             }
@@ -701,22 +701,22 @@ public sealed partial class I386
         if (count == 0) return;
         if (left)
         {
-            _ccSrc1 = Sext(bits, x);
+            _h.CcSrc1 = Sext(bits, x);
             if (bits < count) { if (AccShd) x = y; else (x, y) = (y, x); count -= bits; }   // X86_ACCFIX: 16-bit count 17-31 shifts dst:src:src (386EX, SST 0FA4/0FA5)
-            _ccDst = Sext(bits, (x << count) | (y >> (bits - count)));
-            _ccDst2 = count == 1 ? Sext(bits, x) : Sext(bits, (x << (count - 1)) | (y >> (bits - (count - 1))));
-            _ccOp = (int)Cc.SHLD;
+            _h.CcDst = Sext(bits, (x << count) | (y >> (bits - count)));
+            _h.CcDst2 = count == 1 ? Sext(bits, x) : Sext(bits, (x << (count - 1)) | (y >> (bits - (count - 1))));
+            _h.CcOp = (int)Cc.SHLD;
         }
         else
         {
             if (bits < count) { if (AccShd) x = y; else (x, y) = (y, x); count -= bits; }   // X86_ACCFIX: src:src:dst (SST 0FAC/0FAD)
-            _ccSrc1 = Sext(bits, x);
-            _ccDst = Sext(bits, (x >> count) | (y << (bits - count)));
-            _ccDst2 = count == 1 ? Sext(bits, x) : Sext(bits, (x >> (count - 1)) | (y << (bits - (count - 1))));
-            _ccOp = (int)Cc.SHRD;
+            _h.CcSrc1 = Sext(bits, x);
+            _h.CcDst = Sext(bits, (x >> count) | (y << (bits - count)));
+            _h.CcDst2 = count == 1 ? Sext(bits, x) : Sext(bits, (x >> (count - 1)) | (y << (bits - (count - 1))));
+            _h.CcOp = (int)Cc.SHRD;
         }
-        _ccMask = LOGIC;
-        WriteE(bits, _ccDst);
+        _h.CcMask = LOGIC;
+        WriteE(bits, _h.CcDst);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -752,11 +752,11 @@ public sealed partial class I386
                 return true;
             case 3:
                 if (!TranslateE(bits, 3)) return false;
-                _ccSrc1 = Sext(bits, ReadE(bits));
-                _ccDst = Sext(bits, 0 - _ccSrc1);
-                _ccOp = (int)(bits == 8 ? Cc.NEG8 : bits == 16 ? Cc.NEG16 : Cc.NEG32);
-                _ccMask = ALL;
-                WriteE(bits, _ccDst);
+                _h.CcSrc1 = Sext(bits, ReadE(bits));
+                _h.CcDst = Sext(bits, 0 - _h.CcSrc1);
+                _h.CcOp = (int)(bits == 8 ? Cc.NEG8 : bits == 16 ? Cc.NEG16 : Cc.NEG32);
+                _h.CcMask = ALL;
+                WriteE(bits, _h.CcDst);
                 return true;
         }
         if (_mulCost != null) Cycle += _reg < 6 ? _mulCost[SizeIdx(bits)] : _divCost![SizeIdx(bits)];
@@ -766,21 +766,21 @@ public sealed partial class I386
         switch (_reg)
         {
             case 4: // MUL
-                if (bits == 8) { _ccSrc1 = L8(0); _ccSrc2 = v; _ccDst = Sext16(_ccSrc1 * _ccSrc2); _ccOp = (int)Cc.MUL8; _ccMask = ALL; S16(0, _ccDst); }
-                else if (bits == 16) { _ccSrc1 = L16(0); _ccSrc2 = v; _ccDst = _ccSrc1 * _ccSrc2; _ccOp = (int)Cc.MUL16; _ccMask = ALL; S16(0, _ccDst); S16(2, _ccDst >> 16); }
+                if (bits == 8) { _h.CcSrc1 = L8(0); _h.CcSrc2 = v; _h.CcDst = Sext16(_h.CcSrc1 * _h.CcSrc2); _h.CcOp = (int)Cc.MUL8; _h.CcMask = ALL; S16(0, _h.CcDst); }
+                else if (bits == 16) { _h.CcSrc1 = L16(0); _h.CcSrc2 = v; _h.CcDst = _h.CcSrc1 * _h.CcSrc2; _h.CcOp = (int)Cc.MUL16; _h.CcMask = ALL; S16(0, _h.CcDst); S16(2, _h.CcDst >> 16); }
                 else
                 {
-                    _ccSrc1 = R[0]; _ccSrc2 = v; ulong res = (ulong)_ccSrc1 * _ccSrc2;
-                    _ccDst = (uint)res; _ccDst2 = (uint)(res >> 32); _ccOp = (int)Cc.MUL32; _ccMask = ALL; R[0] = _ccDst; R[2] = _ccDst2;
+                    _h.CcSrc1 = Unsafe.Add(ref _h.R0, 0); _h.CcSrc2 = v; ulong res = (ulong)_h.CcSrc1 * _h.CcSrc2;
+                    _h.CcDst = (uint)res; _h.CcDst2 = (uint)(res >> 32); _h.CcOp = (int)Cc.MUL32; _h.CcMask = ALL; Unsafe.Add(ref _h.R0, 0) = _h.CcDst; Unsafe.Add(ref _h.R0, 2) = _h.CcDst2;
                 }
                 return true;
             case 5: // IMUL
-                if (bits == 8) { _ccSrc1 = Sext8(L8(0)); _ccSrc2 = Sext8(v); _ccDst = _ccSrc1 * _ccSrc2; _ccOp = (int)Cc.IMUL8; _ccMask = ALL; S16(0, _ccDst); }
-                else if (bits == 16) { _ccSrc1 = Sext16(L16(0)); _ccSrc2 = Sext16(v); _ccDst = _ccSrc1 * _ccSrc2; _ccOp = (int)Cc.IMUL16; _ccMask = ALL; S16(0, _ccDst); S16(2, _ccDst >> 16); }
+                if (bits == 8) { _h.CcSrc1 = Sext8(L8(0)); _h.CcSrc2 = Sext8(v); _h.CcDst = _h.CcSrc1 * _h.CcSrc2; _h.CcOp = (int)Cc.IMUL8; _h.CcMask = ALL; S16(0, _h.CcDst); }
+                else if (bits == 16) { _h.CcSrc1 = Sext16(L16(0)); _h.CcSrc2 = Sext16(v); _h.CcDst = _h.CcSrc1 * _h.CcSrc2; _h.CcOp = (int)Cc.IMUL16; _h.CcMask = ALL; S16(0, _h.CcDst); S16(2, _h.CcDst >> 16); }
                 else
                 {
-                    _ccSrc1 = R[0]; _ccSrc2 = v; long res = (long)(int)_ccSrc1 * (int)_ccSrc2;
-                    _ccDst = (uint)res; _ccDst2 = (uint)(res >> 32); _ccOp = (int)Cc.IMUL32; _ccMask = ALL; R[0] = _ccDst; R[2] = _ccDst2;
+                    _h.CcSrc1 = Unsafe.Add(ref _h.R0, 0); _h.CcSrc2 = v; long res = (long)(int)_h.CcSrc1 * (int)_h.CcSrc2;
+                    _h.CcDst = (uint)res; _h.CcDst2 = (uint)(res >> 32); _h.CcOp = (int)Cc.IMUL32; _h.CcMask = ALL; Unsafe.Add(ref _h.R0, 0) = _h.CcDst; Unsafe.Add(ref _h.R0, 2) = _h.CcDst2;
                 }
                 return true;
             case 6: // DIV
@@ -790,7 +790,7 @@ public sealed partial class I386
                     if (s2 == 0) return DivErr();
                     uint res = s1 / s2;
                     if (res > 0xff) return DivErr();
-                    if (s1 == 5 && s2 == 2) { _ccMask &= ~ZF; Flags |= ZF; } // tiny386: pass the Cyrix 5/2 test
+                    if (s1 == 5 && s2 == 2) { _h.CcMask &= ~ZF; _h.Flags |= ZF; } // tiny386: pass the Cyrix 5/2 test
                     S8(0, res); S8(4, s1 % s2);
                 }
                 else if (bits == 16)
@@ -799,16 +799,16 @@ public sealed partial class I386
                     if (s2 == 0) return DivErr();
                     uint res = s1 / s2;
                     if (res > 0xffff) return DivErr();
-                    if (s1 == 0x5555 && s2 == 2) { _ccMask &= ~ZF; Flags &= ~ZF; } // tiny386: pass the NexGen test
+                    if (s1 == 0x5555 && s2 == 2) { _h.CcMask &= ~ZF; _h.Flags &= ~ZF; } // tiny386: pass the NexGen test
                     S16(0, res); S16(2, s1 % s2);
                 }
                 else
                 {
-                    ulong s1 = ((ulong)R[2] << 32) | R[0], s2 = v;
+                    ulong s1 = ((ulong)Unsafe.Add(ref _h.R0, 2) << 32) | Unsafe.Add(ref _h.R0, 0), s2 = v;
                     if (s2 == 0) return DivErr();
                     ulong res = s1 / s2;
                     if (res > 0xffffffff) return DivErr();
-                    R[0] = (uint)res; R[2] = (uint)(s1 % s2);
+                    Unsafe.Add(ref _h.R0, 0) = (uint)res; Unsafe.Add(ref _h.R0, 2) = (uint)(s1 % s2);
                 }
                 return true;
             default: // IDIV
@@ -835,12 +835,12 @@ public sealed partial class I386
                 }
                 else
                 {
-                    long s1 = (long)(((ulong)R[2] << 32) | R[0]), s2 = (int)v;
+                    long s1 = (long)(((ulong)Unsafe.Add(ref _h.R0, 2) << 32) | Unsafe.Add(ref _h.R0, 0)), s2 = (int)v;
                     if (s2 == 0) return Throw0(EX_DE);
                     if (s1 == long.MinValue && s2 == -1) return Throw0(EX_DE);
                     long res = s1 / s2;
                     if (res > int.MaxValue || res < int.MinValue) return Throw0(EX_DE);
-                    R[0] = (uint)res; R[2] = (uint)(s1 % s2);
+                    Unsafe.Add(ref _h.R0, 0) = (uint)res; Unsafe.Add(ref _h.R0, 2) = (uint)(s1 % s2);
                 }
                 return true;
         }
@@ -848,11 +848,11 @@ public sealed partial class I386
 
     private void Imul2(int bits, int reg, uint a, uint b)
     {
-        _ccSrc1 = Sext(bits, a); _ccSrc2 = Sext(bits, b);
-        if (bits == 16) { _ccDst = _ccSrc1 * _ccSrc2; _ccOp = (int)Cc.IMUL16; }
-        else { long res = (long)(int)_ccSrc1 * (int)_ccSrc2; _ccDst = (uint)res; _ccDst2 = (uint)(res >> 32); _ccOp = (int)Cc.IMUL32; }
-        _ccMask = ALL;
-        SReg(bits, reg, _ccDst);
+        _h.CcSrc1 = Sext(bits, a); _h.CcSrc2 = Sext(bits, b);
+        if (bits == 16) { _h.CcDst = _h.CcSrc1 * _h.CcSrc2; _h.CcOp = (int)Cc.IMUL16; }
+        else { long res = (long)(int)_h.CcSrc1 * (int)_h.CcSrc2; _h.CcDst = (uint)res; _h.CcDst2 = (uint)(res >> 32); _h.CcOp = (int)Cc.IMUL32; }
+        _h.CcMask = ALL;
+        SReg(bits, reg, _h.CcDst);
     }
 
     // bit tests: op 0 BT 1 BTS 2 BTR 3 BTC
@@ -864,8 +864,8 @@ public sealed partial class I386
         if (op == 1) WriteE(bits, x | (1u << bb));
         else if (op == 2) WriteE(bits, x & ~(1u << bb));
         else if (op == 3) WriteE(bits, x ^ (1u << bb));
-        _ccMask &= ~CF;
-        Flags = SetBit(Flags, bit, CF);
+        _h.CcMask &= ~CF;
+        _h.Flags = SetBit(_h.Flags, bit, CF);
     }
 
     private bool BitOpEG(int op, int bits)
@@ -884,7 +884,7 @@ public sealed partial class I386
 
     private bool Push(int bits, uint val)
     {
-        uint sp = R[4], n = (uint)(bits / 8);
+        uint sp = Unsafe.Add(ref _h.R0, 4), n = (uint)(bits / 8);
         var m = new OptAddr();
         if (!Translate(ref m, 2, SEG_SS, (sp - n) & _spm, bits / 8)) return false;
         SetSp(sp - n, _spm);
@@ -894,7 +894,7 @@ public sealed partial class I386
 
     private bool PushSeg(int seg)
     {
-        uint sp = R[4], n = _opsz16 ? 2u : 4u;
+        uint sp = Unsafe.Add(ref _h.R0, 4), n = _opsz16 ? 2u : 4u;
         var m = new OptAddr();
         if (!Translate(ref m, 2, SEG_SS, (sp - n) & _spm, 2)) return false;
         SetSp(sp - n, _spm);
@@ -925,7 +925,7 @@ public sealed partial class I386
 
     private bool PopSeg(int seg)
     {
-        uint sp = R[4], n = _opsz16 ? 2u : 4u;
+        uint sp = Unsafe.Add(ref _h.R0, 4), n = _opsz16 ? 2u : 4u;
         var m = new OptAddr();
         if (!Translate(ref m, 1, SEG_SS, sp & _spm, 2)) return false;
         if (!LoadSegChecked(seg, Load16(ref m))) return false;
@@ -935,7 +935,7 @@ public sealed partial class I386
 
     private bool PopReg(int bits, int reg)
     {
-        uint sp = R[4];
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         var m = new OptAddr();
         if (!Translate(ref m, 1, SEG_SS, sp & _spm, bits / 8)) return false;
         uint v = Load(bits, ref m);
@@ -952,7 +952,7 @@ public sealed partial class I386
         _mod = (int)(modrm >> 6); _rm = (int)(modrm & 7);
         if (AccUd && ((modrm >> 3) & 7) != 0 && !_old) { Throw0(EX_UD); return false; }   // X86_ACCFIX: 8F /1-7: #UD on the 386 (SST 8F)
         if (_mod != 3) Cycle += _memCost;
-        uint sp = R[4];
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         if (!Translate(ref m1, 1, SEG_SS, sp & _spm, bits / 8)) return false;
         uint src = Load(bits, ref m1);
         SetSp(sp + (uint)(bits / 8), _spm);
@@ -968,7 +968,7 @@ public sealed partial class I386
     private bool Pusha()
     {
         int bits = V; uint n = (uint)(bits / 8);
-        uint sp = R[4];
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         Span<OptAddr> m = stackalloc OptAddr[8];
         for (int i = 0; i < 8; i++) if (!Translate(ref m[i], 2, SEG_SS, (sp - n * (uint)(i + 1)) & _spm, bits / 8)) return false;
         for (int i = 0; i < 8; i++) Store(bits, ref m[i], i == 4 ? sp : LReg(bits, i));
@@ -979,68 +979,68 @@ public sealed partial class I386
     private bool Popa()
     {
         int bits = V; uint n = (uint)(bits / 8);
-        uint sp = R[4];
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         Span<OptAddr> m = stackalloc OptAddr[8];
         for (int i = 0; i < 8; i++) { if (i == 3) continue; if (!Translate(ref m[i], 1, SEG_SS, (sp + n * (uint)i) & _spm, bits / 8)) return false; }
         for (int i = 0; i < 8; i++) { if (i == 3) continue; SReg(bits, 7 - i, Load(bits, ref m[i])); }
         SetSp(sp + n * 8, _spm);
         // POPAD on a 16-bit stack: a 386 puts the high word of the ESP image it skips into ESP's high word (SingleStepTests 80386 66 61)
-        if (bits == 32 && _spm == 0xffff && Translate(ref m[3], 1, SEG_SS, (sp + 12) & _spm, 4)) R[4] = (Load(32, ref m[3]) & 0xffff0000) | (R[4] & 0xffff);
+        if (bits == 32 && _spm == 0xffff && Translate(ref m[3], 1, SEG_SS, (sp + 12) & _spm, 4)) Unsafe.Add(ref _h.R0, 4) = (Load(32, ref m[3]) & 0xffff0000) | (Unsafe.Add(ref _h.R0, 4) & 0xffff);
         return true;
     }
 
     private bool PushF()
     {
-        if ((Flags & VM) != 0 && GetIOPL() < 3) return Throw(EX_GP, 0);
-        uint sp = R[4];
+        if ((_h.Flags & VM) != 0 && GetIOPL() < 3) return Throw(EX_GP, 0);
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         if (_opsz16)
         {
             if (!Translate(ref _meml, 2, SEG_SS, (sp - 2) & _spm, 2)) return false;
-            RefreshFlags(); _ccMask = 0;
+            RefreshFlags(); _h.CcMask = 0;
             SetSp(sp - 2, _spm);
-            Store16(ref _meml, _is8086 ? Flags | 0xf000 : Flags);   // the 8086 / 8088 read FLAGS bits 12-15 as 1 (CPU detection tests them)
+            Store16(ref _meml, _is8086 ? _h.Flags | 0xf000 : _h.Flags);   // the 8086 / 8088 read FLAGS bits 12-15 as 1 (CPU detection tests them)
         }
         else
         {
             if (!Translate(ref _meml, 2, SEG_SS, (sp - 4) & _spm, 4)) return false;
-            RefreshFlags(); _ccMask = 0;
+            RefreshFlags(); _h.CcMask = 0;
             SetSp(sp - 4, _spm);
-            Store32(ref _meml, Flags & ~(RF | VM));
+            Store32(ref _meml, _h.Flags & ~(RF | VM));
         }
         return true;
     }
 
     private int PopF()
     {
-        if ((Flags & VM) != 0 && GetIOPL() < 3) return K(Throw(EX_GP, 0));
+        if ((_h.Flags & VM) != 0 && GetIOPL() < 3) return K(Throw(EX_GP, 0));
         uint mask = VM;
         if ((Cr0 & 1) != 0)
         {
             if (Cpl > 0) mask |= IOPL;
             if (GetIOPL() < Cpl) mask |= IF;
         }
-        uint sp = R[4];
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         if (_opsz16)
         {
             if (!Translate(ref _meml, 1, SEG_SS, sp & _spm, 2)) return FAIL;
             SetSp(sp + 2, _spm);
-            Flags = (Flags & (0xffff0000 | mask)) | (Load16(ref _meml) & ~mask);
+            _h.Flags = (_h.Flags & (0xffff0000 | mask)) | (Load16(ref _meml) & ~mask);
         }
         else
         {
             if (!Translate(ref _meml, 1, SEG_SS, sp & _spm, 4)) return FAIL;
             SetSp(sp + 4, _spm);
-            Flags = (Flags & mask) | (Load32(ref _meml) & ~mask);
+            _h.Flags = (_h.Flags & mask) | (Load32(ref _meml) & ~mask);
         }
-        Flags &= FlagsMask; Flags |= 2;
-        _ccMask = 0;
-        return (Intr && (Flags & IF) != 0) || _strict ? END : OK;
+        _h.Flags &= FlagsMask; _h.Flags |= 2;
+        _h.CcMask = 0;
+        return (Intr && (_h.Flags & IF) != 0) || _strict ? END : OK;
     }
 
     private bool Enter(uint allocsz, int level)
     {
         level %= 32;
-        uint sp = R[4];
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         var m = new OptAddr();
         // a 386 write-checks the new top of stack (ESP after the frame and the locals) before it changes anything (test386 POST 1Ah:
         // enter 1,0 with the locals' byte on a supervisor page from ring 3 = #PF)
@@ -1063,8 +1063,8 @@ public sealed partial class I386
             {
                 if (!Translate(ref m, 2, SEG_SS, (sp - 4) & _spm, 4)) return false;
                 SetSp(sp - 4 - allocsz, _spm);
-                Store32(ref m, R[5]);
-                R[5] = (sp & ~_spm) | ((sp - 4) & _spm);   // (a 16-bit stack keeps ESP's high word: test386 POST 1Ah)
+                Store32(ref m, Unsafe.Add(ref _h.R0, 5));
+                Unsafe.Add(ref _h.R0, 5) = (sp & ~_spm) | ((sp - 4) & _spm);   // (a 16-bit stack keeps ESP's high word: test386 POST 1Ah)
             }
             return true;
         }
@@ -1074,10 +1074,10 @@ public sealed partial class I386
         int sz = (int)d;
         var mr = new OptAddr();
         if (!Translate(ref m, 2, SEG_SS, (sp - d) & _spm, sz)) return false;
-        if (_opsz16) Store16(ref m, L16(5)); else Store32(ref m, R[5]);
+        if (_opsz16) Store16(ref m, L16(5)); else Store32(ref m, Unsafe.Add(ref _h.R0, 5));
         sp -= d;
-        uint frame = (R[4] & ~_spm) | (sp & _spm);
-        uint bp = R[5];
+        uint frame = (Unsafe.Add(ref _h.R0, 4) & ~_spm) | (sp & _spm);
+        uint bp = Unsafe.Add(ref _h.R0, 5);
         for (int i = 1; i < level; i++)
         {
             bp = _spm == 0xffff ? (bp & 0xffff0000) | ((bp - d) & 0xffff) : bp - d;
@@ -1091,13 +1091,13 @@ public sealed partial class I386
         if (_opsz16) Store16(ref m, frame); else Store32(ref m, frame);
         sp -= d;
         SetSp(sp - allocsz, _spm);
-        if (_opsz16) S16(5, frame); else R[5] = frame;
+        if (_opsz16) S16(5, frame); else Unsafe.Add(ref _h.R0, 5) = frame;
         return true;
     }
 
     private bool Leave()
     {
-        uint sp = R[5];
+        uint sp = Unsafe.Add(ref _h.R0, 5);
         if (_opsz16)
         {
             if (!Translate(ref _meml, 1, SEG_SS, sp & _spm, 2)) return false;
@@ -1106,14 +1106,14 @@ public sealed partial class I386
         else
         {
             if (!Translate(ref _meml, 1, SEG_SS, sp & _spm, 4)) return false;
-            SetSp(sp + 4, _spm); R[5] = Load32(ref _meml);
+            SetSp(sp + 4, _spm); Unsafe.Add(ref _h.R0, 5) = Load32(ref _meml);
         }
         return true;
     }
 
     private bool Ret(uint imm)
     {
-        uint sp = R[4];
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         if (_opsz16)
         {
             if (!Translate(ref _meml, 1, SEG_SS, sp & _spm, 2)) return false;
@@ -1141,7 +1141,7 @@ public sealed partial class I386
 
     private bool JmpFar(uint addr, uint seg)
     {
-        if ((Cr0 & 1) != 0 && (Flags & VM) == 0) return PmCall(_opsz16, addr, seg, true);
+        if ((Cr0 & 1) != 0 && (_h.Flags & VM) == 0) return PmCall(_opsz16, addr, seg, true);
         if (!SetSeg(SEG_CS, seg)) return false;
         NextIp = addr;
         return true;
@@ -1149,9 +1149,9 @@ public sealed partial class I386
 
     private bool CallFar(uint addr, uint seg)
     {
-        if ((Cr0 & 1) != 0 && (Flags & VM) == 0) return PmCall(_opsz16, addr, seg, false);
+        if ((Cr0 & 1) != 0 && (_h.Flags & VM) == 0) return PmCall(_opsz16, addr, seg, false);
         var m1 = new OptAddr(); var m2 = new OptAddr();
-        uint sp = R[4];
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         if (_opsz16)
         {
             if (!Translate(ref m1, 2, SEG_SS, (sp - 2) & _spm, 2) || !Translate(ref m2, 2, SEG_SS, (sp - 4) & _spm, 2)) return false;
@@ -1169,9 +1169,9 @@ public sealed partial class I386
 
     private bool RetFar(uint imm)
     {
-        if ((Cr0 & 1) != 0 && (Flags & VM) == 0) return PmRet(_opsz16, (int)imm, false);
+        if ((Cr0 & 1) != 0 && (_h.Flags & VM) == 0) return PmRet(_opsz16, (int)imm, false);
         var m1 = new OptAddr(); var m2 = new OptAddr();
-        uint sp = R[4];
+        uint sp = Unsafe.Add(ref _h.R0, 4);
         int n = _opsz16 ? 2 : 4;
         if (!Translate(ref m1, 1, SEG_SS, sp & _spm, n)) return false;
         uint newip = Load(n * 8, ref m1);
@@ -1186,14 +1186,14 @@ public sealed partial class I386
 
     private int Iret()
     {
-        if ((Cr0 & 1) != 0 && ((Flags & VM) == 0 || GetIOPL() < 3))
+        if ((Cr0 & 1) != 0 && ((_h.Flags & VM) == 0 || GetIOPL() < 3))
         {
             if (!PmRet(_opsz16, 0, true)) return FAIL;
         }
         else
         {
             var m1 = new OptAddr(); var m2 = new OptAddr(); var m3 = new OptAddr();
-            uint sp = R[4];
+            uint sp = Unsafe.Add(ref _h.R0, 4);
             int n = _opsz16 ? 2 : 4;   // tiny386 aborts on a real-mode IRETD; done here the 386 way
             if (!Translate(ref m1, 1, SEG_SS, sp & _spm, n)) return FAIL;
             uint newip = Load(n * 8, ref m1);
@@ -1201,30 +1201,30 @@ public sealed partial class I386
             uint newcs = Load(n * 8, ref m2) & 0xffff;
             if (!Translate(ref m3, 1, SEG_SS, (sp + (uint)(2 * n)) & _spm, n)) return FAIL;
             if (newip > SegLimit[SEG_CS]) { Throw(EX_GP, 0); return FAIL; }   // (SingleStepTests 66 CF)
-            uint oldflags = Flags;
+            uint oldflags = _h.Flags;
             uint nf = Load(n * 8, ref m3);
             if (n == 2)
             {
-                if ((Flags & VM) != 0) Flags = (Flags & (0xffff0000 | IOPL)) | (nf & ~IOPL);
-                else Flags = (Flags & 0xffff0000) | nf;
+                if ((_h.Flags & VM) != 0) _h.Flags = (_h.Flags & (0xffff0000 | IOPL)) | (nf & ~IOPL);
+                else _h.Flags = (_h.Flags & 0xffff0000) | nf;
             }
             else
             {
-                if ((Flags & VM) != 0) Flags = (Flags & (0xffff0000 | IOPL)) | (nf & 0xffff & ~IOPL);
-                else Flags = (Flags & (VM | 0x80000 | 0x100000)) | (nf & ~(VM | 0x80000 | 0x100000));
+                if ((_h.Flags & VM) != 0) _h.Flags = (_h.Flags & (0xffff0000 | IOPL)) | (nf & 0xffff & ~IOPL);
+                else _h.Flags = (_h.Flags & (VM | 0x80000 | 0x100000)) | (nf & ~(VM | 0x80000 | 0x100000));
             }
-            Flags &= FlagsMask; Flags |= 2;
-            if (!SetSeg(SEG_CS, newcs)) { Flags = oldflags; return FAIL; }
-            _ccMask = 0;
+            _h.Flags &= FlagsMask; _h.Flags |= 2;
+            if (!SetSeg(SEG_CS, newcs)) { _h.Flags = oldflags; return FAIL; }
+            _h.CcMask = 0;
             SetSp(sp + (uint)(3 * n), _spm);
             NextIp = newip;
         }
-        return (Intr && (Flags & IF) != 0) || _strict ? END : OK;
+        return (Intr && (_h.Flags & IF) != 0) || _strict ? END : OK;
     }
 
     private bool Int(uint no)
     {
-        if ((Flags & VM) != 0 && GetIOPL() < 3) return Throw(EX_GP, 0);
+        if ((_h.Flags & VM) != 0 && GetIOPL() < 3) return Throw(EX_GP, 0);
         uint oldip = Ip;
         Debug?.Int(this, (int)no, 0, 0);
         Ip = NextIp;
@@ -1252,7 +1252,7 @@ public sealed partial class I386
 
     // ================= string instructions =================
 
-    private int Dir(int bits) => (Flags & DF) != 0 ? -bits / 8 : bits / 8;
+    private int Dir(int bits) => (_h.Flags & DF) != 0 ? -bits / 8 : bits / 8;
     private void Adv(int reg, int dir) => SReg(A, reg, (uint)((int)LReg(A, reg) + dir));
     private bool CxNonZero() => LReg(A, 1) != 0;
     private void CxDec() => SReg(A, 1, LReg(A, 1) - 1);
@@ -1385,7 +1385,7 @@ public sealed partial class I386
         uint it = 0;
         while (_rep == 0 || CxNonZero())
         {
-            if (_rep != 0 && (Flags & DF) == 0 && MovsChunk(n, ref it)) continue;
+            if (_rep != 0 && (_h.Flags & DF) == 0 && MovsChunk(n, ref it)) continue;
             it++;
             if (!Translate(ref ms, 1, _curSeg, LReg(A, 6), n)) { RepCharge(RepMovs, it); return false; }
             uint v = Load(bits, ref ms);
@@ -1402,12 +1402,12 @@ public sealed partial class I386
     private bool Stos(int bits)
     {
         int dir = Dir(bits), n = bits / 8;
-        uint ax = R[0];
+        uint ax = Unsafe.Add(ref _h.R0, 0);
         var md = new OptAddr();
         uint it = 0;
         while (_rep == 0 || CxNonZero())
         {
-            if (_rep != 0 && (Flags & DF) == 0 && StosChunk(n, ax, ref it)) continue;
+            if (_rep != 0 && (_h.Flags & DF) == 0 && StosChunk(n, ax, ref it)) continue;
             it++;
             if (!Translate(ref md, 2, SEG_ES, LReg(A, 7), n)) { RepCharge(RepStos, it); return false; }
             Store(bits, ref md, ax);
@@ -1446,7 +1446,7 @@ public sealed partial class I386
         uint it = 0;
         while (_rep == 0 || CxNonZero())
         {
-            if (_rep != 0 && (Flags & DF) == 0) { int c = CmpChunk(bits, true, ax0, ref it); if (c == 2) break; if (c == 1) continue; }
+            if (_rep != 0 && (_h.Flags & DF) == 0) { int c = CmpChunk(bits, true, ax0, ref it); if (c == 2) break; if (c == 1) continue; }
             it++;
             if (!Translate(ref md, 1, SEG_ES, LReg(A, 7), n)) { RepCharge(RepScas, it); return false; }
             uint ax = Load(bits, ref md);
@@ -1469,7 +1469,7 @@ public sealed partial class I386
         uint it = 0;
         while (_rep == 0 || CxNonZero())
         {
-            if (_rep != 0 && (Flags & DF) == 0) { int c = CmpChunk(bits, false, 0, ref it); if (c == 2) break; if (c == 1) continue; }
+            if (_rep != 0 && (_h.Flags & DF) == 0) { int c = CmpChunk(bits, false, 0, ref it); if (c == 2) break; if (c == 1) continue; }
             it++;
             if (!Translate(ref ms, 1, _curSeg, LReg(A, 6), n)) { RepCharge(RepCmps, it); return false; }
             uint ax0 = Load(bits, ref ms);
@@ -1549,36 +1549,36 @@ public sealed partial class I386
     private void Daa()
     {
         uint al = L8(0); int cf = GetCF();
-        Flags &= ~CF;
-        if ((al & 0xf) > 9 || GetAF() != 0) { S8(0, al + 6); if (cf != 0 || al > 0xff - 6) Flags |= CF; Flags |= AF; }
-        else Flags &= ~AF;
-        if (al > 0x99 || cf != 0) { S8(0, L8(0) + 0x60); Flags |= CF; }
-        _ccDst = Sext8(L8(0)); _ccMask = ZF | SF | PF;
+        _h.Flags &= ~CF;
+        if ((al & 0xf) > 9 || GetAF() != 0) { S8(0, al + 6); if (cf != 0 || al > 0xff - 6) _h.Flags |= CF; _h.Flags |= AF; }
+        else _h.Flags &= ~AF;
+        if (al > 0x99 || cf != 0) { S8(0, L8(0) + 0x60); _h.Flags |= CF; }
+        _h.CcDst = Sext8(L8(0)); _h.CcMask = ZF | SF | PF;
     }
 
     private void Das()
     {
         uint al = L8(0); int cf = GetCF();
-        Flags &= ~CF;
-        if ((al & 0xf) > 9 || GetAF() != 0) { S8(0, al - 6); if (cf != 0 || al < 6) Flags |= CF; Flags |= AF; }
-        else Flags &= ~AF;
-        if (al > 0x99 || cf != 0) { S8(0, L8(0) - 0x60); Flags |= CF; }
-        _ccDst = Sext8(L8(0)); _ccMask = ZF | SF | PF;
+        _h.Flags &= ~CF;
+        if ((al & 0xf) > 9 || GetAF() != 0) { S8(0, al - 6); if (cf != 0 || al < 6) _h.Flags |= CF; _h.Flags |= AF; }
+        else _h.Flags &= ~AF;
+        if (al > 0x99 || cf != 0) { S8(0, L8(0) - 0x60); _h.Flags |= CF; }
+        _h.CcDst = Sext8(L8(0)); _h.CcMask = ZF | SF | PF;
     }
 
     private void Aaa()
     {
-        if ((L8(0) & 0xf) > 9 || GetAF() != 0) { S16(0, L16(0) + 0x106); Flags |= AF | CF; }
-        else Flags &= ~(AF | CF);
-        _ccMask = ZF | SF | PF;
+        if ((L8(0) & 0xf) > 9 || GetAF() != 0) { S16(0, L16(0) + 0x106); _h.Flags |= AF | CF; }
+        else _h.Flags &= ~(AF | CF);
+        _h.CcMask = ZF | SF | PF;
         S8(0, L8(0) & 0xf);
     }
 
     private void Aas()
     {
-        if ((L8(0) & 0xf) > 9 || GetAF() != 0) { S16(0, L16(0) - 6); S8(4, L8(4) - 1); Flags |= AF | CF; }
-        else Flags &= ~(AF | CF);
-        _ccMask = ZF | SF | PF;
+        if ((L8(0) & 0xf) > 9 || GetAF() != 0) { S16(0, L16(0) - 6); S8(4, L8(4) - 1); _h.Flags |= AF | CF; }
+        else _h.Flags &= ~(AF | CF);
+        _h.CcMask = ZF | SF | PF;
         S8(0, L8(0) & 0xf);
     }
 
@@ -1637,12 +1637,12 @@ public sealed partial class I386
             case 0x63: // ARPL Ew, Gw
             {
                 if (!DecodeModrm()) return FAIL;
-                if ((Cr0 & 1) == 0 || (Flags & VM) != 0) return K(Throw0(EX_UD));
+                if ((Cr0 & 1) == 0 || (_h.Flags & VM) != 0) return K(Throw0(EX_UD));
                 if (!TranslateE(16, 0)) return FAIL;
                 uint dst = ReadE(16), src = L16(_reg);
-                if ((dst & 3) < (src & 3)) { Flags |= ZF; WriteE(16, (dst & ~3u) | (src & 3)); }
-                else Flags &= ~ZF;
-                _ccMask &= ~ZF;
+                if ((dst & 3) < (src & 3)) { _h.Flags |= ZF; WriteE(16, (dst & ~3u) | (src & 3)); }
+                else _h.Flags &= ~ZF;
+                _h.CcMask &= ~ZF;
                 return OK;
             }
             case 0x68: if (!Fetch(V, out imm)) return FAIL; return K(Push(V, imm));
@@ -1722,8 +1722,8 @@ public sealed partial class I386
                 uint tmp = LReg(bits, reg); SReg(bits, reg, LReg(bits, 0)); SReg(bits, 0, tmp);
                 return OK;
             }
-            case 0x98: if (_opsz16) S16(0, Sext8(L8(0))); else R[0] = Sext16(L16(0)); return OK;
-            case 0x99: if (_opsz16) S16(2, 0u - (Sext16(L16(0)) >> 31)); else R[2] = 0u - (R[0] >> 31); return OK;
+            case 0x98: if (_opsz16) S16(0, Sext8(L8(0))); else Unsafe.Add(ref _h.R0, 0) = Sext16(L16(0)); return OK;
+            case 0x99: if (_opsz16) S16(2, 0u - (Sext16(L16(0)) >> 31)); else Unsafe.Add(ref _h.R0, 2) = 0u - (Unsafe.Add(ref _h.R0, 0) >> 31); return OK;
             case 0x9a:
                 if (!Fetch(V, out imm) || !Fetch16(out imm2)) return FAIL;
                 return K(CallFar(imm, imm2));
@@ -1731,11 +1731,11 @@ public sealed partial class I386
             case 0x9c: return K(PushF());
             case 0x9d: return PopF();
             case 0x9e: // SAHF
-                _ccMask &= OF;
-                Flags = (Flags & 0xffffff00) | L8(4);
-                Flags &= FlagsMask; Flags |= 2;
+                _h.CcMask &= OF;
+                _h.Flags = (_h.Flags & 0xffffff00) | L8(4);
+                _h.Flags &= FlagsMask; _h.Flags |= 2;
                 return OK;
-            case 0x9f: RefreshFlags(); _ccMask = 0; S8(4, Flags); return OK;
+            case 0x9f: RefreshFlags(); _h.CcMask = 0; S8(4, _h.Flags); return OK;
 
             case 0xa0: case 0xa1: case 0xa2: case 0xa3:
             {
@@ -1807,8 +1807,8 @@ public sealed partial class I386
                 if (imm == 0) return K(Throw0(EX_DE));
                 uint al = L8(0), res = al % imm;
                 S8(4, al / imm); S8(0, res);
-                Flags &= ~(OF | AF | CF);
-                _ccDst = Sext8(res); _ccMask = ZF | SF | PF;
+                _h.Flags &= ~(OF | AF | CF);
+                _h.CcDst = Sext8(res); _h.CcMask = ZF | SF | PF;
                 return OK;
             }
             case 0xd5: // AAD
@@ -1816,15 +1816,15 @@ public sealed partial class I386
                 if (!Fetch8(out imm)) return FAIL;
                 uint res = (L8(0) + L8(4) * imm) & 0xff;
                 S8(0, res); S8(4, 0);
-                Flags &= ~(OF | AF | CF);
-                _ccDst = Sext8(res); _ccMask = ZF | SF | PF;
+                _h.Flags &= ~(OF | AF | CF);
+                _h.CcDst = Sext8(res); _h.CcMask = ZF | SF | PF;
                 return OK;
             }
             case 0xd6: S8(0, GetCF() != 0 ? 0xffu : 0u); return OK;
             case 0xd7: // XLAT
             {
                 if (_curSeg == -1) _curSeg = SEG_DS;
-                uint a = _adsz16 ? (L16(3) + L8(0)) & 0xffff : R[3] + L8(0);
+                uint a = _adsz16 ? (L16(3) + L8(0)) & 0xffff : Unsafe.Add(ref _h.R0, 3) + L8(0);
                 if (!Translate(ref _meml, 1, _curSeg, a, 1)) return FAIL;
                 S8(0, Load8(ref _meml));
                 return OK;
@@ -1858,19 +1858,19 @@ public sealed partial class I386
 
             case 0xf1: if (_strict) return Icebp(); return K(Throw0(EX_UD));
             case 0xf4: if (Cpl != 0) return K(Throw(EX_GP, 0)); Halt = true; return END;
-            case 0xf5: { int cf = GetCF(); _ccMask &= ~CF; Flags = SetBit(Flags, cf == 0, CF); return OK; }
+            case 0xf5: { int cf = GetCF(); _h.CcMask &= ~CF; _h.Flags = SetBit(_h.Flags, cf == 0, CF); return OK; }
             case 0xf6: return K(Grp3(8));
             case 0xf7: return K(Grp3(V));
-            case 0xf8: _ccMask &= ~CF; Flags &= ~CF; return OK;
-            case 0xf9: _ccMask &= ~CF; Flags |= CF; return OK;
-            case 0xfa: if (GetIOPL() < Cpl) return K(Throw(EX_GP, 0)); Flags &= ~IF; return OK;
+            case 0xf8: _h.CcMask &= ~CF; _h.Flags &= ~CF; return OK;
+            case 0xf9: _h.CcMask &= ~CF; _h.Flags |= CF; return OK;
+            case 0xfa: if (GetIOPL() < Cpl) return K(Throw(EX_GP, 0)); _h.Flags &= ~IF; return OK;
             case 0xfb:
                 if (GetIOPL() < Cpl) return K(Throw(EX_GP, 0));
-                Flags |= IF;
+                _h.Flags |= IF;
                 if (Intr || _steps < 2) _steps = 2;   // interrupts open after the next instruction
                 return OK;
-            case 0xfc: Flags &= ~DF; return OK;
-            case 0xfd: Flags |= DF; return OK;
+            case 0xfc: _h.Flags &= ~DF; return OK;
+            case 0xfd: _h.Flags |= DF; return OK;
             case 0xfe:
                 if (!DecodeModrm()) return FAIL;
                 if (_reg > 1) return K(Throw0(EX_UD));
@@ -1946,8 +1946,8 @@ public sealed partial class I386
                 if (!DecodeE(16, 1)) return FAIL;
                 uint sel = ReadE(16);
                 if (!LarLsl(sel, b1 == 0x02, out uint res, out bool zf)) return FAIL;
-                if (zf) { SReg(V, _reg, res); Flags |= ZF; } else Flags &= ~ZF;
-                _ccMask &= ~ZF;
+                if (zf) { SReg(V, _reg, res); _h.Flags |= ZF; } else _h.Flags &= ~ZF;
+                _h.CcMask &= ~ZF;
                 return OK;
             }
             case 0x06: Cr0 &= ~(1u << 3); return OK;   // CLTS
@@ -1959,10 +1959,10 @@ public sealed partial class I386
                 int reg = (int)((modrm >> 3) & 7), rm = (int)(modrm & 7);
                 switch (reg)
                 {
-                    case 0: R[rm] = Cr0; break;
-                    case 2: R[rm] = Cr2; break;
-                    case 3: R[rm] = Cr3; break;
-                    case 4: if (!_legacy && !_has586) return K(Throw0(EX_UD)); R[rm] = _legacy ? 0 : Cr4; break;
+                    case 0: Unsafe.Add(ref _h.R0, rm) = Cr0; break;
+                    case 2: Unsafe.Add(ref _h.R0, rm) = Cr2; break;
+                    case 3: Unsafe.Add(ref _h.R0, rm) = Cr3; break;
+                    case 4: if (!_legacy && !_has586) return K(Throw0(EX_UD)); Unsafe.Add(ref _h.R0, rm) = _legacy ? 0 : Cr4; break;
                     default: return K(Throw0(EX_UD));
                 }
                 return OK;
@@ -1975,22 +1975,22 @@ public sealed partial class I386
                 switch (reg)
                 {
                     case 0:
-                        uint nc = R[rm];
+                        uint nc = Unsafe.Add(ref _h.R0, rm);
                         if (_strict && (nc & 0x80000001) == 0x80000000 && !Mut("no_pgpe")) return K(Throw(EX_GP, 0));   // PG without PE
                         if (_hasFpu) nc |= 0x10;   // ET is hardwired on a chip with its FPU
                         if (((nc ^ Cr0) & (CR0_PG | CR0_WP | 1)) != 0) TlbClear();
                         Cr0Log?.Invoke(Cr0, nc);
                         Cr0 = nc;
                         break;
-                    case 2: Cr2 = R[rm]; break;
-                    case 3: Cr3 = R[rm]; TlbClear(); break;
-                    case 4: if (!_legacy) { if (!_has586) return K(Throw0(EX_UD)); if (!WriteCr4(R[rm])) return FAIL; } break;
+                    case 2: Cr2 = Unsafe.Add(ref _h.R0, rm); break;
+                    case 3: Cr3 = Unsafe.Add(ref _h.R0, rm); TlbClear(); break;
+                    case 4: if (!_legacy) { if (!_has586) return K(Throw0(EX_UD)); if (!WriteCr4(Unsafe.Add(ref _h.R0, rm))) return FAIL; } break;
                     default: return K(Throw0(EX_UD));
                 }
                 return OK;
             }
-            case 0x21: { if (_strict) return MovDrStrict(false); if (!Fetch8(out uint modrm)) return FAIL; R[(int)(modrm & 7)] = Dr[(modrm >> 3) & 7]; return OK; }
-            case 0x23: { if (_strict) return MovDrStrict(true); if (!Fetch8(out uint modrm)) return FAIL; Dr[(modrm >> 3) & 7] = R[(int)(modrm & 7)]; return OK; }
+            case 0x21: { if (_strict) return MovDrStrict(false); if (!Fetch8(out uint modrm)) return FAIL; Unsafe.Add(ref _h.R0, (int)(modrm & 7)) = Dr[(modrm >> 3) & 7]; return OK; }
+            case 0x23: { if (_strict) return MovDrStrict(true); if (!Fetch8(out uint modrm)) return FAIL; Dr[(modrm >> 3) & 7] = Unsafe.Add(ref _h.R0, (int)(modrm & 7)); return OK; }
             case 0x24: case 0x26: return K(Fetch8(out _));
             case 0x31: return Rdtsc(); // RDTSC: legacy = the instruction count (deterministic; tiny386 reads the host clock), a model = its clock
             case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: case 0x48: case 0x49: case 0x4a: case 0x4b: case 0x4c: case 0x4d: case 0x4e: case 0x4f: // CMOVcc (P6)
@@ -2038,7 +2038,7 @@ public sealed partial class I386
                 if (!DecodeE(bits, 3)) return FAIL;
                 uint e = ReadE(bits);
                 SetSub(bits, e, LReg(bits, 0));
-                if (_ccDst == 0) WriteE(bits, LReg(bits, _reg)); else SReg(bits, 0, _ccSrc1);
+                if (_h.CcDst == 0) WriteE(bits, LReg(bits, _reg)); else SReg(bits, 0, _h.CcSrc1);
                 return OK;
             }
             case 0xb2: case 0xb4: case 0xb5:
@@ -2071,11 +2071,11 @@ public sealed partial class I386
                 int bits = V;
                 if (!DecodeE(bits, 1)) return FAIL;
                 uint src = ReadE(bits);
-                _ccMask = 0;
-                if (src == 0) Flags |= ZF;
+                _h.CcMask = 0;
+                if (src == 0) _h.Flags |= ZF;
                 else
                 {
-                    Flags &= ~ZF;
+                    _h.Flags &= ~ZF;
                     SReg(bits, _reg, b1 == 0xbc ? (uint)BitOperations.TrailingZeroCount(src) : (uint)(31 - BitOperations.LeadingZeroCount(src)));
                 }
                 return OK;
@@ -2085,10 +2085,10 @@ public sealed partial class I386
                 int bits = b1 == 0xc0 ? 8 : V;
                 if (!DecodeE(bits, 3)) return FAIL;
                 uint dst = ReadE(bits);
-                _ccSrc1 = Sext(bits, dst); _ccSrc2 = Sext(bits, LReg(bits, _reg));
-                _ccDst = Sext(bits, _ccSrc1 + _ccSrc2); _ccOp = (int)Cc.ADD; _ccMask = ALL;
+                _h.CcSrc1 = Sext(bits, dst); _h.CcSrc2 = Sext(bits, LReg(bits, _reg));
+                _h.CcDst = Sext(bits, _h.CcSrc1 + _h.CcSrc2); _h.CcOp = (int)Cc.ADD; _h.CcMask = ALL;
                 SReg(bits, _reg, dst);
-                WriteE(bits, _ccDst);
+                WriteE(bits, _h.CcDst);
                 return OK;
             }
             case 0xc7: // group 9: CMPXCHG8B
@@ -2098,15 +2098,15 @@ public sealed partial class I386
                 var m1 = new OptAddr(); var m2 = new OptAddr();
                 if (!Translate(ref m1, 3, _curSeg, _addr, 4) || !Translate(ref m2, 3, _curSeg, _addr + 4, 4)) return FAIL;
                 uint lo = Load32(ref m1), hi = Load32(ref m2);
-                if (R[0] == lo && R[2] == hi) { Flags |= ZF; Store32(ref m1, R[3]); Store32(ref m2, R[1]); }
-                else { Flags &= ~ZF; R[0] = lo; R[2] = hi; }
-                _ccMask &= ~ZF;
+                if (Unsafe.Add(ref _h.R0, 0) == lo && Unsafe.Add(ref _h.R0, 2) == hi) { _h.Flags |= ZF; Store32(ref m1, Unsafe.Add(ref _h.R0, 3)); Store32(ref m2, Unsafe.Add(ref _h.R0, 1)); }
+                else { _h.Flags &= ~ZF; Unsafe.Add(ref _h.R0, 0) = lo; Unsafe.Add(ref _h.R0, 2) = hi; }
+                _h.CcMask &= ~ZF;
                 return OK;
             }
             case 0xc8: case 0xc9: case 0xca: case 0xcb: case 0xcc: case 0xcd: case 0xce: case 0xcf: // BSWAP
             {
                 if (_opsz16) return K(Throw0(EX_UD));
-                R[(int)(b1 & 7)] = BinaryPrimitivesReverse(R[(int)(b1 & 7)]);
+                Unsafe.Add(ref _h.R0, (int)(b1 & 7)) = BinaryPrimitivesReverse(Unsafe.Add(ref _h.R0, (int)(b1 & 7)));
                 return OK;
             }
         }
@@ -2131,8 +2131,8 @@ public sealed partial class I386
             default:
             {
                 if (!VerRW(v, _reg == 5, out bool zf)) return FAIL;
-                _ccMask &= ~ZF;
-                Flags = SetBit(Flags, zf, ZF);
+                _h.CcMask &= ~ZF;
+                _h.Flags = SetBit(_h.Flags, zf, ZF);
                 return OK;
             }
         }
@@ -2193,15 +2193,15 @@ public sealed partial class I386
 
     private void Cpuid()
     {
-        switch (R[0])
+        switch (Unsafe.Add(ref _h.R0, 0))
         {
-            case 0: R[0] = 1; R[3] = 0x594e4954; R[2] = 0x20363833; R[1] = 0x20555043; break; // "TINY386 CPU "
+            case 0: Unsafe.Add(ref _h.R0, 0) = 1; Unsafe.Add(ref _h.R0, 3) = 0x594e4954; Unsafe.Add(ref _h.R0, 2) = 0x20363833; Unsafe.Add(ref _h.R0, 1) = 0x20555043; break; // "TINY386 CPU "
             case 1:
-                R[0] = (uint)(Gen << 8); R[3] = 0; R[2] = 0x110; R[1] = 0;
-                if (Gen > 5) R[2] |= 0x8820;
+                Unsafe.Add(ref _h.R0, 0) = (uint)(Gen << 8); Unsafe.Add(ref _h.R0, 3) = 0; Unsafe.Add(ref _h.R0, 2) = 0x110; Unsafe.Add(ref _h.R0, 1) = 0;
+                if (Gen > 5) Unsafe.Add(ref _h.R0, 2) |= 0x8820;
                 break;
-            case 0x80000001: R[0] = 0; R[3] = 0; R[2] = 0; R[1] = 1; break;
-            default: R[0] = 0; R[3] = 0; R[2] = 0; R[1] = 0; break;
+            case 0x80000001: Unsafe.Add(ref _h.R0, 0) = 0; Unsafe.Add(ref _h.R0, 3) = 0; Unsafe.Add(ref _h.R0, 2) = 0; Unsafe.Add(ref _h.R0, 1) = 1; break;
+            default: Unsafe.Add(ref _h.R0, 0) = 0; Unsafe.Add(ref _h.R0, 3) = 0; Unsafe.Add(ref _h.R0, 2) = 0; Unsafe.Add(ref _h.R0, 1) = 0; break;
         }
     }
 }

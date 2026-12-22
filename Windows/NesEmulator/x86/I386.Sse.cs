@@ -9,6 +9,7 @@
 // Interpreter only: the JIT runs every SSE instruction out of line (they are not in its decoder, so DK_SLOW).
 
 using System;
+using System.Runtime.CompilerServices;
 using System.IO;
 
 namespace NesEmulator.X86;
@@ -315,7 +316,7 @@ public sealed partial class I386
                 if (ss)
                 {   // CVTSI2SS xmm, r/m32
                     uint v;
-                    if (_mod == 3) v = R[_rm]; else if (!FLd32(out v)) return FAIL;
+                    if (_mod == 3) v = Unsafe.Add(ref _h.R0, _rm); else if (!FLd32(out v)) return FAIL;
                     uint r = CvtI2F(v);
                     if (!SseCommit()) return FAIL;
                     _xmm[d] = r;
@@ -338,7 +339,7 @@ public sealed partial class I386
                     if (!XSrc(4, false)) return FAIL;
                     uint r = CvtF2I(_xs[0], trunc);
                     if (!SseCommit()) return FAIL;
-                    R[_reg] = r;
+                    Unsafe.Add(ref _h.R0, _reg) = r;
                     return OK;
                 }
                 // CVT(T)PS2PI mm, xmm/m64
@@ -361,13 +362,13 @@ public sealed partial class I386
                     f = x < y ? CF : x == y ? ZF : 0;
                 }
                 if (!SseCommit()) return FAIL;
-                Flags = (Flags & ~(CF | PF | AF | ZF | SF | OF)) | f;
-                _ccMask = 0;
+                _h.Flags = (_h.Flags & ~(CF | PF | AF | ZF | SF | OF)) | f;
+                _h.CcMask = 0;
                 return OK;
             }
             case 0x50:   // MOVMSKPS r32, xmm
                 if (_mod != 3) return K(Throw0(EX_UD));
-                R[_reg] = (_xmm[rs] >> 31) | ((_xmm[rs + 1] >> 31) << 1) | ((_xmm[rs + 2] >> 31) << 2) | ((_xmm[rs + 3] >> 31) << 3);
+                Unsafe.Add(ref _h.R0, _reg) = (_xmm[rs] >> 31) | ((_xmm[rs + 1] >> 31) << 1) | ((_xmm[rs + 2] >> 31) << 2) | ((_xmm[rs + 3] >> 31) << 3);
                 return OK;
             case 0x54: case 0x55: case 0x56: case 0x57:   // ANDPS / ANDNPS / ORPS / XORPS
                 if (!XSrc(16, true)) return FAIL;
@@ -516,7 +517,7 @@ public sealed partial class I386
             {
                 if (!Fetch8(out uint imm)) return FAIL;
                 uint v;
-                if (_mod == 3) v = R[_rm];
+                if (_mod == 3) v = Unsafe.Add(ref _h.R0, _rm);
                 else { if (!Translate(ref _meml, 1, _curSeg, _addr, 2)) return FAIL; v = Load16(ref _meml); }
                 int sh = (int)(imm & 3) * 16;
                 MmxTouch(); SetMm(d, (Mm(d) & ~(0xffffUL << sh)) | ((ulong)(v & 0xffff) << sh));
@@ -527,7 +528,7 @@ public sealed partial class I386
                 if (_mod != 3) return K(Throw0(EX_UD));
                 if (!Fetch8(out uint imm)) return FAIL;
                 MmxTouch();
-                R[_reg] = (uint)(Mm(_rm) >> (int)((imm & 3) * 16)) & 0xffff;
+                Unsafe.Add(ref _h.R0, _reg) = (uint)(Mm(_rm) >> (int)((imm & 3) * 16)) & 0xffff;
                 return OK;
             }
             case 0xd7:   // PMOVMSKB r32, mm
@@ -535,7 +536,7 @@ public sealed partial class I386
                 if (_mod != 3) return K(Throw0(EX_UD));
                 ulong s = Mm(_rm); uint m = 0;
                 for (int i = 0; i < 8; i++) m |= (uint)((s >> (8 * i + 7)) & 1) << i;
-                MmxTouch(); R[_reg] = m;
+                MmxTouch(); Unsafe.Add(ref _h.R0, _reg) = m;
                 return OK;
             }
             case 0xe7:   // MOVNTQ m64, mm
@@ -547,7 +548,7 @@ public sealed partial class I386
             {
                 if (_mod != 3) return K(Throw0(EX_UD));
                 int seg = _curSeg < 0 ? SEG_DS : _curSeg;
-                uint di = _adsz16 ? R[7] & 0xffff : R[7];
+                uint di = _adsz16 ? Unsafe.Add(ref _h.R0, 7) & 0xffff : Unsafe.Add(ref _h.R0, 7);
                 ulong v = Mm(d), m = Mm(_rm);
                 for (int i = 0; i < 8; i++)
                     if (((m >> (8 * i + 7)) & 1) != 0 && !Translate(ref _fpm[i], 2, seg, _adsz16 ? (di + (uint)i) & 0xffff : di + (uint)i, 1)) return FAIL;

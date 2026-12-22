@@ -3,6 +3,7 @@
 // eight registers valid, so FSAVE / FRSTOR keep MMX state and a task switch with CR0.TS works as for the FPU.
 
 using System;
+using System.Runtime.CompilerServices;
 
 namespace NesEmulator.X86;
 
@@ -70,7 +71,7 @@ public sealed partial class I386
             case 0x6e: // MOVD mm, r/m32
             {
                 uint v;
-                if (_mod == 3) v = R[_rm];
+                if (_mod == 3) v = Unsafe.Add(ref _h.R0, _rm);
                 else { if (!Translate(ref _meml, 1, _curSeg, _addr, 4)) return FAIL; v = Load32(ref _meml); }
                 MmxTouch(); SetMm(d, v);
                 return OK;
@@ -78,7 +79,7 @@ public sealed partial class I386
             case 0x7e: // MOVD r/m32, mm
             {
                 uint v = (uint)Mm(d);
-                if (_mod == 3) R[_rm] = v;
+                if (_mod == 3) Unsafe.Add(ref _h.R0, _rm) = v;
                 else { if (!Translate(ref _meml, 2, _curSeg, _addr, 4)) return FAIL; Store32(ref _meml, v); }
                 MmxTouch();
                 return OK;
