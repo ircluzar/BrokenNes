@@ -43,6 +43,9 @@
 //   Switches (X86_X64DENY names, contract 8): pop, push16, leave, pusha, popa, stkop, movsr, srmov, mem-pgoff (the paging-off path),
 //   mem-limit (segments that need the explicit limit test).
 
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
 namespace NesEmulator.X86;
 
 public sealed unsafe partial class I386
@@ -54,11 +57,51 @@ public sealed unsafe partial class I386
 
         /// <summary>Why a memory operand could not be native at compile time (the parts of X64Why.MemShape), per process. Printed at the
         /// end of a run with X86_X64COUNT=1.</summary>
-        internal enum MemNo { SpecNone = 0, SegEs, SegCs, SegSs, SegDs, SegFs, SegGs, TlbMode, AddrMask, Span, Size, DenyPgOff, DenyLimit, Count }
+        internal enum MemNo { SpecNone = 0, SegEs, SegCs, SegSs, SegDs, SegFs, SegGs, TlbMode, AddrMask, Span, Size, DenyPgOff, DenyLimit, Stack16, Count }
         internal static readonly long[] MemSites = new long[(int)MemNo.Count];
         /// <summary>Compile-time counts of the services' shapes: [0] paging on / flat, [1] paging on / 64 KB-and-up tags, [2] paging on /
-        /// explicit limit, [3] paging off; + 4 for a write.</summary>
-        internal static readonly long[] MemShapes = new long[8];
+        /// explicit limit, [3] paging off, [4] a live segment (X86_X64LIVESEG); + 5 for a write.</summary>
+        internal static readonly long[] MemShapes = new long[10];
+
+        // ---- live segments (X86_X64LIVESEG=1, default off): a segment that is NOT specialised in the region (the region has no
+        // specialisation at all after its check failed once, or the segment was not usable when the region was built) is tested at
+        // run time against a per-CPU record of what the IL's JSegLoad computes: usable for writing / for reading, base, span, lo, and
+        // the stack mask. The record is native memory; its address is in the X-record at +152 (XSeg). It is filled by MemSegSync,
+        // which THE DISPATCHER must call before every entry and after every helper (lane core's file: REQUEST in the report, with the
+        // two lines). Until it does, XSeg stays 0 and every live operand restarts in the interpreter (exact, counted as MemSlow).
+        internal const int XSeg = 152;
+        internal const int SrOk = 0, SrRd = 4, SrSpm = 8, SrGen = 12, SrMode = 16, SrValid = 20, SrBase = 24, SrSpan = 48, SrLo = 72, SrSize = 96;
+        internal static readonly bool LiveSegOn = Environment.GetEnvironmentVariable("X86_X64LIVESEG") == "1";
+        private sealed class SegRec { public nint P; ~SegRec() { if (P != 0) NativeMemory.Free((void*)P); } }
+        private static readonly ConditionalWeakTable<I386, SegRec> _segRecs = new();
+        /// <summary>Calls of MemSegSync / the ones that had to recompute the record.</summary>
+        internal static long SegSyncs, SegSyncFills;
+
+        /// <summary>The CPU's segment record is made current (see above). For the dispatcher: before a native entry, and after a helper
+        /// that returned HOk. Cheap when nothing changed (SegGen, PE, VM: the IL's JSegLoad memo key).</summary>
+        internal static void MemSegSync(I386 cpu, byte* h)
+        {
+            byte* r = *(byte**)(h + XSeg);
+            if (r == null)
+            {
+                var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed(SrSize) });
+                r = (byte*)rec.P; *(nint*)(h + XSeg) = rec.P;
+            }
+            SegSyncs++;
+            *(uint*)(r + SrSpm) = cpu._spm;
+            uint mode = ((cpu._h.Flags >> 16) & 2) | (cpu.Cr0 & 1);
+            if (*(uint*)(r + SrValid) != 0 && *(uint*)(r + SrGen) == cpu.SegGen && *(uint*)(r + SrMode) == mode) return;
+            SegSyncFills++;
+            uint ok = 0, rd = 0;
+            for (int s = 0; s < 6; s++)
+            {
+                if (cpu.JSegOk(s)) { ok |= 1u << s; rd |= 1u << s; }
+                else if (cpu.JSegRdOk(s)) rd |= 1u << s;
+                *(uint*)(r + SrBase + 4 * s) = cpu.SegBase[s]; *(uint*)(r + SrSpan + 4 * s) = cpu.JSegSpan(s); *(uint*)(r + SrLo + 4 * s) = cpu.JSegLo(s);
+            }
+            *(uint*)(r + SrOk) = ok; *(uint*)(r + SrRd) = rd; *(uint*)(r + SrGen) = cpu.SegGen; *(uint*)(r + SrMode) = mode; *(uint*)(r + SrValid) = 1;
+        }
+
         private static int _memExitHook;
         /// <summary>X86_X64MEMMUT=n (TEST ONLY, default 0 = none): one planted error in this file's code, to show that the lane's tests
         /// catch it (the report lists them). 1 POP into the neighbouring register, 2 PUSH r16 stores 4 bytes, 3 LEAVE leaves ESP one
@@ -66,7 +109,7 @@ public sealed unsafe partial class I386
         /// test, 8 no code-line test under a store, 9 a write tests the read tags, 10 MOV Sreg does not leave a block whose segment
         /// changed, 11 MOV r32, Sreg keeps the register's high word, 12 the tag is compared with the FIRST byte's page (a split access
         /// passes), 13 PUSH ESP stores the new ESP, 14 POP ESP adds 4 after the load, 15 PUSH imm stores imm + 1, 16 paging off: no
-        /// end-of-RAM test.</summary>
+        /// end-of-RAM test, 17 live segments: no limit test.</summary>
         internal static readonly int MemMut = int.TryParse(Environment.GetEnvironmentVariable("X86_X64MEMMUT"), out int mm) ? mm : 0;
 
         private static void MemCountNo(MemNo why)
@@ -82,7 +125,8 @@ public sealed unsafe partial class I386
             bool any = false;
             for (int i = 0; i < (int)MemNo.Count; i++) { long v = Interlocked.Read(ref MemSites[i]); if (v != 0) { sb.Append($" {(MemNo)i}={v}"); any = true; } }
             if (!any) sb.Append(" none");
-            sb.Append($"; native operands by shape (read/write): flat {Interlocked.Read(ref MemShapes[0])}/{Interlocked.Read(ref MemShapes[4])}, hi-tags {Interlocked.Read(ref MemShapes[1])}/{Interlocked.Read(ref MemShapes[5])}, limit-test {Interlocked.Read(ref MemShapes[2])}/{Interlocked.Read(ref MemShapes[6])}, paging-off {Interlocked.Read(ref MemShapes[3])}/{Interlocked.Read(ref MemShapes[7])}");
+            sb.Append($"; native operands by shape (read/write): flat {Interlocked.Read(ref MemShapes[0])}/{Interlocked.Read(ref MemShapes[5])}, hi-tags {Interlocked.Read(ref MemShapes[1])}/{Interlocked.Read(ref MemShapes[6])}, limit-test {Interlocked.Read(ref MemShapes[2])}/{Interlocked.Read(ref MemShapes[7])}, paging-off {Interlocked.Read(ref MemShapes[3])}/{Interlocked.Read(ref MemShapes[8])}, live-segment {Interlocked.Read(ref MemShapes[4])}/{Interlocked.Read(ref MemShapes[9])}");
+            if (LiveSegOn) sb.Append($"; X86_X64LIVESEG: record syncs {SegSyncs} (recomputed {SegSyncFills}){(SegSyncs == 0 ? " - THE DISPATCHER DOES NOT SYNC: every live operand restarts in the interpreter" : "")}");
             return sb.ToString();
         }
 
@@ -120,45 +164,75 @@ public sealed unsafe partial class I386
             }
 
             /// <summary>Can [seg : ...] be a native operand in this region at all? (compile time; sets MemWhy. Counts nothing: MemAt does.)</summary>
-            public bool MemCan(int seg) => MemNoOf(seg) < 0;
+            public bool MemCan(int seg) => MemNoOf(seg, out _) < 0;
 
-            /// <summary>-1, or why [seg : ...] cannot be native in this region.</summary>
-            private int MemNoOf(int seg)
+            /// <summary>-1, or why [seg : ...] cannot be native in this region. live: through the run-time segment record (X86_X64LIVESEG).</summary>
+            private int MemNoOf(int seg, out bool live)
             {
-                MemWhy = X64Why.MemShape;
+                MemWhy = X64Why.MemShape; live = false;
                 var sp = R.Spec;
-                if (sp == null) return (int)MemNo.SpecNone;
-                if ((uint)seg >= 6 || (sp.Mask >> seg & 1) == 0) return (int)MemNo.SegEs + Math.Clamp(seg, 0, 5);
+                if ((uint)seg >= 6) return (int)MemNo.SegEs + Math.Clamp(seg, 0, 5);
                 if (R.Pg && !MemNativeOk) return (int)MemNo.TlbMode;
                 if (Cpu != null && Cpu._amask != 0xffffffffu) return (int)MemNo.AddrMask;
-                return -1;
+                if (sp != null && (sp.Mask >> seg & 1) != 0) return -1;
+                if (LiveSegOn) { live = true; return -1; }
+                return sp == null ? (int)MemNo.SpecNone : (int)MemNo.SegEs + seg;
+            }
+
+            /// <summary>
+            /// [SS : ea] for a stack form (PUSH, POP, CALL, RET, LEAVE ...) on a 32-bit stack: ea (T3) = the offset, which needs no mask.
+            /// As MemAt, plus the stack-size test: a region specialised for a 16-bit stack says no (MemWhy = Declined: not proven, see
+            /// the file header); with a live SS the mask is tested at run time. False: `return c.Interp(c.MemWhy)`.
+            /// </summary>
+            public bool MemStack(X64R ea, int bytes, bool write, out X64M m)
+            {
+                m = default;
+                var sp = R.Spec;
+                if (sp != null && sp.Spm != 0xffffffffu) { MemCountNo(MemNo.Stack16); MemWhy = X64Why.Declined; return false; }
+                return MemAtCore(ea, SEG_SS, bytes, write, true, out m);
             }
 
             /// <summary>
             /// [seg : ea] for an offset that is already in `ea` (which must be T3; it becomes the physical address). Otherwise as MemOperand.
             /// For the stack: ea = (ESP + n) &amp; SpMask (the mask is Spec.Spm; with FFFFFFFF no masking is needed).
             /// </summary>
-            public bool MemAt(X64R ea, int seg, int bytes, bool write, out X64M m)
+            public bool MemAt(X64R ea, int seg, int bytes, bool write, out X64M m) => MemAtCore(ea, seg, bytes, write, false, out m);
+
+            private bool MemAtCore(X64R ea, int seg, int bytes, bool write, bool stack, out X64M m)
             {
                 m = default;
                 if (ea != T3) throw new ArgumentException("x64: MemAt's offset register is T3");
                 if (bytes < 1 || bytes > 64) throw new ArgumentException("x64: MemAt bytes (1..64)");
-                int no = MemNoOf(seg);
+                int no = MemNoOf(seg, out bool live);
                 if (no >= 0) { MemCountNo((MemNo)no); return false; }
-                var sp = R.Spec!;
-                uint bs = sp.Base[seg], span = sp.Span[seg], lo = sp.Lo[seg];
-                if (span < (uint)(bytes - 1)) { MemCountNo(MemNo.Span); return false; }                // (the one-compare limit test would wrap)
+                var sp = R.Spec;
+                uint bs = live ? 0 : sp!.Base[seg], span = live ? 0 : sp!.Span[seg], lo = live ? 0 : sp!.Lo[seg];
+                if (!live && span < (uint)(bytes - 1)) { MemCountNo(MemNo.Span); return false; }       // (the one-compare limit test would wrap)
                 bool pg = R.Pg;
-                bool flat = lo == 0 && span == 0xffffffffu && (pg ? (bs & 0xfff) == 0 : bs == 0);     // (paging off: nothing but the RAM test catches the 4 GB wrap, and only with base 0)
-                bool hi = pg && M7Lo && !M7LoMut && bs == 0 && lo != 0 && lo <= LoPages << 12 && lo + span == 0xffffffffu;
+                bool flat = !live && lo == 0 && span == 0xffffffffu && (pg ? (bs & 0xfff) == 0 : bs == 0);     // (paging off: nothing but the RAM test catches the 4 GB wrap, and only with base 0)
+                bool hi = !live && pg && M7Lo && !M7LoMut && bs == 0 && lo != 0 && lo <= LoPages << 12 && lo + span == 0xffffffffu;
                 if (!pg)
                 {
                     if (R.MemSize < 0x100000 || R.MemSize > 0x80000000u) { MemCountNo(MemNo.Size); return false; }
                     if (Denied("mem-pgoff")) { MemCountNo(MemNo.DenyPgOff); MemWhy = X64Why.Denied; return false; }
                 }
-                if (!flat && !hi && Denied("mem-limit")) { MemCountNo(MemNo.DenyLimit); MemWhy = X64Why.Denied; return false; }
-                Interlocked.Increment(ref MemShapes[(!pg ? 3 : flat ? 0 : hi ? 1 : 2) + (write ? 4 : 0)]);
-                if (!flat && !hi && MemMut != 7)
+                if (!live && !flat && !hi && Denied("mem-limit")) { MemCountNo(MemNo.DenyLimit); MemWhy = X64Why.Denied; return false; }
+                Interlocked.Increment(ref MemShapes[(live ? 4 : !pg ? 3 : flat ? 0 : hi ? 1 : 2) + (write ? 5 : 0)]);
+                if (live)
+                {   // the segment as it is NOW, from the CPU's record (MemSegSync): no record, not usable for this access (JSegOk / JSegRdOk),
+                    // a 16-bit stack, or past the limit -> the interpreter
+                    A.MovRM(8, T1, St(XSeg)); A.TestRR(8, T1, T1);
+                    GuardJcc(X64Cc.E, X64Why.MemSlow);
+                    A.TestMI(4, new X64M(T1, write ? SrOk : SrRd), 1 << seg);
+                    GuardJcc(X64Cc.E, X64Why.MemSlow);
+                    if (stack) { A.AluMI(X64Alu.Cmp, 4, new X64M(T1, SrSpm), -1); GuardJcc(X64Cc.NE, X64Why.MemSlow); }
+                    // LimitOk as (ea - lo) + (bytes - 1) <= span, the add without a carry (a span smaller than the access fails here too)
+                    A.MovRR(4, T2, ea); A.AluRM(X64Alu.Sub, 4, T2, new X64M(T1, SrLo + 4 * seg));
+                    if (bytes > 1) { A.AluRI(X64Alu.Add, 4, T2, bytes - 1); GuardJcc(X64Cc.B, X64Why.MemSlow); }
+                    if (MemMut != 17) { A.AluRM(X64Alu.Cmp, 4, T2, new X64M(T1, SrSpan + 4 * seg)); GuardJcc(X64Cc.A, X64Why.MemSlow); }
+                    A.AluRM(X64Alu.Add, 4, ea, new X64M(T1, SrBase + 4 * seg));                       // la
+                }
+                else if (!flat && !hi && MemMut != 7)
                 {   // the interpreter's limit test (LimitOk), as the IL's LimitCheckNow: (ea - lo) > span - (bytes - 1) -> the interpreter raises it
                     X64R t = ea;
                     if (lo != 0) { A.Lea(4, T2, new X64M(ea, unchecked((int)(0u - lo)))); t = T2; }
@@ -228,9 +302,6 @@ public sealed unsafe partial class I386
             Register(DK_SRMOV, EmitSrMov);
         }
 
-        /// <summary>The stack forms are native on a 32-bit stack only (see the file header: a 16-bit stack is not proven).</summary>
-        private static bool Stack32(Ctx c) => c.Spec != null && c.Spec.Spm == 0xffffffffu;
-
         /// <summary>
         /// PUSH r / PUSH imm (Op 8), 16 or 32-bit operand. The interpreter's Push(bits, v): la = SS : (ESP - n) &amp; SpMask; translate for
         /// writing (a fault changes nothing); ESP -= n; store. Native: the guards (MemAt) come first, then the store, then ESP, which is
@@ -239,10 +310,9 @@ public sealed unsafe partial class I386
         private static bool EmitPush(Ctx c)
         {
             var e = c.E; var a = c.A; int n = e.O16 ? 2 : 4;
-            if (!Stack32(c) && c.Spec != null) return c.Interp();
             if (e.O16 && c.Denied("push16")) return c.Interp(X64Why.Denied);
             a.Lea(4, Ctx.T3, new X64M(X64Map.Esp, -n));
-            if (!c.MemAt(Ctx.T3, SEG_SS, n, true, out var m)) return c.Interp(c.MemWhy);
+            if (!c.MemStack(Ctx.T3, n, true, out var m)) return c.Interp(c.MemWhy);
             if (MemMut == 13 && e.Op == 4) a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, -n));
             if (e.Op == 8) a.MovMI(n, m, unchecked(n == 2 ? (short)e.Imm : (int)e.Imm) + (MemMut == 15 ? 1 : 0)); else a.MovMR(MemMut == 2 ? 4 : n, m, Ctx.G(e.Op));
             if (!(MemMut == 13 && e.Op == 4)) a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, -n));
@@ -256,10 +326,9 @@ public sealed unsafe partial class I386
         private static bool EmitPop(Ctx c)
         {
             var e = c.E; var a = c.A; int n = e.O16 ? 2 : 4;
-            if (!Stack32(c) && c.Spec != null) return c.Interp();
             if (c.Denied("pop")) return c.Interp(X64Why.Denied);
             a.MovRR(4, Ctx.T3, X64Map.Esp);
-            if (!c.MemAt(Ctx.T3, SEG_SS, n, false, out var m)) return c.Interp(c.MemWhy);
+            if (!c.MemStack(Ctx.T3, n, false, out var m)) return c.Interp(c.MemWhy);
             a.MovRM(n, Ctx.T0, m);                                   // (16 bits: the rest of T0 is not used)
             if (!(MemMut == 14 && e.Op == 4)) a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, n));
             a.MovRR(n, Ctx.G(MemMut == 1 ? e.Op ^ 1 : e.Op), Ctx.T0);   // (16 bits: the upper half of the register stays, as SReg)
@@ -274,10 +343,9 @@ public sealed unsafe partial class I386
         private static bool EmitLeave(Ctx c)
         {
             var e = c.E; var a = c.A; int n = e.O16 ? 2 : 4;
-            if (!Stack32(c) && c.Spec != null) return c.Interp();
             if (c.Denied("leave")) return c.Interp(X64Why.Denied);
             a.MovRR(4, Ctx.T3, X64R.RBP);
-            if (!c.MemAt(Ctx.T3, SEG_SS, n, false, out var m)) return c.Interp(c.MemWhy);
+            if (!c.MemStack(Ctx.T3, n, false, out var m)) return c.Interp(c.MemWhy);
             a.MovRM(n, Ctx.T0, m);
             a.Lea(4, X64Map.Esp, new X64M(X64R.RBP, MemMut == 3 ? n - 1 : n));
             a.MovRR(n, X64R.RBP, Ctx.T0);
@@ -298,19 +366,18 @@ public sealed unsafe partial class I386
             var e = c.E; var a = c.A; int op = e.Op, n = e.O16 ? 2 : 4;
             if (op is 0x60 or 0x61)
             {
-                if (!Stack32(c) && c.Spec != null) return c.Interp();
                 if (c.Denied(op == 0x60 ? "pusha" : "popa")) return c.Interp(X64Why.Denied);
                 if (op == 0x60)
                 {
                     a.Lea(4, Ctx.T3, new X64M(X64Map.Esp, -8 * n));
-                    if (!c.MemAt(Ctx.T3, SEG_SS, 8 * n, true, out var m)) return c.Interp(c.MemWhy);
+                    if (!c.MemStack(Ctx.T3, 8 * n, true, out var m)) return c.Interp(c.MemWhy);
                     for (int i = 0; i < 8; i++) a.MovMR(n, new X64M(X64Map.Mem, Ctx.T3, 1, (7 - i) * n), Ctx.G(MemMut == 4 && i >= 6 ? 13 - i : i));   // (register 4: ESP is not changed yet)
                     a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, -8 * n));
                 }
                 else
                 {
                     a.MovRR(4, Ctx.T3, X64Map.Esp);
-                    if (!c.MemAt(Ctx.T3, SEG_SS, 8 * n, false, out var m)) return c.Interp(c.MemWhy);
+                    if (!c.MemStack(Ctx.T3, 8 * n, false, out var m)) return c.Interp(c.MemWhy);
                     for (int i = 0; i < 8; i++) { if (i == 3 && MemMut != 5) continue; a.MovRM(n, Ctx.G(7 - i), new X64M(X64Map.Mem, Ctx.T3, 1, i * n)); }   // (16 bits: the upper halves stay)
                     a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, 8 * n));
                 }
