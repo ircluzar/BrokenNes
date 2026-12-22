@@ -567,7 +567,45 @@ internal static class X86OracleCli
             void Reload(byte[] s) { if (cold) { a = Build(args, s, false); b = Build(args, s, true); } else { a.LoadState(s); b.LoadState(s); } }
             // (the replay window is the REAL clock distance from the checkpoint to the compare point that saw the difference, with slack; the nominal
             // chunk * memevery is too short when the board's batches make the chunks longer than asked: review REV-ORC2 item 3)
-            int k = chunk; bool ok = true, anyFound = false; long limit = Math.Max((long)chunk * (memEvery + 2) * 2, (seenClock - ckClock) * 2 + 4L * chunk); int coarse = 0;
+            // LEVEL 0 (warm, CPU fields): the same steps as the run itself (same chunk, same batch), so a planted error is made again at the same
+            // cycle and the difference comes back at the same compare point; only the fields are compared, nothing is saved. Then once more up to
+            // the last step that was equal: if RAM, VGA memory and the picture are equal there too, THAT is the checkpoint and the levels below
+            // look inside one chunk only. (A coarse first step loses a small error that is overwritten within the step: an x87 register one ulp
+            // off was "NOT REPRODUCED" at step 16384 while the run itself, at chunk 256, had seen it.)
+            long win = -1;
+            if (!cold && devOfs < 0)
+            {
+                Reload(ckpt); a.Batch = b.Batch = batch0;
+                if (MutReplayStart(mu, a, ckClock, Say))
+                {
+                    long lastEq = -1, endAt = seenClock + 2L * chunk; bool hit = false;
+                    while (a.Clock < endAt && a.Stopped == null)
+                    {
+                        long here = a.Clock;
+                        a.RunClock(chunk); b.RunClock(chunk); MutStep(mu, a, b, null, true);
+                        if (ArchHash(a) != ArchHash(b)) { hit = true; lastEq = here; break; }
+                    }
+                    long hitClock = a.Clock;
+                    if (!hit) Say($"  level 0 (the run's own steps of {chunk}, fields only): no field difference up to clock {a.Clock}; bisecting the whole window");
+                    else if (lastEq > ckClock)
+                    {
+                        Reload(ckpt); a.Batch = b.Batch = batch0;
+                        if (MutReplayStart(mu, a, ckClock, Say))
+                        {
+                            while (a.Clock < lastEq && a.Stopped == null) { a.RunClock(chunk); b.RunClock(chunk); MutStep(mu, a, b, null, true); }
+                            if (a.Clock == lastEq && !Differ(a, b))
+                            {
+                                ckpt = a.SaveState(); ckClock = lastEq; win = Math.Max(4L * chunk, (hitClock - lastEq) * 2);
+                                Say($"  level 0 (the run's own steps of {chunk}): everything equal at clock {lastEq}, fields differ {hitClock - lastEq} clock units later; bisecting inside that step");
+                            }
+                            else Say($"  level 0: fields first differ after clock {lastEq}, but RAM / VGA memory already differ there (the error is older than its first field difference); bisecting the whole window");
+                        }
+                    }
+                    else Say($"  level 0: fields differ in the first step after the checkpoint ({hitClock - lastEq} clock units)");
+                    if (hit && lastEq == ckClock) win = Math.Max(4L * chunk, (hitClock - lastEq) * 2);
+                }
+            }
+            int k = chunk; bool ok = true, anyFound = false; long limit = win > 0 ? win : Math.Max((long)chunk * (memEvery + 2) * 2, (seenClock - ckClock) * 2 + 4L * chunk); int coarse = 0;
             // (every step saves a state and hashes all RAM: the first level takes at most about 512 steps over the window, whatever the chunk)
             while ((long)k / 8 * 512 < limit && k < (1 << 24)) k *= 8;
             while (ok)
