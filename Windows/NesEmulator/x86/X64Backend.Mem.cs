@@ -22,8 +22,16 @@
 //     paging off except base 0 / flat, gets the interpreter's LimitOk as one compare: (ea - lo) &gt; span - (bytes - 1).
 //   - paging on, the TLB test [MemSlow] is the IL emitter's (I386.Jit.cs Xlat, the M8RAM + M8SPL form): tag[slot of the first byte's
 //     page] == page of the LAST byte. A hit means: translation allowed at this CPL (a write: the dirty bit is already set), no page
-//     split, plain RAM (no device page, nothing past MemSize). So a hit has no side effect and the bytes are at Mem[_tlbXaddr[slot] ^ la].
-//     A miss, a split access, a device page: the interpreter.
+//     split, plain RAM (no device page, nothing past MemSize). A READ hit has no side effect and the bytes are at
+//     Mem[_tlbXaddr[slot] ^ la]. A miss, a split access, a device page: the interpreter.
+//   - paging on, a WRITE hit has ONE side effect in the interpreter: TranslateLpgno sets the PTE's dirty bit on EVERY write
+//     translation (Mem[_tlbPpte[slot]] |= 40h), also when the TLB entry is cached. The write tag only says the bit was set when the
+//     tag was made: a guest that clears the bit in the page table without flushing the TLB and stores again gets it back in the
+//     interpreter, and did not in native code (review of lane L5, 2026-12-22: 1 byte of RAM differed). So a native store also tests
+//     the PTE's dirty bit [MemSlow] (X86_X64PTED, default on): clear -> restart, the interpreter does the store and sets it. With
+//     the bit set the interpreter's OR changes nothing, so the native store is exact. (The interpreter also calls CodeWr1 on the
+//     PTE's line: that only drops compiled code, which is not guest state.) X86_X64PTED=0 is the form before the fix, which is
+//     what the IL backend's write tags still do (the IL differs from the interpreter there: see the lane report, DECISIONS).
 //   - paging off [MemSlow]: the whole access inside plain RAM: la + bytes - 1 &lt; MemSize, and outside A0000-BFFFF when that is device
 //     memory (JitRegion.IoMem). (The interpreter tests the first byte only and reads on; the edge cases are its own.)
 //   - a write also tests the code marks of the first and last byte's 64-byte lines [CodeLine] (CodeWr): a marked line -&gt; restart, the
@@ -40,8 +48,11 @@
 //            every stack form on a 16-bit stack (SpMask FFFF) [Declined]: no test in the lane's set runs 32-bit code on a 16-bit stack
 //            natively (armfuzz has 32-bit stacks only, SST is 16-bit code, which the backend declines), so it is not proven;
 //            ENTER, POP Ev, POPF, POP Sreg, MOV SS: the front-end's DK_INTERP forms [InterpForm] (no DEntry Kind: REQUEST to lane L2).
+//   PUSHA / POPA caveat: the front-end's InsSegs does not list SS for DK_STKOP, so in a region with no PUSH / POP / CALL / RET /
+//   LEAVE / SS operand SS is not specialised and PUSHA / POPA are a counted exit there (MemShape, SegSs); native with
+//   X86_X64LIVESEG once the dispatcher syncs. REQUEST to lane L2 in the report (a one-line patch).
 //   Switches (X86_X64DENY names, contract 8): pop, push16, leave, pusha, popa, stkop, movsr, srmov, mem-pgoff (the paging-off path),
-//   mem-limit (segments that need the explicit limit test).
+//   mem-limit (segments that need the explicit limit test). X86_X64PTED=0: no dirty-bit test under a native store (see above).
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -62,6 +73,18 @@ public sealed unsafe partial class I386
         /// <summary>Compile-time counts of the services' shapes: [0] paging on / flat, [1] paging on / 64 KB-and-up tags, [2] paging on /
         /// explicit limit, [3] paging off, [4] a live segment (X86_X64LIVESEG); + 5 for a write.</summary>
         internal static readonly long[] MemShapes = new long[10];
+        /// <summary>Of MemSites: the refusals of a ModRM operand (MemOperand); the rest are stack forms and MemAt / MemCan callers.</summary>
+        internal static long MemModrmNo;
+
+        // ---- the PTE dirty bit under a native store (see the file header). _tlbPpte (the physical address of each TLB slot's PTE)
+        // is a managed array that lives as long as its CPU: it is pinned once per CPU and its address is a constant in that CPU's
+        // code (a block runs only on the CPU it was compiled for: Ctx.Cpu, contract "what is fixed for its life may be read").
+        internal static readonly bool PteDirtyOn = Environment.GetEnvironmentVariable("X86_X64PTED") != "0";
+        private sealed class PtePin { public GCHandle H; ~PtePin() { if (H.IsAllocated) H.Free(); } }
+        private static readonly ConditionalWeakTable<I386, PtePin> _ptePins = new();
+        private static nint PtePtr(I386 cpu) => _ptePins.GetValue(cpu, c => new PtePin { H = GCHandle.Alloc(c._tlbPpte, GCHandleType.Pinned) }).H.AddrOfPinnedObject();
+        /// <summary>Compile-time count of native store operands that carry the dirty-bit test.</summary>
+        internal static long PteDirtySites;
 
         // ---- live segments (X86_X64LIVESEG=1, default off): a segment that is NOT specialised in the region (the region has no
         // specialisation at all after its check failed once, or the segment was not usable when the region was built) is tested at
@@ -109,7 +132,7 @@ public sealed unsafe partial class I386
         /// test, 8 no code-line test under a store, 9 a write tests the read tags, 10 MOV Sreg does not leave a block whose segment
         /// changed, 11 MOV r32, Sreg keeps the register's high word, 12 the tag is compared with the FIRST byte's page (a split access
         /// passes), 13 PUSH ESP stores the new ESP, 14 POP ESP adds 4 after the load, 15 PUSH imm stores imm + 1, 16 paging off: no
-        /// end-of-RAM test, 17 live segments: no limit test.</summary>
+        /// end-of-RAM test, 17 live segments: no limit test, 18 no PTE dirty-bit test under a store (= X86_X64PTED=0).</summary>
         internal static readonly int MemMut = int.TryParse(Environment.GetEnvironmentVariable("X86_X64MEMMUT"), out int mm) ? mm : 0;
 
         private static void MemCountNo(MemNo why)
@@ -125,6 +148,8 @@ public sealed unsafe partial class I386
             bool any = false;
             for (int i = 0; i < (int)MemNo.Count; i++) { long v = Interlocked.Read(ref MemSites[i]); if (v != 0) { sb.Append($" {(MemNo)i}={v}"); any = true; } }
             if (!any) sb.Append(" none");
+            sb.Append($" (ModRM operands {Interlocked.Read(ref MemModrmNo)} of them)");
+            sb.Append($"; PTE dirty-bit test (X86_X64PTED): {(PteDirtyOn ? "on" : "OFF")}, {Interlocked.Read(ref PteDirtySites)} store sites");
             sb.Append($"; native operands by shape (read/write): flat {Interlocked.Read(ref MemShapes[0])}/{Interlocked.Read(ref MemShapes[5])}, hi-tags {Interlocked.Read(ref MemShapes[1])}/{Interlocked.Read(ref MemShapes[6])}, limit-test {Interlocked.Read(ref MemShapes[2])}/{Interlocked.Read(ref MemShapes[7])}, paging-off {Interlocked.Read(ref MemShapes[3])}/{Interlocked.Read(ref MemShapes[8])}, live-segment {Interlocked.Read(ref MemShapes[4])}/{Interlocked.Read(ref MemShapes[9])}");
             if (LiveSegOn) sb.Append($"; X86_X64LIVESEG: record syncs {SegSyncs} (recomputed {SegSyncFills}){(SegSyncs == 0 ? " - THE DISPATCHER DOES NOT SYNC: every live operand restarts in the interpreter" : "")}");
             return sb.ToString();
@@ -158,13 +183,26 @@ public sealed unsafe partial class I386
             {
                 m = default;
                 if (!Mem) throw new InvalidOperationException("x64: MemOperand on an instruction without a memory operand");
-                if (!MemCan(E.Seg)) return false;
+                int no = MemNoOf(E.Seg, out _);
+                if (no >= 0) { if (MemNoCount(no)) Interlocked.Increment(ref MemModrmNo); return false; }   // (counted here: MemAt is not reached)
                 Ea(T3);
                 return MemAt(T3, E.Seg, bytes, write, out m);
             }
 
-            /// <summary>Can [seg : ...] be a native operand in this region at all? (compile time; sets MemWhy. Counts nothing: MemAt does.)</summary>
-            public bool MemCan(int seg) => MemNoOf(seg, out _) < 0;
+            /// <summary>Can [seg : ...] be a native operand in this region at all? (compile time; sets MemWhy. A "no" is counted by its
+            /// reason, once per instruction and reason: the caller sends the instruction to the interpreter without reaching MemAt.)</summary>
+            public bool MemCan(int seg) { int no = MemNoOf(seg, out _); if (no >= 0) MemNoCount(no); return no < 0; }
+
+            private int _memNoK = -1; private long _memNoSeen;
+            /// <summary>Counts a compile-time refusal by reason, once per instruction and reason (MemCan and MemAt may both be asked).
+            /// True: counted now.</summary>
+            private bool MemNoCount(int no)
+            {
+                if (_memNoK != K) { _memNoK = K; _memNoSeen = 0; }
+                if ((_memNoSeen >> no & 1) != 0) return false;
+                _memNoSeen |= 1L << no; MemCountNo((MemNo)no);
+                return true;
+            }
 
             /// <summary>-1, or why [seg : ...] cannot be native in this region. live: through the run-time segment record (X86_X64LIVESEG).</summary>
             private int MemNoOf(int seg, out bool live)
@@ -188,7 +226,7 @@ public sealed unsafe partial class I386
             {
                 m = default;
                 var sp = R.Spec;
-                if (sp != null && sp.Spm != 0xffffffffu) { MemCountNo(MemNo.Stack16); MemWhy = X64Why.Declined; return false; }
+                if (sp != null && sp.Spm != 0xffffffffu) { MemNoCount((int)MemNo.Stack16); MemWhy = X64Why.Declined; return false; }
                 return MemAtCore(ea, SEG_SS, bytes, write, true, out m);
             }
 
@@ -204,19 +242,19 @@ public sealed unsafe partial class I386
                 if (ea != T3) throw new ArgumentException("x64: MemAt's offset register is T3");
                 if (bytes < 1 || bytes > 64) throw new ArgumentException("x64: MemAt bytes (1..64)");
                 int no = MemNoOf(seg, out bool live);
-                if (no >= 0) { MemCountNo((MemNo)no); return false; }
+                if (no >= 0) { MemNoCount(no); return false; }
                 var sp = R.Spec;
                 uint bs = live ? 0 : sp!.Base[seg], span = live ? 0 : sp!.Span[seg], lo = live ? 0 : sp!.Lo[seg];
-                if (!live && span < (uint)(bytes - 1)) { MemCountNo(MemNo.Span); return false; }       // (the one-compare limit test would wrap)
+                if (!live && span < (uint)(bytes - 1)) { MemNoCount((int)MemNo.Span); return false; }       // (the one-compare limit test would wrap)
                 bool pg = R.Pg;
                 bool flat = !live && lo == 0 && span == 0xffffffffu && (pg ? (bs & 0xfff) == 0 : bs == 0);     // (paging off: nothing but the RAM test catches the 4 GB wrap, and only with base 0)
                 bool hi = !live && pg && M7Lo && !M7LoMut && bs == 0 && lo != 0 && lo <= LoPages << 12 && lo + span == 0xffffffffu;
                 if (!pg)
                 {
-                    if (R.MemSize < 0x100000 || R.MemSize > 0x80000000u) { MemCountNo(MemNo.Size); return false; }
-                    if (Denied("mem-pgoff")) { MemCountNo(MemNo.DenyPgOff); MemWhy = X64Why.Denied; return false; }
+                    if (R.MemSize < 0x100000 || R.MemSize > 0x80000000u) { MemNoCount((int)MemNo.Size); return false; }
+                    if (Denied("mem-pgoff")) { MemNoCount((int)MemNo.DenyPgOff); MemWhy = X64Why.Denied; return false; }
                 }
-                if (!live && !flat && !hi && Denied("mem-limit")) { MemCountNo(MemNo.DenyLimit); MemWhy = X64Why.Denied; return false; }
+                if (!live && !flat && !hi && Denied("mem-limit")) { MemNoCount((int)MemNo.DenyLimit); MemWhy = X64Why.Denied; return false; }
                 Interlocked.Increment(ref MemShapes[(live ? 4 : !pg ? 3 : flat ? 0 : hi ? 1 : 2) + (write ? 5 : 0)]);
                 if (live)
                 {   // the segment as it is NOW, from the CPU's record (MemSegSync): no record, not usable for this access (JSegOk / JSegRdOk),
@@ -251,6 +289,15 @@ public sealed unsafe partial class I386
                     GuardJcc(X64Cc.NE, X64Why.MemSlow);
                     A.MovRM(8, T1, St(XTlbX));
                     A.AluRM(X64Alu.Xor, 4, ea, new X64M(T1, T2, 4));                                  // the physical address (upper half 0)
+                    if (write && PteDirtyOn && MemMut != 18 && Cpu != null)
+                    {   // the PTE's dirty bit is still set (the interpreter sets it on every write translation): else the interpreter.
+                        // T2 = the slot; the PTE is inside RAM (TlbRefill reads it through PRead32Safe)
+                        Interlocked.Increment(ref PteDirtySites);
+                        A.MovRI(8, T1, PtePtr(Cpu));
+                        A.MovRM(4, T1, new X64M(T1, T2, 4));                                            // _tlbPpte[slot] (zero-extended)
+                        A.TestMI(1, new X64M(X64Map.Mem, T1, 1), 0x40);
+                        GuardJcc(X64Cc.E, X64Why.MemSlow);
+                    }
                 }
                 else
                 {   // paging off: la is the physical address. The whole access in plain RAM, else the interpreter (device memory, the
