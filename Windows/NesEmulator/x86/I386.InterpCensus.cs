@@ -167,6 +167,7 @@ public sealed partial class I386
     {
         if (_icDone || _icCpu == null) return;
         _icDone = true;
+        if (_icVga != null && _icVga.FrameCount != _icVgaFrame) IcFrameEnd();   // (the last frame: its picture was drawn after its last step)
         var ci = CultureInfo.InvariantCulture;
         long partial = _icSteps - _icStepsF;   // (steps after the last complete frame: not in frames.csv, in the totals)
         _icFramesOut?.Dispose();
