@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using NesEmulator.X86;
+
+namespace BrokenNes.Workshop.X86;
+
+/// <summary>
+/// Arm selection for the differential tools (x64 megasprint lane L9): <c>--arm X</c> runs a tool on one arm, <c>--arm A,B</c> runs it on both
+/// (each in its own child process, since the backend is a process-wide choice) and compares what they wrote, line by line.
+/// Arms: <c>interp</c> (X86_NOJIT + <see cref="I386.InterpretOnly"/>), <c>il</c> (the IL block compiler, X86_BACKEND=il), <c>x64</c>
+/// (X86_BACKEND=x64). An arm the build cannot run is REFUSED with exit code 64 and a loud message: never a silent fallback.
+/// </summary>
+internal static class X86Arms
+{
+    public const int RcRefused = 64;
+    private static readonly string[] Names = { "interp", "il", "x64" };
+
+    /// <summary>The JIT switches a child must not inherit by accident (the parent sets what the arm needs).</summary>
+    private static readonly string[] Scrub = { "X86_NOJIT", "X86_BACKEND", "X86_JITSYNC", "X86_JITHOT", "X86_JITSTAT", "X86_JITDELAY" };
+
+    public static string? Arg(string[] a, string k) { int i = Array.FindIndex(a, x => x.Equals(k, StringComparison.OrdinalIgnoreCase)); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; }
+
+    /// <summary>"il" / "interp,il" / "x64,interp" ... (null: the tool's default). Unknown names are refused here.</summary>
+    public static string[] Parse(string[] args, string dflt)
+    {
+        var arms = (Arg(args, "--arm") ?? Arg(args, "--arms") ?? dflt).ToLowerInvariant().Split(new[] { ',', '|', ':' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var a in arms) if (Array.IndexOf(Names, a) < 0)   // (not I386.ArmNames: nothing here may touch I386 before Apply has set the arm's switches) throw new ArgumentException($"--arm {a}: not one of interp | il | x64");
+        if (arms.Length is < 1 or > 2) throw new ArgumentException("--arm takes one arm or two (A,B)");
+        return arms;
+    }
+
+    /// <summary>The environment of a process that runs <paramref name="arm"/>. hot &gt; 0: compile after that many visits, synchronously (a test must
+    /// see compiled code at once and the same on every run); stat: X86_JITSTAT, so compiled instructions are counted.</summary>
+    public static List<(string k, string? v)> Env(string arm, int hot, bool stat)
+    {
+        var e = Scrub.Select(k => (k, (string?)null)).ToList();
+        void Set(string k, string v) { e.RemoveAll(x => x.k == k); e.Add((k, v)); }
+        if (arm == "interp") Set("X86_NOJIT", "1");
+        else
+        {
+            Set("X86_BACKEND", arm);
+            if (hot > 0) { Set("X86_JITHOT", hot.ToString()); Set("X86_JITSYNC", "1"); }
+            if (stat) Set("X86_JITSTAT", "1");
+        }
+        return e;
+    }
+
+    /// <summary>Make THIS process run the arm: must be called before anything touches <see cref="I386"/> (its switches are read once).
+    /// Returns 0, or 64 after printing why the arm is refused.</summary>
+    public static int Apply(string tool, string arm, int hot, bool stat)
+    {
+        foreach (var (k, v) in Env(arm, hot, stat)) Environment.SetEnvironmentVariable(k, v);
+        if (I386.ArmAvailable(arm, out string why)) return 0;
+        return Refuse(tool, why);
+    }
+
+    public static int Refuse(string tool, string why)
+    {
+        string l = $"{tool}: *** {why} *** (exit {RcRefused}; refusals counted {I386.ArmRefusals})";
+        Console.Error.WriteLine(l); Console.WriteLine(l);
+        return RcRefused;
+    }
+
+    /// <summary>Per-CPU half of <see cref="Apply"/> (an interp arm must also never compile on a model that could).</summary>
+    public static void Bind(I386 cpu, string arm)
+    {
+        if (!cpu.SetArm(arm, out string why)) throw new InvalidOperationException(why);
+    }
+
+    public sealed record ChildResult(string Arm, int Rc, string Out, double Seconds);
+
+    /// <summary>Run this exe again with <paramref name="args"/> under the arm's environment (plus <paramref name="extra"/>).</summary>
+    public static ChildResult RunChild(string arm, IEnumerable<string> args, int hot, bool stat, IEnumerable<(string k, string? v)>? extra = null, int timeoutSec = 0)
+    {
+        var psi = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var (k, v) in Env(arm, hot, stat).Concat(extra ?? Array.Empty<(string, string?)>()))
+            if (v == null) psi.Environment.Remove(k); else psi.Environment[k] = v;
+        var sw = Stopwatch.StartNew();
+        using var p = Process.Start(psi)!;
+        var err = p.StandardError.ReadToEndAsync();
+        string o = p.StandardOutput.ReadToEnd();
+        if (timeoutSec > 0 && !p.WaitForExit(timeoutSec * 1000)) { try { p.Kill(true); } catch { } return new ChildResult(arm, -9, o + "\n(timeout)\n" + err.Result, sw.Elapsed.TotalSeconds); }
+        p.WaitForExit();
+        return new ChildResult(arm, p.ExitCode, o + err.Result, sw.Elapsed.TotalSeconds);
+    }
+
+    /// <summary>The pair mode of a one-arm tool: run it once per arm (children, side by side), each writing its comparable lines to --armout, then
+    /// compare the two files line by line. Returns 0 = identical, 1 = different, 64 = an arm was refused, 2 = a child failed to write.</summary>
+    public static int Pair(string tool, string[] args, string[] arms, int hot, bool stat, Func<int, bool>? rcOk = null)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"x86arms_{Environment.ProcessId}_{DateTime.UtcNow.Ticks & 0xffffff:x}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var pass = new List<string>();
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i].Equals("--arm", StringComparison.OrdinalIgnoreCase) || args[i].Equals("--arms", StringComparison.OrdinalIgnoreCase) || args[i].Equals("--out", StringComparison.OrdinalIgnoreCase)) { i++; continue; }
+                pass.Add(args[i]);
+            }
+            var files = arms.Select((a, i) => Path.Combine(dir, $"{i}_{a}.txt")).ToArray();
+            var res = new ChildResult[2];
+            Parallel.For(0, 2, i => res[i] = RunChild(arms[i], pass.Concat(new[] { "--arm", arms[i], "--armout", files[i] }), hot, stat));
+            for (int i = 0; i < 2; i++)
+            {
+                Console.WriteLine($"{tool}: arm {arms[i]} rc {res[i].Rc}, {res[i].Seconds:F1} s");
+                foreach (var l in res[i].Out.Split('\n').Select(x => x.TrimEnd()).Where(x => x.Length > 0).TakeLast(6)) Console.WriteLine($"  [{arms[i]}] {l}");
+                if (res[i].Rc == RcRefused) { Console.WriteLine($"{tool}: ARMS {arms[0]} vs {arms[1]}: REFUSED (arm {arms[i]} cannot run in this build); nothing was compared"); return RcRefused; }
+                if (!File.Exists(files[i])) { Console.WriteLine($"{tool}: arm {arms[i]} wrote no result file (rc {res[i].Rc})"); return 2; }
+            }
+            int rc = Compare(tool, arms, File.ReadAllLines(files[0]), File.ReadAllLines(files[1]));
+            if (Arg(args, "--out") is string op) { File.WriteAllLines(op + "." + arms[0], File.ReadAllLines(files[0])); File.WriteAllLines(op + "." + arms[1], File.ReadAllLines(files[1])); }
+            return rc;
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    /// <summary>Lines starting with '#' are the arm's own notes (coverage, fallback counts): printed, not compared.</summary>
+    public static int Compare(string tool, string[] arms, string[] a, string[] b)
+    {
+        foreach (var (arm, ls) in new[] { (arms[0], a), (arms[1], b) }) foreach (var l in ls.Where(x => x.StartsWith('#'))) Console.WriteLine($"{tool}: [{arm}] {l[1..].Trim()}");
+        a = a.Where(x => !x.StartsWith('#')).ToArray(); b = b.Where(x => !x.StartsWith('#')).ToArray();
+        int diff = 0, n = Math.Max(a.Length, b.Length);
+        for (int i = 0; i < n; i++)
+        {
+            string x = i < a.Length ? a[i] : "(missing)", y = i < b.Length ? b[i] : "(missing)";
+            if (x == y) continue;
+            if (diff++ < 12) Console.WriteLine($"{tool}: DIFF line {i + 1}\n    {arms[0],-6} {x}\n    {arms[1],-6} {y}");
+        }
+        Console.WriteLine(diff == 0 ? $"{tool}: ARMS {arms[0]} vs {arms[1]}: IDENTICAL ({n} compared lines)" : $"{tool}: ARMS {arms[0]} vs {arms[1]}: {diff} of {n} lines DIFFER");
+        return diff == 0 ? 0 : 1;
+    }
+}

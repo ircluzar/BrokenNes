@@ -48,7 +48,16 @@ internal static class X86SstCli
 
     public static int Run(string[] args)
     {
-        Environment.SetEnvironmentVariable("X86_NOJIT", "1");   // one instruction per test: the block compiler would only add noise
+        // --arm interp (default: one instruction per test, no block compiler) | il | x64: the arm runs each test's single instruction as COMPILED code
+        // (compile threshold 1, synchronous; each test runs 3 times from its initial state: visit, compile, run compiled; the third is checked).
+        // --arm A,B: both arms in child processes, their per-test results compared line by line (x64megasprint lane L9, X86Arms.cs).
+        var arms = X86Arms.Parse(args, "interp");
+        if (arms.Length == 2) return X86Arms.Pair("x86sst", args, arms, 1, true);
+        string arm = arms[0]; jitArm = arm != "interp"; jitRan = jitTests = 0;
+        // a compiled arm compiles the test's ONE instruction (X86_JITMAX=1 unless set): what follows it in memory is not part of the test
+        if (jitArm && Environment.GetEnvironmentVariable("X86_JITMAX") == null) Environment.SetEnvironmentVariable("X86_JITMAX", "1");
+        int arc = X86Arms.Apply("x86sst", arm, 1, true); if (arc != 0) return arc;
+        string? armOut = Arg(args, "--armout"); var armLines = new List<string>();
         string dir = args.Length > 1 && !args[1].StartsWith("--") ? args[1] : throw new ArgumentException("--x86sst DIR");
         bool is8088 = (Arg(args, "--cpu") ?? "386") == "8088";
         int gen = int.Parse(Arg(args, "--gen") ?? "3");
@@ -67,10 +76,12 @@ internal static class X86SstCli
 
         var files = Directory.GetFiles(testDir, "*.MOO.gz").OrderBy(f => f, StringComparer.Ordinal).ToList();
         if (only != null) files = files.Where(f => only.Contains(Path.GetFileName(f)[..^7].ToUpperInvariant())).ToList();
+        if (Arg(args, "--part") is string part) { var pq = part.Split('/'); int pi = int.Parse(pq[0]), pn = int.Parse(pq[1]); files = files.Where((_, i) => i % pn == pi).ToList(); }   // --part i/n: every n-th file (side-by-side runs)
 
         var bus = new X86TestCli.TestBus();
         // --model 8088 / 8086 / 286: a CPU model (x86old lane) instead of the legacy core of --gen
         var cpu = Arg(args, "--model") is string mid ? new I386(CpuModel.Parse(mid) ?? throw new ArgumentException("--model " + mid), 16 * 1024 * 1024, bus) : new I386(gen, 16 * 1024 * 1024, bus);
+        if (!cpu.SetArm(arm, out string armWhy)) return X86Arms.Refuse("x86sst", armWhy);
         var report = new StringBuilder();
         long total = 0, pass = 0, skipped = 0;
         int filesFail = 0;
@@ -92,6 +103,7 @@ internal static class X86SstCli
                 try { why = RunOne(cpu, t, fileMask, flagKeep, is8088); }
                 catch (Exception e) { why = "crash " + e.GetType().Name + ": " + e.Message; }
                 if (why == null) { ok++; continue; }
+                armLines.Add($"{id} #{n - 1} {why}");
                 string kind = why.Split(' ')[0];
                 kinds[kind] = kinds.GetValueOrDefault(kind) + 1;
                 failsByKind[kind] = failsByKind.GetValueOrDefault(kind) + 1;
@@ -100,7 +112,7 @@ internal static class X86SstCli
                         + "  ram " + string.Join(" ", t.Fina.Ram.Select(r => $"{r.Item1:X}:{t.Init.Ram.FirstOrDefault(q => q.Item1 == r.Item1).Item2:X2}>{r.Item2:X2}"))
                         + $"  ours cs={cpu.SegSel[I386.SEG_CS]:X} eip={cpu.NextIp:X} esp={cpu.R[4]:X} halt={cpu.Halt}" : ""));
             }
-            total += n; pass += ok;
+            total += n; pass += ok; armLines.Add($"{id} {ok}/{n}");
             if (ok != n) filesFail++;
             string line = $"  {(ok == n ? "PASS" : "FAIL")} {id,-10} {ok}/{n}{(ok == n ? "" : "  " + string.Join(" ", kinds.OrderByDescending(k => k.Value).Select(k => $"{k.Key}={k.Value}")))}";
             report.Insert(0, ""); Console.WriteLine(line);
@@ -109,6 +121,9 @@ internal static class X86SstCli
         string sum = $"x86sst {(is8088 ? "8088" : "80386")} gen{gen}: files {files.Count - filesFail}/{files.Count} clean, tests {pass}/{total} pass ({100.0 * pass / Math.Max(1, total):F2}%), revoked skipped {skipped}, {sw.Elapsed.TotalSeconds:F1}s; failures by first difference: "
             + string.Join(" ", failsByKind.OrderByDescending(k => k.Value).Select(k => $"{k.Key}={k.Value}"));
         Console.WriteLine(sum);
+        string armNote = jitArm ? $"arm {arm}: compiled code ran in {jitRan} of {jitTests} tests; interpreted instead (logged, counted): {jitTests - jitRan} ({100.0 * (jitTests - jitRan) / Math.Max(1, jitTests):F2}%)" : $"arm {arm}: interpreter only";
+        Console.WriteLine("x86sst " + armNote);
+        if (armOut != null) { armLines.Add($"total {pass}/{total} skipped {skipped}"); armLines.Add("# " + armNote); File.WriteAllLines(armOut, armLines); }
         if (outPath != null) File.WriteAllText(outPath, report + sum + "\n");
         else if (show > 0) Console.Write(string.Join("\n", report.ToString().Split('\n').Where(l => l.StartsWith("    "))) + "\n");
         return pass == total ? 0 : 1;
@@ -121,11 +136,17 @@ internal static class X86SstCli
     private static readonly string[] Gpr32 = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };   // I386.R order
     private static readonly string[] Gpr16 = { "ax", "cx", "dx", "bx", "sp", "bp", "si", "di" };
 
+    private static bool jitArm; private static long jitRan, jitTests;
+
     private static string? RunOne(I386 cpu, Test t, Dictionary<string, uint> fileMask, uint flagKeep, bool is8088)
     {
-        cpu.Reset();
         var ir = t.Init.Regs;
         var gpr = is8088 ? Gpr16 : Gpr32;
+        long c0 = 0; uint ip = 0; bool hltFetch = false; long jr0 = 0;
+        for (int rep = 0, reps = jitArm ? 3 : 1; rep < reps; rep++)
+        {
+        if (rep > 0) { foreach (var (a, _) in t.Init.Ram) cpu.Mem[a] = 0; foreach (var (a, _) in t.Fina.Ram) cpu.Mem[a] = 0; }
+        cpu.Reset();   // (also tells the block compiler that memory was written from outside: a block of the last test at this address compares its bytes)
         for (int i = 0; i < 8; i++) cpu.R[i] = ir[gpr[i]];
         if (is8088)
         {
@@ -142,15 +163,17 @@ internal static class X86SstCli
         }
         foreach (var (a, v) in t.Init.Ram) cpu.Mem[a] = v;
 
-        long c0 = cpu.Cycle;
+        c0 = cpu.Cycle; jr0 = cpu.JitRuns;
         cpu.Step(1);
-        string? why = null;
-        uint ip = cpu.NextIp;
-        bool hltFetch = false;
+        ip = cpu.NextIp;
+        hltFetch = false;
         if (!is8088 && !cpu.Halt && cpu.NextIp > cpu.SegLimit[I386.SEG_CS])
         {   // the test's closing HLT lies past the CS limit (an instruction ending at FFFF): the 386 takes #GP fetching it, so run that fetch too
             cpu.Step(1); ip = cpu.NextIp; hltFetch = true;
         }
+        }
+        if (jitArm) { jitTests++; if (cpu.JitRuns != jr0) jitRan++; }
+        string? why = null;
         if (!is8088 && !cpu.Halt) ip += 1;               // the HLT that ends every 386 test (already run when it sat in a MOV/POP SS shadow)
 
         // registers

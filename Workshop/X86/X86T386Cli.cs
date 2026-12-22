@@ -44,13 +44,21 @@ internal static class X86T386Cli
 
     public static int Run(string[] args)
     {
-        if (args.Contains("--nojit", StringComparer.OrdinalIgnoreCase)) Environment.SetEnvironmentVariable("X86_NOJIT", "1");
+        // --arm il (default) | interp | x64, or --arm A,B: both in child processes, POST codes (with their instruction counts), the final state and
+        // the EE dump compared line by line (x64 megasprint lane L9, X86Arms.cs). --nojit = --arm interp. --hot N: compile threshold (0 = the default).
+        bool armGiven = Arg(args, "--arm") != null || Arg(args, "--arms") != null;
+        var arms = X86Arms.Parse(args, args.Contains("--nojit", StringComparer.OrdinalIgnoreCase) ? "interp" : "il");
+        int hot = int.Parse(Arg(args, "--hot") ?? "0");
+        if (arms.Length == 2) return X86Arms.Pair("x86t386", args, arms, hot, true);
+        if (armGiven) { int arc = X86Arms.Apply("x86t386", arms[0], hot, true); if (arc != 0) return arc; }
+        else if (arms[0] == "interp") Environment.SetEnvironmentVariable("X86_NOJIT", "1");
         string rom = args[1];
         int gen = int.Parse(Arg(args, "--gen") ?? "3");
         long max = long.Parse(Arg(args, "--max") ?? "500000000");
         var bus = new Bus();
         var cpu = new I386(gen, 4 * 1024 * 1024, bus);
         bus.Cpu = cpu;
+        if (armGiven && !cpu.SetArm(arms[0], out string armWhy)) return X86Arms.Refuse("x86t386", armWhy);
         var img = File.ReadAllBytes(rom);
         Array.Copy(img, 0, cpu.Mem, 0x100000 - img.Length, img.Length);
         cpu.Reset();
@@ -80,6 +88,16 @@ internal static class X86T386Cli
         bool eeOk = true;
         string ee = bus.Out.ToString().Replace("\r", "");
         if (Arg(args, "--out") is string op) File.WriteAllText(op, ee);
+        if (Arg(args, "--armout") is string ao)
+        {
+            var al = new List<string> { $"end {(cpu.Halt ? "HLT" : stop ?? "cap")} cycle {cpu.Cycle} cs {cpu.SegSel[1]:X4} ip {cpu.Ip:X8} digest {cpu.ArmDigest():X16} mem {cpu.ArmMemHash(0, cpu.MemSize):X16}" };
+            al.AddRange(bus.Posts.Select(p => $"post {p.code:X2} at {p.at}"));
+            al.AddRange(cpu.ArmFields().Select(f => $"field {f.name} {f.value:X}"));
+            al.AddRange(ee.Split('\n').Select(l => "ee " + l));
+            long ji = I386.JitStats ? cpu.JitInstrsTotal : -1;
+            al.Add($"# arm {cpu.ArmName}: {cpu.Cycle} instructions, compiled regions {cpu.JitCompiled}, instructions run compiled {(ji < 0 ? "n/a" : $"{ji} ({100.0 * ji / Math.Max(1, cpu.Cycle):F1}%)")}, declines {cpu.JitDeclines}, invalidated {cpu.JitInvalid}");
+            File.WriteAllLines(ao, al);
+        }
         if (Arg(args, "--ee") is string refPath)
         {
             var exp = File.ReadAllText(refPath).Replace("\r", "").Split('\n').Where(l => l.Length > 0).ToArray();
