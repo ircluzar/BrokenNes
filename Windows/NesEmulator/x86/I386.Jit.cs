@@ -771,7 +771,7 @@ public sealed partial class I386
     private sealed class HotFld { public readonly int Ofs; public HotFld(int ofs) { Ofs = ofs; } }
     private static readonly HotFld FSrc1 = new(HotState.OfsCcSrc1), FSrc2 = new(HotState.OfsCcSrc2), FDst = new(HotState.OfsCcDst), FDst2 = new(HotState.OfsCcDst2), FOp = new(HotState.OfsCcOp),
         FMask = new(HotState.OfsCcMask), FFlags = new(HotState.OfsFlags);
-    private static readonly FieldInfo FHot = Fld("_hs"), FMem = Fld("Mem"), FSpm = Fld("_spm"),
+    private static readonly FieldInfo FHot = Fld("_hot"), FMem = Fld("Mem"), FSpm = Fld("_spm"),
         FTlbL = Fld("_tlbLpgno"), FTlbX = Fld("_tlbXaddr"), FTlbT = Fld("_tlbTag"), FCpl = Fld("Cpl"), FCodeMark = Fld("_codeMark"), FDeclWhy = Fld("_declWhy"), FJitCur = Fld("_jitCur"),
         FSegKey = typeof(JitCode).GetField("SegKey")!,
         FIfL = Fld("_ifLaddr"), FIfX = Fld("_ifXaddr"), FSegGen = Fld("SegGen"), FJsGen = Fld("_jsGen"), FJsMode = Fld("_jsMode"), FCr0 = Fld("Cr0");
@@ -1449,7 +1449,7 @@ public sealed partial class I386
         // key its last full check passed with; the same key again = nothing segment-related changed: no JSegLoad, no per-segment checks
         bool segGenFast = !NoSegGen && segLoad && spec != null && spec.Mask != 0 && (segMask & ~spec.Mask) == 0;
         var segKeyL = segGenFast ? il.DeclareLocal(typeof(uint)) : null; var segFastOk = il.DefineLabel(); var segAfter = il.DefineLabel();
-        Ld0(); il.Emit(OpCodes.Ldfld, FHot); Stl(rref);   // the pinned hot-state block: registers at +0, Flags and the lazy flags after them (I386.Hot.cs)
+        Ld0(); il.Emit(OpCodes.Ldfld, FHot); Op(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, typeof(HotState)); Stl(rref);   // the pinned hot-state block (element 0 of its array, so RyuJIT tracks each field): registers at +0, Flags and the lazy flags after them (I386.Hot.cs)
         if (segGenFast)
         {
             Ld0(); Call("JSegKey"); Stl(segKeyL!);

@@ -157,7 +157,7 @@ public sealed unsafe partial class I386
             if ((pc.Contains("nofpu") || pc.Contains("flat")) && _opCost != null) for (int i = 0xd8; i <= 0xdf; i++) _opCost[i] = 0;
             if (pc.Contains("flat")) { if (_opCost != null) Array.Clear(_opCost); if (_opCost0F != null) Array.Clear(_opCost0F); if (_mulCost != null) Array.Clear(_mulCost); if (_divCost != null) Array.Clear(_divCost); _repCost16 = null; }
         }
-        _hotPin = HotAlloc(memSize, out Mem, out _hs);   // RAM + the pinned hot-state block (I386.Hot.cs)
+        _hot = HotAlloc(memSize, out Mem, out _hs);   // RAM + the pinned hot-state block (I386.Hot.cs)
         _tlbTag = _hs->TlbTag; _codeMark = _hs->CodeMark; _pgGen = _hs->PgGen; _codeMarkLen = _hs->CodeMarkLen; _pgGenLen = _hs->PgGenLen;
         MemSize = (uint)memSize;
         _pgCode = new byte[(memSize >> 12) + 2];
