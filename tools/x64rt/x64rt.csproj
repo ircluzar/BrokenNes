@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- x64 megasprint, lane L3: runs the native x64 runtime's self-test (I386.X64SelfTest in Windows/NesEmulator/x86/X64Backend.cs).
+       Two ways:
+         dotnet run -c Release                      the runtime file compiled alone with a small shim (seconds; no emulator)
+         dotnet run -c Release - <BrokenNes dll>    the same test inside a real build (the Workshop or desktop assembly), by reflection
+       Arguments after that go to the test: quick | gc=<seconds> | seed=<n> | only=<name part>. Exit code = failed checks. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>X64Rt</RootNamespace>
+    <AssemblyName>x64rt</AssemblyName>
+    <NesRoot>..\..\Windows\NesEmulator\</NesRoot>
+    <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(NesRoot)x86\X64Backend.cs" Link="x86\X64Backend.cs" />
+    <Compile Include="$(NesRoot)x86\X64Backend.*.cs" Link="x86\%(Filename)%(Extension)" />
+    <Compile Include="$(NesRoot)x86\IJitBackend.cs" Link="x86\IJitBackend.cs" />
+    <Compile Include="$(NesRoot)x86\JitRegion.cs" Link="x86\JitRegion.cs" />
+  </ItemGroup>
+</Project>
