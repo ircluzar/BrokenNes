@@ -29,7 +29,7 @@ namespace BrokenNes.Workshop.X86;
 /// batch: what a wrong exit / sync would leave), E = a mutant switch inside the IL compiler (X86_TWINMUT, X86_M7LOMUT; il arm only).</para>
 /// Exit 0 = no difference (or every mutant caught), 1 = differences (or a mutant missed), 64 = an arm was refused.
 /// </summary>
-internal static class X86ArmFuzzCli
+internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFuzzCli.Flow.cs holds lane Flow's directed templates)
 {
     private const int MemSize = 0x400000;
     /// <summary>Bumped whenever the generator changes what a seed means (a report names it with its seeds).</summary>
@@ -488,6 +488,7 @@ internal static class X86ArmFuzzCli
         P32(Pd, Pt | 7);
         for (uint i = 0; i < 1024; i++) P32(Pt + i * 4, i << 12 | 7);
         P32(Pt + (Unmapped >> 12) * 4, 0);
+        if (FlowOn) FlowTables(p);   // L6 flow hook
 
         // functions, last first (a function calls only later ones), spread over the code pages
         int nf = 3 + rng.Next(5); var fAt = new uint[nf]; var fRet8 = new bool[nf]; int loopVar = 1;
@@ -530,6 +531,7 @@ internal static class X86ArmFuzzCli
             Call(x, rng.Next(nf), fAt, fRet8);
             if (rng.Next(3) == 0) x.Simple();
         }
+        if (FlowFar != 0) FlowFarMain(x, p);   // L6 flow hook
         x.Db(0xFF, 0x0D).D32(Vars).Db(0x0F, 0x85).D32(top - (x.Here + 4));                                   // dec [rounds]; jnz top
         p.MainHlt = x.Here; x.Db(0xF4, 0xEB, 0xFD);
         if (x.B.Count > 0xF00) throw new InvalidOperationException("main too long");
@@ -575,6 +577,7 @@ internal static class X86ArmFuzzCli
 
     private static void Item(Gen g, Prog p, int f, int nf, uint[] fAt, bool[] fRet8, ref int loopVar)
     {
+        if (FlowOn && g.Rnd(100) < FlowPct && FlowItem(g, p, f, nf, fAt, fRet8)) return;   // L6 flow hook
         int k = g.Rnd(100);
         if (k < 68) { g.Simple(); return; }
         if (k < 76)
