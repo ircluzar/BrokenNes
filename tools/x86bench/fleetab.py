@@ -74,7 +74,7 @@ def claimed_backend(env):
     return b if b in ("il", "x64") else "bad:" + b
 
 
-_RE_JIT = re.compile(r"^jit: compiled (\d+) reused", re.M)
+_RE_JIT = re.compile(r"^jit: compiled (\d+) reused (\d+)", re.M)
 _RE_BE = re.compile(r"^x86 backend: asked (\w+).*?; regions il (\d+) x64 (\d+); guest instructions compiled il (\d+) x64 (\d+)(.*)$", re.M)
 _RE_FB = re.compile(r"FELL BACK to il: (\d+) regions \((\d+) instructions\), to interp: (\d+); native block runs (\d+)")
 
@@ -84,7 +84,7 @@ def backend_seen(text):
     seen = {"jit_compiled": None, "asked": None}
     m = _RE_JIT.search(text)
     if m:
-        seen["jit_compiled"] = int(m.group(1))
+        seen["jit_compiled"] = int(m.group(1)) + int(m.group(2))     # regions compiled + regions taken again from the block store
     ms = list(_RE_BE.finditer(text))
     if ms:
         m = ms[-1]
