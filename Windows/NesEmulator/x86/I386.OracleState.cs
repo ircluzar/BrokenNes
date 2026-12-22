@@ -111,6 +111,7 @@ public sealed unsafe partial class I386
     {
         public string Kind = "";
         public int N = 1000;                 // the block's run (since arming) at which the error is made
+        public int Bit = 20;                 // alu: the bit of the register that is flipped (bit 0 of a pointer or a counter is too often harmless)
         public bool Fired;
         public long MinEntryCycle = -1;      // replay rule: the first run of Target entered at or after this cycle (and meeting the kind's condition)
         public uint BlockStart; public uint[] BlockAddrs = Array.Empty<uint>(); public bool BlockNative, BlockC16;
@@ -157,7 +158,7 @@ public sealed unsafe partial class I386
                 case "alu":
                 {   // a register this run of the block changed AND the next instruction reads (a wrong value nothing reads again is not a difference)
                     int rr = c.OracleNextReads();
-                    if (rr >= 0 && rr != 4 && c.R[rr] != _r[rr]) { c.R[rr] ^= 1; what = $"register {rr} (changed by this run of the block: {_r[rr]:X8} -> {c.R[rr] ^ 1:X8}; the next instruction, at EIP {c.NextIp:X8}, reads it) left with bit 0 flipped: {c.R[rr]:X8}"; }
+                    if (rr >= 0 && rr != 4 && c.R[rr] != _r[rr]) { uint bit = 1u << (mut.Bit & 31); c.R[rr] ^= bit; what = $"register {rr} (changed by this run of the block: {_r[rr]:X8} -> {c.R[rr] ^ bit:X8}; the next instruction, at EIP {c.NextIp:X8}, reads it) left with bit {mut.Bit & 31} flipped: {c.R[rr]:X8}"; }
                 }
                     break;
                 case "flag": what = c.OracleFlipFlag(); break;

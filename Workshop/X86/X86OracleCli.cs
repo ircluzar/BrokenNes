@@ -85,6 +85,21 @@ internal static class X86OracleCli
         return checked((int)(at + model.Length));
     }
 
+    /// <summary>One number for a save state by rule R4 (trace mode): the header, the CPU's fixed block with the lazy-flag bytes masked, every byte from the device blocks on.</summary>
+    private static ulong StateHash(byte[] s, int devOfs)
+    {
+        ulong h = 14695981039346656037UL;
+        for (int i = 0; i < 8 + I386.OracleCpuFixed; i++)
+        {
+            int c = i - 8;
+            if (c >= I386.OracleCpuFlagsAt && c < I386.OracleCpuFlagsAt + 4) continue;
+            if (c >= I386.OracleCpuLazyAt && c < I386.OracleCpuLazyAt + I386.OracleCpuLazyLen) continue;
+            h ^= s[i]; h *= 1099511628211UL;
+        }
+        h = I386.ArmHash(s, devOfs, s.Length - devOfs, h);
+        return h ^ (ulong)s.Length;
+    }
+
     /// <summary>Two save states by rule R4: whole = byte for byte the same; else the header, the CPU's fixed block with the lazy-flag bytes masked and
     /// every byte from the device blocks on must be the same (RAM and the model block have their own hashes and fields).</summary>
     private static bool StateEq(byte[] sa, byte[] sb, int devOfs, out bool whole, out string why)
@@ -290,7 +305,7 @@ internal static class X86OracleCli
         if (FullHash(a) != FullHash(b)) { Say("FAIL: the two machines differ right after the load"); return 2; }
         long start = a.Clock;
         Mutant? mu = mutant ? new Mutant { Kind = mutKind!, At = start + long.Parse(Arg(args, "--mutat") ?? (total / 2).ToString()) } : null;
-        if (mu != null) mu.Blk.N = int.Parse(Arg(args, "--mutn") ?? "200");
+        if (mu != null) { mu.Blk.N = int.Parse(Arg(args, "--mutn") ?? "200"); mu.Blk.Bit = int.Parse(Arg(args, "--mutbit") ?? "20"); }
         byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0, stateChecks = 0, stateWhole = 0; int batch0 = a.Batch;
         long cy0 = a.Cpu.Cycle, ji0 = a.Cpu.JitInstrsTotal, cyW = cy0, jiW = ji0; double minWin = 101;
         int survive = int.Parse(Arg(args, "--survive") ?? "0"), survived = 0, devSeen = -1; bool diffSeen = false;
@@ -342,6 +357,11 @@ internal static class X86OracleCli
         if (stateCmp) Say($"SAVE STATES compared {stateChecks} times: byte for byte the same {stateWhole}, the same by rule R4 (only lazy-flag bytes differ) {stateChecks - stateWhole}");
         Say($"PASS {a.Clock - start} instructions, {checks} checks, {sw.Elapsed.TotalSeconds:F1} s ({(a.Clock - start) / sw.Elapsed.TotalSeconds / 1e6:F2} M instr/s for the pair)");
         if (mu == null) return ArmVerdict(0);   // 65: arm A did not really run its backend
+        if (mu.Kind == "state:foldflags")
+        {
+            Say("CONTROL state:foldflags PASS: folding the lazy flags into EFLAGS on machine A only (no architectural change) makes no difference: rule R1 hides nothing the machine depends on");
+            return ArmVerdict(0);
+        }
         if (mu.Kind == "codemark-ctl")
         {
             if (mu.EditClock < 0) { Say("CONTROL codemark-ctl: no block was rewritten (none reached --mutn runs with an immediate): NOT a control result"); return 3; }
@@ -370,6 +390,9 @@ internal static class X86OracleCli
         if (m.Cpu.ArmName != arm) return X86Arms.Refuse("x86oracle", $"arm {arm} REFUSED: the machine runs {m.Cpu.ArmName}");
         long fineFrom = long.Parse(Arg(args, "--finefrom") ?? "-1"), fineAt = long.Parse(Arg(args, "--fineat") ?? "-1"); int fineCount = int.Parse(Arg(args, "--finecount") ?? chunk.ToString());
         using var w = new StreamWriter(Arg(args, "--armout")!);
+        // (lane ORC2) the device state too, by rule R4, as one hash on every full line; a save block layout this tool does not know: said, not guessed
+        int tdev = -1;
+        if (!_old && !args.Contains("--nostatecmp") && fineFrom < 0) { tdev = DevOfs(m, m.SaveState(), out string? bad); if (bad != null) { w.WriteLine("# save states NOT compared: " + bad); tdev = -1; } }
         long start = m.Clock, mutAt = start + total / 2; bool mutDone = false; long n = 0;
         void Mut() { if (mutant && !mutDone && m.Clock >= mutAt) { m.Cpu.R[3] ^= 0x100; mutDone = true; } }
         while (m.Clock - start < total && m.Stopped == null)
@@ -389,7 +412,7 @@ internal static class X86OracleCli
                 break;
             }
             m.RunClock(chunk); Mut(); n++;
-            if (fineFrom < 0) w.WriteLine($"chunk {n} clock {m.Clock} arch {ArchHash(m):X16}" + (n % memEvery == 0 ? $" full {FullHash(m):X16}" : ""));
+            if (fineFrom < 0) w.WriteLine($"chunk {n} clock {m.Clock} arch {ArchHash(m):X16}" + (n % memEvery == 0 ? $" full {FullHash(m):X16}" + (tdev >= 0 ? $" state {StateHash(m.SaveState(), tdev):X16}" : "") : ""));
         }
         if (fineFrom < 0)
         {
@@ -514,8 +537,9 @@ internal static class X86OracleCli
                 Say($"MUTANT {mu.Kind} CAUGHT; BISECTED TO THE BLOCK: {(inBlk ? "YES" : "NO")}: the first divergent instruction (RAM {phys:X8}) is {(inBlk ? "" : "NOT ")}one of the {mu.Blk.BlockAddrs.Length} instructions of block {mu.Blk.BlockStart:X8}{exact}");
                 return inBlk ? 1 : 5;
             }
-            Say(mu.Kind == "codemark-ctl" ? "CONTROL codemark-ctl FAILED: a marked rewrite must make no difference" : $"MUTANT {mu.Kind} CAUGHT (made between two chunks at clock {mu.DoneClock}; first divergent instruction above = the step at which the replay makes it)");
-            return mu.Kind == "codemark-ctl" ? 6 : 1;
+            bool ctl = mu.Kind is "codemark-ctl" or "state:foldflags";
+            Say(ctl ? $"CONTROL {mu.Kind} FAILED: it must make no difference" : $"MUTANT {mu.Kind} CAUGHT (made between two chunks at clock {mu.DoneClock}; first divergent instruction above = the step at which the replay makes it)");
+            return ctl ? 6 : 1;
         }
         return 4;
     }

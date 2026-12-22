@@ -66,17 +66,17 @@ def orc(i, n, extra=''): return '--x86oracle %s --loadstate %s --instr %d --log 
 w('ow', ['ow_%s|%s|%s' % (i, orc(i, 1000000000), env(F[i][1], OJ, 'X86_JITHOT=64')) for i in ids])
 w('owd', ['owd_%s|%s|%s' % (i, orc(i, 300000000), env(F[i][1], 'X86_JITSTAT=1')) for i in ids])
 # item 2: planted errors. In compiled code (alu flag x87 store codemark), the codemark control, the device byte, the old EBX flip, and one
-# state error per field class. 200 M instructions, error armed at 100 M.
+# state error per field class. 100 M instructions, error armed at 50 M (state errors: 40 M, at 20 M).
 MUT = ['alu', 'flag', 'x87', 'store', 'codemark', 'codemark-ctl', 'dev', 'ebx']
-STM = ['eflags', 'fpr', 'fpexp', 'ftop', 'ftag', 'fcw', 'fsw', 'fop', 'mmx', 'xmm', 'mxcsr', 'cr4', 'cr2', 'dr', 'msr', 'segbase', 'seglimit', 'gdt', 'tsc']
+STM = ['foldflags', 'eflags', 'fpr', 'fpexp', 'ftop', 'ftag', 'fcw', 'fsw', 'fop', 'mmx', 'xmm', 'mxcsr', 'cr4', 'cr2', 'dr', 'msr', 'segbase', 'seglimit', 'gdt', 'tsc']
 mut = []
 for i in ids:
     if i in ('sc', 'aoe', 'qdos_p166', 'qdos_p3', 'gf256', 'voodoo', 'w98boot', 'w2kcd'):
-        for m in MUT: mut.append('mut_%s_%s|%s|%s' % (i, m.replace('-', ''), orc(i, 200000000, ' --mutant ' + m), env(F[i][1], OJ, 'X86_JITHOT=64')))
+        for m in MUT: mut.append('mut_%s_%s|%s|%s' % (i, m.replace('-', ''), orc(i, 100000000, " --mutant " + m), env(F[i][1], OJ, 'X86_JITHOT=64')))
     if i in ('sc', 'qdos_p3'):
         for m in STM: mut.append('mst_%s_%s|%s|%s' % (i, m, orc(i, 40000000, ' --mutant state:' + m), env(F[i][1], OJ, 'X86_JITHOT=64')))
     if i in ('sc', 'qdos_p166'):   # what the OLD field list does with the same errors
-        for m in ('x87', 'state:fpr', 'state:cr4', 'state:mxcsr', 'dev'): mut.append('mold_%s_%s|%s|%s' % (i, m.replace(':', ''), orc(i, 200000000, ' --compare old --mutant ' + m), env(F[i][1], OJ, 'X86_JITHOT=64')))
+        for m in ('x87', 'state:fpr', 'state:cr4', 'state:mxcsr', 'dev'): mut.append('mold_%s_%s|%s|%s' % (i, m.replace(':', ''), orc(i, 100000000, " --compare old --mutant " + m), env(F[i][1], OJ, 'X86_JITHOT=64')))
 w('mut', mut)
 # item 4: the four default-on switches the sweep missed, each OFF, against the SWEEP lane's default legs (same args, pinned reference bin)
 def boot(i, frames, wav=True):
