@@ -633,6 +633,11 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         g.Simple();
     }
 
+    /// <summary>T1-tests: "cmp dword [rounds], 1; jne near over": what follows runs in the last round of main's loop only (13 bytes; close it with
+    /// <see cref="LastRoundClose"/>). For template code that ends the program.</summary>
+    private static int LastRoundOpen(Gen g) { g.Db(0x83, 0x3D).D32(Vars).Db(0x01, 0x0F, 0x85).D32(0); return g.B.Count; }
+    private static void LastRoundClose(Gen g, int q) => Patch(g, q, true);
+
     private static void Patch(Gen g, int q, bool near)
     {
         int len = g.B.Count - q;
@@ -723,6 +728,9 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                 }
                 points++;
                 if (end.StartsWith("abort")) break;
+                // T1-tests: with the review-S1 templates on, a template's own "sti; hlt" waits for the next interrupt (the batch schedule raises
+                // one before every second batch); it used to end the program there (49% of those programs). Off: as before.
+                if (cpu.Halt && (RevS1 & 16) != 0 && cpu.NextIp != p.MainHlt + 1 && !(cpu.NextIp >= Stubs && cpu.NextIp < Stubs + 0x800) && (cpu.GetFlags() & 0x200) != 0 && b + 1 < p.Batch.Length) continue;
                 if (cpu.Halt) { end = cpu.NextIp == p.MainHlt + 1 ? "done" : cpu.NextIp >= Stubs && cpu.NextIp < Stubs + 0x800 ? $"fault{(cpu.NextIp - Stubs) / 8}" : $"hlt@{cpu.NextIp:X}"; break; }
             }
             instr += cpu.Cycle;
@@ -816,6 +824,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         }
         long points = 0, instr = 0; int na = 0; var ends = new Dictionary<string, int>();
         var cap = new CapWatch(w, int.Parse(Arg(args, "--cap") ?? "0"));
+        using var endsW = Environment.GetEnvironmentVariable("X86_ARMFUZZ_ENDS") == "1" ? new StreamWriter(outPath + ".ends") : null;   // T1-tests: where the programs that do not reach main's HLT stop
         var sw = Stopwatch.StartNew(); var bc0 = I386.ArmBackendNow();
         for (int s = first; s < first + seeds; s++)
         {
@@ -831,6 +840,11 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
             rtap?.W?.Dispose();
             points += pts; instr += ins; if (mut != null && !applied) na++;
             string ek = end.StartsWith("abort") ? "abort" : end.StartsWith("hlt@") ? "hlt-elsewhere" : end; ends[ek] = ends.GetValueOrDefault(ek) + 1;
+            if (endsW != null && end != "done")
+            {   // (a fault's handler stub halts: the faulting EIP is on the stack, after the error code of #DF / #TS..#PF / #AC)
+                uint sp = rig.Cpu.R[4] & (MemSize - 1); int vec = end.StartsWith("fault") ? int.Parse(end[5..]) : -1; uint at = vec >= 0 ? BitConverter.ToUInt32(rig.Cpu.Mem, (int)(sp + (vec is 8 or (>= 10 and <= 14) or 17 ? 4u : 0u)) & (MemSize - 4)) : rig.Cpu.NextIp;
+                endsW.WriteLine($"{s} {end} eip {at:X8} bytes {(at < MemSize - 8 ? Convert.ToHexString(p.Img, (int)at, 6) : "-")} in {p.Funcs.FirstOrDefault(q => at >= q.at && at < q.end).name ?? "?"}");
+            }
             lock (cap) { cap.Done(); w.WriteLine($"{s} {pts} {ins} {h:X16}{(mut != null && !applied ? " na" : "")}"); }
         }
         foreach (var r in rigs) r.Bank();

@@ -1,7 +1,7 @@
 // T1-tests: THE STANDARD TEST NET of the x64 megasprint. One command, one verdict line.
 //
 //   BrokenNes.Workshop.exe --x86net quick|full [--sw "K=V;K=V"] [--arms il,x64,x64sw] [--only GEN,GEN] [--first S] [--scale F]
-//                          [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill "K=V;K=V"] [--work DIR] [--out FILE]
+//                          [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill "K=V;K=V"] [--refcache DIR] [--work DIR] [--out FILE]
 //
 // It runs EVERY program generator the sprint has against the interpreter, on the il arm, the x64 arm and (with --sw) the x64 arm with
 // that switch list, each on a FRESH CPU per program and on a CPU that keeps its HISTORY (256 programs per CPU), split over the cores
@@ -48,7 +48,7 @@ namespace BrokenNes.Workshop.X86;
 
 internal static partial class X86ArmFuzzCli
 {
-    private sealed record NetGen(string Name, (string k, string v)[] Env, int Quick, int Full, bool QuickFresh, bool Il, string What);
+    private sealed record NetGen(string Name, (string k, string v)[] Env, int Quick, int Full, bool QuickFresh, int QuickIl, string What);
 
     /// <summary>Every template switch a generator may set (all of them are cleared for a child, then the generator's own are set).</summary>
     private static readonly string[] NetTemplateKeys =
@@ -58,22 +58,24 @@ internal static partial class X86ArmFuzzCli
         "X86_ARMFUZZ_TAPSEED", "X86_ARMFUZZ_TAPAT", "X86_ARMFUZZ_TAPFINE", "X86_ARMFUZZ_TAPMEM", "X86_ARMFUZZ_TAPFINEAT",
     };
 
-    // (program counts per arm and mode: quick / full; QuickFresh: the quick level also runs it on fresh CPUs; Il: the il arm runs it)
+    // Program counts per leg: Quick / Full for the x64 arms; QuickFresh: the quick level also runs it on fresh CPUs; QuickIl: the il arm's count
+    // at the quick level (0 = not run), on a CPU with history only. At the full level the il arm runs Full / 8 programs, fresh and with
+    // history: IL compiling costs 0.2 to 0.6 s a program here (hot = 2 compiles everything), the x64 arm 0.02 to 0.03 s.
     private static readonly NetGen[] NetGens =
     {
-        new("stock", Array.Empty<(string, string)>(), 512, 8192, true, true, "the random-block generator"),
-        new("flow", new[] { ("X86_ARMFUZZ_FLOW", "1") }, 256, 4096, false, true, "lane L6 flow templates"),
-        new("flowfar", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_FLOWFAR", "2") }, 256, 2048, true, false, "L6 far-page routines (remap, stale block, late edge)"),
-        new("flowlim", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_FLOWLIM", "1") }, 128, 2048, false, false, "L6 templates under a CS limit"),
-        new("reach", new[] { ("X86_ARMFUZZ_REACH", "1") }, 256, 4096, false, true, "lane S3-reach templates"),
-        new("revs3", new[] { ("X86_ARMFUZZ_REVS3", "1") }, 256, 4096, true, true, "review of S3: 18 templates"),
-        new("revs3t16", new[] { ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS3ONLY", "16") }, 64, 768, false, false, "review of S3: code page remapped + MOV CR3"),
-        new("revs3t17", new[] { ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS3ONLY", "17") }, 128, 1024, false, false, "review of S3: first MMX instruction after x87 state changes"),
-        new("revs3t7", new[] { ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS3ONLY", "7"), ("X86_ARMFUZZ_REVS3PCT", "60") }, 128, 4096, false, false, "review of S3: flags routine on boundary operands"),
-        new("flags", new[] { ("X86_ARMFUZZ_FLAGS", "1") }, 256, 4096, false, true, "lane S2-flags templates"),
-        new("revs2", new[] { ("X86_ARMFUZZ_REVS2", "1") }, 256, 4096, false, true, "review of S2: stretches entered in the middle"),
-        new("revs1", new[] { ("X86_ARMFUZZ_REVS1", "31") }, 256, 2048, false, false, "review of S1: spin, long stretches, SMC, segments / paging, CLI / STI / HLT"),
-        new("mix", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_REACH", "1"), ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS2", "1"), ("X86_ARMFUZZ_REVS1", "29") }, 256, 4096, true, true, "flow + reach + revs3 + revs2 + revs1 in one program"),
+        new("stock", Array.Empty<(string, string)>(), 1024, 8192, true, 256, "the random-block generator"),
+        new("flow", new[] { ("X86_ARMFUZZ_FLOW", "1") }, 512, 4096, false, 64, "lane L6 flow templates"),
+        new("flowfar", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_FLOWFAR", "2") }, 512, 2048, true, 0, "L6 far-page routines (remap, stale block, late edge)"),
+        new("flowlim", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_FLOWLIM", "1") }, 256, 2048, false, 0, "L6 templates under a CS limit"),
+        new("reach", new[] { ("X86_ARMFUZZ_REACH", "1") }, 512, 4096, false, 64, "lane S3-reach templates"),
+        new("revs3", new[] { ("X86_ARMFUZZ_REVS3", "1") }, 512, 4096, true, 48, "review of S3: 18 templates"),
+        new("revs3t16", new[] { ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS3ONLY", "16") }, 128, 768, false, 0, "review of S3: code page remapped + MOV CR3"),
+        new("revs3t17", new[] { ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS3ONLY", "17") }, 256, 1024, false, 0, "review of S3: first MMX instruction after x87 state changes"),
+        new("revs3t7", new[] { ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS3ONLY", "7"), ("X86_ARMFUZZ_REVS3PCT", "60") }, 256, 4096, false, 0, "review of S3: flags routine on boundary operands"),
+        new("flags", new[] { ("X86_ARMFUZZ_FLAGS", "1") }, 512, 4096, false, 48, "lane S2-flags templates"),
+        new("revs2", new[] { ("X86_ARMFUZZ_REVS2", "1") }, 512, 4096, false, 48, "review of S2: stretches entered in the middle"),
+        new("revs1", new[] { ("X86_ARMFUZZ_REVS1", "31") }, 512, 2048, false, 0, "review of S1: spin, long stretches, SMC, segments / paging, CLI / STI / HLT"),
+        new("mix", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_REACH", "1"), ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS2", "1"), ("X86_ARMFUZZ_REVS1", "29") }, 512, 4096, true, 96, "flow + reach + revs3 + revs2 + revs1 in one program"),
     };
 
     private sealed class NetLeg
@@ -89,7 +91,7 @@ internal static partial class X86ArmFuzzCli
     public static int RunNet(string[] args)
     {
         string level = args.Length > 1 ? args[1].ToLowerInvariant() : "";
-        if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} full {g.Full,5}  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test (S4-link, its review, B1-dos)\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
+        if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} (il {g.QuickIl,3}) full {g.Full,5} (il {g.Full / 8,4})  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test (S4-link, its review, B1-dos)\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
         if (level is not ("quick" or "full")) { Console.WriteLine("--x86net quick|full|list [--sw \"K=V;K=V\"] [--arms il,x64,x64sw] [--only GEN,..] [--first S] [--scale F] [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill \"K=V\"] [--work DIR] [--out FILE]"); return 2; }
         bool full = level == "full";
         var sw = NetParseEnv(Arg(args, "--sw"), "--sw"); var kill = NetParseEnv(Arg(args, "--kill"), "--kill"); bool killMode = kill.Length > 0;
@@ -118,16 +120,39 @@ internal static partial class X86ArmFuzzCli
         var cfg = new Cfg(new[] { "x64", "interp" }, 2, true, 2, dir, jobs, 256, false, capSec, null);
         var legs = new List<NetLeg>(); var tasks = new List<(int order, Action run)>(); var cts = new CancellationTokenSource();
         var runs = new ConcurrentDictionary<string, ArmRun>();   // "gen|armkey" -> its lines
+        string? refCache = Arg(args, "--refcache"); int cacheHits = 0; if (refCache != null) Directory.CreateDirectory(refCache);
+        var exeInfo = new FileInfo(typeof(NesEmulator.X86.I386).Assembly.Location is { Length: > 0 } al ? al : Environment.ProcessPath!);
+        string exeStamp = $"{exeInfo.Length:X}{exeInfo.LastWriteTimeUtc.Ticks:X}";
         (string, string?)[] GenEnv(NetGen g, (string k, string? v)[] extra) => NetTemplateKeys.Select(k => (k, (string?)null)).Concat(g.Env.Select(e => (e.k, (string?)e.v))).Append(("X86_ARMFUZZ_NOARENAFULL", "1")).Concat(extra.Select(e => (e.k, e.v))).ToArray();
         void AddRun(NetGen g, string key, string arm, bool fresh, (string k, string? v)[] extra, int n)
         {
             var ar = runs.GetOrAdd(g.Name + "|" + key, _ => new ArmRun());
+            int gi = Array.IndexOf(NetGens, g);
             for (int f = 0, si = 0; f < n; f += 256, si++)
             {
                 int ff = first + f, nn = Math.Min(256, n - f), order = si;
-                tasks.Add((order * 4 + (arm == "interp" ? 0 : 1), () =>
+                // (order: shard by shard, a generator's interpreter shard right before its arms' shards, so that the planted-error mode can compare early)
+                tasks.Add((order * 4096 + gi * 8 + (arm == "interp" ? 0 : 1), () =>
                 {
-                    var r = RunArm(cfg with { Shard = nn }, arm, ff, nn, null, GenEnv(g, extra), 1, $"{g.Name}_{key}", fresh);
+                    // --refcache DIR: the interpreter's lines of a shard are kept in DIR and read back by later runs of THIS exe (same file, size and
+                    // time) with the same generator, seeds and passes. The interpreter keeps no compiled code, so its lines do not depend on anything else.
+                    string? cf = arm == "interp" && refCache != null ? Path.Combine(refCache, $"ref_{exeStamp}_{g.Name}_{ff}_{nn}.txt") : null;
+                    ArmRun r;
+                    if (cf != null && File.Exists(cf))
+                    {
+                        r = new ArmRun(); Interlocked.Increment(ref cacheHits);
+                        foreach (var l in File.ReadAllLines(cf)) { if (l.StartsWith("#capped ")) r.Capped.Add(int.Parse(l.Split(' ')[1])); else if (l.StartsWith('#')) r.Stats.Add(l); else { int sp = l.IndexOf(' '); if (sp > 0) r.Lines[int.Parse(l[..sp])] = l; } }
+                    }
+                    else
+                    {
+                        r = RunArm(cfg with { Shard = nn }, arm, ff, nn, null, GenEnv(g, extra), 1, $"{g.Name}_{key}", fresh);
+                        if (cf != null && r.Err.Length == 0 && r.Lines.Count == nn)
+                        {
+                            string tmp = cf + "." + Environment.ProcessId + ".tmp";
+                            File.WriteAllLines(tmp, r.Lines.OrderBy(kv => kv.Key).Select(kv => kv.Value).Concat(r.Stats).Concat(r.Capped.Select(c => $"#capped {c} (cached)")));
+                            try { File.Move(tmp, cf, false); } catch { try { File.Delete(tmp); } catch { } }
+                        }
+                    }
                     lock (ar) { foreach (var kv in r.Lines) ar.Lines[kv.Key] = kv.Value; ar.Stats.AddRange(r.Stats); ar.Capped.AddRange(r.Capped); ar.Err += r.Err; }
                 }));
             }
@@ -136,13 +161,14 @@ internal static partial class X86ArmFuzzCli
         foreach (var g in NetGens)
         {
             if (only != null && !only.Contains(g.Name)) continue;
-            int n = Math.Max(16, (int)((full ? g.Full : g.Quick) * scale)); genCount[g.Name] = n; bool any = false;
+            int nX = Math.Max(16, (int)((full ? g.Full : g.Quick) * scale)), nIl = full ? Math.Max(16, (int)(g.Full / 8 * scale)) : g.QuickIl == 0 ? 0 : Math.Max(16, (int)(g.QuickIl * scale)); genCount[g.Name] = nX; bool any = false;
             foreach (string a in armSet)
             {
-                if (a == "il" && !full && !g.Il) continue;
+                int n = a == "il" ? nIl : nX;
+                if (n == 0) continue;
                 foreach (bool fresh in new[] { false, true })
                 {
-                    if (fresh && !full && !g.QuickFresh) continue;
+                    if (fresh && !full && (!g.QuickFresh || a == "il")) continue;
                     if (fresh && killMode && !full) continue;   // (a planted error is looked for with history first: the quick kill level is the history legs)
                     string key = a + (fresh ? "-fresh" : "-hist");
                     var extra = (a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(kill).ToArray();
@@ -150,7 +176,7 @@ internal static partial class X86ArmFuzzCli
                     legs.Add(new NetLeg { Id = $"{g.Name}/{key}", Gen = g.Name, Arm = key, Fresh = fresh, Programs = n }); any = true;
                 }
             }
-            if (any) AddRun(g, "interp", "interp", false, Array.Empty<(string, string?)>(), n);
+            if (any) AddRun(g, "interp", "interp", false, Array.Empty<(string, string?)>(), armSet.Any(a => a != "il") ? nX : nIl);
         }
 
         // ---------------- the link leg(s) and the 16-bit floppies: other tools of this exe, one process (or one pair) each
@@ -202,6 +228,7 @@ internal static partial class X86ArmFuzzCli
                 if (armSet.Contains("x64sw")) { arms.Add(("x64sw", J("x64").Concat(sw).Concat(kill).ToArray())); arms.Add(("x64sw-c16", J("x64", ("X86_X64C16", "1")).Concat(sw).Concat(kill).ToArray())); }
                 foreach (var (arm, env) in arms)
                 {
+                    if (!full && img == "d16pte" && arm is "il" or "x64" or "x64sw") continue;   // (quick: 16-bit code on the IL back end costs 30 s a run; d16 has it)
                     var leg = new NetLeg { Id = $"pc16/{img}-{arm}", Gen = "pc16", Arm = arm, Kind = "pc16", Programs = 1 };
                     legs.Add(leg);
                     if (pc16 == null) { leg.Skip = "no pc16 images (UAT/pc16/d16.bin; --pc16 DIR)"; continue; }
@@ -242,6 +269,7 @@ internal static partial class X86ArmFuzzCli
         }
         catch (OperationCanceledException) { }
 
+        if (refCache != null) Say($"x86net: interpreter reference: {cacheHits} shards read from --refcache {refCache} (written by this exe: {exeInfo.Name} {exeInfo.Length} bytes, {exeInfo.LastWriteTimeUtc:u})");
         // ---------------- compare and judge
         long totalPrograms = 0, totalDiff = 0, totalMissing = 0, totalCapped = 0; int invalid = 0;
         foreach (var leg in legs.Where(l => l.Kind == "fuzz"))
@@ -298,6 +326,7 @@ internal static partial class X86ArmFuzzCli
             var g = NetGens.First(x => x.Name == leg.Gen); string armName = leg.Arm.StartsWith("il") ? "il" : "x64";
             Say($"x86net:   replay {leg.Id}: {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v))} --x86armfuzz --arm {armName},interp{(leg.Fresh ? " --freshA" : "")}{(leg.Arm.StartsWith("x64sw") ? $" --envA \"{swText}\"" : "")} --first {first + (leg.BadSeeds[0] - first) / 256 * 256} --seeds 256 --shard 256 --jobs 2");
         }
+        Say($"x86net:   the interpreter's own runs: {runs.Where(kv => kv.Key.EndsWith("|interp")).Sum(kv => kv.Value.Stats.Sum(l => { var tk = l.Split(' '); int i = Array.IndexOf(tk, "secs"); return i >= 0 ? double.Parse(tk[i + 1], System.Globalization.CultureInfo.InvariantCulture) : 0; })):F0} s in all (each generator once; every leg is compared with it)");
         int nFail = legs.Count(l => l.Fail.Length > 0), nSkip = legs.Count(l => l.Skip.Length > 0), nPass = legs.Count - nFail - nSkip;
         bool pass = nFail == 0;
         Say($"x86net: VERDICT {(pass ? "PASS" : "FAIL")} level {level}{(sw.Length > 0 ? " sw [" + swText + "]" : "")}: legs {nPass} pass, {nFail} FAIL, {nSkip} skipped; {totalPrograms} programs compared, {totalDiff} different, {totalMissing} missing, {totalCapped} capped, {invalid} invalid x64 legs; {swAll.Elapsed.TotalSeconds:F0} s{(nFail > 0 ? "; failed: " + string.Join(", ", legs.Where(l => l.Fail.Length > 0).Take(12).Select(l => l.Id)) : "")}{(nSkip > 0 ? "; skipped: " + string.Join(", ", legs.Where(l => l.Skip.Length > 0).Select(l => l.Id).Take(6)) : "")}");

@@ -68,6 +68,23 @@ internal static partial class X86ArmFuzzCli
         if (p.Paging && g.One(25)) k = 16;
         if (g.One(12)) k = 17;
         if (RevOnly >= 0) k = RevOnly;
+        // T1-tests: templates 12 to 15 end the program (a fault whose stub halts). 3 uses of 4 now run in the LAST ROUND of main's loop only, so
+        // the rest of the program has run by then; X86_ARMFUZZ_REVS3=v1 = the review's own programs, seed for seed.
+        if (k is >= 12 and <= 15 && !RevV1 && !g.One(4))
+        {
+            int q = LastRoundOpen(g);
+            bool wrote = RevItemCore(g, p, k);
+            if (!wrote) { g.B.RemoveRange(q - 13, 13); return false; }
+            LastRoundClose(g, q);
+            return true;
+        }
+        return RevItemCore(g, p, k);
+    }
+
+    private static readonly bool RevV1 = Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVS3") == "v1";
+
+    private static bool RevItemCore(Gen g, Prog p, int k)
+    {
         switch (k)
         {
             case 0:
