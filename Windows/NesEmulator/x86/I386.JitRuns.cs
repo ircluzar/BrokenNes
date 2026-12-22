@@ -16,8 +16,9 @@ namespace NesEmulator.X86;
 // count. Only WHEN a region is compiled changes (as with any other JITHOT), never what the code does: the region is found and built by
 // the ordinary JitCompile / JitBuild.
 // MEASURED 2026-12-21 (ZIRCON, C:/BrokenNes-work/x64sprint/reports/L12.md): exact (oracle SC / AoE 300M clean, hashes identical), interpreted
-// steps -58% on both games, but 5-10% SLOWER with the IL backend: a cold run costs about 20 ns a step interpreted and about 75 ns a guest
-// instruction compiled. Keep it off for IL; it is the knob that feeds cold runs to a backend whose cold blocks are cheaper.
+// steps -58% on both games, but SLOWER with the IL backend: +6 to +8% frame time even in a window with no compile work at all
+// (X86_JITRUNSFREEZE control, N=5), about +10% while regions are still being compiled. Keep it off for IL. Which part of the loss is slow
+// cold blocks and which is the larger code footprint slowing hot blocks is not separated.
 // X86_JITRUNSSTAT=1: counters at process exit (heads by run length, credits, table evictions); with or without X86_JITRUNS.
 public sealed partial class I386
 {
