@@ -10,7 +10,7 @@
 //   X86_ARMFUZZ_FLOWFAR=1     one linear page (Far) holds a function with two versions on two physical pages; main calls it in a loop
 //                             and then maps the other version and reloads CR3, every round; template 17 calls it from the functions.
 //                             Catches X86_X64FLOWMUT=chaintag (a chain to another page that does not test the TLB tag keeps running
-//                             the version of the old mapping). =2: the strong form: see FlowFarMain.
+//                             the version of the old mapping). =2: the strong form: see FlowTables / FlowFarMain.
 // The switches are read by the parent and by its children alike (environment), so both arms run the same programs.
 //
 // TEMPLATES: 0 LOOP on CX (67 E2) with a random upper ECX; 1 JCXZ on CX (67 E3); 2 JECXZ with 0 / 10000h / small; 3, 4 LOOPE /
@@ -29,7 +29,7 @@ internal static partial class X86ArmFuzzCli
     private static readonly int FlowOnly = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_FLOWONLY"), out int fo) ? fo : -1;
     private static readonly bool FlowLim = FlowOn && Environment.GetEnvironmentVariable("X86_ARMFUZZ_FLOWLIM") == "1";
     private static readonly int FlowFar = FlowOn && !FlowLim && int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_FLOWFAR"), out int ff) && ff is 1 or 2 ? ff : 0;
-    private const uint FlowSaveSp = Cnt + 0xC0, FlowFarCnt = Cnt + 0xC4, FlowFarSlot = Table + 0x7F0, FlowFarJmpSlot = Table + 0x7F4, FlowFarBack = Table + 0x7F8, FlowFarAcc = Data + 0x40;
+    private const uint FlowSaveSp = Cnt + 0xC0, FlowFarCnt = Cnt + 0xC4, FlowFarSlot = Table + 0x7F0, FlowFarJmpSlot = Table + 0x7F4, FlowFarBack = Table + 0x7F8, FlowFarAcc = Data + 0x40, FlowFarLoop = Far + 0x2000;
     private static bool FlowSay()
     {
         if (Environment.GetCommandLineArgs().Contains("--child")) return true;
@@ -40,7 +40,7 @@ internal static partial class X86ArmFuzzCli
     /// <summary>Hook in Generate, after the tables: the CS limit of FLOWLIM, and the two versions of the far function (X at Far + 10h: inc
     /// dword [acc]; ret. Y at Far + 1010h: add dword [acc], 100h; ret), each followed at + 40h by a stub: add dword [acc], 10000h (X) /
     /// 1000000h (Y); jmp [back].</summary>
-    private static void FlowTables(Prog p)
+    private static void FlowTables(Prog p, Random rng)
     {
         var m = p.Img;
         void P32(uint a, uint v) { m[a] = (byte)v; m[a + 1] = (byte)(v >> 8); m[a + 2] = (byte)(v >> 16); m[a + 3] = (byte)(v >> 24); }
@@ -55,14 +55,36 @@ internal static partial class X86ArmFuzzCli
             m[s] = 0x81; m[s + 1] = 0x05; P32(s + 2, FlowFarAcc); P32(s + 6, v == 0 ? 0x10000u : 0x1000000u); m[s + 10] = 0xFF; m[s + 11] = 0x25; P32(s + 12, FlowFarBack);
         }
         P32(FlowFarSlot, Far + 0x10); P32(FlowFarJmpSlot, Far + 0x50);
+        if (FlowFar != 2) return;
+        // THE STRONG FORM's loop routine, on a page of its own (Far + 2000h, never remapped), so that its block uses DS and SS only, as
+        // the far function does: a chain needs two blocks of the same segment specialisation, and main's block is not one (it holds
+        // whatever the random items use). `flips` times: { map the other version, reload CR3; touch every page the call needs EXCEPT
+        // the far page (the stack by a push, the accumulator, the slot), so that their TLB entries are back and the call is native;
+        // `inner` calls of the far function }.
+        var x = new Gen(rng, FlowFarLoop, p);
+        int flips = 2 + x.Rnd(3), inner = 6 + x.Rnd(6); bool ind = x.One(2);
+        x.Db(0xC7, 0x05).D32(FlowFarCnt + 4).D32((uint)flips);
+        uint outer = x.Here;
+        if (p.Paging) { x.Db(0x81, 0x35).D32(Pt + (Far >> 12) * 4).D32(0x1000); x.Db(0x0F, 0x20, 0xD8, 0x0F, 0x22, 0xD8); }   // xor dword [pte], 1000h; mov eax, cr3; mov cr3, eax
+        x.Db(0xC7, 0x05).D32(FlowFarCnt).D32((uint)inner);
+        x.Db(0x50, 0x58);                                                                       // push eax; pop eax
+        x.Db(0x83, 0x05).D32(FlowFarAcc).Db(0x00);                                              // add dword [acc], 0
+        x.Db(0xA1).D32(FlowFarSlot);                                                            // mov eax, [slot]
+        uint it2 = x.Here;
+        if (ind) x.Db(0xFF, 0x15).D32(FlowFarSlot); else x.Db(0xE8).D32(Far + 0x10 - (x.Here + 4));   // call [slot] / call far
+        x.Db(0xFF, 0x0D).D32(FlowFarCnt); x.Db(0x75, (int)(it2 - (x.Here + 2)));
+        x.Db(0xFF, 0x0D).D32(FlowFarCnt + 4); x.Db(0x0F, 0x85).D32(outer - (x.Here + 4));
+        x.Db(0xC3);
+        x.B.CopyTo(m, (int)FlowFarLoop); p.Funcs.Add((FlowFarLoop, x.Here, "far loop"));
     }
 
     /// <summary>
     /// Hook in Generate, at the end of main's round (before dec [rounds]; jnz top). FLOWFAR=1 (the review's form): 4 times { call
-    /// far; call [slot] }, then the page maps the other version and CR3 is reloaded. FLOWFAR=2 (the strong form): the remap comes
-    /// FIRST and the calls after it, with nothing between them but a short native stretch, and the loop is long enough to be compiled
-    /// and chained in the first round: the first call after a remap is then a chain from a block whose TLB entry for the far page
-    /// was just flushed, which is the one moment the TLB tag test of a cross-page chain decides.
+    /// far; call [slot] }, then the page maps the other version and CR3 is reloaded. FLOWFAR=2 (the strong form): a call of
+    /// the loop routine FlowTables wrote. WHY THE REVIEW'S FORM IS WEAK (it catches the mutant chaintag in under 1 program of 100):
+    /// (1) a CR3 reload flushes the whole TLB, so the first far call after it misses the TLB on its own push (the stack page) and is
+    /// interpreted: it never reaches the chain; (2) a chain needs two blocks of the same segment specialisation, and main's block
+    /// (all of main, with whatever segments its random items use) is rarely one with the far function's.
     /// </summary>
     private static void FlowFarMain(Gen x, Prog p)
     {
@@ -76,19 +98,7 @@ internal static partial class X86ArmFuzzCli
             Remap();
             return;
         }
-        // the strong form: an outer loop of `flips` remaps inside ONE round of main, so that the loop's blocks stay hot and published
-        int flips = 2 + x.Rnd(3), inner = 6 + x.Rnd(6); int kind = x.Rnd(3);
-        x.Db(0xC7, 0x05).D32(FlowFarCnt + 4).D32((uint)flips);
-        uint outer = x.Here;
-        x.Db(0xC7, 0x05).D32(FlowFarCnt).D32((uint)inner);
-        x.Db(0xEB, 0x00);                                                                       // (a block edge: the loop body below starts a block of its own)
-        uint it2 = x.Here;
-        if (kind == 0) x.Db(0xE8).D32(Far + 0x10 - (x.Here + 4));                               // call far
-        else if (kind == 1) x.Db(0xFF, 0x15).D32(FlowFarSlot);                                  // call [slot]
-        else { x.Db(0xC7, 0x05).D32(FlowFarBack); int at = x.B.Count; x.D32(0); x.Db(0xFF, 0x25).D32(FlowFarJmpSlot); uint to = x.Here; for (int i = 0; i < 4; i++) x.B[at + i] = (byte)(to >> (8 * i)); }   // back = next; jmp [slot] (the far stub jumps back)
-        x.Db(0xFF, 0x0D).D32(FlowFarCnt); x.Db(0x75, (int)(it2 - (x.Here + 2)));
-        Remap();
-        x.Db(0xFF, 0x0D).D32(FlowFarCnt + 4); x.Db(0x0F, 0x85).D32(outer - (x.Here + 4));
+        x.Db(0xE8).D32(FlowFarLoop - (x.Here + 4));                                             // the strong form: call the loop routine (FlowTables)
     }
 
     /// <summary>Hook in Item: one directed item. False: nothing was written (the stock item follows).</summary>

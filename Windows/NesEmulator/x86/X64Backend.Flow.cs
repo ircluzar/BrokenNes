@@ -58,7 +58,7 @@ public sealed unsafe partial class I386
         {
             long* p = (long*)NativeMemory.AllocZeroed(16 * sizeof(long));
             if (Environment.GetEnvironmentVariable("X86_X64COUNT") == "1") AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-                Console.Error.WriteLine($"x86 x64 flow: CALL rel in-region {p[0]} not in-region {p[1]}; RET to a region site {p[2]} left {p[3]}; CALL Ev left {p[4]}; JMP Ev left {p[5]}; static edges to another page not chained {p[9]}; chains taken: static edges {p[6]}, computed targets {p[7]}; lookups for another page (limit and TLB tag passed) {p[8]} (X86_X64CHAIN={FlowChain}; block entries published {FlowChainPublished}, dispatcher exits from a chained block {FlowChainedExits}, of them on another fetch page {FlowCrossExits}, native runs with chaining off for a CS limit under 4 GB {FlowChainLimitRuns}, dispatcher entries with no block entry published (the CPU's current block is not the entered one) {FlowChainNoPublish}{(FlowChainRefused != 0 ? "; CHAINING WAS ASKED FOR AND REFUSED: X-record overlap" : "")}; chain lookups that missed: no block entry at the target {p[10]}, entry of an older code-write generation {p[11]}); 'CALL rel not in-region' includes its chained ones");
+                Console.Error.WriteLine($"x86 x64 flow: CALL rel in-region {p[0]} not in-region {p[1]}; RET to a region site {p[2]} left {p[3]}; CALL Ev left {p[4]}; JMP Ev left {p[5]}; static edges to another page not chained {p[9]}; chains taken: static edges {p[6]}, computed targets {p[7]}; lookups for another page (limit and TLB tag passed) {p[8]} (X86_X64CHAIN={FlowChain}; block entries published {FlowChainPublished}, dispatcher exits from a chained block {FlowChainedExits}, of them on another fetch page {FlowCrossExits}, native runs with chaining off for a CS limit under 4 GB {FlowChainLimitRuns}, dispatcher entries with no block entry published (the CPU's current block is not the entered one) {FlowChainNoPublish}{(FlowChainRefused != 0 ? "; CHAINING WAS ASKED FOR AND REFUSED: X-record overlap" : "")}; chain lookups that missed: no block entry at the target {p[10]}, a block entry there of another segment specialisation {p[13]}, entry of an older code-write generation {p[11]}, the target page's TLB tag (another page) {p[12]}); 'CALL rel not in-region' includes its chained ones");
             return p;
         }
 
@@ -282,6 +282,18 @@ public sealed unsafe partial class I386
             /// <summary>Will c.JumpTo(targetPa) stay inside the region? (the core's own test)</summary>
             internal bool FlowInRegion(uint targetPa) => InRegion(targetPa, out int j) && Join[j];
 
+            /// <summary>X86_X64COUNT only: a key miss. key = the wanted key, T1 = the entry. Counts [13] when the entry is a block at this very
+            /// address (and paging mode) of ANOTHER segment specialisation, else [10]. Clobbers key, T2 and the host flags.</summary>
+            private void FlowKeyMiss(X64R key)
+            {
+                int other = A.NewLabel(), done = A.NewLabel();
+                A.AluRM(X64Alu.Xor, 8, key, new X64M(T1)); A.ShiftRI(X64Sh.Shl, 8, key, 31);   // (bits 0..32 of the two keys: the address and the paging bit)
+                A.Jcc(X64Cc.NE, other, true);
+                FlowCount(13); A.Jmp(done);
+                A.Bind(other); FlowCount(10);
+                A.Bind(done);
+            }
+
             /// <summary>The chain's common tail: T1 = the table entry, which matched. newIpd in T2 is stored, the entry noted, and control goes to the block.</summary>
             private void FlowChainGo(int counter)
             {
@@ -305,7 +317,7 @@ public sealed unsafe partial class I386
                 A.MovRM(8, T2, St(XGwGen)); A.AluMR(X64Alu.Cmp, 8, new X64M(T1, 8), T2); if (FlowMut != "chaingen") A.Jcc(X64Cc.NE, gmiss);
                 A.MovRM(4, T2, St(XIpD)); A.AluRI(X64Alu.Add, 4, T2, unchecked((int)(targetPa + D[K]) + (FlowMut == "chainip" ? 1 : 0))); A.AluRM(X64Alu.Sub, 4, T2, new X64M(T1, 24));   // the target's Ip - its IpRel
                 FlowChainGo(6);
-                if (CountOn) { A.Bind(kmiss); FlowCount(10); A.Jmp(leave); A.Bind(gmiss); FlowCount(11); }
+                if (CountOn) { A.Bind(kmiss); FlowKeyMiss(T2); A.Jmp(leave); A.Bind(gmiss); FlowCount(11); }
                 A.Bind(leave);
                 LeaveCode(targetPa + D[K]);
             }
@@ -345,7 +357,7 @@ public sealed unsafe partial class I386
                 bool chain = FlowChain != 0 && !Denied("flow-chain-dyn");
                 if ((sites == null || sites.Count == 0) && !chain) { FlowCount(leftCounter); LeaveDyn(nextIp); return; }
                 Commit();                                                                       // (host flags: LE = the budget is used up)
-                int dyn = A.NewLabel(), kmiss = CountOn ? A.NewLabel() : dyn, gmiss = CountOn ? A.NewLabel() : dyn;
+                int dyn = A.NewLabel(), kmiss = CountOn ? A.NewLabel() : dyn, gmiss = CountOn ? A.NewLabel() : dyn, tmiss = CountOn ? A.NewLabel() : dyn;
                 if (!mutNoBudget && FlowMut != "chainbud") A.Jcc(X64Cc.LE, dyn);
                 if (sites != null && sites.Count > 0)
                 {
@@ -372,7 +384,7 @@ public sealed unsafe partial class I386
                         A.MovRI64(T3, FlowCsBaseAt(Cpu)); A.MovRM(4, T3, new X64M(T3)); A.AluRR(X64Alu.Add, 4, T3, nextIp);              // la = CS base + Ip (the CS limit is 4 GB: XChain != 0)
                         A.MovRR(4, T1, T3); A.ShiftRI(X64Sh.Shr, 4, T1, 12);                                                              // the linear page
                         A.MovRR(4, T2, T1); A.AluRI(X64Alu.And, 4, T2, TlbSize - 1);
-                        A.AluRM(X64Alu.Cmp, 4, T1, new X64M(X64Map.Tlb, T2, 4, 0)); if (FlowMut != "chaintag") A.Jcc(X64Cc.NE, dyn);
+                        A.AluRM(X64Alu.Cmp, 4, T1, new X64M(X64Map.Tlb, T2, 4, 0)); if (FlowMut != "chaintag") A.Jcc(X64Cc.NE, tmiss);
                         FlowCount(8, T1);                                                                                                 // (T1 is free here; T2 is the slot)                                // the read tag of this CPL
                         A.MovRM(8, T1, St(XTlbX)); A.MovRM(4, T2, new X64M(T1, T2, 4)); A.AluRR(X64Alu.Xor, 4, T2, T3);                   // pa = xaddr ^ la
                         A.MovRM(8, T1, St(XChain));
@@ -386,7 +398,7 @@ public sealed unsafe partial class I386
                     A.MovRM(8, T3, St(XGwGen)); A.AluMR(X64Alu.Cmp, 8, new X64M(T1, 8), T3); if (FlowMut != "chaingen") A.Jcc(X64Cc.NE, gmiss);
                     A.MovRR(4, T2, nextIp); A.AluRM(X64Alu.Sub, 4, T2, new X64M(T1, 24));       // the target's Ip - its IpRel
                     FlowChainGo(chainCounter);
-                    if (CountOn) { A.Bind(kmiss); FlowCount(10); A.Jmp(dyn); A.Bind(gmiss); FlowCount(11); }
+                    if (CountOn) { A.Bind(kmiss); FlowKeyMiss(T3); A.Jmp(dyn); A.Bind(gmiss); FlowCount(11); A.Jmp(dyn); A.Bind(tmiss); FlowCount(12); }
                 }
                 A.Bind(dyn);
                 FlowCount(leftCounter);
