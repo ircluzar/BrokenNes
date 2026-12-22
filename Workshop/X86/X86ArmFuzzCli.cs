@@ -899,7 +899,16 @@ internal static class X86ArmFuzzCli
         ArmRun? rb = null, ctl = null;
         Parallel.Invoke(() => rb = RunArm(c, c.Arms[1], first, cases, null, null, c.Jobs / 2, "ref", true), () => ctl = RunArm(c, c.Arms[0], first, cases, null, null, c.Jobs / 2, "ctl", true));
         int ctlBad = Enumerable.Range(first, cases).Count(s => !ctl!.Lines.TryGetValue(s, out var x) || !rb!.Lines.TryGetValue(s, out var y) || x != y);
-        Say($"x86armfuzz: generator v{GenVersion}, mutants in arm {c.Arms[0]} against reference {c.Arms[1]}, seeds {first}..{first + cases - 1}; control (no mutant): {cases - ctlBad} of {cases} equal{(ctlBad > 0 ? "  *** CONTROL DIFFERS: catches below prove nothing ***" : "")}");
+        // the compiler's own mutants (E) count events across programs (1 device access in 1000): those runs keep their CPU from program to program, as
+        // the campaign does, and have their own control in that very shape (one process, the CPU kept)
+        int ctl2Bad = 0;
+        if (list.Any(m => m.Kind == 'E') && c.Arms[0] == "il")
+        {
+            var ctl2 = RunArm(c with { Shard = cases }, c.Arms[0], first, cases, null, null, 1, "ctl2");
+            ctl2Bad = Enumerable.Range(first, cases).Count(s => !ctl2.Lines.TryGetValue(s, out var x) || !rb!.Lines.TryGetValue(s, out var y) || x != y);
+        }
+        ctlBad += ctl2Bad;
+        Say($"x86armfuzz: generator v{GenVersion}, mutants in arm {c.Arms[0]} against reference {c.Arms[1]}, seeds {first}..{first + cases - 1}; control (no mutant): {cases - ctlBad} of {cases} equal (the CPU-kept control for the compiler's mutants: {ctl2Bad} different){(ctlBad > 0 ? "  *** CONTROL DIFFERS: catches below prove nothing ***" : "")}");
         Say($"x86armfuzz: [{c.Arms[0]} control] {StatSum(ctl!)}");
         int caught = 0, missed = 0, skipped = 0; var rows = new string[list.Count];
         Parallel.For(0, list.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, c.Jobs) }, i =>
@@ -907,7 +916,7 @@ internal static class X86ArmFuzzCli
             var m = list[i];
             if (m.Kind == 'E' && c.Arms[0] != "il") { rows[i] = $"  SKIP    {m.Name,-22} (a switch of the IL compiler: arm A is {c.Arms[0]})"; lock (rows) skipped++; return; }
             var one = c with { Shard = cases };
-            var ra = RunArm(one, c.Arms[0], first, cases, m.Kind == 'E' ? null : m.Name, m.Kind == 'E' ? new[] { (m.EnvK!, (string?)m.EnvV) } : null, 1, "m" + i, true);
+            var ra = RunArm(one, c.Arms[0], first, cases, m.Kind == 'E' ? null : m.Name, m.Kind == 'E' ? new[] { (m.EnvK!, (string?)m.EnvV) } : null, 1, "m" + i, m.Kind != 'E');
             int applied = 0, hit = 0, firstHit = -1;
             for (int s = first; s < first + cases; s++)
             {
