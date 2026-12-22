@@ -150,14 +150,14 @@ public sealed unsafe partial class I386
 
         // ---- counters (plain longs: the dispatcher runs on the CPU's thread; read at process end)
         internal const int LnStepFall = 0, LnStepRun = 1, LnStepBud = 2, LnStepMode = 3, LnStepPage = 4, LnStepCode = 5, LnStepSpec = 6, LnStepElse = 7,
-            LnRunSame = 8, LnRunCross = 9, LnRunBud = 10, LnRunOff = 11, LnRunNoCross = 12, LnRunTag = 13, LnRunNoEntry = 14, LnRunGen = 15, LnRunSpec = 16, LnRunTop = 17, LnSpecFull = 18, LnRunRegen = 19, LnExitFast = 20, LnExitSlow = 21, LnRunDiffSpec = 22, LnAnyCalc = 23, LnAnyNew = 24, LnAnyWrap = 25, LnAnyOver = 26, LnRunTagSet = 27, LnCount = 28;
+            LnRunSame = 8, LnRunCross = 9, LnRunBud = 10, LnRunOff = 11, LnRunNoCross = 12, LnRunTag = 13, LnRunNoEntry = 14, LnRunGen = 15, LnRunSpec = 16, LnRunTop = 17, LnSpecFull = 18, LnRunRegen = 19, LnExitFast = 20, LnExitSlow = 21, LnRunDiffSpec = 22, LnAnyCalc = 23, LnAnyNew = 24, LnAnyWrap = 25, LnAnyOver = 26, LnRunTagSet = 27, LnNoCold = 28, LnNoIl = 29, LnNoNative = 30, LnCount = 31;
         internal static readonly long[] LinkN = new long[LnCount];
 
         internal static string LinkSummary()
         {
             var n = LinkN;
             return $"x86 x64 link (X86_X64LINK={LinkCfg.Env}): interpreter steps resumed in the same block {n[LnStepFall]}, re-dispatched to another block {n[LnStepRun]}; steps that returned to Exec1: budget {n[LnStepBud]}, code size or paging mode changed {n[LnStepMode]}, fetch page or address {n[LnStepPage]}, block bytes changed {n[LnStepCode]}, segments {n[LnStepSpec]}, next instruction elsewhere and no link {n[LnStepElse]}"
-                + $"; leaves re-dispatched inside Run: same fetch page {n[LnRunSame]}, another page {n[LnRunCross]}; leaves that returned to Exec1: budget {n[LnRunBud]}, chaining off in the run (CS limit) {n[LnRunOff]}, another page without level 2 or paging {n[LnRunNoCross]}, TLB tag {n[LnRunTag]}, no block entry published {n[LnRunNoEntry]}, entry of an older code-write generation {n[LnRunGen]}, target's segments {n[LnRunSpec]}, Ip in the last 16 bytes of the address space {n[LnRunTop]}; full segment tests {n[LnSpecFull]}; entries of an older generation found unchanged and published again {n[LnRunRegen]}; re-dispatched leaves whose target has other segment values than the block left (X86_X64COUNT=1 only) {n[LnRunDiffSpec]}; anyspec: segment value sets computed {n[LnAnyCalc]}, new numbers given {n[LnAnyNew]}, number space wrapped (every entry made stale) {n[LnAnyWrap]}, stamps with the code-write generation over 40 bits (never matched: chaining lost) {n[LnAnyOver]}; read tags set for a leave to another page {n[LnRunTagSet]}; exits from a chained block: remembered {n[LnExitFast]}, looked up {n[LnExitSlow]}";
+                + $"; leaves re-dispatched inside Run: same fetch page {n[LnRunSame]}, another page {n[LnRunCross]}; leaves that returned to Exec1: budget {n[LnRunBud]}, chaining off in the run (CS limit) {n[LnRunOff]}, another page without level 2 or paging {n[LnRunNoCross]}, TLB tag {n[LnRunTag]}, no block entry published {n[LnRunNoEntry]}, entry of an older code-write generation {n[LnRunGen]}, target's segments {n[LnRunSpec]}, Ip in the last 16 bytes of the address space {n[LnRunTop]}; full segment tests {n[LnSpecFull]}; entries of an older generation found unchanged and published again {n[LnRunRegen]}; re-dispatched leaves whose target has other segment values than the block left (X86_X64COUNT=1 only) {n[LnRunDiffSpec]}; anyspec: segment value sets computed {n[LnAnyCalc]}, new numbers given {n[LnAnyNew]}, number space wrapped (every entry made stale) {n[LnAnyWrap]}, stamps with the code-write generation over 40 bits (never matched: chaining lost) {n[LnAnyOver]}; 'no block entry published' by what the front-end has at the target (X86_X64COUNT=1 only): no compiled block {n[LnNoCold]}, a block of the il back end {n[LnNoIl]}, a native block that is not in its table slot {n[LnNoNative]}; read tags set for a leave to another page {n[LnRunTagSet]}; exits from a chained block: remembered {n[LnExitFast]}, looked up {n[LnExitSlow]}";
         }
 
         /// <summary>A CPU's link state: lane Flow's table object (cached: its weak handle is slow to read), and the set of segment
@@ -293,7 +293,17 @@ public sealed unsafe partial class I386
             int idx = FlowHash(pa);
             byte* e = fc.Tab + idx * 32;
             ulong key = *(ulong*)e;
-            if ((uint)key != pa || *(nint*)(e + 16) == 0 || ((key >> 32 & 1) != 0) != pg && !LinkCfg.MRunKey) { LinkN[LnRunNoEntry]++; return false; }
+            if ((uint)key != pa || *(nint*)(e + 16) == 0 || ((key >> 32 & 1) != 0) != pg && !LinkCfg.MRunKey)
+            {
+                LinkN[LnRunNoEntry]++;
+                if (CountOn)
+                {   // (diagnosis only: what Exec1's JitTry will find there)
+                    int ji = cpu.JitIndex(pa); ref var en = ref cpu._je[ji];
+                    var jc0 = en.Used && en.Start == pa ? cpu._jcd[ji] : null;
+                    LinkN[jc0 == null ? LnNoCold : jc0.Native ? LnNoNative : LnNoIl]++;
+                }
+                return false;
+            }
             var b2 = fc.Infos[idx];
             if (b2 == null) { LinkN[LnRunNoEntry]++; return false; }
             ulong stamp = LinkStamp(cpu);
