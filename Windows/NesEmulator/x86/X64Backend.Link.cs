@@ -7,7 +7,7 @@
 // 64 ns; one native chain of lane L6 costs 4 to 6 ns; an interpreter step from a block costs 36 ns more than the IL's out-of-line
 // call. So the lane's order is: fewer entries first, cheaper entries second, cheaper chains last.
 //
-// X86_X64LINK names (comma list, or "all"):
+// X86_X64LINK names (comma list; "all" = step,run,regen,exit,fall: the parts that won their timed A/B; "every" = all of them):
 //   step   RESUME AFTER AN INTERPRETER STEP. Today a block that meets an instruction it cannot run natively leaves to Exec1 for
 //          every such instruction (XC_STEP: the dispatcher runs the interpreter's Step1, returns; Exec1's loop looks the next
 //          address up again and comes back through the whole dispatcher). With `step`, when the step ended normally and the next
@@ -27,12 +27,12 @@
 //          compares them (JitSame: the global generation, the page generations, then the bytes); when they are the same the entry
 //          is published again at the generation of now and taken. Without it every store onto a code line anywhere (and every
 //          outside write to RAM) sends each hot block through the whole dispatcher once more.
-//   anyspec  CHAINS BETWEEN BLOCKS WITH DIFFERENT SEGMENT SPECIALISATIONS, natively. Lane L6's key holds the id of the block's
+//   anyspec  (MEASURED: LOSES about 1%, not in "all".) CHAINS BETWEEN BLOCKS WITH DIFFERENT SEGMENT SPECIALISATIONS, natively. Lane L6's key holds the id of the block's
 //          specialisation values, so a chain is found only when source and target were compiled with the very same set (a block
 //          that uses DS and SS never chains to one that uses SS only: measured, most of the leaves that are left). Here the key
 //          has no specialisation; instead the GENERATION an entry is valid at (and XGwGen, what native code compares it with) is
 //          the code-write generation (low 40 bits) plus a number for the VALUES of the six segment registers as the dispatcher
-//          tests them (usable, base, span, lo) and the stack mask (LinkStamp). An entry is stamped only after its block's test
+//          tests them (raw: selector null or not, base, limit, flags; PE and VM) and the stack mask (LinkStamp). An entry is stamped only after its block's test
 //          passed with those values (Run's prologue before FlowChainEnter; LinkFind), the test is a function of those values only,
 //          and the segment registers do not change inside native code, so "same stamp" proves the target's prologue test would
 //          pass. No native code changes: the same two compares. (Implies regen for the table lookups of `run`.)
@@ -40,7 +40,7 @@
 //          Edge() - the fall-through at the end of a region, and every handler that still calls Branch / JumpTo - left to the
 //          dispatcher (measured: most of the leaves `run` re-dispatches on the same page). Here Edge() uses lane L6's two
 //          emitters as they are (FlowChainStatic on the page, FlowLeaveDynOrSites through the TLB tag for another page).
-//   tag    (with `run`) A leave to another page whose read tag is not set (code that is only ever fetched) sets it as lane L6's
+//   tag    (MEASURED: no gain, not in "all".) (with `run`) A leave to another page whose read tag is not set (code that is only ever fetched) sets it as lane L6's
 //          FlowChainEnter does (JCross: only when the TLB holds the page and allows a read at this CPL), then looks again.
 //   exit   A CHEAPER FlowChainExit. Lane L6's hook finds "the block this exit came from" through a weak GC handle on EVERY exit
 //          once one chain was taken in the run (steps, helpers and leaves alike). Here the answer is remembered: the same table
@@ -117,27 +117,30 @@ public sealed unsafe partial class I386
         internal static class LinkCfg
         {
             internal static readonly string Env = Environment.GetEnvironmentVariable("X86_X64LINK") ?? "";
-            private static bool Has(string n) => Env.Length > 0 && (Env == "all" || ("," + Env + ",").Contains("," + n + ","));
+            /// <summary>`all` = the parts that won their timed A/B (step, run, regen, exit, fall); `every` = all of them (tests);
+            /// tag and anyspec did not win and must be named.</summary>
+            private static bool Has(string n) { string l = "," + Env + ","; return Env.Length > 0 && (l.Contains(",every,") || l.Contains(",all,") && n is not ("tag" or "anyspec") || l.Contains("," + n + ",")); }
+            private static bool NeedChain(string n)
+            {
+                if (!Has(n)) return false;
+                if (FlowChain != 0) return true;
+                Console.Error.WriteLine($"x86 x64 backend: X86_X64LINK={n} REFUSED: it needs lane Flow's table (X86_X64CHAIN=1 or 2); `{n}` stays OFF in this process");
+                return false;
+            }
             internal static readonly string Mut = Environment.GetEnvironmentVariable("X86_X64LINKMUT") ?? "";
             /// <summary>The planted mutants as constants (a string compare per test would cost more than the test).</summary>
             internal static readonly bool MRunBud = Mut == "run-bud", MRunGen = Mut == "run-gen", MRunKey = Mut == "run-key", MRunSpec = Mut == "run-spec", MRunTag = Mut == "run-tag", MStepBud = Mut == "step-bud", MStepCode = Mut == "step-code", MStepMode = Mut == "step-mode", MStepPage = Mut == "step-page", MStepSpec = Mut == "step-spec";
             internal static readonly bool MRunRegen = Mut == "run-regen", MExitStale = Mut == "exit-stale";
             internal static readonly bool Step = Has("step");
-            internal static readonly bool Run = Has("run") && RunOk();
+            internal static readonly bool Run = NeedChain("run");
             internal static readonly bool Tag = Run && Has("tag");
-            internal static readonly bool Fall = Has("fall") && FlowChain != 0;
+            internal static readonly bool Fall = NeedChain("fall");
             internal static readonly bool MFallPage = Mut == "fall-page";
-            internal static readonly bool AnySpec = Has("anyspec") && FlowChain != 0;
+            internal static readonly bool AnySpec = NeedChain("anyspec");
             internal static readonly bool Regen = Run && (Has("regen") || AnySpec);
             internal static readonly bool MAnyStale = Mut == "any-stale", MAnyVal = Mut == "any-val";
-            internal static readonly bool Exit = Has("exit") && FlowChain != 0;
+            internal static readonly bool Exit = NeedChain("exit");
             internal static readonly bool Any = Say();
-            private static bool RunOk()
-            {
-                if (FlowChain != 0) return true;
-                Console.Error.WriteLine("x86 x64 backend: X86_X64LINK=run REFUSED: it needs lane Flow's table (X86_X64CHAIN=1 or 2); `run` stays OFF in this process");
-                return false;
-            }
             private static bool Say()
             {
                 if (Env.Length == 0 && Mut.Length == 0) return false;
