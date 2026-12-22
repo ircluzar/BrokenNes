@@ -45,9 +45,9 @@ public sealed unsafe partial class I386
             if (s is not ("1" or "2")) { Console.Error.WriteLine($"x86 x64 backend: X86_X64RUNS=\"{s}\" not understood (IGNORED: off)"); return 0; }
             return s[0] - '0';
         }
-        /// <summary>X86_X64S1MUT=1..8 (TEST ONLY, default 0): one PLANTED DEFECT in this lane's code: 1 the head enters with exactly N steps
+        /// <summary>X86_X64S1MUT=1..10 (TEST ONLY, default 0): one PLANTED DEFECT in this lane's code: 1 the head enters with exactly N steps
         /// (jl), 2 a taken edge puts back one step too few, 3 a restart stub puts nothing back, 4 the extra clock of a run is dropped at a
-        /// taken edge, 5 the spin skip leaves one step, 6 the dispatcher enters with exactly the steps the rest of the run needs, 7 an entry in the middle of a run keeps the extra clock of the instructions before it, 8 (superruns) a run falls into a join without a head although nothing was taken for it, 9 (twins) the dispatcher reads a twin's clock as K.</summary>
+        /// taken edge, 5 the spin skip leaves one step, 6 the dispatcher enters with exactly the steps the rest of the run needs, 7 an entry in the middle of a run keeps the extra clock of the instructions before it, 8 (superruns) a run falls into a join without a head although nothing was taken for it, 9 (twins) the dispatcher reads a twin's clock as K, 10 the spin skip loses one clock unit. (5 and 10 are NOT CAUGHT by any tool: no workload of the sprint takes a spin skip in native code, counter [6] of S1Dyn stays 0; see the report.)</summary>
         internal static readonly int S1Mut = S1ParseMut();
         private static int S1ParseMut()
         {
@@ -98,7 +98,7 @@ public sealed unsafe partial class I386
         /// <summary>The longest run (the fused edge's immediate must fit 8 bits: N - i - 1 - N').</summary>
         private const int S1Cap = 100, S1SuperCap = 24;
         /// <summary>X86_X64COUNT: [0] heads run in line, [1] heads run in the cold part (a jump through B[k]), [2] fused in-region edges,
-        /// [3] falls into a join without a head (superruns), [4] clock adds at a fall-through run end, [5] edges out of the region.</summary>
+        /// [3] falls into a join without a head (superruns), [4] clock adds at a fall-through run end, [5] edges out of the region, [6] spin skips taken.</summary>
         internal static readonly long* S1Dyn = (long*)NativeMemory.AllocZeroed(8 * sizeof(long));
 
         // ---- counters (per process; compile time: Interlocked; run time: the CPU thread)
@@ -120,7 +120,7 @@ public sealed unsafe partial class I386
                 sb.Append($"x86 x64 runs (X86_X64RUNS={S1Level}, X86_X64RUNX={S1X}): {runs} runs of {ri} native instructions ({(runs == 0 ? 0 : (double)ri / runs):F2} per run), {Interlocked.Read(ref S1Heads)} with a head, {Interlocked.Read(ref S1EdgesCold)} taken edges out of line; budget tails: {S1Tails} entries given to the interpreter by the dispatcher, {bud - S1Tails} by a head inside native code (both are in 'interpreter steps' above as Budget){(S1TailAll ? $"; X86_X64TAIL=1: {S1TailMore} more steps interpreted in those calls (not in 'interpreter steps')" : "")}");
             }
             if (S1TwinOn) { sb.AppendLine(); sb.Append($"x86 x64 twins (X86_X64TWIN=1): {Interlocked.Read(ref S1Twins)} compiled, {Interlocked.Read(ref S1TwinBytes)} bytes (not in the hot / cold figures), {Interlocked.Read(ref S1TwinNone)} NOT made (their tails go to the interpreter); entered {S1TwinRuns} times by the dispatcher at a block's entry, {S1TwinHeads} times from a head inside native code"); }
-            if (RunsOn && CountOn) { sb.AppendLine(); sb.Append($"x86 x64 runs at run time (X86_X64COUNT): heads run in line {S1Dyn[0]}, in the cold part {S1Dyn[1]}, fused edges inside the region {S1Dyn[2]}, falls into a join without a head {S1Dyn[3]}, clock adds at a fall-through run end {S1Dyn[4]}, edges out of the region {S1Dyn[5]}"); }
+            if (RunsOn && CountOn) { sb.AppendLine(); sb.Append($"x86 x64 runs at run time (X86_X64COUNT): heads run in line {S1Dyn[0]}, in the cold part {S1Dyn[1]}, fused edges inside the region {S1Dyn[2]}, falls into a join without a head {S1Dyn[3]}, clock adds at a fall-through run end {S1Dyn[4]}, edges out of the region {S1Dyn[5]}, spin skips taken {S1Dyn[6]}"); }
             if (S1Probe != 0) { sb.AppendLine(); sb.Append($"*** x86 x64 X86_X64S1PROBE={(S1Probe == 1 ? "dbl" : "pad")}: a CEILING TEST is active (extra code per instruction): timings are not the product's ***"); }
             return sb.ToString();
         }
@@ -353,9 +353,10 @@ public sealed unsafe partial class I386
             /// K = Cycle + steps is unchanged by the skip, the steps end at 0, and the block is left (as the core's edge does at 0).</summary>
             private void S1Spin(int k, uint tg)
             {
-                S1Count(k);
+                S1Count(k); S1CountDyn(6);
                 S1Clock(S1Sum(_rOf[k], k));
                 A.MovMI(4, St(XSteps), S1Mut == 5 ? 1 : 0);   // (1: planted defect 5)
+                if (S1Mut == 10) A.AluMI(X64Alu.Sub, 8, St(XCycle), 1);   // (planted defect 10: the skip loses one clock unit)
                 S1LeaveExit(k, tg + D[k]);
             }
 
