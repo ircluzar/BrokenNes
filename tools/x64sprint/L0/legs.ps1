@@ -17,14 +17,15 @@ $legs | ForEach-Object -ThrottleLimit $Par -Parallel {
   Set-Content "$O\$tag.rc" "$($p.ExitCode) $([int]$sw.Elapsed.TotalSeconds)s"
   "$tag rc=$($p.ExitCode) $([int]$sw.Elapsed.TotalSeconds)s" | Add-Content "$O\progress.txt"
 }
-# summary
+# summary. instr = sum of framelog column 3 = guest Cycle delta (cost-model cycles, not instructions). No ms: these runs share the PC, they are never timings;
+# the seconds in .rc / progress.txt are a progress aid only.
 $md5 = [Security.Cryptography.MD5]::Create(); $sha = [Security.Cryptography.SHA256]::Create()
 $out = foreach ($l in $legs) { $tag = $l.Split('|')[0]; $rc = (Get-Content "$O\$tag.rc" -ErrorAction SilentlyContinue)
   $s = "$tag rc=$rc"
-  if (Test-Path "$O\$tag.fl") { $n = 0; $h = [Text.StringBuilder]::new(); $ins = [long]0; $ms = 0.0; $last = ''
-    foreach ($x in [IO.File]::ReadLines("$O\$tag.fl")) { if ($x[0] -eq '#') { continue }; $p = $x.Split(' '); $n++; $ms += [double]$p[1]; $ins += [long]$p[2]; [void]$h.Append($p[3]); $last = $p[3] }
+  if (Test-Path "$O\$tag.fl") { $n = 0; $h = [Text.StringBuilder]::new(); $ins = [long]0; $last = ''
+    foreach ($x in [IO.File]::ReadLines("$O\$tag.fl")) { if ($x[0] -eq '#') { continue }; $p = $x.Split(' '); $n++; $ins += [long]$p[2]; [void]$h.Append($p[3]); $last = $p[3] }
     $b = [Text.Encoding]::ASCII.GetBytes($h.ToString())
-    $s += " frames=$n pic=" + ([BitConverter]::ToString($md5.ComputeHash($b)).Replace('-','').Substring(0,10).ToLower()) + " picsha=" + ([BitConverter]::ToString($sha.ComputeHash($b)).Replace('-','').Substring(0,16).ToLower()) + " last=$last instr=$ins ms=" + [int]$ms
+    $s += " frames=$n pic=" + ([BitConverter]::ToString($md5.ComputeHash($b)).Replace('-','').Substring(0,10).ToLower()) + " picsha=" + ([BitConverter]::ToString($sha.ComputeHash($b)).Replace('-','').Substring(0,16).ToLower()) + " last=$last instr=$ins"
     ($h.ToString() -split '(.{16})' | Where-Object { $_ }) -join "`n" | Set-Content "$O\$tag.hashes" }
   if (Test-Path "$O\$tag.wav") { $s += " wav=" + (Get-FileHash "$O\$tag.wav" -Algorithm MD5).Hash.Substring(0,10).ToLower() + " wavsha=" + (Get-FileHash "$O\$tag.wav").Hash.Substring(0,16).ToLower(); Remove-Item "$O\$tag.wav" }
   if (Test-Path "$O\$tag.st") { $s += " state=" + (Get-FileHash "$O\$tag.st").Hash.Substring(0,16).ToLower(); Remove-Item "$O\$tag.st" }

@@ -1,0 +1,5 @@
+qdos_386_jit_b|--x86boot --machine WIN98-P166 --cpu 386DX+387 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_386_s30000.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_486dx2_jit_b|--x86boot --machine WIN98-P166 --cpu 486DX2 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_486dx2_s9000.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_486dx4_jit_b|--x86boot --machine WIN98-P166 --cpu 486DX4 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_486dx4_s6000.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_p2_jit_b|--x86boot --machine WIN98-P166 --cpu P2 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_p2_s701.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_p3_jit_b|--x86boot --machine WIN98-P166 --cpu P3 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_p3_s301.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1

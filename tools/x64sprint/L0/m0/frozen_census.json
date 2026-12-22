@@ -2,11 +2,11 @@
  "sc98_st_sbingame2": {
   "0-600": {
    "hash": "AF2A83361B78681A",
-   "instr": 1275276309,
+   "guest_cycles": 1275276309,
    "exec1_steps": 58612071,
    "block_entries": 8443761,
    "uncompiled_steps": 50168310,
-   "interp_share_pct": 3.934,
+   "interp_steps_per_100_guest_cycles": 3.934,
    "why": {
     "0": 38788497,
     "1": 659,
@@ -17,15 +17,21 @@
     "6": 25178,
     "7": 20,
     "8": 813459
-   }
+   },
+   "retired_instr_L10": 552591784,
+   "retired_in_blocks_L10": 502423474,
+   "ool_in_block_L10": 2300022,
+   "interp_steps_L10": 50168310,
+   "interp_share_of_instr_pct": 9.08,
+   "in_blocks_share_of_instr_pct": 90.92
   },
   "600-2000": {
    "hash": "1F8505FD9B8B2C8F",
-   "instr": 2980199761,
+   "guest_cycles": 2980199761,
    "exec1_steps": 58345701,
    "block_entries": 21508095,
    "uncompiled_steps": 36837594,
-   "interp_share_pct": 1.236,
+   "interp_steps_per_100_guest_cycles": 1.236,
    "why": {
     "0": 27939056,
     "1": 887,
@@ -36,18 +42,29 @@
     "6": 22180,
     "7": 7,
     "8": 1887976
-   }
+   },
+   "retired_instr_L10": 1289536003,
+   "retired_in_blocks_L10": 1252698409,
+   "ool_in_block_L10": 6369690,
+   "interp_steps_L10": 36837594,
+   "interp_share_of_instr_pct": 2.86,
+   "in_blocks_share_of_instr_pct": 97.14
   },
-  "repeat_identical": true
+  "repeat_identical": true,
+  "whole_run_L10": {
+   "retired_instr": 1842127787,
+   "interp_steps": 87005904,
+   "interp_share_of_instr_pct": 4.72
+  }
  },
  "aoe_st_a23": {
   "0-600": {
    "hash": "5591FBF02BBF78FA",
-   "instr": 1220032932,
+   "guest_cycles": 1220032932,
    "exec1_steps": 77124394,
    "block_entries": 8673531,
    "uncompiled_steps": 68450863,
-   "interp_share_pct": 5.611,
+   "interp_steps_per_100_guest_cycles": 5.611,
    "why": {
     "0": 54541618,
     "1": 495,
@@ -58,15 +75,21 @@
     "6": 40670,
     "7": 6,
     "8": 552655
-   }
+   },
+   "retired_instr_L10": 481966639,
+   "retired_in_blocks_L10": 413515776,
+   "ool_in_block_L10": 1796048,
+   "interp_steps_L10": 68450863,
+   "interp_share_of_instr_pct": 14.2,
+   "in_blocks_share_of_instr_pct": 85.8
   },
   "600-2000": {
    "hash": "8699EEC6FA8477A0",
-   "instr": 2858263080,
+   "guest_cycles": 2858263080,
    "exec1_steps": 83167951,
    "block_entries": 22268240,
    "uncompiled_steps": 60899711,
-   "interp_share_pct": 2.131,
+   "interp_steps_per_100_guest_cycles": 2.131,
    "why": {
     "0": 47185023,
     "1": 965,
@@ -77,18 +100,29 @@
     "6": 51523,
     "7": 25,
     "8": 1310100
-   }
+   },
+   "retired_instr_L10": 1130941875,
+   "retired_in_blocks_L10": 1070042164,
+   "ool_in_block_L10": 4585025,
+   "interp_steps_L10": 60899711,
+   "interp_share_of_instr_pct": 5.38,
+   "in_blocks_share_of_instr_pct": 94.62
   },
-  "repeat_identical": true
+  "repeat_identical": true,
+  "whole_run_L10": {
+   "retired_instr": 1612908514,
+   "interp_steps": 129350574,
+   "interp_share_of_instr_pct": 8.02
+  }
  },
  "gf256_q2_timedemo": {
   "0-600": {
    "hash": "EA95BB65B7B1F5E3",
-   "instr": 1288209903,
+   "guest_cycles": 1288209903,
    "exec1_steps": 77156184,
    "block_entries": 15663736,
    "uncompiled_steps": 61492448,
-   "interp_share_pct": 4.773,
+   "interp_steps_per_100_guest_cycles": 4.773,
    "why": {
     "0": 49795973,
     "1": 184,
@@ -99,15 +133,21 @@
     "6": 27804,
     "7": 1,
     "8": 894163
-   }
+   },
+   "retired_instr_L10": 482262469,
+   "retired_in_blocks_L10": 420770021,
+   "ool_in_block_L10": 62483,
+   "interp_steps_L10": 61492448,
+   "interp_share_of_instr_pct": 12.75,
+   "in_blocks_share_of_instr_pct": 87.25
   },
   "600-2000": {
    "hash": "FAE447713304E745",
-   "instr": 3010751765,
+   "guest_cycles": 3010751765,
    "exec1_steps": 82724522,
    "block_entries": 36105598,
    "uncompiled_steps": 46618924,
-   "interp_share_pct": 1.548,
+   "interp_steps_per_100_guest_cycles": 1.548,
    "why": {
     "0": 36662728,
     "1": 348,
@@ -118,18 +158,29 @@
     "6": 19281,
     "7": 2,
     "8": 2039480
-   }
+   },
+   "retired_instr_L10": 1176618689,
+   "retired_in_blocks_L10": 1129999765,
+   "ool_in_block_L10": 418326,
+   "interp_steps_L10": 46618924,
+   "interp_share_of_instr_pct": 3.96,
+   "in_blocks_share_of_instr_pct": 96.04
   },
-  "repeat_identical": true
+  "repeat_identical": true,
+  "whole_run_L10": {
+   "retired_instr": 1658881158,
+   "interp_steps": 108111372,
+   "interp_share_of_instr_pct": 6.52
+  }
  },
  "voodoo_st_q16": {
   "0-600": {
    "hash": "24FC720575916A51",
-   "instr": 1128841346,
+   "guest_cycles": 1128841346,
    "exec1_steps": 45411730,
    "block_entries": 10089202,
    "uncompiled_steps": 35322528,
-   "interp_share_pct": 3.129,
+   "interp_steps_per_100_guest_cycles": 3.129,
    "why": {
     "0": 29996223,
     "1": 84,
@@ -140,15 +191,21 @@
     "6": 14270,
     "7": 1,
     "8": 53213
-   }
+   },
+   "retired_instr_L10": 378990487,
+   "retired_in_blocks_L10": 343667959,
+   "ool_in_block_L10": 898783,
+   "interp_steps_L10": 35322528,
+   "interp_share_of_instr_pct": 9.32,
+   "in_blocks_share_of_instr_pct": 90.68
   },
   "600-2000": {
    "hash": "37B93DC352C98BA0",
-   "instr": 2562599802,
+   "guest_cycles": 2562599802,
    "exec1_steps": 42045786,
    "block_entries": 23455903,
    "uncompiled_steps": 18589883,
-   "interp_share_pct": 0.725,
+   "interp_steps_per_100_guest_cycles": 0.725,
    "why": {
     "0": 15129818,
     "1": 113,
@@ -159,18 +216,29 @@
     "6": 5914,
     "7": 1,
     "8": 78067
-   }
+   },
+   "retired_instr_L10": 802536743,
+   "retired_in_blocks_L10": 783946860,
+   "ool_in_block_L10": 1291421,
+   "interp_steps_L10": 18589883,
+   "interp_share_of_instr_pct": 2.32,
+   "in_blocks_share_of_instr_pct": 97.68
   },
-  "repeat_identical": true
+  "repeat_identical": true,
+  "whole_run_L10": {
+   "retired_instr": 1181527230,
+   "interp_steps": 53912411,
+   "interp_share_of_instr_pct": 4.56
+  }
  },
  "qdos_p166_f4500": {
   "0-600": {
    "hash": "1F063A6E7391CB43",
-   "instr": 837128447,
+   "guest_cycles": 837128447,
    "exec1_steps": 25921336,
    "block_entries": 2185005,
    "uncompiled_steps": 23736331,
-   "interp_share_pct": 2.835,
+   "interp_steps_per_100_guest_cycles": 2.835,
    "why": {
     "0": 21021644,
     "1": 0,
@@ -181,15 +249,21 @@
     "6": 7198,
     "7": 0,
     "8": 146383
-   }
+   },
+   "retired_instr_L10": 323571668,
+   "retired_in_blocks_L10": 299835337,
+   "ool_in_block_L10": 3311954,
+   "interp_steps_L10": 23736331,
+   "interp_share_of_instr_pct": 7.34,
+   "in_blocks_share_of_instr_pct": 92.66
   },
   "600-2000": {
    "hash": "AA8FC4A24D45592C",
-   "instr": 1844891294,
+   "guest_cycles": 1844891294,
    "exec1_steps": 7961428,
    "block_entries": 5408278,
    "uncompiled_steps": 2553150,
-   "interp_share_pct": 0.138,
+   "interp_steps_per_100_guest_cycles": 0.138,
    "why": {
     "0": 1917824,
     "1": 0,
@@ -200,8 +274,20 @@
     "6": 57,
     "7": 0,
     "8": 151320
-   }
+   },
+   "retired_instr_L10": 717195666,
+   "retired_in_blocks_L10": 714642516,
+   "ool_in_block_L10": 8765589,
+   "interp_steps_L10": 2553150,
+   "interp_share_of_instr_pct": 0.36,
+   "in_blocks_share_of_instr_pct": 99.64
   },
-  "repeat_identical": true
- }
+  "repeat_identical": true,
+  "whole_run_L10": {
+   "retired_instr": 1040767334,
+   "interp_steps": 26289481,
+   "interp_share_of_instr_pct": 2.53
+  }
+ },
+ "_units": "guest_cycles = sum of the framelog column 3 = guest Cycle delta (cost-model cycles), NOT instructions. interp_share_of_instr_pct = interpreted steps / retired instructions, retired instructions from L10 X86_INTERPCENSUS (reports/L10/data/*.c1.frames.csv: interp_steps + retired_in_blocks). interp_steps_per_100_guest_cycles is a ratio of two different units, kept only as a repeatability figure."
 }

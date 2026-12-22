@@ -8,9 +8,11 @@ def parse_sum(path, pc):
         p = ln.split()
         if not p: continue
         d = dict(kv.split('=', 1) for kv in p[1:] if '=' in kv); d['pc'] = pc; d['set'] = os.path.basename(os.path.dirname(path))
-        if len(p) > 2 and p[2].endswith('s') and '=' not in p[2]: d['wall_s'] = p[2]
+        # 'ms' (framelog sum) and the wall seconds are dropped on purpose: every L0 run shared its PC with other jobs, so they are not timings.
+        d.pop('ms', None)
+        if 'instr' in d: d['guest_cycles'] = d.pop('instr')   # framelog column 3 = guest Cycle delta (cost-model cycles), NOT retired instructions
         legs[p[0]] = d
-for s, pc in (('m0a', 'OPAL'), ('cen', 'OPAL'), ('s3', 'OPAL'), ('orc', 'OPAL'), ('bn', 'OPAL'), ('g0', 'SAPPHIRE'), ('g1', 'SAPPHIRE')):
+for s, pc in (('m0a', 'OPAL'), ('cen', 'OPAL'), ('s3', 'OPAL'), ('orc', 'OPAL'), ('bn', 'OPAL'), ('g0', 'SAPPHIRE'), ('g1', 'SAPPHIRE'), ('g2', 'OPAL'), ('sd', 'OPAL')):
     f = f'{L}/runs/{s}/sum.txt'
     if os.path.exists(f):
         if s == 'cen':   # the cen set re-ran voodoo_jit / qdos_p166_jit on OPAL: keep them as cross-PC legs
@@ -24,28 +26,33 @@ for t in ('w2k_jit', 'w2k_jit_rtc', 'w2k_nojit', 'w2kcd_jit', 'w2kcd_jit_b', 'w2
     if not os.path.exists(f): continue
     rows = [x.split() for x in open(f) if x[0] != '#']; h = ''.join(r[3] for r in rows).encode()
     legs[t] = dict(rc='0', frames=str(len(rows)), pic=hashlib.md5(h).hexdigest()[:10], picsha=hashlib.sha256(h).hexdigest()[:16], last=rows[-1][3],
-                   instr=str(sum(int(r[2]) for r in rows)), pc='DEV', set='w2k')
+                   guest_cycles=str(sum(int(r[2]) for r in rows)), pc='DEV', set='w2k')
     open(f'{L}/w2k/{t}.hashes', 'w').write('\n'.join(r[3] for r in rows) + '\n')
 def hl(tag):
-    t = tag.split('@')[0]
-    for d in glob.glob(f'{L}/runs/*/') + [f'{L}/w2k/']:
-        p = d + t + '.hashes'
-        if os.path.exists(p) and (('@' not in tag) or 'cen' in d): return p
+    # the hash list of THIS leg: taken from the leg's own run set (a failed earlier attempt in another set leaves an empty file with the same name)
+    t = tag.split('@')[0]; st = legs[tag]['set']
+    p = (f'{L}/w2k/' if st == 'w2k' else f'{L}/runs/{st}/') + t + '.hashes'
+    n = sum(1 for x in open(p) if x.strip()) if os.path.exists(p) else 0
+    if n != int(legs[tag]['frames']): raise SystemExit(f'hash list of {tag} has {n} lines, leg has {legs[tag]["frames"]} frames: {p}')
+    return p
+for f in glob.glob(REP + '/golden/*.hashes'): os.remove(f)   # regenerate from scratch (no stale files)
 G = {}   # golden id -> definition
 def gold(gid, jit, same=(), nojit=None, **kw):
     if jit not in legs or legs[jit].get('rc') != '0' or int(legs[jit].get('frames', 0)) == 0: print('SKIP (not measured cleanly):', gid, jit); return
-    a = legs[jit]; e = dict(kw); e.update(frames=int(a['frames']), pic_md5_10=a['pic'], pic_sha256_16=a['picsha'], last_frame_hash=a['last'], instr_total=int(a['instr']))
+    a = legs[jit]; e = dict(kw); e.update(frames=int(a['frames']), pic_md5_10=a['pic'], pic_sha256_16=a['picsha'], last_frame_hash=a['last'], guest_cycles_total=int(a['guest_cycles']))
     for k in ('wav', 'wavsha', 'state'):
         if k in a: e[{'wav': 'wav_md5_10', 'wavsha': 'wav_sha256_16', 'state': 'savestate_sha256_16'}[k]] = a[k]
     e['measured_on'] = a['pc']; e['bin'] = 'ref8c05 (8c05d286)'
     rep = [s for s in same if s in legs and legs[s].get('rc') == '0']
-    e['repeats_identical'] = {s: (legs[s]['picsha'] == a['picsha'] and legs[s]['instr'] == a['instr']) for s in rep}
+    e['repeats_identical'] = {s: (legs[s]['picsha'] == a['picsha'] and legs[s]['guest_cycles'] == a['guest_cycles']) for s in rep}
     if nojit and nojit in legs and legs[nojit].get('rc') == '0' and int(legs[nojit].get('frames', 0)) > 0:
-        n = legs[nojit]; e['interp_agrees'] = (n['picsha'] == a['picsha'] and n['instr'] == a['instr'] and n.get('wavsha') == a.get('wavsha') and n.get('state') == a.get('state'))
+        n = legs[nojit]; e['interp_agrees'] = (n['picsha'] == a['picsha'] and n['guest_cycles'] == a['guest_cycles'] and n.get('wavsha') == a.get('wavsha') and n.get('state') == a.get('state'))
         e['interp_leg'] = nojit
     else: e['interp_agrees'] = None
     src = hl(jit); dst = f'{REP}/golden/{gid}_{a["frames"]}.hashes'
-    if src: shutil.copyfile(src, dst); e['hash_list'] = dst; e['hash_list_sha256'] = hashlib.sha256(open(dst, 'rb').read()).hexdigest()
+    shutil.copyfile(src, dst); e['hash_list'] = dst; e['hash_list_sha256'] = hashlib.sha256(open(dst, 'rb').read()).hexdigest()
+    hh = ''.join(x.strip() for x in open(dst)).encode()   # self-check: the list must recompute to the leg's pic value
+    if hashlib.md5(hh).hexdigest()[:10] != a['pic']: raise SystemExit(f'hash list {dst} does not recompute to pic {a["pic"]}')
     G[gid] = e
 D = r'C:\brokennes\x86\data'
 gold('sc98', 'sc_jit', ('sc_census', 'sc_cen_a', 'sc_cen_b', 'sc_s3pci0', 'sc_s3pci1'), 'sc_nojit', env={'X86_NONIC': '1'}, args='--x86boot --machine WIN98-P166 --hdd sc98/hd_scpairC_256.img --hdd2 sc98/hd_scpairD.img --cd sc98/starcraft_xp_cd1.iso --loadstate sc98/st_sbingame2.bin --apu SB16_D072 --frames 2000')
@@ -54,7 +61,7 @@ gold('gf256', 'gf256_jit', ('gf256_jit_b', 'gf256_census', 'gf256_cen_a', 'gf256
 gold('q2', 'q2fx_jit', ('q2fx_jit_b',), 'q2fx_nojit', env={'X86_NONIC': '1'}, args='--x86boot --machine WIN98-P3-866 --video fx5200 --mem 256 --apu SB16_D072 --hdd gametest/base.img (= q2_win98_fx5200_2gb.img) --hdd2 gametest/quake2.n98d (= q2_game.n98d) --loadstate q2_demostart.bin --frames 150')
 gold('voodoo', 'voodoo_jit', ('voodoo_jit@OPAL', 'voodoo_census', 'voodoo_cen_a', 'voodoo_cen_b'), 'voodoo_nojit', env={'X86_NONIC': '1'}, args='--x86boot --machine WIN98-P166-VOODOO --hdd voodoo_hd_q2.img --cd geforce/quake2.cue --loadstate voodoo_st_q16.bin --frames 2000')
 for gid, t, cpu in (('qdos', 'p166', ''), ('qdos_386', '386', '--cpu 386DX+387 '), ('qdos_486', '486dx2', '--cpu 486DX2 '), ('qdos_dx4', '486dx4', '--cpu 486DX4 '), ('qdos_p2', 'p2', '--cpu P2 '), ('qdos_p3', 'p3', '--cpu P3 ')):
-    gold(gid, f'qdos_{t}_jit', (f'qdos_{t}_jit@OPAL', f'qdos_{t}_census', f'qdos_{t}_cen_a', f'qdos_{t}_cen_b'), f'qdos_{t}_nojit', env={'X86_NONIC': '1'}, args=f'--x86boot --machine WIN98-P166 {cpu}--hdd bench/quakedos.img (= qdos_quakedos.img) --loadstate <state> --frames 2000')
+    gold(gid, f'qdos_{t}_jit', (f'qdos_{t}_jit@OPAL', f'qdos_{t}_jit_b', f'qdos_{t}_census', f'qdos_{t}_cen_a', f'qdos_{t}_cen_b'), f'qdos_{t}_nojit', env={'X86_NONIC': '1'}, args=f'--x86boot --machine WIN98-P166 {cpu}--hdd bench/quakedos.img (= qdos_quakedos.img) --loadstate <state> --frames 2000')
 gold('boot_win98', 'w98boot', ('w98boot_b', 'w98boot_vl'), 'w98boot_nojit', env={}, args='--x86boot --machine WIN98-P166 --hdd gate/hd_ipx.img --mac 2 --frames 12500   (cold boot, no state)',
      fixed_frame=12499, desktop_frame=2703, desktop_frame_hash='DBD2A0B8487C5E21',
      desktop_note='frame 2703 = first frame of the finished desktop with the Welcome to Windows 98 dialog (clock 12:00 PM), held 1631 frames; the clock redraws at 4334 (12:01) and 8539 (12:02). Screenshots reports/L0/boots/w98_f02800.png, w98_f04400.png, w98_f08600.png',
@@ -69,6 +76,7 @@ gold('win2k_st_eula', 'w2k_jit', ('w2k_jit_rtc',), 'w2k_nojit', env={}, args='--
      desktop_note='GUI Setup at the License Agreement page (key-free state). Weak leg: only the caret blinks (2 distinct pictures); identical with and without --rtc.',
      inputs_sha256={'st_eula.bin': '207266a771d738a0c89dfa5b62d0261c081c46adaea8702edeea8750632e928f'})
 json.dump({'generated': time.strftime('%Y-%m-%d %H:%M:%S'), 'ref_bin': 'ref8c05', 'ref_commit': '8c05d286943ffe515b2fb92bdeb70d532265ea64', 'ref_dll_sha256': '495a5895eaab9dc3dfac9f112e820bd901fa905c5365cfcb56ef798d36d8ae76',
+           'units': 'guest_cycles = sum of the framelog column 3 = guest Cycle delta (cost-model cycles), not retired instructions. No timing fields: L0 runs shared their PCs.',
            'hash_convention': 'pic_md5_10 = first 10 hex of MD5 over the concatenated 16-hex per-frame --framelog hashes (r9 sum.ps1 convention); pic_sha256_16 = first 16 hex of SHA-256 over the same string; wav_* = MD5/SHA-256 of the --wav file',
            'golden': G, 'legs': legs}, open(REP + '/m0_legs.json', 'w'), indent=1)
 # census files

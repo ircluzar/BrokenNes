@@ -1,0 +1,14 @@
+m00|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=0
+m01|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=1
+m02|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=2
+m03|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=3
+m04|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=4
+m05|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=5
+m06|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=6
+m07|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=7
+m08|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=8
+m09|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=9
+m10|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=10
+m11|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=11
+m12|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=12
+m13|--x86superb --seeds 8 --batches 2500|X86_SUPERDEV=1;X86_TWINMUT=13
