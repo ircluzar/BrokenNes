@@ -238,7 +238,10 @@ public sealed unsafe partial class I386
                         bytes = 4; kind = X64FpuMem.M32Int;
                         if (reg == 0) { family = "fpu-load"; return FF.FldMem; }
                         if (reg is 2 or 3) { family = "fpu-int"; write = true; return FF.FistMem; }
-                        return FF.None;                                          // FISTTP, FLD / FSTP m80 (a 10-byte operand: FpuWhy.M80)
+                        bytes = 10; kind = X64FpuMem.M80;                       // (a 10-byte operand: EmitFpu adds the guards for bytes 8 and 9)
+                        if (reg == 5) { family = "fpu-load"; return FF.FldMem; }
+                        if (reg == 7) { family = "fpu-store"; write = true; return FF.FstMem; }
+                        return FF.None;                                          // FISTTP
                     case 5:
                         bytes = 8; kind = X64FpuMem.M64Real;
                         if (reg == 0) { family = "fpu-load"; return FF.FldMem; }
@@ -288,6 +291,18 @@ public sealed unsafe partial class I386
             }
         }
 
+        /// <summary>Does the core's memory service test no segment limit for this segment (as its `flat || hi` in X64Backend.Mem.cs MemAt)?
+        /// Then an operand longer than the 8 bytes the service takes needs only the page test.</summary>
+        private static bool FpuSegNoLimit(Ctx c, int seg)
+        {
+            var sp = c.Spec;
+            if (sp == null || (uint)seg >= 6) return false;
+            uint bs = sp.Base[seg], span = sp.Span[seg], lo = sp.Lo[seg];
+            bool flat = lo == 0 && span == 0xffffffffu && (bs & 0xfff) == 0;
+            bool hi = M7Lo && !M7LoMut && bs == 0 && lo != 0 && lo <= LoPages << 12 && lo + span == 0xffffffffu;
+            return flat || hi;
+        }
+
         private static readonly X64R[] FpuSaved = { X64R.RAX, X64R.RCX, X64R.RDX, X64R.RBX, X64R.RSI, X64R.RDI };
 
         /// <summary>
@@ -307,7 +322,7 @@ public sealed unsafe partial class I386
             FF f = FpuForm(esc, reg, rm, mem, out int bytes, out bool write, out var kind, out string family);
             FpuWhy why = FpuWhy.Form;
             FpuPin? pin = null;
-            if (f == FF.None) why = mem && esc == 3 && reg is 5 or 7 ? FpuWhy.M80 : FpuWhy.Form;
+            if (f == FF.None) why = FpuWhy.Form;
             else if (FpuHelperOnly || c.Denied("fpu-native") || c.Denied(family)) { why = FpuWhy.Switch; f = FF.None; }
             else if (RunGc)
             {
@@ -317,6 +332,7 @@ public sealed unsafe partial class I386
             else if (c.Cpu == null) { why = FpuWhy.NoCpu; f = FF.None; }
             else if (mem && e.A16) { why = FpuWhy.Addr16; f = FF.None; }          // (the interpreter reads an 8-byte operand in two pieces that wrap at 64 KB)
             else if (mem && !c.MemCan(e.Seg)) { why = FpuWhy.MemShape; f = FF.None; }
+            else if (bytes == 10 && !FpuSegNoLimit(c, e.Seg)) { why = FpuWhy.M80; f = FF.None; }
             else
             {
                 pin = _fpuPins.GetValue(c.Cpu, MakePin);
@@ -351,7 +367,21 @@ public sealed unsafe partial class I386
             if (mem)
             {
                 if (!control) { c.Ea(Ctx.T0); a.MovMR(4, St(XSpill + 8 * FpuEaSlot), Ctx.T0); }
-                if (!c.MemOperand(bytes, write, out m)) throw new InvalidOperationException("x64 fpu: MemOperand said no after MemCan said yes");
+                if (!c.MemOperand(Math.Min(bytes, 8), write, out m)) throw new InvalidOperationException("x64 fpu: MemOperand said no after MemCan said yes");
+                if (bytes == 10)
+                {   // m80: the core's service has guarded bytes 0..7 (a segment without a limit test: FpuSegNoLimit). Bytes 8 and 9 are on the
+                    // same page (so the same translation, the same rights, plain RAM) when the first byte's page offset is at most FF6h, and a
+                    // store needs their 64-byte line free of compiled code too. Else the interpreter runs the instruction.
+                    a.MovRR(4, Ctx.T2, Ctx.T3); a.AluRI(X64Alu.And, 4, Ctx.T2, 0xfff); a.AluRI(X64Alu.Cmp, 4, Ctx.T2, 0xff6);
+                    c.GuardJcc(X64Cc.A, X64Why.MemSlow);
+                    if (write)
+                    {
+                        a.MovRM(8, Ctx.T1, St(HotState.OfsCodeMark));
+                        a.Lea(4, Ctx.T2, new X64M(Ctx.T3, 9)); a.ShiftRI(X64Sh.Shr, 4, Ctx.T2, 6);
+                        a.AluMI(X64Alu.Cmp, 1, new X64M(Ctx.T1, Ctx.T2, 1), 0);
+                        c.GuardJcc(X64Cc.NE, X64Why.CodeLine);
+                    }
+                }
             }
             if (GuardForce) a.Jmp(c.Restart(X64Why.Forced));
 
@@ -396,7 +426,7 @@ public sealed unsafe partial class I386
                 case FF.FldMem: r.FldMem(kind, m, slowL); break;
                 case FF.FldSt: r.FldSt(rm, slowL); break;
                 case FF.FldConst: r.FldConst(FpuConst[rm].m, FpuConst[rm].e, slowL); break;
-                case FF.FstMem: r.FstMem(kind, m, reg == 3, slowL); break;
+                case FF.FstMem: r.FstMem(kind, m, reg == 3 || kind == X64FpuMem.M80, slowL); break;
                 case FF.FistMem: r.FistMem(bytes * 8, m, reg != 2, slowL); break;
                 case FF.FstSt: r.FstSt(rm, reg == 3, slowL); break;
                 case FF.Fxch: r.Fxch(rm, true, slowL); break;
