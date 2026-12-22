@@ -377,6 +377,7 @@ public sealed partial class I386
                         }
                         int ii = (int)((sib >> 3) & 7);
                         if (ii != 4) { e.Index = (byte)ii; e.Scale = (byte)(sib >> 6); }
+                        else if (sib >= 0x40 && _sibBase) return;   // X86_ACCFIX part 100 (an i386 scales the base): the ordinary path (Modsib32)
                     }
                     else if (rm == 5 && mod == 0) { disp = U32(paddr + (uint)p); p += 4; }
                     else
