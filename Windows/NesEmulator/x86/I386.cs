@@ -96,6 +96,12 @@ public sealed unsafe partial class I386
     private readonly uint[] _tlbLpgno = new uint[TlbSize], _tlbXaddr = new uint[TlbSize];
     private readonly int[] _tlbLookup = new int[TlbSize];    // index into PteLookup: wp*4 + ((pte >> 1) & 3)
     private readonly int[] _tlbPpte = new int[TlbSize];      // physical address of the PTE's low byte
+    // W3-S6 (x64 megasprint, lane S6-hard; PROPOSAL, default off): X86_PTEDCACHE=1 = the TLB entry remembers that it has set its PTE's dirty bit,
+    // as a real CPU's TLB does (Intel SDM Vol. 3A 4.8 + 4.10.4.3; 80386 PRM 5.2.4.3 + 5.2.5): the bit is written on the entry's first write only,
+    // so a guest that clears it WITHOUT flushing the entry does not get it back. Off (default): written on every write translation (as before).
+    // With it on, the interpreter equals the IL compiler's write tags (and x64 with or without X86_X64PTED). reports/S6-hard.md section 4.
+    internal static readonly bool PteDCache = Environment.GetEnvironmentVariable("X86_PTEDCACHE") == "1";
+    private readonly bool[] _tlbD = new bool[TlbSize];
     // (_tlbTag: in the pinned hot-state block, I386.Hot.cs)
     internal const uint LoPages = 16;
     /// <remarks>Default ON (round 4, DIAMOND 6 interleaved rounds: AoE -1.8%, StarCraft -0.1% (noise), hashes identical); X86_M7LO=0 = the old form.</remarks>
@@ -394,7 +400,7 @@ public sealed unsafe partial class I386
         uint pte = PRead32Safe(pteAddr);
         if ((pte & 1) == 0) return false;
         _refillPde = pdeAddr; _refillPte = pteAddr;   // the accessed bits are set once the access passes the protection check (a 386 sets no A bit on a faulting walk; test386 POST 11h)
-        _tlbLpgno[e] = lpgno; TagClear(e);
+        _tlbLpgno[e] = lpgno; TagClear(e); _tlbD[e] = false;   // W3-S6 (X86_PTEDCACHE)
         _tlbXaddr[e] = (pte & ~0xfffu) ^ (lpgno << 12);
         pte &= (pde & 7) | 0xfffffff8;
         _tlbLookup[e] = ((Cr0 & CR0_WP) != 0 ? 4 : 0) + (int)((pte >> 1) & 3);
@@ -433,7 +439,7 @@ public sealed unsafe partial class I386
         int tg = (cpl == 3 ? 2 * TlbSize : 0) + e;
         bool m8ok = !M8Ram || M8RamPg(paddr);   // (X86_M8RAM: only plain-RAM pages get compiled-code tags: a hit then needs no RAM test)
         if (m8ok) TagSet(tg, lpgno);
-        if ((rwm & 2) != 0) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (m8ok && (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0)) TagSet(tg + TlbSize, lpgno); } // dirty (M7-1: never on a code page)
+        if ((rwm & 2) != 0) { if (!PteDCache || !_tlbD[e] /* W3-S6: X86_PTEDCACHE */) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); _tlbD[e] = true; } if (m8ok && (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0)) TagSet(tg + TlbSize, lpgno); } // dirty (M7-1: never on a code page)
         return true;
     }
 
