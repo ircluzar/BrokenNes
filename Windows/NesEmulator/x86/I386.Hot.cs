@@ -9,7 +9,11 @@
 // The header holds the eight registers, EFLAGS + the lazy-flag fields and _memEpoch inline, and the base pointers of the three tables and of
 // RAM. RAM itself (Mem) stays a byte[] because 234 places in 36 files outside this core use it as one (devices, BIOS, tools); it is
 // allocated on the pinned object heap, so its address is as fixed as the block's, and the header carries it (HotState.Mem).
-// The block is a pinned managed array (no finalizer, nothing to free, lives exactly as long as the CPU object); it starts 64-byte aligned.
+// The block is a pinned managed HotState[] (pinned object heap: no finalizer, nothing to free, lives exactly as long as the CPU object):
+// element 0 is the header, the elements after it are the tables' storage. It is an array of the header struct, not raw bytes, so that
+// RyuJIT sees every access (from C# through GetArrayDataReference, from the IL JIT through ldelema) as an array-element field with a known
+// offset: stores to one field do not make it reload the block's address or forget the other fields (measured: with a raw pointer the
+// interpreter was 5-6% slower, CORAL 2026-12-21). Its address is 8-byte aligned.
 //
 // The interpreter and the IL JIT read and write the same memory through the accessors below (same names as the old fields), so there is
 // no switch: the layout is the only form, and it is guest-identical by construction (nothing but where the bytes live changed).
@@ -56,10 +60,27 @@ public unsafe struct HotState
 
 public sealed unsafe partial class I386
 {
-    /// <summary>Keeps the pinned block alive (pinned object heap: never moved, freed with the CPU object).</summary>
-    private readonly byte[] _hotPin;
-    /// <summary>The pinned hot-state block (64-byte aligned).</summary>
+    /// <summary>The pinned block (pinned object heap: never moved, freed with the CPU object): [0] = the header, [1..] = the tables' storage.</summary>
+    private readonly HotState[] _hot;
+    /// <summary>The same block as a fixed address (= &amp;_hot[0]): what native code takes; C# goes through <see cref="Hot"/>.</summary>
     private readonly HotState* _hs;
+    /// <summary>How CoreCLR lays out a HotState[] (method table, length, elements): reading element 0 as a FIELD of this shape costs what a field of
+    /// the CPU object cost before the block was pinned (no bounds test, no separate null test, and RyuJIT tracks each header field on its own).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private sealed class HotRaw { public nuint Length; public HotState Data; }
+    /// <summary>True when this runtime's arrays have that shape (checked once, on a real array; false on Mono / WebAssembly: the portable form is used).</summary>
+    private static readonly bool HotRawOk = HotRawCheck();
+    private static bool HotRawCheck()
+    {
+        var a = new HotState[2];
+        return Unsafe.AreSame(ref Unsafe.As<HotRaw>(a).Data, ref MemoryMarshal.GetArrayDataReference(a)) && (int)Unsafe.As<HotRaw>(a).Length == 2;
+    }
+    /// <summary>The header (element 0 of the pinned array).</summary>
+    private ref HotState Hot
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get { if (HotRawOk) return ref Unsafe.As<HotRaw>(_hot).Data; return ref MemoryMarshal.GetArrayDataReference(_hot); }
+    }
     // The tables inside the block (copies of the header's pointers: one load from `this`, no bounds test).
     /// <summary>The compiled code's TLB hit test (I386.Jit.cs Xlat): [(user * 2 + write) * TlbSize + entry] = the entry's page number once a translation
     /// at that privilege (and a write: its dirty bit set) passed, else FFFFFFFF; cleared with the entry.
@@ -71,17 +92,17 @@ public sealed unsafe partial class I386
     private readonly int _codeMarkLen, _pgGenLen;
 
     /// <summary>EAX ECX EDX EBX ESP EBP ESI EDI (in the pinned block).</summary>
-    public Span<uint> R { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => new(_hs, 8); }
+    public Span<uint> R { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => MemoryMarshal.CreateSpan(ref Unsafe.As<HotState, uint>(ref Hot), 8); }
     /// <summary>EFLAGS, but the arithmetic flags may be lazy: read them with GetFlags().</summary>
-    public ref uint Flags { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _hs->Flags; }
+    public ref uint Flags { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.Flags; }
     // ---- lazy flags ----
-    private ref int _ccOp { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _hs->CcOp; }
-    private ref uint _ccDst { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _hs->CcDst; }
-    private ref uint _ccDst2 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _hs->CcDst2; }
-    private ref uint _ccSrc1 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _hs->CcSrc1; }
-    private ref uint _ccSrc2 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _hs->CcSrc2; }
-    private ref uint _ccMask { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _hs->CcMask; }
-    private ref uint _memEpoch { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref _hs->MemEpoch; }
+    private ref int _ccOp { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcOp; }
+    private ref uint _ccDst { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcDst; }
+    private ref uint _ccDst2 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcDst2; }
+    private ref uint _ccSrc1 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcSrc1; }
+    private ref uint _ccSrc2 { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcSrc2; }
+    private ref uint _ccMask { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.CcMask; }
+    private ref uint _memEpoch { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Hot.MemEpoch; }
 
     /// <summary>The pinned hot-state block's address (fixed for the life of this CPU): what a native backend takes as its context pointer.</summary>
     public nint HotBlock => (nint)_hs;
@@ -89,15 +110,15 @@ public sealed unsafe partial class I386
     public nint HotMem => (nint)_hs->Mem;
 
     /// <summary>Allocates RAM and the hot block (constructor only).</summary>
-    private static byte[] HotAlloc(int memSize, out byte[] mem, out HotState* hs)
+    private static HotState[] HotAlloc(int memSize, out byte[] mem, out HotState* hs)
     {
+        if (sizeof(HotState) != HotState.Size) throw new InvalidOperationException("HotState layout");
         mem = GC.AllocateArray<byte>(memSize + 16, pinned: true);
         int cmLen = (memSize >> 6) + 2, pgLen = (memSize >> 12) + 2;
         int tagBytes = 8 * TlbSize * sizeof(uint);
         int cmOfs = HotState.Size + tagBytes, pgOfs = (cmOfs + cmLen + 63) & ~63, total = pgOfs + pgLen * sizeof(uint);
-        var pin = GC.AllocateArray<byte>(total + 64, pinned: true);
-        byte* raw = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(pin));
-        byte* b = (byte*)(((nuint)raw + 63) & ~(nuint)63);
+        var pin = GC.AllocateArray<HotState>((total + HotState.Size - 1) / HotState.Size, pinned: true);
+        byte* b = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(pin));
         hs = (HotState*)b;
         hs->Mem = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(mem));
         hs->TlbTag = (uint*)(b + HotState.OfsTlbTagInline);
@@ -110,7 +131,7 @@ public sealed unsafe partial class I386
 
     /// <summary>The block's layout as text (tools; <c>--x86hot</c> style self-checks): header offsets and this CPU's table displacements.</summary>
     public string HotLayout() =>
-        $"hot v{_hs->LayoutVersion}: block {_hs->BlockSize} B @64-aligned={(((nuint)_hs & 63) == 0 ? 1 : 0)}; R +{HotState.OfsR}, Flags +{HotState.OfsFlags}, cc +{HotState.OfsCcOp}..+{HotState.OfsCcMask}, " +
+        $"hot v{_hs->LayoutVersion}: block {_hs->BlockSize} B; R +{HotState.OfsR}, Flags +{HotState.OfsFlags}, cc +{HotState.OfsCcOp}..+{HotState.OfsCcMask}, " +
         $"memEpoch +{HotState.OfsMemEpoch}, tlbTag +{(byte*)_hs->TlbTag - (byte*)_hs} ({8 * _hs->TlbSize} u32), codeMark +{_hs->CodeMark - (byte*)_hs} ({_hs->CodeMarkLen} B), " +
         $"pgGen +{(byte*)_hs->PgGen - (byte*)_hs} ({_hs->PgGenLen} u32), Mem {(_hs->Mem == (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(Mem)) ? "pinned" : "MOVED")} ({_hs->MemSize} B)";
 }
