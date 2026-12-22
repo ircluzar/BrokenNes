@@ -40,7 +40,19 @@ public sealed unsafe partial class I386
         internal static readonly long[] ReachResumeNo = new long[8];
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void ReachHelp(BlockInfo bi, int k, int id) { ReachHelpers[id]++; ReachHelperOps[id << 8 | bi.R.Ins[k].Op]++; }
+        internal static void ReachHelp(I386 cpu, BlockInfo bi, int k, int id)
+        {
+            ReachHelpers[id]++; ReachHelperOps[id << 8 | bi.R.Ins[k].Op]++;
+            if (_reachSrPending) { _reachSrPending = false; if (cpu.SegGen == _reachSrGen) ReachSrMov[_reachSrIx + 16]++; }
+            if (id != HidSrMov) return;
+            // MOV Sreg, r/m (the helper that is left): by mode and register; the next helper call sees whether it changed anything
+            _reachSrIx = (((cpu.Cr0 & 1) == 0 || (cpu._h.Flags & VM) != 0) ? 8 : 0) + (bi.R.Ins[k].Reg & 7);
+            ReachSrMov[_reachSrIx]++; _reachSrPending = true; _reachSrGen = cpu.SegGen;
+        }
+        /// <summary>[mode * 8 + sreg] MOV Sreg helper calls (mode 0 protected, 1 real / V86); [16 + that] the ones after which no segment
+        /// field had changed when the next helper was called (SegGen the same: the load put the same values back).</summary>
+        internal static readonly long[] ReachSrMov = new long[32];
+        private static bool _reachSrPending; private static uint _reachSrGen; private static int _reachSrIx;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ReachStep(I386 cpu, BlockInfo bi, int k, int w, bool atEntry)
@@ -98,6 +110,8 @@ public sealed unsafe partial class I386
             var ho = new List<(long N, string T)>();
             for (int i = 0; i < ReachHelperOps.Length; i++) if (ReachHelperOps[i] > 0) ho.Add((ReachHelperOps[i], $" h{i >> 8}:{i & 255:X2}={ReachHelperOps[i]}"));
             foreach (var x in ho.OrderByDescending(x => x.N).Take(40)) sb.Append(x.T);
+            sb.Append("; MOV Sreg helper calls by mode and register (calls/of them that changed nothing):");
+            for (int i = 0; i < 16; i++) if (ReachSrMov[i] > 0) sb.Append($" {(i < 8 ? "pm" : "real-v86")}:{"ES CS SS DS FS GS ?? ??".Split(' ')[i & 7]}={ReachSrMov[i]}/{ReachSrMov[16 + i]}");
             sb.Append("; steps for unknown flags by the record's CcOp (not at entry/at entry):");
             for (int i = 0; i < 64; i++) if (ReachFlagSteps[i, 0] + ReachFlagSteps[i, 1] > 0) sb.Append($" {(Cc)i}={ReachFlagSteps[i, 0]}/{ReachFlagSteps[i, 1]}");
             sb.Append("; of them Jcc by condition (E0+ = LOOPNZ LOOPZ LOOP JCXZ):");

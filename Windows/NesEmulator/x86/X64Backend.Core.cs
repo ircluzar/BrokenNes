@@ -891,7 +891,7 @@ public sealed unsafe partial class I386
                     {
                         int k = (int)(rec.Arg1 & 0xffff), id = (int)(rec.Arg1 >> 16) & 0xff;
                         RunHelpers++;
-                        if (CountOn) ReachHelp(bi, k, id);   // W3-S3
+                        if (CountOn) ReachHelp(cpu, bi, k, id);   // W3-S3
                         long cyc = *(long*)(h + XCycle) + bi.Cost[k]; int st = *(int*)(h + XSteps);
                         int r = ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc);
                         if (r == HFail) { RunHelperFails++; cpu.Ip = ipd + bi.IpRel[k]; cpu.Cycle = cyc; cpu._steps = st; return FAIL; }   // (JExitFail)
