@@ -7,45 +7,49 @@
 //   DK_STR    (32)  MOVS (Op 0) / CMPS (1) / LODS (2) / SCAS (3) without REP; Seg = the source segment (DS or the override)
 //   DK_REPSTR (33)  the REP forms: Op = the opcode byte (A4..A7, AA..AF), Reg = 1 (F3) / 2 (F2), Seg = the override or -1
 //
-// WHAT THE INTERPRETER DOES, AND WHAT THAT ALLOWS
+// WHAT THE INTERPRETER DOES
 //   - One element: translate the source (read), translate the destination (write), load, store, advance eSI / eDI by +-n (DF) in the
 //     ADDRESS size (16-bit: only SI / DI change, the upper halves stay), CMPS / SCAS: SetSub(bits, a, b) (a = the source / the
 //     accumulator, b = [ES:eDI]). A fault changes nothing of that element.
 //   - REP: the WHOLE instruction is one step of the budget and one clock charge (no interrupt point inside); eCX in the address size;
 //     eCX = 0: nothing at all happens (the flag record stays). The chunk fast paths are only shortcuts: every path leaves exactly what
 //     the element loop leaves, and the element loop is "forward / backward, element by element, on physical memory".
-//   - RepCharge (clock per iteration: 8086 / 286 tables, 386SX bus cycles) is the one thing that counts iterations: a CPU that has it
-//     never gets the native loop (the helper runs the interpreter's own loop for it).
-//   So a native REP may do any number of elements, leave the registers (and the flag record of the last compare) as "between two
-//   iterations", and hand the rest to the interpreter through c.Restart: the interpreter continues from eCX and counts the one
-//   instruction. Every guard of an element (c.MemAt: limit, TLB tag, page split, plain RAM, code lines) is therefore taken with the
-//   state between two iterations.
+//   - RepCharge: when the instruction ends (also in a fault) the clock gets ((it - 1) * cost) >> 16 more, it = the iterations of THIS
+//     instruction (a faulting attempt counts), cost = the model's 16.16 clocks per iteration (every non-legacy CPU has one). The
+//     fraction is dropped per instruction, so the iterations cannot be split between a native part and a restart in the interpreter
+//     (two floors are not one): after the first native element, c.Restart is no longer exact.
 //
-// THE NATIVE REP LOOP (EmitRep)
-//     top:    eCX == 0 -> done
-//             guards of one element (c.MemAt for the source, then for the destination)
+// THE NATIVE REP FORM (EmitRep)
+//             eCX == 0 -> fin
+//             guards of the FIRST element (c.MemAt for the source, then for the destination): nothing is done yet, so a failure
+//             restarts the whole instruction in the interpreter, exactly
 //             DF = 0 and both segments are flat (or Win98's expand-down flat) in this region:
 //                 k = min(eCX, elements to the end of the page of either operand, 16-bit addressing: to offset 10000h)
-//                 k >= 2, and for a store no code line under the k elements: THE BULK STEP on the host
-//                 (rep movs / rep stos / repe, repne cmps / scas with rsi, rdi, rcx saved around it; LODS: the last element), -> top
-//     single: one element (either direction), -> top (CMPS / SCAS: or done on the stop condition)
-//     done:
+//                 k >= 2, and for a store no code line under the k elements: THE BULK STEP on the host (rep movs / rep stos / repe,
+//                 repne cmps / scas with rsi, rdi, rcx saved around it; LODS: the last element); m = the elements done
+//             else single: one element (either direction); m = 1
+//             the clock += RepCharge(m); CMPS / SCAS: the record of the last pair, stop condition -> fin
+//             eCX != 0 -> cont
+//     fin:    the native end (c.JumpTo: the instruction's clock and step, the next instruction)
+//     cont:   the helper HRepCont: the interpreter's own loop does the rest (pages, faults, the device, code lines) and the helper
+//             settles the clock: + RepCharge(m + r) - RepCharge(r) - RepCharge(m), r = the interpreter's iterations.
 //   The tag hit of the first element's page covers the whole page (same linear page, plain RAM, and for the expand-down flat
 //   segments the 64 KB-and-up tag set), so the bulk step needs no more guards. The host's rep movs is the element loop exactly
-//   (forward, overlap included), on [RAM + physical address].
+//   (forward, overlap included), on [RAM + physical address]. So a REP that stays inside one page of each operand is all native.
 //
 // THE HELPER (HRep, id 96): the IL's DK_REPSTR case (JPrep, JRepStr, JCodeSame) through the core's helper service. Used when the
-//   native loop cannot be (a segment of the form is not specialised in this region: lane L2's InsSegs does not list DK_REPSTR, see
-//   REQUESTS in reports/L5B.md; paging off; a CPU with RepCharge) and with X86_X64STR=helper.
+//   native form cannot be (a segment of the form is not specialised in this region: lane L2's InsSegs does not list DK_REPSTR, see
+//   REQUESTS in reports/L5B.md; paging off; a 386SX) and with X86_X64STR=helper.
 //
 // SWITCHES (all default off, read only when the x64 backend exists)
-//   X86_X64STR=helper   every REP form through the helper (no native loop)
-//   X86_X64STR=nofast   native REP loops without the bulk step (element by element)
+//   X86_X64STR=helper   every REP form through the helper (nothing native)
+//   X86_X64STR=nofast   native REP forms without the bulk step (one element, then the helper)
 //   X86_X64STR=interp   every string form interpreted (as before this lane, minus core's STOS example)
-//   X86_X64STRCOUNT=1   run-time counts per form (native instructions, bulk steps and their elements, single elements, helper calls)
+//   X86_X64STRCOUNT=1   run-time counts per form (native instructions, bulk steps and their elements, single-element steps, continuations)
 //   X86_X64STRMUT=name  a PLANTED ERROR for the tests (see StrMut): the differential tools must catch each one
 //   X86_X64DENY names   stos movs cmps lods scas rep-movs rep-stos rep-lods rep-cmps rep-scas rep-native (contract 8)
 
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace NesEmulator.X86;
@@ -54,7 +58,9 @@ public sealed unsafe partial class I386
 {
     private sealed unsafe partial class X64Backend
     {
-        private const int HidRep = 96;
+        private const int HidRep = 96, HidRepCont = 97;
+        /// <summary>RepCharge's table index (RepMovs ...) of each kind.</summary>
+        private static readonly int[] RepKind = { RepMovs, RepCmps, RepLods, RepScas, RepStos };
         private const int SMovs = 0, SCmps = 1, SLods = 2, SScas = 3, SStos = 4;
         private static readonly string[] StrNames = { "movs", "cmps", "lods", "scas", "stos" };
 
@@ -64,21 +70,22 @@ public sealed unsafe partial class I386
         /// its last element), stos-di (eDI one element short after a bulk fill), cmps-rec (the record's operands exchanged), scas-stop
         /// (the bulk compare stops on the opposite condition), lods-last (the bulk LODS takes the element after the last),
         /// rep-codemark (no code-line test under a bulk store), rep-a16 (no 64 KB bound of a 16-bit bulk step), cmps-bulk-last (the
-        /// record of a bulk compare from the element after the last), stos-a16 (STOS with a 16-bit address advances EDI).</summary>
+        /// record of a bulk compare from the element after the last), stos-a16 (STOS with a 16-bit address advances EDI), rep-charge
+        /// (the clock of a native REP step charged for one iteration too many).</summary>
         private static readonly string StrMut = (Environment.GetEnvironmentVariable("X86_X64STRMUT") ?? "").Trim().ToLowerInvariant();
-        internal static readonly string[] StrMutNames = { "movs-dir", "movs-bulk", "stos-di", "cmps-rec", "scas-stop", "lods-last", "rep-codemark", "rep-a16", "cmps-bulk-last", "stos-a16" };
+        internal static readonly string[] StrMutNames = { "movs-dir", "movs-bulk", "stos-di", "cmps-rec", "scas-stop", "lods-last", "rep-codemark", "rep-a16", "cmps-bulk-last", "stos-a16", "rep-charge" };
         private static readonly bool StrCountOn = Environment.GetEnvironmentVariable("X86_X64STRCOUNT") == "1";
         // counters: [kind * 8 + j]; j: 0 native instructions without REP, 1 native REP instructions completed, 2 bulk steps, 3 bulk elements,
-        // 4 single elements of REP loops
+        // 4 single-element steps of REP forms, 5 REP forms continued in the helper
         private static readonly long* StrCnt = (long*)NativeMemory.AllocZeroed(64 * sizeof(long));
-        private static readonly long[] StrHelperCalls = new long[5], StrHelperFails = new long[5], StrHelperLeaves = new long[5];
-        // compile time: [kind, j]; j: 0 native without REP, 1 native REP loop, 2 REP through the helper, 3 interpreted
+        private static readonly long[] StrContCalls = new long[5], StrHelperCalls = new long[5], StrHelperFails = new long[5], StrHelperLeaves = new long[5];
+        // compile time: [kind, j]; j: 0 native without REP, 1 native REP (first step + end), 2 REP through the helper, 3 interpreted
         private static readonly long[,] StrSites = new long[5, 4];
         private static int _strHooked;
 
         partial void RegisterStr()
         {
-            RegisterHelper(HidRep, &HRep);
+            RegisterHelper(HidRep, &HRep); RegisterHelper(HidRepCont, &HRepCont);
             Register(DK_STOS, EmitStos);
             Register(DK_STR, EmitStr);
             Register(DK_REPSTR, EmitRep);
@@ -96,14 +103,14 @@ public sealed unsafe partial class I386
 
         internal static string StrSummary()
         {
-            var sb = new System.Text.StringBuilder("x86 x64 string forms compiled (native / native REP loop / REP helper / interpreted):");
+            var sb = new System.Text.StringBuilder("x86 x64 string forms compiled (native without REP / native REP / REP helper only / interpreted):");
             for (int k = 0; k < 5; k++) sb.Append($" {StrNames[k]}={Interlocked.Read(ref StrSites[k, 0])}/{Interlocked.Read(ref StrSites[k, 1])}/{Interlocked.Read(ref StrSites[k, 2])}/{Interlocked.Read(ref StrSites[k, 3])}");
-            sb.Append("; REP helper calls (faults, leaves):");
-            for (int k = 0; k < 5; k++) sb.Append($" {StrNames[k]}={StrHelperCalls[k]} ({StrHelperFails[k]}, {StrHelperLeaves[k]})");
+            sb.Append("; REP whole-instruction helper calls / continuation helper calls (faults, leaves of both):");
+            for (int k = 0; k < 5; k++) sb.Append($" {StrNames[k]}={StrHelperCalls[k]}/{StrContCalls[k]} ({StrHelperFails[k]}, {StrHelperLeaves[k]})");
             if (StrCountOn)
             {
-                sb.Append("\nx86 x64 string forms run (X86_X64STRCOUNT; without REP / REP completed natively / bulk steps / bulk elements / single elements):");
-                for (int k = 0; k < 5; k++) sb.Append($" {StrNames[k]}={StrCnt[k * 8]}/{StrCnt[k * 8 + 1]}/{StrCnt[k * 8 + 2]}/{StrCnt[k * 8 + 3]}/{StrCnt[k * 8 + 4]}");
+                sb.Append("\nx86 x64 string forms run (X86_X64STRCOUNT; without REP / REP ended natively / bulk steps / bulk elements / single-element steps / REP continued in the helper):");
+                for (int k = 0; k < 5; k++) sb.Append($" {StrNames[k]}={StrCnt[k * 8]}/{StrCnt[k * 8 + 1]}/{StrCnt[k * 8 + 2]}/{StrCnt[k * 8 + 3]}/{StrCnt[k * 8 + 4]}/{StrCnt[k * 8 + 5]}");
             }
             return sb.ToString();
         }
@@ -252,7 +259,7 @@ public sealed unsafe partial class I386
             return flat || hi;
         }
 
-        /// <summary>The REP forms: the native loop of the file header, or the helper.</summary>
+        /// <summary>The REP forms: one native step and the native end, the helper for the rest (the file header).</summary>
         private static bool EmitRep(Ctx c)
         {
             var e = c.E; var a = c.A;
@@ -264,7 +271,9 @@ public sealed unsafe partial class I386
             int segS = e.Seg < 0 ? SEG_DS : e.Seg;
             if (c.Cpu == null) return c.Interp();
             if (StrMode == "interp" || c.Denied("rep-" + StrNames[kind])) return StrInterp(c, kind, X64Why.Denied);
-            bool native = StrMode != "helper" && c.Cpu._repCost16 == null && !c.Cpu._sx
+            // the clock per iteration (RepCharge): 16.16 fixed point, or none
+            long cost = c.Cpu._repCost16 is long[] rc ? rc[RepKind[kind]] : 0;
+            bool native = StrMode != "helper" && !c.Cpu._sx && cost >= 0 && cost < 1 << 30
                 && (!usesSi || c.MemCan(segS)) && (!usesDi || c.MemCan(SEG_ES)) && !c.Denied("rep-native");
             if (!native)
             {
@@ -275,11 +284,11 @@ public sealed unsafe partial class I386
             }
             bool fast = StrMode != "nofast" && (!usesSi || PageWide(c, segS)) && (!usesDi || PageWide(c, SEG_ES));
             int asz = a16 ? 2 : 4, lg = Log2(n);
-            int top = a.NewLabel(), done = a.NewLabel(), single = a.NewLabel();
+            int fin = a.NewLabel(), single = a.NewLabel(), tail = a.NewLabel();
+            c.MarkJoin(c.Pe);                                          // (the native end is an edge to the next instruction: c.JumpTo below)
 
-            a.Bind(top);
-            a.TestRR(asz, X64R.RCX, X64R.RCX); a.Jcc(X64Cc.E, done);
-            // the guards of one element; the state here is "between two iterations" (or the instruction's start).
+            a.TestRR(asz, X64R.RCX, X64R.RCX); a.Jcc(X64Cc.E, fin);    // eCX = 0: nothing happens (no element, no charge, the record stays)
+            // the guards of the first element. Nothing was done yet: a failure restarts the whole instruction in the interpreter.
             // After them: two operands: T0 = the source's physical address, T3 = the destination's; one operand: T3.
             if (usesSi)
             {
@@ -291,6 +300,15 @@ public sealed unsafe partial class I386
             {
                 Ofs(c, 7, a16, n);
                 if (!c.MemAt(Ctx.T3, SEG_ES, n, write, out _)) return StrInterp(c, kind, c.MemWhy);
+            }
+            // m (the elements done natively, in T1) -> the spill slot the helper reads; the clock += ((m - 1) * cost) >> 16 (RepCharge(m))
+            void Done()
+            {
+                a.MovMR(4, Spill(4), Ctx.T1);
+                if (cost == 0) return;
+                a.Lea(8, Ctx.T2, new X64M(Ctx.T1, StrMut == "rep-charge" ? 0 : -1));
+                a.ImulRRI(8, Ctx.T2, Ctx.T2, (int)cost); a.ShiftRI(X64Sh.Shr, 8, Ctx.T2, 16);
+                a.AluMR(X64Alu.Add, 8, St(XCycle), Ctx.T2);            // (REQUEST to lane core: a clock service; see reports/L5B.md)
             }
             if (fast)
             {
@@ -319,8 +337,8 @@ public sealed unsafe partial class I386
                 else { a.AluRR(X64Alu.Cmp, 4, Ctx.T1, X64R.RCX); a.CmovRR(4, X64Cc.A, Ctx.T1, X64R.RCX); }
                 a.AluRI(X64Alu.Cmp, 4, Ctx.T1, 2); a.Jcc(X64Cc.B, single);
                 if (write && StrMut != "rep-codemark")
-                {   // no compiled code on any line under the k elements (the first element's lines passed c.MemAt already): else element
-                    // by element, and the element on the marked line restarts in the interpreter (which stores it and calls CodeWrite)
+                {   // no compiled code on any line under the k elements (the first element's lines passed c.MemAt already): else one
+                    // element here and the rest in the helper (the interpreter's loop stores onto the code lines and calls CodeWrite)
                     int cl = a.NewLabel(), bad = a.NewLabel(), clean = a.NewLabel();
                     if (kind == SMovs) a.MovMR(8, Spill(0), Ctx.T0);
                     a.MovRR(4, Ctx.T0, Ctx.T3); a.ShiftRI(X64Sh.Shr, 4, Ctx.T0, 6);
@@ -359,7 +377,8 @@ public sealed unsafe partial class I386
                         HostRep(0xF3, 0xA4);
                         Restore(true);
                         Step(true, true);
-                        a.Jmp(top);
+                        Done();
+                        a.Jmp(tail);
                         break;
                     case SStos:
                         Cnt(c, kind, 3, Ctx.T1);
@@ -369,7 +388,8 @@ public sealed unsafe partial class I386
                         Restore(false);
                         Step(false, true);
                         if (StrMut == "stos-di") a.AluRI(X64Alu.Sub, asz, X64R.RDI, n);
-                        a.Jmp(top);
+                        Done();
+                        a.Jmp(tail);
                         break;
                     case SLods:
                         Cnt(c, kind, 3, Ctx.T1);
@@ -379,7 +399,8 @@ public sealed unsafe partial class I386
                         a.AluRR(X64Alu.Add, 8, Ctx.T2, Ctx.T3);
                         a.MovRM(n, X64R.RAX, Ram(Ctx.T2));
                         Step(true, false);
-                        a.Jmp(top);
+                        Done();
+                        a.Jmp(tail);
                         break;
                     default:                                           // CMPS / SCAS: the host's own repe / repne over the k elements
                     {
@@ -395,18 +416,20 @@ public sealed unsafe partial class I386
                         Restore(si);
                         Cnt(c, kind, 3, Ctx.T1);
                         Step(si, true);
+                        Done();
                         if (!si) c.LoadG(bits, Ctx.T0, 0);
                         Rec(c, bits, Ctx.T0, Ctx.T3, Ctx.T1);
                         a.AluRR(X64Alu.Cmp, 4, Ctx.T0, Ctx.T3);        // (zero-extended elements: equal or not)
-                        a.Jcc(rep == 2 ? X64Cc.E : X64Cc.NE, done);    // REPNE stops at a match, REPE at a difference
-                        a.Jmp(top);
+                        a.Jcc(rep == 2 ? X64Cc.E : X64Cc.NE, fin);     // REPNE stops at a match, REPE at a difference
+                        a.Jmp(tail);
                         break;
                     }
                 }
             }
-            // one element, either direction (the interpreter's element loop)
+            // one element, either direction (the interpreter's element loop, once)
             a.Bind(single);
             Cnt(c, kind, 4);
+            a.MovMI(4, Spill(4), 1);                                   // m = 1 (no charge: RepCharge counts the iterations past the first)
             switch (kind)
             {
                 case SMovs:
@@ -414,21 +437,18 @@ public sealed unsafe partial class I386
                     Dir(c, Ctx.T0, Ctx.T1, n);
                     Adv(c, 6, a16, Ctx.T0); Adv(c, 7, a16, Ctx.T0);
                     a.DecR(asz, X64R.RCX);
-                    a.Jmp(top);
                     break;
                 case SStos:
                     a.MovMR(n, Ram(Ctx.T3), X64R.RAX);
                     Dir(c, Ctx.T0, Ctx.T1, n);
                     Adv(c, 7, a16, Ctx.T0);
                     a.DecR(asz, X64R.RCX);
-                    a.Jmp(top);
                     break;
                 case SLods:
                     a.MovRM(n, X64R.RAX, Ram(Ctx.T3));
                     Dir(c, Ctx.T0, Ctx.T1, n);
                     Adv(c, 6, a16, Ctx.T0);
                     a.DecR(asz, X64R.RCX);
-                    a.Jmp(top);
                     break;
                 default:
                     LoadZx(c, Ctx.T1, Ctx.T3, n);
@@ -439,13 +459,20 @@ public sealed unsafe partial class I386
                     a.DecR(asz, X64R.RCX);
                     Rec(c, bits, Ctx.T0, Ctx.T1, Ctx.T3);
                     a.AluRR(X64Alu.Cmp, 4, Ctx.T0, Ctx.T1);
-                    a.Jcc(rep == 2 ? X64Cc.E : X64Cc.NE, done);
-                    a.Jmp(top);
+                    a.Jcc(rep == 2 ? X64Cc.E : X64Cc.NE, fin);
                     break;
             }
-            a.Bind(done);
+            // more to do? The rest is the interpreter's own loop (the helper), which also settles the clock for all the iterations.
+            a.Bind(tail);
+            int cont = a.NewLabel();
+            a.TestRR(asz, X64R.RCX, X64R.RCX); a.Jcc(X64Cc.NE, cont);
+            a.Bind(fin);
             Cnt(c, kind, 1);
             if (cmp) c.FlagsTouched();                                 // (eCX = 0 at the start leaves the record as it was: nothing is known after a REP compare)
+            c.JumpTo(c.Pe);                                            // the native end: the instruction's clock and step, on to the next instruction
+            a.Bind(cont);
+            Cnt(c, kind, 5);
+            c.Helper(HidRepCont);
             Interlocked.Increment(ref StrSites[kind, 1]);
             return true;
         }
@@ -460,6 +487,35 @@ public sealed unsafe partial class I386
             cpu.JPrep(b.Ip(cpu, k), b.NextIp(cpu, k), b.Pa(k) + e.Len, e.O16, e.A16, e.SegRaw, e.Mod, e.Reg, e.Rm, 0);
             bool ok = cpu.JRepStr(e.Op, e.Bits, e.Reg, cyc);
             cyc = cpu.Cycle;                                           // (with the iterations past the first, also after a fault: as the IL)
+            if (!ok) { StrHelperFails[kind]++; return HFail; }
+            if (kind is SMovs or SStos && !b.CodeSame(cpu)) { StrHelperLeaves[kind]++; return HLeave; }
+            return HOk;
+        }
+
+        /// <summary>
+        /// The rest of a REP instruction whose first m elements ran natively (m in spill slot 4; the native code already charged
+        /// RepCharge(m) = ((m - 1) * cost) >> 16). The interpreter's loop does the remaining r iterations (r = the elements it did, + 1
+        /// when it ended in a fault: its `it` counts the attempt) and charges RepCharge(r) itself; the instruction as a whole owes
+        /// RepCharge(m + r), so the difference is added here. Everything else is HRep.
+        /// </summary>
+        private static int HRepCont(I386 cpu, BlockInfo b, int k, ref long cyc)
+        {
+            var e = b.Ins(k);
+            int kind = e.Op switch { 0xa4 or 0xa5 => SMovs, 0xa6 or 0xa7 => SCmps, 0xaa or 0xab => SStos, 0xac or 0xad => SLods, _ => SScas };
+            StrContCalls[kind]++;
+            long m = *(uint*)((byte*)cpu._hAddr + XSpill + 8 * 4);
+            uint mask = e.A16 ? 0xffffu : 0xffffffffu;
+            uint cx0 = Unsafe.Add(ref cpu._h.R0, 1) & mask;
+            cpu.JPrep(b.Ip(cpu, k), b.NextIp(cpu, k), b.Pa(k) + e.Len, e.O16, e.A16, e.SegRaw, e.Mod, e.Reg, e.Rm, 0);
+            bool ok = cpu.JRepStr(e.Op, e.Bits, e.Reg, cyc);
+            cyc = cpu.Cycle;
+            long r = (cx0 - (Unsafe.Add(ref cpu._h.R0, 1) & mask) & mask) + (ok ? 0 : 1);
+            if (cpu._repCost16 is long[] rc)
+            {
+                long cost = rc[RepKind[kind]];
+                static long Charge(long it, long cost) => it > 1 ? ((it - 1) * cost) >> 16 : 0;
+                cyc += Charge(m + r, cost) - Charge(r, cost) - Charge(m, cost);
+            }
             if (!ok) { StrHelperFails[kind]++; return HFail; }
             if (kind is SMovs or SStos && !b.CodeSame(cpu)) { StrHelperLeaves[kind]++; return HLeave; }
             return HOk;
