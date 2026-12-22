@@ -297,7 +297,7 @@ public sealed unsafe partial class I386
         private readonly Emitter?[] _emit = new Emitter?[256];
         private readonly nint[] _helpers = new nint[256];   // delegate*<I386, BlockInfo, int, ref long, int>
         private readonly X64Runtime? _rt;
-        private readonly bool _isShared;
+        private readonly bool _isShared, _gated;
         public long Compiles, RunsBadEntry, Released;
         private int _installErrors;
 
@@ -305,7 +305,7 @@ public sealed unsafe partial class I386
         /// <summary>(Tests: a backend over its own runtime, or over none.)</summary>
         internal X64Backend(X64Runtime? rt)
         {
-            _rt = rt;
+            _rt = rt; _gated = rt != null && rt.Gated;
             RegisterAlu(); RegisterAlu2(); RegisterMem(); RegisterStr(); RegisterFlow(); RegisterFpu();
             // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
             // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
@@ -852,7 +852,7 @@ public sealed unsafe partial class I386
             RunEntries++;
             for (;;)
             {
-                int rc = RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);
+                int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
                 switch (rc)
                 {
                     case XC_LEAVE:
@@ -908,7 +908,7 @@ public sealed unsafe partial class I386
             byte* h = StateForTests();
             *(uint*)(h + XIpD) = 0; *(long*)(h + XCycle) = 0; *(int*)(h + XSteps) = 1 << 30;
             X64ExitRec rec = default;
-            int rc = _rt!.Enter(h, bi.Native + bi.Entry[entry], &rec);
+            int rc = _gated ? _rt!.EnterGated(h, bi.Native + bi.Entry[entry], &rec) : _rt!.Enter(h, bi.Native + bi.Entry[entry], &rec);
             return rc is XC_LEAVE or XC_LEAVE_IP ? OK : rc == XC_STEP ? JIT_DECLINE : rc;
         }
 
