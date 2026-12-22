@@ -271,7 +271,7 @@ public sealed unsafe partial class I386
             public JitRegion R = null!;
             public SegSpec? Spec;
             public int Slot;
-            public byte[]? S1Rem; public int[]? S1Head;   // W3-S1 (X86_X64RUNS: per entry, the native instructions left in its run / lane Flow's chain entry)
+            public byte[]? S1Rem; public int[]? S1Pre, S1Head;   // W3-S1 (X86_X64RUNS: per entry, the native instructions left in its run / lane Flow's chain entry)
             public DEntry Ins(int k) => R.Ins[k];
             public uint Pa(int k) => R.Pas[k];
             /// <summary>After a helper that may have written guest memory: is this block's code unchanged? (as the IL's JCodeSame)</summary>
@@ -863,7 +863,7 @@ public sealed unsafe partial class I386
             long cyc0 = cpu.Cycle; int st0 = cpu._steps;
             *(uint*)(h + XIpD) = ipd; *(long*)(h + XCycle) = cyc0; *(int*)(h + XSteps) = st0;
             if (RunsOn && bi.S1Rem != null)   // W3-S1: the head's work for this entry (K = Cycle + steps in the XCycle slot), or the budget tail
-            { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) return S1Tail(cpu, bi, entry, cyc0, st0); *(long*)(h + XCycle) = cyc0 + st0; *(int*)(h + XSteps) = st0 - rem; }
+            { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) return S1Tail(cpu, bi, entry, cyc0, st0); *(long*)(h + XCycle) = cyc0 + st0 - bi.S1Pre![entry]; *(int*)(h + XSteps) = st0 - rem; }
             *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
             nint at = bi.Native + bi.Entry[entry];
             var rt = _rt!;

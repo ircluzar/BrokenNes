@@ -45,9 +45,9 @@ public sealed unsafe partial class I386
             if (s is not ("1" or "2")) { Console.Error.WriteLine($"x86 x64 backend: X86_X64RUNS=\"{s}\" not understood (IGNORED: off)"); return 0; }
             return s[0] - '0';
         }
-        /// <summary>X86_X64S1MUT=1..6 (TEST ONLY, default 0): one PLANTED DEFECT in this lane's code: 1 the head enters with exactly N steps
+        /// <summary>X86_X64S1MUT=1..7 (TEST ONLY, default 0): one PLANTED DEFECT in this lane's code: 1 the head enters with exactly N steps
         /// (jl), 2 a taken edge puts back one step too few, 3 a restart stub puts nothing back, 4 the extra clock of a run is dropped at a
-        /// taken edge, 5 the spin skip leaves one step, 6 the dispatcher enters with exactly the steps the rest of the run needs.</summary>
+        /// taken edge, 5 the spin skip leaves one step, 6 the dispatcher enters with exactly the steps the rest of the run needs, 7 an entry in the middle of a run keeps the extra clock of the instructions before it.</summary>
         internal static readonly int S1Mut = S1ParseMut();
         private static int S1ParseMut()
         {
@@ -314,11 +314,14 @@ public sealed unsafe partial class I386
                         int rem = S1RemOf(k);
                         if (EntryStub[k]) { _chainHead[k] = -1; continue; }                // (the core's entry stub: filled in by S1Entries)
                         if (_rHead[k]) { _chainHead[k] = A.LabelPos(B[k]); continue; }     // (the head itself)
-                        if (rem == 0) { _chainHead[k] = A.LabelPos(_bodyL[k]); continue; }
+                        long pre = S1PreOf(k);
+                        if (rem == 0 && pre == 0) { _chainHead[k] = A.LabelPos(_bodyL[k]); continue; }
                         int back = A.NewLabel();
                         _chainHead[k] = A.Length;
-                        A.AluMI(X64Alu.Sub, 4, St(XSteps), rem); A.Jcc(X64Cc.LE, back); A.Jmp(_bodyL[k]);
-                        A.Bind(back); A.AluMI(X64Alu.Add, 4, St(XSteps), rem); S1StepExit(k, X64Why.Budget);
+                        if (rem != 0) { A.AluMI(X64Alu.Sub, 4, St(XSteps), rem); A.Jcc(X64Cc.LE, back); }
+                        if (pre != 0) A.AluMI(X64Alu.Sub, 8, St(XCycle), checked((int)pre));   // (the exits add the run's extra clock from its start)
+                        A.Jmp(_bodyL[k]);
+                        if (rem != 0) { A.Bind(back); A.AluMI(X64Alu.Add, 4, St(XSteps), rem); S1StepExit(k, X64Why.Budget); }
                     }
                 }
                 var b = A.Span;
@@ -337,6 +340,10 @@ public sealed unsafe partial class I386
             /// <summary>The native instructions of k's run from k on (what the dispatcher takes from the budget for an entry at k).</summary>
             private int S1RemOf(int k) { if (EntryStub[k]) return 0; int rs = _rOf[k]; return Math.Max(0, _rN[rs] - (k - rs)); }
 
+            /// <summary>The extra clock of k's run before k: the exits add the run's extra clock from its START, so an entry at k (the
+            /// dispatcher's, a chain's) takes this off first.</summary>
+            private long S1PreOf(int k) => EntryStub[k] ? 0 : S1Sum(_rOf[k], k - 1);
+
             /// <summary>HOOK (EmitRegion, after the entry table is written): the dispatcher enters at the BODY (it has done the head's
             /// work); the statistics of the region.</summary>
             internal void S1Entries()
@@ -353,9 +360,9 @@ public sealed unsafe partial class I386
             /// <summary>HOOK (Compile): what the dispatcher needs.</summary>
             internal void S1Info(BlockInfo bi)
             {
-                var rem = new byte[N];
-                for (int k = 0; k < N; k++) rem[k] = (byte)S1RemOf(k);
-                bi.S1Rem = rem; bi.S1Head = _chainHead;
+                var rem = new byte[N]; var pre = new int[N];
+                for (int k = 0; k < N; k++) { rem[k] = (byte)S1RemOf(k); pre[k] = S1Mut == 7 ? 0 : checked((int)S1PreOf(k)); }   // (0: planted defect 7)
+                bi.S1Rem = rem; bi.S1Pre = pre; bi.S1Head = _chainHead;
             }
         }
     }
