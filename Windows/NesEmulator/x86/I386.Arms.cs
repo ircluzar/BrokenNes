@@ -119,6 +119,14 @@ public sealed partial class I386
         return h;
     }
 
+    /// <summary>Tests: what a reset leaves as it was and the digest sees (the FPU registers' contents, the TSC offset), set to the power-on
+    /// values, so a test's result never depends on what the CPU ran before it.</summary>
+    public void ArmResetModel()
+    {
+        if (_legacy) return;
+        Array.Clear(_fm); Array.Clear(_fe); _tscOffset = 0;
+    }
+
     /// <summary>Planted comparator mutants for state the tools cannot reach from outside (--x86armfuzz state mutants): 0 = one bit of FPU physical
     /// register 0's significand, 1 = FPU status C3, 2 = FPU control rounding bit (changes later results), 3 = one bit of XMM0 (models with SSE).</summary>
     public void ArmMutateModel(int what)
