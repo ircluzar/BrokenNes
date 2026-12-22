@@ -721,7 +721,11 @@ public sealed partial class I386
     {
         // (r8 hardening: an exception that unwound an earlier run (I386AbortException, StrictFault) could leave _flatArm / _flatNext set;
         // clearing the successor here means a stale one is never run, and every non-census caller of a block's Fn comes through here when Flat)
+        // (r9 land: _flatArm is cleared in a finally, so an exception can never leave it set for a later stats/census caller
+        // (JitRunCensus, the census arm of JitRunCounted), whose linked exit would then park the successor and skip the block)
         _flatNext = null; _flatArm = true;
+        try
+        {
         int rc = code.Fn(this, k);
         JitCode? nx = _flatNext;
         if (nx != null)
@@ -742,8 +746,9 @@ public sealed partial class I386
             } while (nx != null);
             _linkDepth = 0;
         }
-        _flatArm = false;
         return rc;
+        }
+        finally { _flatArm = false; _flatNext = null; }
     }
     /// <summary>JITSTAT: why the last compiled block declined (2 entry index, 1x segment at the prologue, 3x segment at the entry instruction).</summary>
     private int _declWhy;
