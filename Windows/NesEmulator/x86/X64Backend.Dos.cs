@@ -83,7 +83,7 @@ public sealed unsafe partial class I386
                 if (Env.Length == 0 && Mut.Length == 0) return false;
                 Console.Error.WriteLine($"x86 x64 backend: X86_X64DOS=\"{Env}\": lane B1-dos: lim {(Lim ? "ON" : "off")}, skip {(Skip ? "ON" : "off")}, sizes {(Sizes ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
                 if (Mut.Length > 0) Console.Error.WriteLine($"x86 x64 backend: X86_X64DOSMUT=\"{Mut}\": lane B1-dos's test \"{Mut}\" is REMOVED ON PURPOSE in this process (a planted mutant)");
-                AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(DosSummary()); if (Sizes) Console.Error.WriteLine(DosSizeSummary()); } catch (Exception) { } };
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(DosSummary()); if (Sizes) { Console.Error.WriteLine(DosSizeSummary()); Console.Error.WriteLine(DosStepSummary()); } } catch (Exception) { } };
                 return true;
             }
         }
@@ -137,8 +137,22 @@ public sealed unsafe partial class I386
             lock (DosSzN)
             {
                 DosSzN[i * 3] += 1; DosSzN[i * 3 + 1] += bytes; if (!native) DosSzN[i * 3 + 2] += 1;
-                if (e.Op is >= 0xd8 and <= 0xdf) { int f = ((e.Op - 0xd8) * 8 + (e.Reg & 7)) * 2 + (mem ? 1 : 0); DosSzFpu[f * 3] += 1; DosSzFpu[f * 3 + 1] += bytes; if (!native) DosSzFpu[f * 3 + 2] += 1; }
+                if (e.Kind == DK_FPU) { int f = ((e.Op & 7) * 8 + (e.Reg & 7)) * 2 + (mem ? 1 : 0); DosSzFpu[f * 3] += 1; DosSzFpu[f * 3 + 1] += bytes; if (!native) DosSzFpu[f * 3 + 2] += 1; }
             }
+        }
+        /// <summary>X86_X64DOS=sizes: the interpreter steps a block asked for, by the guest instruction's first three bytes (run time).</summary>
+        private static readonly Dictionary<uint, long> DosStepN = new();
+        internal static void DosStepCensus(I386 cpu, BlockInfo bi, int k)
+        {
+            uint pa = bi.R.Pas[k];
+            uint key = (uint)bi.R.Ins[k].Kind << 24 | cpu.U8(pa) | cpu.U8(pa + 1) << 8 | cpu.U8(pa + 2) << 16;
+            System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(DosStepN, key, out _)++;
+        }
+        internal static string DosStepSummary()
+        {
+            var sb = new System.Text.StringBuilder("x86 x64 dos interpreter steps by guest bytes (kind: first three bytes = count):");
+            foreach (var kv in DosStepN.OrderByDescending(x => x.Value).Take(24)) sb.Append($" {DkName((int)(kv.Key >> 24))}:{kv.Key & 0xff:X2} {kv.Key >> 8 & 0xff:X2} {kv.Key >> 16 & 0xff:X2}={kv.Value}");
+            return sb.ToString();
         }
         internal static string DosSizeSummary()
         {

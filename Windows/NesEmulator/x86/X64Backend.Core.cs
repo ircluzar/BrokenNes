@@ -877,6 +877,7 @@ public sealed unsafe partial class I386
                     {
                         int k = (int)(rec.Arg1 & 0xffff), w = (int)(rec.Arg1 >> 16) & 0xff;
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
+                        if (DosCfg.Sizes) DosStepCensus(cpu, bi, k);   // W3B-B1-dos (X86_X64DOS=sizes)
                         long cyc = *(long*)(h + XCycle); int st = *(int*)(h + XSteps);
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
                         int r = cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
