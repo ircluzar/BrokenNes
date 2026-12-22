@@ -24,7 +24,7 @@ PC_BINS = r"C:\brokennes\x86\bin"
 PC_DATA = r"C:\brokennes\x86\data"
 FRAME_MS_60 = 1000.0 / 60       # the fleet reports' "real time" convention (CEILING*.md: 16.667 / ms)
 MIN_FREE_GB = 6.0
-MAX_OTHER = 0.15                # a timed run is "disturbed" when the rest of the PC used more than this many cores on average during it
+MAX_OTHER = 0.5                 # a timed run is "disturbed" when the rest of the PC used more than this many cores on average during it (DIAMOND idle: median 0.08, max 0.20 over 40 runs; a scan or a build is 1+)
 
 # --arm: which CPU back end a run uses. il = the IL block compiler (today's default); interp = the
 # interpreter (ground truth); x64 = the native emitter (X86_BACKEND comes with lane L2; a build without

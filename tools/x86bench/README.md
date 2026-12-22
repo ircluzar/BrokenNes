@@ -139,11 +139,14 @@ python -I tools/x86bench/x86bench.py stats C:\BrokenNes-work\x86bench\runs\fleet
   `sc98lfb` / `aoelfb` = the sc_lfb_ingame / aoe_lfb_rmpm states of rounds 5-9.
 - **Order**: round r runs every arm once, the arm order rotated by r; each arm runs every game.
 - **Per run** it keeps `NAME.fl` (framelog) and `NAME.txt` (output). The wav is hashed (MD5, 10 digits) and deleted unless `--keep-wav`.
-  `results.tsv` has one line per run: rc, the emulator/build processes seen before the run, CPU load, wav hash, start time.
+  `results.tsv` has one line per run: rc, the emulator/build processes seen before the run, CPU load, wav hash, start time, wall
+  seconds, the emulator's CPU seconds, and the CPU seconds the rest of the PC used meanwhile (GetSystemTimes minus the emulator).
   A restarted job skips the runs that already have a `.done` file.
 - **A timed run must be alone.** `fleet-ab` refuses to start when the PC runs a BrokenNes / dotnet / MSBuild / VBCSCompiler process
   (a finished build leaves VBCSCompiler for 10 minutes), or has under 6 GB free. A run that saw another such process is listed under
-  "problems" and its timing is left out. `--untimed` is for exactness-only runs on a shared PC.
+  "problems" and its timing is left out. So is a **disturbed** run: one where the rest of the PC used more than 0.5 core on average
+  (`--max-other`; an idle DIAMOND shows 0.06-0.20, a Defender scan or a build 1 or more). `--untimed` is for exactness-only runs on a
+  shared PC. Do not poll or fetch while a timed job runs: wait for about 30 s per 2000-frame run, then `fleet-poll` once.
 - The tool does not claim the lease: claim `timed` (or `shared` with `--untimed`) before, release after.
 
 `fleet-sum` fetches the framelogs into `C:\BrokenNes-work\x86bench\runs\fleet_<PC>_<name>` (or `--out`) and prints, per game:
@@ -165,7 +168,11 @@ median, range and a 95% bootstrap interval of the median (fixed seed), and wheth
 Run the reference bin twice (`"base|bin" "aa|bin"`) to measure what an A/A delta looks like on that PC.
 
 With 6000 frames or more it adds a soak view per run: rc, p99, max, frames over 33 and 50 ms, the median of the first and last tenth
-(drift), and the memory line of the framelog.
+(drift), the same drift for guest instructions per frame (a heavier scene is not a slowdown), and the memory line of the framelog.
+
+DIAMOND baseline on 8c05d286 (2026-12-21, N=10 rounds x 2000 frames, same bin as both arms): SC 11.21 ms (148.6%), noise band
++-1.1%; AoE 11.04 ms (151.0%), +-0.9%; A/A paired delta medians -0.33% and +0.18%, single rounds up to 1.9% apart. Details:
+`C:\BrokenNes-work\x64sprint\reports\L8.md`.
 
 It writes `ab.json` and `ab.md`. Exit code 3 when the job is incomplete or there is a problem (rc, frame count, hashes that differ
 inside an arm or from `--expect`, a busy PC).
