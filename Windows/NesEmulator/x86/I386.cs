@@ -439,7 +439,7 @@ public sealed unsafe partial class I386
         int tg = (cpl == 3 ? 2 * TlbSize : 0) + e;
         bool m8ok = !M8Ram || M8RamPg(paddr);   // (X86_M8RAM: only plain-RAM pages get compiled-code tags: a hit then needs no RAM test)
         if (m8ok) TagSet(tg, lpgno);
-        if ((rwm & 2) != 0) { if (!PteDCache || !_tlbD[e] /* W3-S6: X86_PTEDCACHE */) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); _tlbD[e] = true; } if (m8ok && (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0)) TagSet(tg + TlbSize, lpgno); } // dirty (M7-1: never on a code page)
+        if ((rwm & 2) != 0) { if (!PteDCache || !_tlbD[e] /* W3-S6: X86_PTEDCACHE */) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (PteDCache) _tlbD[e] = true; } if (m8ok && (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0)) TagSet(tg + TlbSize, lpgno); } // dirty (M7-1: never on a code page)
         return true;
     }
 

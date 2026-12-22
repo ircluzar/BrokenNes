@@ -847,7 +847,7 @@ public sealed unsafe partial class I386
                     if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; return JIT_DECLINE; }
                 if (cpu._spm != sp.Spm) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; return JIT_DECLINE; }
             }
-            if (bi.C16 && !HardC16Entry(cpu, bi, entry)) return JIT_DECLINE;   // W3-S6 (16-bit block: all its Ips inside 64 KB in this run)
+            if (HardC16 && bi.C16 && !HardC16Entry(cpu, bi, entry)) return JIT_DECLINE;   // W3-S6 (16-bit block: all its Ips inside 64 KB in this run; HardC16 off = a constant false: no load, no branch)
             byte* h = (byte*)cpu._hAddr;
             if (*(nint*)(h + XTlbX) == 0) FirstEntry(cpu, h);
             uint ipd = cpu.Ip - bi.IpRel[entry];
