@@ -265,8 +265,10 @@ public sealed partial class I386
     {
         int ji = JitIndex(paddr);
         ref var en = ref _je[ji];
+        if (JitRunsStat) JitRunEvict(ref en, ji, paddr);   // COV-L12 hook (X86_JITRUNSSTAT counters only)
         en.Used = true;
         en.Start = paddr; en.C16 = _c16; en.Pg = (Cr0 & CR0_PG) != 0; en.Visits = 1; en.Failed = false; en.Pending = false; _jcd[ji] = null; en.K = 0;
+        if (JitRunsOn) en.Visits += JitRunCreditOf(paddr);   // COV-L12 hook (X86_JITRUNS=1: I386.JitRuns.cs; off = Visits stays 1)
         if (_ahWaiting != null) AhVisited(paddr);
         return JIT_DECLINE;
     }
