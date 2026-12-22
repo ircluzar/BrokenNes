@@ -174,10 +174,10 @@ public sealed unsafe partial class I386
             /// <summary>`anyspec`: the number (already shifted by 40) of the segment values of now, what it was computed from
             /// (SegGen, PE / VM, the stack mask), and a direct-mapped cache of value sets (26 values each) with their numbers.</summary>
             public ulong SegId; public uint SkGen = 0xffffffffu, SkMode = 0xffffffffu, SkSpm;
-            public uint[]? SkTab; public ulong[]? SkIds; public ulong SkNext = 1, Uniq;
+            public uint[]? SkTab, SkMru; public ulong[]? SkIds, SkMruId; public ulong SkNext = 1, Uniq; public int SkMruAt;
         }
 
-        internal const int LinkSkN = 1024, LinkSkW = 26, LinkGenBits = 40;
+        internal const int LinkSkN = 1024, LinkSkW = 26, LinkSkM = 4, LinkGenBits = 40;
 
         /// <summary>What a chain-table entry is valid at, and what native code compares it with (XGwGen): the code-write generation;
         /// with `anyspec` plus the number of the segment registers' values (see the file header). Lane Flow's three writers of
@@ -197,31 +197,39 @@ public sealed unsafe partial class I386
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void LinkSegId(I386 cpu, LinkCpu lc, uint mode)
         {
+            // The RAW values every segment test reads (JSegOk / JSegSpan / JSegLo / the base: selector null or not, base, limit, flags;
+            // PE and VM; the stack mask): equal raw values = equal tests. (The first version computed the tested values themselves:
+            // about 100 ns a call, 3,700 calls a frame in StarCraft: it lost 4% - see the lane report.)
             LinkN[LnAnyCalc]++;
             uint* t = stackalloc uint[LinkSkW];
-            uint hsh = 0;
+            uint[] sel = cpu.SegSel, bas = cpu.SegBase, lim = cpu.SegLimit, flg = cpu.SegFlags;
             for (int s = 0; s < 6; s++)
             {
-                t[4 * s] = cpu.JSegOk(s) ? 1u : 0u; t[4 * s + 1] = LinkCfg.MAnyVal ? 0 : cpu.SegBase[s]; t[4 * s + 2] = cpu.JSegSpan(s); t[4 * s + 3] = cpu.JSegLo(s);
+                t[4 * s] = (sel[s] & ~3u) != 0 ? 1u : 0u; t[4 * s + 1] = LinkCfg.MAnyVal ? 0 : bas[s]; t[4 * s + 2] = lim[s]; t[4 * s + 3] = flg[s];
             }
-            t[24] = cpu._spm; t[25] = 0;
+            t[24] = cpu._spm; t[25] = mode;
+            var cur = new ReadOnlySpan<uint>(t, LinkSkW);
+            var mru = lc.SkMru ??= new uint[LinkSkM * LinkSkW]; var mid = lc.SkMruId ??= new ulong[LinkSkM];
+            for (int i = 0; i < LinkSkM; i++)
+                if (mid[i] != 0 && cur.SequenceEqual(mru.AsSpan(i * LinkSkW, LinkSkW))) { lc.SegId = mid[i]; lc.SkGen = cpu.SegGen; lc.SkMode = mode; lc.SkSpm = cpu._spm; return; }
+            uint hsh = 0;
             for (int i = 0; i < LinkSkW; i++) hsh += t[i] * (uint)(2 * i + 1) * 0x9E3779B1u;   // (independent products: a slot number only, the values are compared)
             var tab = lc.SkTab ??= new uint[LinkSkN * LinkSkW]; var ids = lc.SkIds ??= new ulong[LinkSkN];
             int slot = (int)((hsh ^ hsh >> 15) & (LinkSkN - 1));
-            bool same = ids[slot] != 0;
-            for (int i = 0; same && i < LinkSkW; i++) same = tab[slot * LinkSkW + i] == t[i];
-            if (!same)
+            if (!(ids[slot] != 0 && cur.SequenceEqual(tab.AsSpan(slot * LinkSkW, LinkSkW))))
             {
                 if (lc.SkNext >> (63 - LinkGenBits) != 0)
                 {   // the numbers ran out: every entry of the table becomes stale (its block stays: an exit may still name it), the
-                    // cache is emptied and the numbers start again. No stamp of before can match one of after.
+                    // caches are emptied and the numbers start again. No stamp of before can match one of after.
                     var fc = lc.Fc ?? LinkFc(lc, (byte*)cpu._hAddr);
                     if (fc != null && fc.Tab != null) for (int i = 0; i < FlowTabN; i++) *(ulong*)(fc.Tab + i * 32 + 8) = ulong.MaxValue;
-                    Array.Clear(ids); lc.SkNext = 1; LinkN[LnAnyWrap]++;
+                    Array.Clear(ids); Array.Clear(mid); lc.SkNext = 1; LinkN[LnAnyWrap]++;
                 }
-                for (int i = 0; i < LinkSkW; i++) tab[slot * LinkSkW + i] = t[i];
+                cur.CopyTo(tab.AsSpan(slot * LinkSkW, LinkSkW));
                 ids[slot] = lc.SkNext++ << LinkGenBits; LinkN[LnAnyNew]++;
             }
+            int m = lc.SkMruAt = (lc.SkMruAt + 1) & (LinkSkM - 1);
+            cur.CopyTo(mru.AsSpan(m * LinkSkW, LinkSkW)); mid[m] = ids[slot];
             lc.SegId = ids[slot]; lc.SkGen = cpu.SegGen; lc.SkMode = mode; lc.SkSpm = cpu._spm;
         }
 
