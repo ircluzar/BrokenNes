@@ -231,7 +231,7 @@ public sealed partial class I386
     }
     private uint _memEpoch;
     /// <summary>Memory was written by something other than the CPU's own stores (the BIOS, DMA, a disk load, a tool): compiled blocks check their bytes.</summary>
-    public void MemTouched() => _memEpoch++;
+    public void MemTouched() { _memEpoch++; _gwGen++; }
     /// <summary>RAM [a, a+n) was written from outside the CPU (bus-master DMA): only the pages holding compiled code lines in that range move to a new generation
     /// (cheaper than <see cref="MemTouched"/>, which makes every compiled block compare its bytes once).</summary>
     public void RamWritten(uint a, int n)
@@ -253,6 +253,7 @@ public sealed partial class I386
     { if (Census) CenH(CH_CODEWRITE);
         if (a >= MemSize) return;
         if (n == 4 && JitLiveImmOn) SmcNote(a);
+        _gwGen++;
         _pgGen[a >> 12]++;
         uint e = a + n - 1;
         if ((e >> 12) != (a >> 12) && e < MemSize) _pgGen[e >> 12]++;
@@ -970,7 +971,7 @@ public sealed partial class I386
 
     public void Reset()
     {
-        _memEpoch++;
+        _memEpoch++; _gwGen++;
         Array.Clear(R);
         Flags = 0x2; Cpl = 0; Code16 = true; SpMask = 0xffff; Halt = false;
         for (int i = 0; i < 8; i++) { SegSel[i] = 0; SegBase[i] = 0; SegLimit[i] = i < 6 ? 0xffffu : 0; SegFlags[i] = 0; }

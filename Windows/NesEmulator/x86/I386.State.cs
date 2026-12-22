@@ -43,7 +43,7 @@ public sealed partial class I386
         if (r.Read(Mem, 0, (int)size) != size) throw new EndOfStreamException();
         if (size < MemSize) Array.Clear(Mem, (int)size, (int)(MemSize - size));
         if (!_legacy) LoadModelState(r);
-        _memEpoch++;
+        _memEpoch++; _gwGen++;
         TlbClear();
         _ifLaddr = ulong.MaxValue; _ifPaddr = 0; _ifLim = true;
     }

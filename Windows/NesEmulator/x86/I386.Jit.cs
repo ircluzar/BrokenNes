@@ -41,6 +41,7 @@ public sealed partial class I386
         public long NXlat, NSlow, NOol, NCond;   // JITSTAT: TLB misses (JXlat), non-RAM / split accesses, out-of-line instructions, Cond calls
         public uint[] Pages = Array.Empty<uint>(), Gens = Array.Empty<uint>();   // the 4 KB pages Bytes come from, and their code write generations when last checked
         public uint Epoch = 0xffffffff;   // _memEpoch when last checked (FFFFFFFF: never: compare the bytes)
+        public ulong GwGen = ulong.MaxValue;   // X86_R9_GWGEN: _gwGen when last found the same (MaxValue: never)
         public bool SpecFail;
         public bool Super, Want; public int Heat, Asked;   // X86_SUPERB (I386.Super.cs): a superblock; its ticks, asked for a superblock
         public uint[]? Waited;   // the addresses that were set to wait for it, when fewer of them made it into the code
@@ -747,13 +748,22 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool JitSame(JitCode code)
     {
+        if (GwGenOn && code.GwGen == _gwGen) { if (JitStats) GwStat[0]++; return true; }   // (no code line anywhere written since it was last the same)
         if (code.Epoch == _memEpoch)
         {
             uint[] p = code.Pages, g = code.Gens;
-            if (p.Length == 1 ? _pgGen[p[0]] == g[0] : JitGensSame(p, g)) return true;
+            if (p.Length == 1 ? _pgGen[p[0]] == g[0] : JitGensSame(p, g)) { if (JitStats) GwStat[1]++; if (GwGenOn) code.GwGen = _gwGen; return true; }
         }
+        if (JitStats) GwStat[2]++;
         return JitSameSlow(code);
     }
+    /// <summary>X86_R9_GWGEN=1 (lane r9 split-14s, default off): one global code-write generation, moved on by every code-line store (CodeWrite: every
+    /// _pgGen bump) and every _memEpoch bump. A block found the same at generation G is still the same while _gwGen == G (nothing that could change
+    /// any compiled byte has happened), so JitSame skips the epoch + per-page generation compare. Exact: any doubt falls back to the old checks.</summary>
+    private static readonly bool GwGenOn = Environment.GetEnvironmentVariable("X86_R9_GWGEN") == "1" || Environment.GetEnvironmentVariable("X86_GWGEN") == "1";
+    private ulong _gwGen;
+    /// <summary>JITSTAT: JitSame by path - 0 global-generation hit, 1 per-page generations same, 2 byte compare (slow path).</summary>
+    public readonly long[] GwStat = new long[3];
     private bool JitGensSame(uint[] p, uint[] g)
     {
         for (int i = 0; i < p.Length; i++) if (_pgGen[p[i]] != g[i]) return false;
@@ -787,8 +797,9 @@ public sealed partial class I386
             }
             code.Pages = pages.ToArray(); code.Gens = new uint[code.Pages.Length];
         }
+        ulong gw = _gwGen;
         for (int i = 0; i < code.Pages.Length; i++) code.Gens[i] = _pgGen[code.Pages[i]];
-        code.Epoch = _memEpoch;
+        code.Epoch = _memEpoch; code.GwGen = gw;
     }
 
     /// <summary>Compile the region of cached-form instructions reachable from <paramref name="en"/>'s address: the fall-throughs and the
