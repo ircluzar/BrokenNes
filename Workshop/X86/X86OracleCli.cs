@@ -96,6 +96,9 @@ internal static class X86OracleCli
         var arms = X86Arms.Parse(args, "il,interp");
         if (Arg(args, "--armout") != null) return TraceChild(args, arms[0], st, total, chunk, memEvery, mutant);
         if (arms.Length == 1) throw new ArgumentException("--x86oracle --arm needs two arms (A,B)");
+        // --hot N (as --x86t386 / --x86armfuzz): compile after N visits and at once (X86_JITHOT=N, X86_JITSYNC=1), so a short run is compiled code
+        // and the same on every run. The two-children modes drop an inherited X86_JITHOT / X86_JITSYNC (X86Arms.Env): there --hot is the only way.
+        if (Arg(args, "--hot") is string hs && int.Parse(hs) > 0) { Environment.SetEnvironmentVariable("X86_JITHOT", hs); Environment.SetEnvironmentVariable("X86_JITSYNC", "1"); }
         if (armGiven)
         {
             if (args.Contains("--trace") || arms[0] == arms[1] || (arms[0] != "interp" && arms[1] != "interp")) return TracePair(args, arms);
@@ -155,7 +158,7 @@ internal static class X86OracleCli
     /// --fineat I, every architectural field before and after instruction I. --mutant: flips a bit of EBX halfway (the parent gives it to arm A only).</summary>
     private static int TraceChild(string[] args, string arm, string st, long total, int chunk, int memEvery, bool mutant)
     {
-        int arc = X86Arms.Apply("x86oracle", arm, 0, Environment.GetEnvironmentVariable("X86_JITSTAT") != null); if (arc != 0) return arc;
+        int arc = X86Arms.Apply("x86oracle", arm, int.Parse(Arg(args, "--hot") ?? "0"), Environment.GetEnvironmentVariable("X86_JITSTAT") != null); if (arc != 0) return arc;
         foreach (var kv in (Arg(args, "--armenv") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)) { var p = kv.Split('=', 2); Environment.SetEnvironmentVariable(p[0], p.Length > 1 ? p[1] : "1"); }
         var bc0 = I386.ArmBackendNow();
         var m = Build(args, File.ReadAllBytes(st), arm == "interp");
@@ -187,7 +190,7 @@ internal static class X86OracleCli
         if (fineFrom < 0)
         {
             w.WriteLine($"end clock {m.Clock} full {FullHash(m):X16} stopped {m.Stopped ?? "-"}");
-            w.WriteLine($"# arm {m.Cpu.ArmName}: {m.Clock - start} instructions, compiled regions {m.Cpu.JitCompiled}, {(I386.JitStats ? Cov(m, 0, 0, out _) : "coverage n/a (X86_JITSTAT)")}, declines {m.Cpu.JitDeclines}");
+            w.WriteLine($"# arm {m.Cpu.ArmName}: {m.Clock - start} instructions, compiled regions {m.Cpu.JitCompiled}, {(I386.JitStats ? Cov(m, cyA0, 0, out _) : "coverage n/a (X86_JITSTAT)")}, declines {m.Cpu.JitDeclines}");
             var (rx, ri) = m.Cpu.ArmRunInstrs();
             foreach (var nl in X86Arms.Notes(arm, bc0, rx < 0 ? -1 : rx - rx0, ri < 0 ? -1 : ri - ri0, m.Cpu.Cycle - cyA0, out _)) w.WriteLine(nl);
         }
@@ -204,7 +207,7 @@ internal static class X86OracleCli
             X86Arms.ChildResult[] Both(string tag, params string[] extra)
             {
                 var r = new X86Arms.ChildResult[2];
-                System.Threading.Tasks.Parallel.For(0, 2, i => r[i] = X86Arms.RunChild(arms[i], pass.Concat(extra).Concat(new[] { "--arm", arms[i], "--armout", Path.Combine(dir, $"{tag}{i}.txt") }).Concat(i == 0 && mutant ? new[] { "--mutant" } : Array.Empty<string>()), 0, Environment.GetEnvironmentVariable("X86_JITSTAT") != null));
+                System.Threading.Tasks.Parallel.For(0, 2, i => r[i] = X86Arms.RunChild(arms[i], pass.Concat(extra).Concat(new[] { "--arm", arms[i], "--armout", Path.Combine(dir, $"{tag}{i}.txt") }).Concat(i == 0 && mutant ? new[] { "--mutant" } : Array.Empty<string>()), int.Parse(Arg(args, "--hot") ?? "0"), Environment.GetEnvironmentVariable("X86_JITSTAT") != null));
                 return r;
             }
             var res = Both("t");
