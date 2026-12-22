@@ -97,13 +97,15 @@ public sealed unsafe partial class I386
         internal static long HardFullRegions, HardFullInstrs, HardDeclineBlocks, HardDeclineRuns, HardFlushAsked, HardFlushes, HardFlushWon, HardFlushPoor, HardFlushDropped;
         private static int _hardFlushWanted, _hardFullSaid;
         private static long _hardLastFlushInstalls = -1;
-        /// <summary>X86_X64FLUSHGAP=n (default 4000000; 0 = never stop): a flush that comes fewer than n guest clock units after the last one
-        /// is a THRASH flush (the arena is smaller than the code that is hot at once: every flush is a whole-heap collection and the same
-        /// code is compiled again). After 4 in a row the flushing STOPS for the rest of the process, loudly: the policy is then
-        /// "interp" (measured: StarCraft, 1 MB arena, X86_JITHOT=32: flush without this 446 frames in 500 s, interp 2000 frames in 102 s).
+        /// <summary>X86_X64FLUSHGAP=n (default 200000000 guest clock units, 10 s of a 20 MHz-clocked guest; 0 = never stop): the 4th flush
+        /// inside 3 * n clock units means the arena is smaller than the code that is hot at once: every flush is a whole-heap
+        /// collection and the same code (the IL fallback regions too) is compiled again. The flushing then STOPS for the rest of the
+        /// process, loudly: the policy is "interp" from there. Measured, StarCraft from the reference state, X86_JITHOT=32: a 1 MB arena
+        /// without this drew 446 frames in 500 s and a 4 MB one 634 in 401 s (73 flushes in 500 frames, 1.9 M clock units apart, each
+        /// one recompiling about 800 regions); policy interp drew 2000 frames in 102 s.
         /// By the guest clock, not the host's: the same run stops at the same place every time.</summary>
-        internal static readonly long HardFlushGap = long.TryParse(Environment.GetEnvironmentVariable("X86_X64FLUSHGAP"), out long fg) ? Math.Max(0, fg) : 4_000_000;
-        private static long _hardLastFlushCyc = long.MinValue; private static int _hardThrash; private static volatile bool _hardFlushStopped;
+        internal static readonly long HardFlushGap = long.TryParse(Environment.GetEnvironmentVariable("X86_X64FLUSHGAP"), out long fg) ? Math.Max(0, fg) : 200_000_000;
+        private static readonly long[] _hardFlushCycs = { long.MinValue, long.MinValue, long.MinValue }; private static volatile bool _hardFlushStopped;
         internal static long HardFlushThrash;
 
         /// <summary>HOOK (Compile, when Install said "arena full"): count it, say it LOUDLY the first time, and apply X86_X64FULL. True: the
@@ -151,19 +153,15 @@ public sealed unsafe partial class I386
             var rt = _rt!; var ar = rt.Arena;
             long live0 = ar.Live;
             if (_hardLastFlushInstalls == rt.Installs) { Interlocked.Exchange(ref _hardFlushWanted, 0); return; }   // (nothing was installed since the last flush: nothing to win)
-            long cycNow = cpu.Cycle, gap = cycNow - _hardLastFlushCyc;
-            if (HardFlushGap != 0 && _hardLastFlushCyc != long.MinValue && gap >= 0 && gap < HardFlushGap)
+            long cycNow = cpu.Cycle, third = _hardFlushCycs[0];
+            _hardFlushCycs[0] = _hardFlushCycs[1]; _hardFlushCycs[1] = _hardFlushCycs[2]; _hardFlushCycs[2] = cycNow;
+            if (HardFlushGap != 0 && third != long.MinValue && cycNow - third >= 0 && cycNow - third < 3 * HardFlushGap)
             {
                 HardFlushThrash++;
-                if (++_hardThrash >= 4)
-                {
-                    _hardFlushStopped = true;
-                    Console.Error.WriteLine($"x86 x64 backend: *** ARENA FLUSHING STOPPED *** 4 flushes in a row came under {HardFlushGap} guest clock units apart (the last {gap}): the {ar.Size >> 20} MB arena is smaller than the code that is hot at once. From here a region that does not fit is INTERPRETED (as X86_X64FULL=interp), counted. Raise X86_X64ARENA (X86_X64FLUSHGAP=0 never stops).");
-                    return;
-                }
+                _hardFlushStopped = true;
+                Console.Error.WriteLine($"x86 x64 backend: *** ARENA FLUSHING STOPPED *** this would be the 4th flush in {cycNow - third} guest clock units (limit: 3 x X86_X64FLUSHGAP = {3 * HardFlushGap}): the {ar.Size >> 20} MB arena is smaller than the code that is hot at once. From here a region that does not fit is INTERPRETED (as X86_X64FULL=interp), counted. Raise X86_X64ARENA (X86_X64FLUSHGAP=0 never stops).");
+                return;
             }
-            else _hardThrash = 0;
-            _hardLastFlushCyc = cycNow;
             HardFlushes++;
             int dropped = 0;
             foreach (var vs in cpu._jitCodes.Values) foreach (var c in vs) if (c != null) dropped++;
@@ -205,7 +203,7 @@ public sealed unsafe partial class I386
                 sb.Append($"*** x86 x64 ARENA FULL: {full} regions ({Interlocked.Read(ref HardFullInstrs)} instructions) did not fit; policy X86_X64FULL={(HardFull == 0 ? "il (they were compiled by IL: this run MIXES the two compilers)" : HardFull == 1 ? "interp" : "flush")}");
             else sb.Append($"x86 x64 arena: never full; policy X86_X64FULL={(HardFull == 0 ? "il" : HardFull == 1 ? "interp" : "flush")}");
             if (HardFull != 0) sb.Append($"; declining blocks {Interlocked.Read(ref HardDeclineBlocks)} (their entries: {HardDeclineRuns}, each one an interpreted instruction)");
-            if (HardFull == 2) sb.Append($"; flushes asked {Interlocked.Read(ref HardFlushAsked)}, done {HardFlushes}, blocks dropped {HardFlushDropped}, bytes won back {HardFlushWon}, poor flushes {HardFlushPoor}, thrash flushes {HardFlushThrash}{(_hardFlushStopped ? " *** FLUSHING STOPPED (arena smaller than the hot code): policy interp from there ***" : "")}");
+            if (HardFull == 2) sb.Append($"; flushes asked {Interlocked.Read(ref HardFlushAsked)}, done {HardFlushes}, blocks dropped {HardFlushDropped}, bytes won back {HardFlushWon}, poor flushes {HardFlushPoor}{(_hardFlushStopped ? " *** FLUSHING STOPPED (arena smaller than the hot code): policy interp from there ***" : "")}");
             if (ar != null && ar.Fit) sb.Append($"; merging allocator: {ar.FitRuns} free runs, largest free {ar.FitLargest}, merges {ar.FitMerges}, splits {ar.FitSplits}, top given back {ar.FitTopBack}");
             if (full != 0) sb.Append(" ***");
             if (HardDevMut != 0) sb.AppendLine().Append($"*** x86 x64 X86_X64DEVMUT={HardDevMut} (PLANTED device error on the x64 out-of-line path): out-of-line instructions wrapped {HardDevWraps}, device reads seen {HardDevReads}, writes seen {HardDevWrites}, made wrong {HardDevHits} ***");
