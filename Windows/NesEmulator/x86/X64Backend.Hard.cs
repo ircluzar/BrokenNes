@@ -305,6 +305,7 @@ public sealed unsafe partial class I386
         //   - native chaining is not combined with it: with X86_X64CHAIN set, 16-bit regions are declined as before (said once).
         //   - stack forms on a 16-bit stack are lane Mem's counted exits (Stack16) as before: no native PUSH / POP in real mode.
         // X86_X64C16DENY=k<n>,... : more DEntry Kinds that stay interpreted in 16-bit regions (to bisect a difference).
+        // X86_X64HARDMUT=4, 5 (TEST ONLY): 4 a jump's target Ip is not masked (no HardC16Wrap), 5 the entry test on the block's Ip span always passes.
         private static readonly bool[] _hardC16Deny = new bool[256];   // (before HardC16: static initialisers run in text order)
         internal static readonly bool HardC16 = HardC16Parse();
         internal static long HardC16Regions, HardC16Declined, HardC16EntryDeclines, HardC16Sites;
@@ -363,7 +364,7 @@ public sealed unsafe partial class I386
         internal static bool HardC16Entry(I386 cpu, BlockInfo bi, int entry)
         {
             long ip0 = (long)cpu.Ip - unchecked((int)(bi.IpRel[entry] - bi.IpRel[0]));
-            if (ip0 + bi.C16Lo >= 0 && ip0 + bi.C16Hi <= 0x10000) return true;
+            if (ip0 + bi.C16Lo >= 0 && ip0 + bi.C16Hi <= 0x10000 || HardMut == 5) return true;   // (5: planted error)
             HardC16EntryDeclines++;
             return false;
         }
@@ -376,6 +377,7 @@ public sealed unsafe partial class I386
             /// commit the instruction and leave with the masked Ip (the interpreter's JumpRel). Clobbers T2 and the host flags.</summary>
             internal void HardC16Wrap(uint target)
             {
+                if (HardMut == 4) return;   // (planted error 4)
                 int ok = A.NewLabel();
                 uint rel = target + D[K];
                 A.MovRM(4, T2, St(XIpD)); if (rel != 0) A.Lea(4, T2, new X64M(T2, unchecked((int)rel)));
