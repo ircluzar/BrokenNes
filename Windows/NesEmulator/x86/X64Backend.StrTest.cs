@@ -230,8 +230,10 @@ public sealed unsafe partial class I386
                     bool WrapOk(int seg) => seg != 0 || !p.Xd || last;
                     if (r.Next(5) == 0)
                     {
-                        if (usesSi && WrapOk(segS)) si = df ? (uint)r.Next(0x40) : 0x10000 - (uint)r.Next(1, 0x40);
-                        if (usesDi && WrapOk(segD)) di = df ? (uint)r.Next(0x40) : 0x10000 - (uint)r.Next(1, 0x40);
+                        // (half of them exactly at the edge: the last element that fits, so the advance itself wraps)
+                        uint Edge() => r.Next(2) == 0 ? (df ? 0u : 0x10000 - (uint)p.N) : df ? (uint)r.Next(0x40) : 0x10000 - (uint)r.Next(1, 0x40);
+                        if (usesSi && WrapOk(segS)) si = Edge();
+                        if (usesDi && WrapOk(segD)) di = Edge();
                     }
                     si = si & 0xffff | (uint)r.Next(0x10000) << 16; di = di & 0xffff | (uint)r.Next(0x10000) << 16;
                     if (p.Rep != 0) cnt = cnt & 0xffff | (uint)r.Next(0x10000) << 16;
@@ -277,7 +279,7 @@ public sealed unsafe partial class I386
             {
                 var p = Generate(seed, kind, rep, a16, rows);
                 A.Load(p); B.Load(p);
-                string? diff = null; int b = 0;
+                string? diff = null; int b = 0; bool aborted = false;
                 for (; b < p.Batch.Length && diff == null; b++)
                 {
                     string? abA = null, abB = null;
@@ -288,7 +290,7 @@ public sealed unsafe partial class I386
                     }
                     // (a generated store can wreck the program itself; the CPU then gives up. Both arms must give up alike, state included.)
                     if (abA != abB) diff = $"abort differs in batch {b}: interp [{abA ?? "none"}], x64 [{abB ?? "none"}]";
-                    else if (abA != null) { aborts++; if (A.Cpu.ArmDigest() != B.Cpu.ArmDigest()) diff = $"state differs after the same abort in batch {b}: {abA}"; b = p.Batch.Length; }
+                    else if (abA != null) { aborts++; aborted = true; if (A.Cpu.ArmDigest() != B.Cpu.ArmDigest()) diff = $"state differs after the same abort in batch {b}: {abA}"; b = p.Batch.Length; }
                     points++;
                     if (diff != null) break;
                     if (A.Cpu.ArmDigest() != B.Cpu.ArmDigest())
@@ -303,10 +305,10 @@ public sealed unsafe partial class I386
                 }
                 if (diff == null)
                 {
-                    if (!A.Cpu.Halt) diff = "the program did not end (cap)";
+                    if (!A.Cpu.Halt && !aborted) diff = "the program did not end (cap)";
                     else
                     {
-                        if (A.Cpu.NextIp < Code) faults++;
+                        if (!aborted && A.Cpu.NextIp < Code) faults++;
                         if (A.Cpu.ArmMemHash(0, MemSize) != B.Cpu.ArmMemHash(0, MemSize))
                         {
                             int at = 0; while (at < MemSize && A.Cpu.Mem[at] == B.Cpu.Mem[at]) at++;
