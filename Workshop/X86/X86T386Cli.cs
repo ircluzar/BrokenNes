@@ -52,6 +52,8 @@ internal static class X86T386Cli
         if (arms.Length == 2) return X86Arms.Pair("x86t386", args, arms, hot, true);
         if (armGiven) { int arc = X86Arms.Apply("x86t386", arms[0], hot, true); if (arc != 0) return arc; }
         else if (arms[0] == "interp") Environment.SetEnvironmentVariable("X86_NOJIT", "1");
+        else { if (X86Arms.EnvArm("x86t386") is not string ea) return X86Arms.RcRefused; arms[0] = ea; }   // (no --arm: X86_BACKEND decides, and must be runnable)
+        var bc0 = I386.ArmBackendNow();
         string rom = args[1];
         int gen = int.Parse(Arg(args, "--gen") ?? "3");
         long max = long.Parse(Arg(args, "--max") ?? "500000000");
@@ -86,6 +88,11 @@ internal static class X86T386Cli
         Console.WriteLine("  POST codes: " + string.Join(" ", bus.Posts.Select(p => p.code.ToString("X2")).Distinct()));
         Console.WriteLine($"  last POST {last:X2}: {(last == 0xff ? "PASS (testing completed)" : "FAIL in test " + last.ToString("X2"))}");
         bool eeOk = true;
+        var (rx, ri) = cpu.ArmRunInstrs();
+        var notes = X86Arms.Notes(cpu.ArmName, bc0, rx, ri, cpu.Cycle, out _);
+        if (cpu.ArmName != arms[0]) notes.Add($"{X86Arms.InvalidTag}arm {arms[0]}: the CPU ran arm {cpu.ArmName}");
+        // (without --arm and without X86_BACKEND the tool prints what it always did)
+        int armRc = armGiven || Environment.GetEnvironmentVariable("X86_BACKEND") != null ? X86Arms.SayNotes("x86t386", arms[0], notes, 0) : 0;
         string ee = bus.Out.ToString().Replace("\r", "");
         if (Arg(args, "--out") is string op) File.WriteAllText(op, ee);
         if (Arg(args, "--armout") is string ao)
@@ -95,7 +102,9 @@ internal static class X86T386Cli
             al.AddRange(cpu.ArmFields().Select(f => $"field {f.name} {f.value:X}"));
             al.AddRange(ee.Split('\n').Select(l => "ee " + l));
             long ji = I386.JitStats ? cpu.JitInstrsTotal : -1;
-            al.Add($"# arm {cpu.ArmName}: {cpu.Cycle} instructions, compiled regions {cpu.JitCompiled}, instructions run compiled {(ji < 0 ? "n/a" : $"{ji} ({100.0 * ji / Math.Max(1, cpu.Cycle):F1}%)")}, declines {cpu.JitDeclines}, invalidated {cpu.JitInvalid}");
+            // ("run compiled" = IL and native regions together: the note lines after it split them and count the fallbacks)
+            al.Add($"# arm {cpu.ArmName}: {cpu.Cycle} instructions, compiled regions {cpu.JitCompiled}, instructions run compiled (il + x64) {(ji < 0 ? "n/a" : $"{ji} ({100.0 * ji / Math.Max(1, cpu.Cycle):F1}%)")}, declines {cpu.JitDeclines}, invalidated {cpu.JitInvalid}");
+            al.AddRange(notes);
             File.WriteAllLines(ao, al);
         }
         if (Arg(args, "--ee") is string refPath)
@@ -116,7 +125,7 @@ internal static class X86T386Cli
             eeOk = diff == 0;
             Console.WriteLine($"  EE dump: {exp.Length - diff}/{exp.Length} lines match" + (diff > 0 ? "; differing ops: " + string.Join(", ", byOp.OrderByDescending(k => k.Value).Take(30).Select(k => $"{k.Key} x{k.Value}")) : ""));
         }
-        return last == 0xff && eeOk ? 0 : 1;
+        return last == 0xff && eeOk ? armRc : 1;
     }
 
     private static string? Arg(string[] a, string k) { int i = Array.FindIndex(a, x => x.Equals(k, StringComparison.OrdinalIgnoreCase)); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; }

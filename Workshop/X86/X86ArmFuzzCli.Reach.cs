@@ -10,7 +10,8 @@
 // 66h) + POP reg; 5 BSF / BSR with a source that is often zero; 6 POP Ev into the stack itself (the address uses ESP after the pop),
 // 32 and 16-bit; 7 XCHG reg, mem in every size; 8 BT / BTS / BTR / BTC reg, reg and r/m, imm8; 9 BSWAP; 10 an MMX pair around EMMS;
 // 11 SAHF / LAHF; 12 SHLD / SHRD; 13 CMPXCHG / XADD; 14 CR0.TS on, then FWAIT / MMX (#NM: ends the program); 15 a ring-3 excursion
-// (TSS and ring-3 segments made in place) with CLI / FWAIT / MOV r, Sreg / PUSH Sreg / MMX in a loop, ended by a fault.
+// (TSS and ring-3 segments made in place) with CLI / FWAIT / MOV r, Sreg / PUSH Sreg / MMX in a loop, ended by a fault; 16 a store into the
+// next instruction's immediate; 17 FS changed by POP FS around reads through FS.
 
 namespace BrokenNes.Workshop.X86;
 
@@ -28,7 +29,7 @@ internal static partial class X86ArmFuzzCli
 
     private static bool ReachItem(Gen g, Prog p)
     {
-        int k = g.Rnd(14);
+        int k = g.Rnd(14); if (g.One(8)) k = 16 + g.Rnd(2);
         if (g.One(60)) k = 14 + g.Rnd(2);   // (the two templates that end the program: seldom)
         if (ReachOnly >= 0) k = ReachOnly;
         switch (k)
@@ -93,6 +94,15 @@ internal static partial class X86ArmFuzzCli
             case 8:
             {
                 int size = 1 + g.Rnd(2), kk = g.Rnd(4);
+                if (g.One(3) && !g.RegOnly)
+                {   // BT.. m, r: the bit offset moves the address (signed, in operand-size units); the offset is kept small
+                    int br = g.DReg();
+                    if (g.One(3)) g.Db(0xB8 | br).D32(0u - (uint)g.Rnd(200)); else g.Db(0x81, 0xE0 | br).D32(0xFF);   // mov r, -n / and r, FFh
+                    var bm = new MemOp { Sib = -1, Mod = 0, Rm = 5, Disp = Data + 0x100 + (uint)g.Rnd(0xE000), DispLen = 4 };
+                    if (g.One(4)) g.Db(0xF0);                                                     // (LOCK: allowed for BTS / BTR / BTC on memory)
+                    g.Ins(size, bm, br, 0, 0x0F, 0xA3 | (g.B[^1] == 0xF0 && kk == 0 ? 1 : kk) << 3);
+                    return true;
+                }
                 if (g.One(2)) g.Ins(size, null, g.AnyReg(), kk == 0 ? g.AnyReg() : g.DReg(), 0x0F, 0xA3 | kk << 3);
                 else { var m = g.One(2) ? g.PickMem() : null; g.Ins(size, m, 4 + kk, kk == 0 ? g.AnyReg() : g.DReg(), 0x0F, 0xBA); g.Db(g.Rnd(256)); }
                 return true;
@@ -158,6 +168,29 @@ internal static partial class X86ArmFuzzCli
                 if (iopl3) g.Db(0xFA);                                                        // cli (allowed with IOPL 3)
                 g.Db(0x49, 0x75, (int)(top - (g.Here + 3)) & 0xff);                           // dec ecx; jnz top
                 g.Db(0xFA, 0x42, 0xF4, 0xEB, 0xFD);                                           // cli (IOPL 0: #GP); inc edx; hlt (#GP); jmp to it
+                return true;
+            }
+            case 16:
+            {   // a store into the instruction after it (an immediate byte), through GS (flat): the store leaves native code (a compiled
+                // line), the interpreter does it, and the block must NOT go on natively with the old immediate
+                int kind = g.Rnd(3);
+                if (kind == 1 && (g.Avoid & 8) != 0) kind = 0;
+                uint at = g.Here + (kind == 2 ? 9u : 7u) + 2;                                   // the imm8 of the ADD below
+                if (kind == 0) g.Db(0x65, 0xFE, 0x05).D32(at);                                  // inc byte gs:[at]
+                else if (kind == 1) g.Db(0x65, 0x86, 0x1D).D32(at);                             // xchg gs:[at], bl
+                else g.Db(0x65, 0x0F, 0xBA, 0x3D).D32(at).Db(g.Rnd(8));                         // btc dword gs:[at], imm8
+                g.Db(0x83, 0xC0 | g.DReg(), 0x11);                                              // add r, 11h (the byte that changes)
+                return true;
+            }
+            case 17:
+            {   // FS changes under the block through instructions the interpreter runs (POP FS, LFS), then a read through FS, then back
+                if ((g.Avoid & 1) != 0) return false;
+                uint d = Low16 + (uint)g.Rnd(0x800);
+                g.Db(0x0F, 0xA0, 0x6A, g.One(2) ? 0x10 : 0x20, 0x0F, 0xA1);                    // push fs; push 10h / 20h; pop fs
+                g.Db(0x64, 0x8B, 0x05).D32(d);                                                  // mov eax, fs:[d]
+                if (g.One(2)) g.Db(0x64, 0x03, 0x05).D32(d + 4);                                // add eax, fs:[d + 4]
+                g.Db(0x0F, 0xA1);                                                               // pop fs
+                g.Db(0x64, 0x33, 0x05).D32(g.DataOff() & 0xEFF0);                               // xor eax, fs:[..] (FS = 18h again)
                 return true;
             }
             default:

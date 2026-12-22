@@ -59,6 +59,7 @@ internal static class X86SstCli
         if (jitArm && Environment.GetEnvironmentVariable("X86_JITMAX") == null) Environment.SetEnvironmentVariable("X86_JITMAX", "1");
         int arc = X86Arms.Apply("x86sst", arm, 1, true); if (arc != 0) return arc;
         string? armOut = Arg(args, "--armout"); var armLines = new List<string>();
+        var bc0 = I386.ArmBackendNow(); natRan = 0;
         string dir = args.Length > 1 && !args[1].StartsWith("--") ? args[1] : throw new ArgumentException("--x86sst DIR");
         bool is8088 = (Arg(args, "--cpu") ?? "386") == "8088";
         int gen = int.Parse(Arg(args, "--gen") ?? "3");
@@ -129,11 +130,15 @@ internal static class X86SstCli
             + string.Join(" ", failsByKind.OrderByDescending(k => k.Value).Select(k => $"{k.Key}={k.Value}"));
         Console.WriteLine(sum);
         string armNote = jitArm ? $"arm {arm}: compiled code ran in {jitRan} of {jitTests} tests; interpreted instead (logged, counted): {jitTests - jitRan} ({100.0 * (jitTests - jitRan) / Math.Max(1, jitTests):F2}%)" : $"arm {arm}: interpreter only";
+        if (arm == "x64") armNote += $"; NATIVE x64 code was entered in {natRan} of {jitTests} tests ({100.0 * natRan / Math.Max(1, jitTests):F2}%), only il FALLBACK code in {jitRan - natRan}";
         Console.WriteLine("x86sst " + armNote);
-        if (armOut != null) { armLines.Add($"total {pass}/{total} skipped {skipped}"); armLines.Add("# " + armNote); File.WriteAllLines(armOut, armLines); }
+        var notes = jitArm ? X86Arms.Notes(arm, bc0, -1, -1, 0, out _) : new List<string>();   // (the default interp arm prints what it always did)
+        if (arm == "x64" && natRan == 0 && !notes.Any(x => x.StartsWith(X86Arms.InvalidTag))) notes.Add($"{X86Arms.InvalidTag}arm x64: no test entered native code");
+        int armRc = X86Arms.SayNotes("x86sst", arm, notes, 0);
+        if (armOut != null) { armLines.Add($"total {pass}/{total} skipped {skipped}"); armLines.Add("# " + armNote); armLines.AddRange(notes); File.WriteAllLines(armOut, armLines); }
         if (outPath != null) File.WriteAllText(outPath, report + sum + "\n");
         else if (show > 0) Console.Write(string.Join("\n", report.ToString().Split('\n').Where(l => l.StartsWith("    "))) + "\n");
-        return pass == total ? 0 : 1;
+        return armRc != 0 ? armRc : pass == total ? 0 : 1;   // (65: the arm asked for did not really run; the pass count is then not that arm's)
     }
 
     // ---------------- running one test ----------------
@@ -143,13 +148,13 @@ internal static class X86SstCli
     private static readonly string[] Gpr32 = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };   // I386.R order
     private static readonly string[] Gpr16 = { "ax", "cx", "dx", "bx", "sp", "bp", "si", "di" };
 
-    private static bool jitArm; private static long jitRan, jitTests; private static int reps = 1;
+    private static bool jitArm; private static long jitRan, jitTests, natRan; private static int reps = 1;
 
     private static string? RunOne(I386 cpu, Test t, Dictionary<string, uint> fileMask, uint flagKeep, bool is8088)
     {
         var ir = t.Init.Regs;
         var gpr = is8088 ? Gpr16 : Gpr32;
-        long c0 = 0; uint ip = 0; bool hltFetch = false; long jr0 = 0;
+        long c0 = 0; uint ip = 0; bool hltFetch = false; long jr0 = 0, nr0 = 0;
         for (int rep = 0; rep < reps; rep++)
         {
         if (rep > 0) { foreach (var (a, _) in t.Init.Ram) cpu.Mem[a] = 0; foreach (var (a, _) in t.Fina.Ram) cpu.Mem[a] = 0; }
@@ -170,7 +175,7 @@ internal static class X86SstCli
         }
         foreach (var (a, v) in t.Init.Ram) cpu.Mem[a] = v;
 
-        c0 = cpu.Cycle; jr0 = cpu.JitRuns;
+        c0 = cpu.Cycle; jr0 = cpu.JitRuns; nr0 = jitArm ? I386.ArmNativeRuns : 0;
         cpu.Step(1);
         ip = cpu.NextIp;
         hltFetch = false;
@@ -179,7 +184,7 @@ internal static class X86SstCli
             cpu.Step(1); ip = cpu.NextIp; hltFetch = true;
         }
         }
-        if (jitArm) { jitTests++; if (cpu.JitRuns != jr0) jitRan++; }
+        if (jitArm) { jitTests++; if (cpu.JitRuns != jr0) jitRan++; if (I386.ArmNativeRuns != nr0) natRan++; }
         string? why = null;
         if (!is8088 && !cpu.Halt) ip += 1;               // the HLT that ends every 386 test (already run when it sat in a MOV/POP SS shadow)
 

@@ -49,8 +49,86 @@ public sealed partial class I386
         return false;
     }
 
-    /// <summary>The arm this CPU runs: "interp" after <see cref="InterpretOnly"/> (or with the compiler off), else the process backend.</summary>
-    public string ArmName => _interp || !JitOn ? "interp" : ArmBackendEnv == "x64" ? "x64" : "il";
+    /// <summary>The arm this CPU runs: "interp" after <see cref="InterpretOnly"/> (or with the compiler off), else the process backend.
+    /// "x64" ONLY when the native backend really is this process's backend (ArmAvailable's own test): X86_BACKEND=x64 on a build or a process that
+    /// cannot run native code is an il run and is named il (L9 fix pass 1: it used to be named after the environment variable alone).</summary>
+    public string ArmName => _interp || !JitOn ? "interp" : ArmBackendEnv == "x64" && BackendX64Ready(out _) ? "x64" : "il";
+
+    /// <summary>For a tool run WITHOUT --arm: the compiled arm the environment asks for ("il", or "x64" with X86_BACKEND=x64). False, with the refusal
+    /// text, when X86_BACKEND names a backend this process does not run: the tool must then refuse (exit 64), not run il under another name.</summary>
+    public static bool ArmFromEnv(out string arm, out string why)
+    {
+        string env = ArmBackendEnv; arm = env == "x64" ? "x64" : "il";
+        if (env == "il") { why = ""; return true; }
+        if (env == "x64") return ArmAvailable("x64", out why);
+        why = $"X86_BACKEND=\"{env}\" REFUSED: not one of il | x64; NOT running il under that name";
+        System.Threading.Interlocked.Increment(ref ArmRefusals);
+        return false;
+    }
+
+    /// <summary>What the backends of this PROCESS compiled (all CPUs; lane L2's counters, the ones BackendSummary prints): regions and guest
+    /// instructions per backend, the x64 regions' native / out-of-line instructions, the regions x64 declined (they run on il), native block entries.</summary>
+    public readonly record struct ArmBackendCounts(long IlRegions, long X64Regions, long IlInstrs, long X64Instrs, long X64Native, long X64OutOfLine,
+        long FellBackRegions, long FellBackInstrs, long FellBackInterp, long NativeRuns, long StubBlocks)
+    {
+        public static ArmBackendCounts operator -(ArmBackendCounts a, ArmBackendCounts b) => new(a.IlRegions - b.IlRegions, a.X64Regions - b.X64Regions, a.IlInstrs - b.IlInstrs,
+            a.X64Instrs - b.X64Instrs, a.X64Native - b.X64Native, a.X64OutOfLine - b.X64OutOfLine, a.FellBackRegions - b.FellBackRegions, a.FellBackInstrs - b.FellBackInstrs,
+            a.FellBackInterp - b.FellBackInterp, a.NativeRuns - b.NativeRuns, a.StubBlocks - b.StubBlocks);
+        public static ArmBackendCounts operator +(ArmBackendCounts a, ArmBackendCounts b) => new(a.IlRegions + b.IlRegions, a.X64Regions + b.X64Regions, a.IlInstrs + b.IlInstrs,
+            a.X64Instrs + b.X64Instrs, a.X64Native + b.X64Native, a.X64OutOfLine + b.X64OutOfLine, a.FellBackRegions + b.FellBackRegions, a.FellBackInstrs + b.FellBackInstrs,
+            a.FellBackInterp + b.FellBackInterp, a.NativeRuns + b.NativeRuns, a.StubBlocks + b.StubBlocks);
+        /// <summary>One line of "k v" pairs (the tools' children write it, the parents add the shards up).</summary>
+        public string Wire() => $"ilreg {IlRegions} x64reg {X64Regions} ilins {IlInstrs} x64ins {X64Instrs} x64nat {X64Native} x64ool {X64OutOfLine} fbreg {FellBackRegions} fbins {FellBackInstrs} fbinterp {FellBackInterp} natruns {NativeRuns} stub {StubBlocks}";
+        public static ArmBackendCounts FromWire(string line)
+        {
+            var t = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            long G(string k) { int i = Array.IndexOf(t, k); return i >= 0 && i + 1 < t.Length && long.TryParse(t[i + 1], out long v) ? v : 0; }
+            return new(G("ilreg"), G("x64reg"), G("ilins"), G("x64ins"), G("x64nat"), G("x64ool"), G("fbreg"), G("fbins"), G("fbinterp"), G("natruns"), G("stub"));
+        }
+    }
+
+    public static ArmBackendCounts ArmBackendNow() => new(
+        System.Threading.Interlocked.Read(ref JitBackendStats.Compiled[(int)JitBackendKind.Il]), System.Threading.Interlocked.Read(ref JitBackendStats.Compiled[(int)JitBackendKind.X64]),
+        System.Threading.Interlocked.Read(ref BackendInstrsIl), System.Threading.Interlocked.Read(ref BackendInstrsX64),
+        System.Threading.Interlocked.Read(ref BackendInstrsX64Native), System.Threading.Interlocked.Read(ref BackendInstrsX64OutOfLine),
+        System.Threading.Interlocked.Read(ref JitBackendStats.Fallbacks[(int)JitFallback.Il]), System.Threading.Interlocked.Read(ref BackendInstrsFellBack),
+        System.Threading.Interlocked.Read(ref JitBackendStats.Fallbacks[(int)JitFallback.Interp]), X64BlockRuns, System.Threading.Interlocked.Read(ref X64StubBlocks));
+
+    /// <summary>Native block entries of this process so far (a tool reads it before and after one test to know that test entered native code).</summary>
+    public static long ArmNativeRuns => X64BlockRuns;
+
+    /// <summary>Guest instructions THIS CPU ran inside x64 regions / inside il regions (needs X86_JITSTAT, else -1, -1). The x64 number still holds the
+    /// out-of-line instructions of those regions (a native region leaving to a helper): ArmBackendCounts.X64OutOfLine says how many forms those are.</summary>
+    public (long x64, long il) ArmRunInstrs()
+    {
+        if (!JitStats) return (-1, -1);
+        long x = 0, i = 0;
+        foreach (var b in _jitAll) { if (b.Native) x += b.Instrs; else i += b.Instrs; }
+        return (x, i);
+    }
+
+    /// <summary>The line a tool prints next to an arm's verdict. For the x64 arm: the native share and the fallbacks, and <paramref name="invalid"/> =
+    /// why the run is NOT an x64 result (no region compiled by x64, no native instruction in them, or none of it ever ran), else null.
+    /// runX64 / runIl: instructions run in x64 / il regions (-1 unknown), cycles: all instructions the arm ran.</summary>
+    public static string ArmBackendNote(string arm, in ArmBackendCounts c, long runX64, long runIl, long cycles, out string? invalid)
+    {
+        invalid = null;
+        if (arm == "interp") return "arm interp: interpreter only";
+        string run = runX64 < 0 ? "instructions run: not counted (needs X86_JITSTAT, or this tool counts per test instead)" : arm == "x64"
+            ? $"instructions run: {runX64} in x64 regions ({100.0 * runX64 / Math.Max(1, cycles):F1}%), {runIl} in il FALLBACK regions ({100.0 * runIl / Math.Max(1, cycles):F1}%), {Math.Max(0, cycles - runX64 - runIl)} interpreted ({100.0 * Math.Max(0, cycles - runX64 - runIl) / Math.Max(1, cycles):F1}%), of {cycles}"
+            : $"instructions run: {runIl} compiled ({100.0 * runIl / Math.Max(1, cycles):F1}%), {Math.Max(0, cycles - runIl - runX64)} interpreted, of {cycles}";
+        if (arm != "x64")
+        {
+            if (c.X64Regions != 0 || runX64 > 0) invalid = $"arm il ran {c.X64Regions} x64 regions ({runX64} instructions): NOT an il result";
+            else if (runIl == 0 && cycles > 0) invalid = c.IlRegions == 0 ? "no region was compiled (interpreter only)" : $"{c.IlRegions} regions were compiled but no instruction ran in them (interpreter only: with background compiling on a busy PC use --hot N, which compiles at once)";
+            return $"arm il: regions compiled {c.IlRegions}; {run}";
+        }
+        long all = c.IlRegions + c.X64Regions, ins = c.IlInstrs + c.X64Instrs;
+        if (c.X64Regions == 0) invalid = all == 0 ? "no region was compiled at all (interpreter only)" : $"all {c.IlRegions} compiled regions FELL BACK to il";
+        else if (c.X64Native == 0) invalid = $"{c.X64Regions} regions have native entries but none of their instructions is native{(c.StubBlocks != 0 ? " (X86_X64STUB=1 seam test)" : "")}: the interpreter ran the guest code";
+        else if (c.NativeRuns == 0 || runX64 == 0) invalid = "x64 regions were compiled but none was ever entered (with background compiling on a busy PC use --hot N, which compiles at once)";
+        return $"arm x64: regions x64 {c.X64Regions}, FELL BACK to il {c.FellBackRegions} ({c.FellBackInstrs} instructions), to interp {c.FellBackInterp}; x64 share of regions {(all == 0 ? 0 : 100.0 * c.X64Regions / all):F2}%; compiled instructions: {c.X64Native} native, {c.X64OutOfLine} out of line in x64 regions, {c.IlInstrs} il; really native share {(ins == 0 ? 0 : 100.0 * c.X64Native / ins):F2}%; native block runs {c.NativeRuns}; {run}";
+    }
 
     /// <summary>Choose this CPU's arm (before it runs anything). interp is per CPU; il / x64 are the process backend, so the other one is refused
     /// (run it in its own process: the tools do).</summary>
@@ -59,7 +137,7 @@ public sealed partial class I386
         if (!ArmAvailable(arm, out why)) return false;
         if (arm == "interp") { _interp = true; return true; }
         if (_interp) { why = $"arm {arm} REFUSED: this CPU model never compiles (pre-386 / 386SX) or was already set to interp"; System.Threading.Interlocked.Increment(ref ArmRefusals); return false; }
-        string env = ArmBackendEnv == "x64" ? "x64" : "il";
+        string env = ArmBackendEnv == "x64" && BackendX64Ready(out _) ? "x64" : "il";
         if (arm != env) { why = $"arm {arm} REFUSED: this process runs backend {env} (X86_BACKEND); il and x64 cannot share a process yet, compare them through child processes"; System.Threading.Interlocked.Increment(ref ArmRefusals); return false; }
         return true;
     }
