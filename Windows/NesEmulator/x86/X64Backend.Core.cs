@@ -86,7 +86,8 @@
 // 8. KILL SWITCHES. X86_X64DENY (X64Rt.Deny): k<n> / kind:<n> is applied by the core; a named form is yours: `if (c.Denied("shl-cl"))
 //    return c.Interp(X64Why.Denied)`. X86_X64ONLY=<kinds> (k3,k18 ...) lets ONLY those kinds be native (bring-up: one form at a time).
 //    X86_X64GUARD=force makes every c.Restart guard emitted through c.GuardJcc fail (tests the restart path of every form).
-//    X86_X64COUNT=1 counts the instructions each form completes natively at run time (one more host instruction per guest one).
+//    X86_X64COUNT=1 counts the instructions each Kind completes natively at run time, register and memory forms apart (two more host
+//    instructions per guest one).
 //
 // 9. WHAT THE CORE DOES NOT DO YET (each can be improved here without touching a handler): the clock and the budget are counted per
 //    instruction in memory (no per-run batching); the flag record is stored at once (no dead-store removal, no host-flag reuse);
@@ -191,8 +192,8 @@ public sealed unsafe partial class I386
         internal static readonly long[,] RunInterp = new long[256, (int)X64Why.Count];
         /// <summary>Run time: entries, exits by code, declines of the entry prologue (segment specialisation no longer holds).</summary>
         internal static long RunEntries, RunLeaves, RunSteps, RunStepsAtEntry, RunHelpers, RunHelperFails, RunHelperLeaves, RunSpecFails, RunLegacy, RegionsUnderMin;
-        /// <summary>X86_X64COUNT: [kind] natively completed instructions (native memory: blocks increment it).</summary>
-        internal static readonly long* NativeDone = (long*)NativeMemory.AllocZeroed(256 * sizeof(long));
+        /// <summary>X86_X64COUNT: [kind + 256 when the instruction has a ModRM memory operand] natively completed instructions (native memory: blocks increment it).</summary>
+        internal static readonly long* NativeDone = (long*)NativeMemory.AllocZeroed(512 * sizeof(long));
 
         /// <summary>The per-form lines of a run's report (appended to X64Rt.Summary by I386.BackendSummary through X64Rt.Extra).</summary>
         internal static string FormSummary()
@@ -217,10 +218,10 @@ public sealed unsafe partial class I386
             if (runs.Count == 0) sb.Append(" none");
             if (CountOn)
             {
-                long tot = 0; for (int k = 0; k < 256; k++) tot += NativeDone[k];
+                long tot = 0; for (int k = 0; k < 512; k++) tot += NativeDone[k];
                 sb.AppendLine();
-                sb.Append($"x86 x64 native instructions run (X86_X64COUNT): {tot}; interpreter steps from blocks {RunSteps}; native share of the two {(tot + RunSteps == 0 ? 0 : 100.0 * tot / (tot + RunSteps)):F2}%; by kind:");
-                foreach (var (k, v) in Enumerable.Range(0, 256).Select(k => (k, v: NativeDone[k])).Where(x => x.v > 0).OrderByDescending(x => x.v)) sb.Append($" {DkName(k)}={v}");
+                sb.Append($"x86 x64 native instructions run (X86_X64COUNT): {tot}; interpreter steps from blocks {RunSteps}; native share of the two {(tot + RunSteps == 0 ? 0 : 100.0 * tot / (tot + RunSteps)):F2}%; by kind (/m: with a ModRM memory operand):");
+                foreach (var (k, v) in Enumerable.Range(0, 512).Select(k => (k, v: NativeDone[k])).Where(x => x.v > 0).OrderByDescending(x => x.v)) sb.Append($" {DkName(k & 255)}{(k >= 256 ? "/m" : "")}={v}");
             }
             return sb.ToString();
         }
@@ -564,7 +565,7 @@ public sealed unsafe partial class I386
             /// `sub [XSteps], 1` (LE = the budget is used up).</summary>
             private void Commit()
             {
-                if (CountOn) { A.MovRI64(T2, (long)(NativeDone + E.Kind)); A.IncM(8, new X64M(T2)); }
+                if (CountOn) { A.MovRI64(T2, (long)(NativeDone + E.Kind + (Mem ? 256 : 0))); A.IncM(8, new X64M(T2)); }
                 A.AluMI(X64Alu.Add, 8, St(XCycle), Cost[K]);
                 A.AluMI(X64Alu.Sub, 4, St(XSteps), 1);
             }
@@ -617,7 +618,7 @@ public sealed unsafe partial class I386
                 int after = A.NewLabel();
                 A.LeaRip(X64Map.ExitArg0, after); A.MovRI(4, X64Map.ExitArg1, K | id << 16); A.MovRI(4, X64Map.ExitCode, XC_HELPER); A.JmpTo(Rt.ExitStub);
                 A.Bind(after);   // (the dispatcher counted the clock and the step, and checked the budget)
-                if (CountOn) { A.MovRI64(T2, (long)(NativeDone + E.Kind)); A.IncM(8, new X64M(T2)); }
+                if (CountOn) { A.MovRI64(T2, (long)(NativeDone + E.Kind + (Mem ? 256 : 0))); A.IncM(8, new X64M(T2)); }
                 Known = Kn.None;
                 if (InRegion(Pe, out int j) && j == K + 1) Fell = true; else if (InRegion(Pe, out j) && Join[j]) A.Jmp(B[j]); else LeaveCode(NextRel);
                 Ended = true;
