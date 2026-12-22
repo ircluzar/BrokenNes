@@ -309,10 +309,11 @@ public sealed unsafe partial class I386
             _rt = rt; _gated = rt != null && rt.Gated;
             RegisterAlu(); RegisterAlu2(); RegisterMem(); RegisterStr(); RegisterFlow(); RegisterFpu();
             RegisterReach();   // W3-S3
+            RegisterForms();   // W3-B2
             // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
             // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
             Func<string> core = FormSummary;
-            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary();   // W3-S3 (ReachSummary: "" without X86_X64COUNT)
+            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary() + FormsSummary();   // W3-S3; W3-B2 (FormsSummary: "" without X86_X64COUNT or the lane's switches) (ReachSummary: "" without X86_X64COUNT)
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file
@@ -323,6 +324,7 @@ public sealed unsafe partial class I386
         partial void RegisterFlow();
         partial void RegisterFpu();
         partial void RegisterReach();   // W3-S3
+        partial void RegisterForms();   // W3-B2
         /// <summary>Lane Flow: mark more instructions as jump targets inside the region (c.MarkJoin(pa)) before anything is emitted.</summary>
         partial void MarkJoinsFlow(Ctx c);
 
@@ -711,7 +713,7 @@ public sealed unsafe partial class I386
                     Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape;
                     int kind = E.Kind;
                     X64Why w = X64Why.None;
-                    if (kind == DK_INTERP && !ReachOn) w = X64Why.InterpForm;   // W3-S3 (X86_X64FORMS: lane S3's handler decodes it; what it does not know is an InterpForm site as before)
+                    if (kind == DK_INTERP && !ReachOn && !FormsDecOn /* W3-B2 */) w = X64Why.InterpForm;   // W3-S3 (X86_X64FORMS: lane S3's handler decodes it; what it does not know is an InterpForm site as before)
                     else if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind]) w = X64Why.Denied;
                     else if (Be._emit[kind] == null) w = X64Why.NoEmitter;
                     int knf = KnownFrom; _usedKnown = false;
@@ -748,6 +750,7 @@ public sealed unsafe partial class I386
                 foreach (var cs in Cold)
                 {
                     A.Bind(cs.Label);
+                    if (cs.Kind == 0 && FormsSlowStub(cs.K, cs.Why)) continue;   // W3-B2 (X86_X64SLOWH: a helper exit instead of the interpreter step)
                     A.MovRI(4, X64Map.ExitArg0, r.Pas[cs.K] + D[cs.K]);
                     if (cs.Kind == 0) { A.MovRI(4, X64Map.ExitArg1, cs.K | (int)cs.Why << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); }
                     else { A.MovRI(4, X64Map.ExitArg1, cs.NextRel); A.MovRI(4, X64Map.ExitCode, XC_LEAVE); }

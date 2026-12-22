@@ -1,0 +1,130 @@
+// x64 megasprint, wave 3B, lane B2-forms: DIRECTED TEMPLATES for --x86armfuzz, for the forms the lane makes native
+// (X64Backend.Forms.cs). The stock generator reaches them through one marked line ("// B2 forms hook").
+//
+// NOTHING CHANGES WHAT A SEED MEANS UNLESS X86_ARMFUZZ_FORMS IS SET: no random number is drawn here otherwise.
+//   X86_ARMFUZZ_FORMS=1       the templates take X86_ARMFUZZ_FORMSPCT percent (default 25) of a function's items
+//   X86_ARMFUZZ_FORMSONLY=n   only template n
+//
+// TEMPLATES: 0 CLI, an item, STI, items (the interrupts the fuzzer raises at batch starts are pending under the CLI, so STI meets a
+// pending interrupt; the batch lengths are random, so STI also meets the last step of a batch); 1 the idle loop's shape: PAUSE, STI,
+// NOP, NOP, CLI ... STI; 2 SHLD / SHRD r/m32, r32, imm8 with the counts that matter (0, 1, 31, 32, any); 3 MOV stores and loads of
+// every size and x87 stores / loads on the device window (only with the device; else ordinary data: the slow path is then a TLB
+// miss or a split); 4 a ring-3 excursion with STI / PAUSE in a loop (IOPL 3) that ends with STI at IOPL 0 (#GP) or a fault.
+
+namespace BrokenNes.Workshop.X86;
+
+internal static partial class X86ArmFuzzCli
+{
+    private static readonly bool FormsOn = Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMS") is string fv && fv.Length > 0 && FormsSay();
+    private static readonly int FormsPct = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMSPCT"), out int fp) ? fp : 25;
+    private static readonly int FormsOnly = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMSONLY"), out int fo) ? fo : -1;
+    private static bool FormsSay()
+    {
+        if (Environment.GetCommandLineArgs().Contains("--child")) return true;
+        Console.Error.WriteLine($"x86armfuzz: X86_ARMFUZZ_FORMS: lane B2-forms' directed templates are ON (pct {Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMSPCT") ?? "25"}, only {Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMSONLY") ?? "-"}): the seeds are NOT the stock generator's programs");
+        return true;
+    }
+
+    private static MemOp FormsMem(Gen g, Prog p)
+    {
+        uint at = p.Dev && !g.One(4) ? 0xA0000 + (uint)g.Rnd(0x1FF0) : Data + (g.DataOff() & 0xEFF0);
+        return new MemOp { Sib = -1, Mod = 0, Rm = 5, Disp = at, DispLen = 4 };
+    }
+
+    private static bool FormsItem(Gen g, Prog p)
+    {
+        int k = g.Rnd(4);
+        if (g.One(60)) k = 4;                                                   // (ends the program: seldom)
+        if (FormsOnly >= 0) k = FormsOnly;
+        switch (k)
+        {
+            case 0:
+            {
+                g.Db(0x9C, 0xFA);                                               // pushfd; cli
+                bool ro = g.RegOnly; g.RegOnly = true;
+                int n = g.Rnd(4); for (int i = 0; i < n; i++) g.Simple();
+                g.Db(0xFB);                                                     // sti
+                n = g.Rnd(3); for (int i = 0; i < n; i++) g.Simple();
+                if (g.One(3)) g.Db(0xFB, 0xFB);                                 // (STI with IF already set)
+                g.RegOnly = ro;
+                g.Db(0x9D);                                                     // popfd
+                return true;
+            }
+            case 1:
+            {
+                g.Db(0x9C);
+                int n = 1 + g.Rnd(3);
+                for (int i = 0; i < n; i++)
+                {
+                    if (g.One(2)) g.Db(0xF3, 0x90);                             // pause
+                    g.Db(0xFB); if (g.One(2)) g.Db(0x90); if (g.One(2)) g.Db(0x90);   // sti; nop; nop
+                    g.Db(0xFA);                                                 // cli
+                    if (g.One(3)) g.Db(0x40 | g.DReg());                        // inc r
+                }
+                g.Db(0x9D);
+                return true;
+            }
+            case 2:
+            {
+                bool right = g.One(2);
+                var m = g.One(2) ? g.PickMem() : null;
+                int[] counts = { 0, 1, 1, 2, 4, 15, 16, 27, 31, 32, 33, 63, 0x81 };
+                int cnt = g.One(3) ? g.Rnd(256) : counts[g.Rnd(counts.Length)];
+                g.Ins(2, m, g.AnyReg(), g.DReg(), 0x0F, right ? 0xAC : 0xA4); g.Db(cnt);
+                if (g.One(3)) g.Db(0x0F, 0x90 | g.Rnd(16), 0xC0 | g.Rnd(4));    // setcc r8 (the flags of the shift are read)
+                return true;
+            }
+            case 3:
+            {
+                if (g.RegOnly) return false;
+                int n = 1 + g.Rnd(4);
+                for (int i = 0; i < n; i++)
+                {
+                    var m = FormsMem(g, p);
+                    switch (g.Rnd(8))
+                    {
+                        case 0: g.Ins(2, m, g.AnyReg(), 0, 0x89); break;                         // mov [m], r32
+                        case 1: g.Ins(2, m, g.DReg(), 0, 0x8B); break;                           // mov r32, [m]
+                        case 2: g.Ins(1, m, g.AnyReg(), 0, 0x89); break;                         // mov [m], r16
+                        case 3: g.Ins(0, m, g.Reg8(), 0, g.One(2) ? 0x88 : 0x8A); break;         // mov [m], r8 / mov r8, [m]
+                        case 4: g.Db(0xD9, 0xEE); g.Ins(2, m, 3, 0, 0xD9); break;                // fldz; fstp dword [m]
+                        case 5: g.Db(0xD9, 0xE8); g.Ins(2, m, 3, 0, 0xDD); break;                // fld1; fstp qword [m]
+                        case 6: g.Ins(2, m, 0, 0, 0xDB); g.Db(0xDD, 0xD8); break;                // fild dword [m]; fstp st(0)
+                        default: g.Db(0xD9, 0xE8); g.Ins(2, m, 3, 0, 0xDB); break;               // fld1; fistp dword [m]
+                    }
+                }
+                return true;
+            }
+            default:
+            {   // ring 3 and back through a fault (as lane S3's template 15, with this lane's forms in the loop)
+                bool iopl3 = g.One(2);
+                g.Db(0x81, 0xEC).D32(0x100).Db(0x89, 0xE3);                                   // sub esp, 100h; mov ebx, esp
+                g.Db(0x8D, 0x83).D32(0x100).Db(0x36, 0x89, 0x43, 0x04);                       // lea eax, [ebx + 100h]; mov ss:[ebx + 4], eax (ESP0)
+                g.Db(0x36, 0xC7, 0x43, 0x08).D32(0x10);                                       // mov dword ss:[ebx + 8], 10h (SS0)
+                g.Db(0x65, 0xC7, 0x05).D32(Gdt + 0x28).D32(0x0000FFFF).Db(0x65, 0xC7, 0x05).D32(Gdt + 0x2C).D32(0x00CFFB00);   // code, DPL 3
+                g.Db(0x65, 0xC7, 0x05).D32(Gdt + 0x30).D32(0x0000FFFF).Db(0x65, 0xC7, 0x05).D32(Gdt + 0x34).D32(0x00CFF300);   // data, DPL 3
+                g.Db(0x89, 0xD8, 0xC1, 0xE0, 0x10, 0x83, 0xC8, 0x67).Db(0x65, 0xA3).D32(Gdt + 0x38);                           // TSS descriptor, low
+                g.Db(0x89, 0xD8, 0xC1, 0xE8, 0x10, 0x89, 0xC1, 0x25).D32(0xFF).Db(0x81, 0xE1).D32(0xFF00).Db(0xC1, 0xE1, 0x10, 0x09, 0xC8, 0x0D).D32(0x8900).Db(0x65, 0xA3).D32(Gdt + 0x3C);
+                g.Db(0x36, 0x66, 0xC7, 0x43, 0x70, 0x3F, 0x00).Db(0x36, 0xC7, 0x43, 0x72).D32(Gdt).Db(0x36, 0x0F, 0x01, 0x53, 0x70);   // lgdt ss:[ebx + 70h]
+                g.Db(0x66, 0xB8, 0x38, 0x00, 0x0F, 0x00, 0xD8);                               // mov ax, 38h; ltr ax
+                g.Db(0x9C, 0x58, 0x25).D32(~0x3000u); if (iopl3) g.Db(0x0D).D32(0x3000);      // pushfd; pop eax; IOPL = 0 / 3
+                g.Db(0x6A, 0x33).Db(0x8D, 0x8B).D32(0xF0).Db(0x51, 0x50, 0x6A, 0x2B);         // push 33h; lea ecx, [ebx + F0h]; push ecx; push eax; push 2Bh
+                uint r3 = g.Here + 6; g.Db(0x68).D32(r3).Db(0xCF);                            // push ring3; iretd
+                g.Db(0xB9).D32((uint)(20 + g.Rnd(60)));                                       // ring3: mov ecx, n
+                uint top = g.Here;
+                int n = 1 + g.Rnd(4);
+                for (int i = 0; i < n; i++)
+                    switch (g.Rnd(4))
+                    {
+                        case 0: g.Db(0xF3, 0x90); break;                                      // pause
+                        case 1: if (iopl3) g.Db(0xFB); else g.Db(0x42); break;                // sti (allowed with IOPL 3)
+                        case 2: g.Db(0x0F, 0xAC, 0xC0 | g.Rnd(4) << 3 | 2, 1 + g.Rnd(31)); break;   // shrd edx, r, n
+                        default: g.Db(0x42); break;
+                    }
+                g.Db(0x49, 0x75, (int)(top - (g.Here + 3)) & 0xff);                           // dec ecx; jnz top
+                g.Db(0xFB, 0x42, 0xF4, 0xEB, 0xFD);                                           // sti (IOPL 0: #GP); inc edx; hlt (#GP); jmp to it
+                return true;
+            }
+        }
+    }
+}

@@ -107,7 +107,7 @@ public sealed unsafe partial class I386
             byte* r = *(byte**)(h + XSeg);
             if (r == null)
             {
-                var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed(SxSize) }   /* W3-S3: SxSize = SrSize + lane S3's fields */);
+                var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed(SySize) }   /* W3-S3: SxSize = SrSize + lane S3's fields; W3-B2: SySize = SxSize + lane B2's */);
                 r = (byte*)rec.P; *(nint*)(h + XSeg) = rec.P;
             }
             SegSyncs++;

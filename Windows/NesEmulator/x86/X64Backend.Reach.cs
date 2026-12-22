@@ -142,7 +142,7 @@ public sealed unsafe partial class I386
             return d;
         }
         /// <summary>Some switch of the lane needs the CPU's record (ReachSync) even without X86_X64LIVESEG.</summary>
-        internal static readonly bool ReachRec = ReachFwaitOn || ReachSelOn;
+        internal static readonly bool ReachRec = ReachFwaitOn || ReachSelOn || FormsRecEnv() /* W3-B2 (X86_X64STI needs the record) */;
         /// <summary>X86_X64REACHMUT=n (TEST ONLY): 1 CLI without the IOPL test, 2 FWAIT without the "cannot fault" test, 3 MOV r32, Sreg
         /// keeps the register's upper half, 4 PUSH Sreg stores 4 bytes, 5 resume without the budget test, 6 resume without the
         /// segment test, 7 MOV r, Sreg takes the next segment register, 8 resume without the code-changed test, 11 XCHG r, m stores the
@@ -160,7 +160,7 @@ public sealed unsafe partial class I386
 
         partial void RegisterReach()
         {
-            if (ReachOn) Register(DK_INTERP, EmitReachForm);
+            if (ReachOn && !FormsDecOn /* W3-B2: lane B2's handler is registered instead and calls this one */) Register(DK_INTERP, EmitReachForm);
         }
 
         // ---------------------------------------------------------------------------------------------------------------- decoder-only forms
@@ -398,6 +398,7 @@ public sealed unsafe partial class I386
             MemSegSync(cpu, h);
             if (!ReachRec) return;
             byte* r = *(byte**)(h + XSeg);
+            if (FormsStiOn) FormsSync(cpu, r);   // W3-B2 (X86_X64STI: the CPL and the pending interrupt)
             if (ReachFwaitOn)
             {
                 uint cr0 = cpu.Cr0; bool es = (cpu._fsw & FSW_ES) != 0 && (cr0 & 0x20) != 0;
