@@ -1,7 +1,7 @@
 # L0 Corpus / M0 (lane x64-L0) - model: Fable 5.2 (claude-fable-5-2)
-NEXT STEP: none for L0's own work. Left open: a DLL hash read-back of ref8c05 on SAPPHIRE, ZIRCON and EMERALD (timed leases of L13/L12/L11 during the fix pass; one line each: `go.py PC "(Get-FileHash C:\brokennes\x86\bin\ref8c05\BrokenNes.Workshop.dll).Hash"`, expect 495a5895...). Optional later: a Win2000 desktop boot leg needs the user (only key-bearing disks reach the desktop).
+NEXT STEP: none for L0's own work. Left open: a DLL hash read-back of ref8c05 on SAPPHIRE and EMERALD (timed leases of L13/L11 during the fix pass; one line each: `go.py PC "(Get-FileHash C:\brokennes\x86\bin\ref8c05\BrokenNes.Workshop.dll).Hash"`, expect 495a5895...). Optional later: a Win2000 desktop boot leg needs the user (only key-bearing disks reach the desktop).
 
-Branch x64-L0 (worktree C:/BrokenNes-work/x64sprint/wt/L0), commits 835aeb92, 681c6c16, 91c357cf, fix pass 868eea9f + final; tools in tools/x64sprint/L0. Nothing pushed, main not moved.
+Branch x64-L0 (worktree C:/BrokenNes-work/x64sprint/wt/L0), commits 835aeb92, 681c6c16, 91c357cf, fix pass 868eea9f, 30a2e265 + final; tools in tools/x64sprint/L0. Nothing pushed, main not moved.
 Go-aheads this lane relied on (verbatim, from the task): "Resume all work, we are starting our x64 megasprint, hyper-parallelize to saturate building, keep track of drive usage and other resorce usages, and fully use the fleet to its full extent." and "Go for all of it".
 
 ## 1. Pinned reference bin (G13) - on all 8 fleet PCs since 20:18
@@ -10,7 +10,7 @@ Go-aheads this lane relied on (verbatim, from the task): "Resume all work, we ar
 - Fleet path `C:\brokennes\x86\bin\ref8c05\BrokenNes.Workshop.exe` on OPAL, CORAL, DIAMOND, EMERALD, SAPPHIRE, ZIRCON, QUARTZ, AMBER (x86sync.py --bin, every PC "missing: []"; log L0/x86sync_ref.log).
 - SHA256 BrokenNes.Workshop.dll `495a5895eaab9dc3dfac9f112e820bd901fa905c5365cfcb56ef798d36d8ae76`; BrokenNes.Workshop.exe `fdece1e2f59a3fae7f4c2b85bfde843b527ca8e56b666b1ed8b0b29007ee87e4`.
 - Per-file list (296 files): refbuild/8c05d286/workshop.SHA256SUMS, its SHA256 `029f5cd82ace25a0e90f30aa911c89da14928557475e1fa506a57a6cd8265590`. Local copy refbuild/8c05d286/workshop. refbuild/98f4b93c is superseded.
-- DLL hash read back (Get-FileHash on the PC) and equal to 495a5895...: **OPAL, AMBER, QUARTZ, DIAMOND, CORAL** (5 of 8; each also has 296 files in the folder). Not read back: SAPPHIRE, ZIRCON, EMERALD held timed leases for the whole fix pass; for them the evidence is still only the x86sync log ("missing: []"). SAPPHIRE did run the golden legs from that bin with results equal to OPAL's.
+- DLL hash read back (Get-FileHash on the PC) and equal to 495a5895...: **OPAL, AMBER, QUARTZ, DIAMOND, CORAL, ZIRCON** (6 of 8; each also has 296 files in the folder). Not read back: SAPPHIRE and EMERALD held timed leases for the whole fix pass; for them the evidence is still only the x86sync log ("missing: []"). SAPPHIRE did run the golden legs from that bin with results equal to OPAL's.
 
 ## 2. M0 table (every number re-measured on ref8c05)
 | M0 item | Expected (source) | Measured on ref8c05 | Where |
@@ -106,7 +106,7 @@ Definition in reports/L0/JITCENSUS_FROZEN.md: 5 states x 2000 frames, `X86_JITCE
 - SAPPHIRE has the goldens' states that the fleet kit lacks, in `C:\brokennes\x86\x64s\L0\data` (1.6 GB: gf256_q2_timedemo.bin, voodoo_hd_q2.img, voodoo_st_q16.bin, six qdos_*.bin). L7 needs them for M5; left in place on purpose. Kit files that are the same bytes as the bench copies (checked by SHA256): geforce/q2.img = gf256_q2_c.img, gametest/base.img = q2_win98_fx5200_2gb.img, gametest/quake2.n98d = q2_game.n98d, gametest/q2_demostart.bin, bench/quakedos.img = qdos_quakedos.img.
 - OPAL keeps one source tree (C:\brokennes\x86\x64s\L0\src, 8c05d286) and one bin (ref8c05). Run folders there are under 1 GB; wav and savestate outputs were deleted after hashing.
 - The SST gate is per file (pass counts), not per case: a file that fixes one case and breaks another would pass. --x86sst has no full failing-case list today. Since the fix pass the gate also fails any run that is not complete (941 files, 1758699 cases, same case count per file).
-- Disk after the fix pass: OPAL 23 GB free, AMBER 13, QUARTZ 24, DIAMOND 16, CORAL 17, dev PC 105 GB free. OPAL now also holds the five non-P166 Quake DOS states (340 MB with the earlier files, `C:\brokennes\x86\x64s\L0\data`), kept for L7/M5. All L0 leases released; the two stray lease token files are deleted.
+- Disk after the fix pass: OPAL 23 GB free, AMBER 13, QUARTZ 24, DIAMOND 16, CORAL 17, ZIRCON 29, dev PC 105 GB free. OPAL now also holds the five non-P166 Quake DOS states (340 MB with the earlier files, `C:\brokennes\x86\x64s\L0\data`), kept for L7/M5. All L0 leases released; the two stray lease token files are deleted.
 
 ## 7. Fix pass (review of 91c357cf), 2026-12-21
 | review issue | what was done | proof |
@@ -114,7 +114,7 @@ Definition in reports/L0/JITCENSUS_FROZEN.md: 5 states x 2000 frames, `X86_JITCE
 | 1. Five Quake DOS hash lists empty, five stray `_0` files | `hl()` in mk_m0.py now reads the list from the leg's own run set and stops if the line count is not the frame count or the list does not recompute to the pic value; the golden folder is rebuilt from scratch | 15 lists, each `frames` lines, each recomputes to its pic and to `hash_list_sha256` (checked by script); no `_0` file left in reports/L0/golden or in git |
 | 2. Census "by instr" column mixed units | column renamed (guest cycles), instruction counts taken from L10's census, section 5 / JITCENSUS_FROZEN.md / frozen_census.json rewritten, finding corrected | interpreted steps equal L10's in 10 of 10 windows; warm shares 2.86 / 5.38 / 3.96 / 2.32 / 0.36% = L10's |
 | 3. sstcheck passed a truncated run | fails when an allow-listed or clean reference file is missing, when files != 941, cases != 1758699, or a file ran a different number of cases | ref run rc=0; 40-line cut rc=1; 900-line cut rc=1; one clean file dropped rc=1; one file 2400/2400 rc=1; seeded failure rc=1 |
-| ref8c05 unverified on 7 PCs | DLL hash read back on AMBER, QUARTZ, DIAMOND, CORAL (plus OPAL earlier) | all 495a5895...; SAPPHIRE, ZIRCON, EMERALD still open (timed leases) |
+| ref8c05 unverified on 7 PCs | DLL hash read back on AMBER, QUARTZ, DIAMOND, CORAL, ZIRCON (plus OPAL earlier) | all 495a5895...; SAPPHIRE and EMERALD still open (timed leases) |
 | M0 exit too strong | DIAMOND row now cites L8's final run L8m0b; SUPERDEV re-run on ref8c05 | SC 11.213 ms +-1.14%, AoE 11.037 ms +-0.86% (N=10); SUPERDEV 13/13, control clean |
 | Weak legs | the five non-P166 Quake DOS legs got a repeat run on OPAL | all five identical to SAPPHIRE (pic, wav, last frame, guest cycles) |
 | `ms` / `wall_s` fields, token files | fields dropped from m0_legs.json and the manifests; legs.ps1 no longer writes `ms`; token files deleted | grep of m0_legs.json and states_manifest.json: 0 hits |
