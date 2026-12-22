@@ -307,10 +307,11 @@ public sealed unsafe partial class I386
         {
             _rt = rt; _gated = rt != null && rt.Gated;
             RegisterAlu(); RegisterAlu2(); RegisterMem(); RegisterStr(); RegisterFlow(); RegisterFpu();
+            RegisterReach();   // W3-S3
             // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
             // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
             Func<string> core = FormSummary;
-            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary();
+            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary();   // W3-S3 (ReachSummary: "" without X86_X64COUNT)
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file
@@ -320,6 +321,7 @@ public sealed unsafe partial class I386
         partial void RegisterStr();
         partial void RegisterFlow();
         partial void RegisterFpu();
+        partial void RegisterReach();   // W3-S3
         /// <summary>Lane Flow: mark more instructions as jump targets inside the region (c.MarkJoin(pa)) before anything is emitted.</summary>
         partial void MarkJoinsFlow(Ctx c);
 
@@ -846,6 +848,7 @@ public sealed unsafe partial class I386
             long cyc0 = cpu.Cycle; int st0 = cpu._steps;
             *(uint*)(h + XIpD) = ipd; *(long*)(h + XCycle) = cyc0; *(int*)(h + XSteps) = st0;
             *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
+            if (LiveSegOn) MemSegSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: the live-segment record, X86_X64LIVESEG)
             nint at = bi.Native + bi.Entry[entry];
             var rt = _rt!;
             X64ExitRec rec = default;
@@ -871,6 +874,7 @@ public sealed unsafe partial class I386
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
                         long cyc = *(long*)(h + XCycle); int st = *(int*)(h + XSteps);
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
+                        if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
                         int r = cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
                         return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
                     }
@@ -878,6 +882,7 @@ public sealed unsafe partial class I386
                     {
                         int k = (int)(rec.Arg1 & 0xffff), id = (int)(rec.Arg1 >> 16) & 0xff;
                         RunHelpers++;
+                        if (CountOn) ReachHelpers[id]++;   // W3-S3
                         long cyc = *(long*)(h + XCycle) + bi.Cost[k]; int st = *(int*)(h + XSteps);
                         int r = ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc);
                         if (r == HFail) { RunHelperFails++; cpu.Ip = ipd + bi.IpRel[k]; cpu.Cycle = cyc; cpu._steps = st; return FAIL; }   // (JExitFail)
@@ -890,6 +895,7 @@ public sealed unsafe partial class I386
                         }
                         *(long*)(h + XCycle) = cyc; *(int*)(h + XSteps) = st;
                         *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
+                        if (LiveSegOn) MemSegSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: a helper may have loaded a segment register)
                         if (FlowChain != 0) FlowChainResume(cpu, h);   // lane Flow: the helper may have written code lines
                         at = (nint)rec.Arg0;
                         continue;
