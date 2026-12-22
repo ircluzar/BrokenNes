@@ -703,11 +703,13 @@ public sealed unsafe partial class I386
                     Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape;
                     int kind = E.Kind;
                     X64Why w = X64Why.None;
-                    if (kind == DK_INTERP) w = X64Why.InterpForm;
+                    bool dosNat = kind == DK_INTERP && DosCfg.Shd && DosEmitInterp(this);   // W3B-B1-dos (X86_X64DOS=shd)
+                    if (dosNat) { }
+                    else if (kind == DK_INTERP) w = X64Why.InterpForm;
                     else if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind]) w = X64Why.Denied;
                     else if (Be._emit[kind] == null) w = X64Why.NoEmitter;
                     int knf = KnownFrom; _usedKnown = false;
-                    if (w == X64Why.None)
+                    if (w == X64Why.None && !dosNat)
                     {
                         var mk = A.Mark(); int coldMk = Cold.Count; var kn = Known; int knb = KnownBits; _stubExit = false;
                         if (!Be._emit[kind]!(this) || _stubExit)

@@ -196,7 +196,7 @@ internal static class X86LinkCli
     private sealed class Prog { public string Name = ""; public byte[] Img = Array.Empty<byte>(); public uint Hlt; }
 
     private static readonly string[] TestNames = { "remap", "remapjmp", "invlpg", "smc-target", "smc-source", "smc-far", "pgoff", "csbase", "dsbase", "retflip", "ptwrite",
-        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16", "pgmix", "cslim", "cslimhot" };   // (cslim, cslimhot: lane B1-dos)
+        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16", "pgmix", "cslim", "cslimhot", "shdsr" };   // (cslim, cslimhot: lane B1-dos)
 
     /// <summary>
     /// One directed program. Every one has the same frame: a loop of <c>rounds</c> rounds; a round runs an inner loop of
@@ -548,7 +548,7 @@ internal static class X86LinkCli
                 }
                 break;
             }
-            case "cslim": case "cslimhot":
+            case "cslim": case "cslimhot": case "shdsr":
             {   // W3B-B1-dos. The loop and its far function run under CS 08 (flat, 4 GB) and under CS 38 (base cb, a byte-granular
                 // limit) in turn: the same physical code, compiled, published and chained under the flat segment first. The limit
                 // is drawn from the seed: inside the function's first instruction, before its RET, before the function, exactly at
@@ -578,12 +578,30 @@ internal static class X86LinkCli
                 t.AddMemImm(Acc, 1);
                 if (jmp) { l.Jmp(f); t.Jmp(l.At); } else { l.Call(f); t.B(0xC3); }
                 l.B(0x40);                                                                 // inc eax
+                if (name == "shdsr")
+                {   // W3B-B1-dos (X86_X64DOS=sr, shd): SHLD / SHRD r32, r32, imm8 with drawn counts, their flags read three ways
+                    // (PUSHFD, ADC, JNC), and MOV r32 / r16, Sreg of CS (08 or 38 by phase), DS, SS.
+                    int c1 = rng.Next(3) == 0 ? 1 : 1 + rng.Next(31), c2 = rng.Next(3) == 0 ? 1 : 1 + rng.Next(31), c3 = 1 + rng.Next(31);
+                    l.B(0xA1).D(Acc).B(0x8B, 0x15).D(Inner);                               // mov eax, [Acc]; mov edx, [Inner]
+                    l.B(0x69, 0xF0).D(0x9E3779B1);                                         // imul esi, eax, 9E3779B1h
+                    l.B(0x0F, 0xA4, 0xC2, (byte)c1);                                       // shld edx, eax, c1
+                    l.B(0x9C, 0x59).B(0x01, 0x0D).D(Acc).B(0x01, 0x15).D(Acc);             // pushfd; pop ecx; add [Acc], ecx; add [Acc], edx
+                    l.B(0x0F, 0xAC, 0xD0, (byte)c2);                                       // shrd eax, edx, c2
+                    l.B(0x11, 0x05).D(Acc);                                                // adc [Acc], eax
+                    l.B(0x0F, 0xAC, 0xF3, (byte)c3);                                       // shrd ebx, esi, c3
+                    l.B(0x73, 0x06).B(0x01, 0x1D).D(Acc);                                  // jnc +6; add [Acc], ebx
+                    l.B(0x0F, 0xA4, 0xDB, (byte)c3);                                       // shld ebx, ebx, c3
+                    l.B(0x9C, 0x59).B(0x01, 0x0D).D(Acc).B(0x01, 0x1D).D(Acc);             // pushfd; pop ecx; add [Acc], ecx; add [Acc], ebx
+                    l.B(0x8C, 0xCB).B(0x01, 0x1D).D(Acc);                                  // mov ebx, cs; add [Acc], ebx
+                    l.B(0x66, 0x8C, 0xD9).B(0x01, 0x0D).D(Acc);                            // mov cx, ds; add [Acc], ecx
+                    l.B(0x8C, 0xD2).B(0x01, 0x15).D(Acc);                                  // mov edx, ss; add [Acc], edx
+                }
                 l.DecMem(Inner); l.Jnz(it);
                 l.B(0xCB);                                                                 // retf
                 x.B(0x89, 0x25).D(SaveEsp);                                                // mov [SaveEsp], esp
                 for (int ph = 0; ph < 2; ph++)
                 {
-                    bool limited = (ph == 1) != (name == "cslimhot");
+                    bool limited = (ph == 1) != (name == "cslimhot");   // (shdsr: as cslim)
                     x.MovMemImm(Resume, x.At + 10 + 7);
                     if (limited) x.B(0x9A).D(lp - cb).B(0x38, 0x00); else x.B(0x9A).D(lp).B(0x08, 0x00);
                 }

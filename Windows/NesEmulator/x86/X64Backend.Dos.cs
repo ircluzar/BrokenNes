@@ -66,10 +66,12 @@ public sealed unsafe partial class I386
             internal static readonly string Env = Environment.GetEnvironmentVariable("X86_X64DOS") ?? "";
             private static bool Has(string n) { string l = "," + Env + ","; return Env.Length > 0 && (l.Contains(",every,") || l.Contains(",all,") && n is not "sizes" || l.Contains("," + n + ",")); }
             internal static readonly string Mut = Environment.GetEnvironmentVariable("X86_X64DOSMUT") ?? "";
-            internal static readonly bool MCross = Mut == "lim-cross", MFind = Mut == "lim-find", MEnter = Mut == "lim-enter", MGen = Mut == "lim-gen";
+            internal static readonly bool MCross = Mut == "lim-cross", MFind = Mut == "lim-find", MEnter = Mut == "lim-enter", MGen = Mut == "lim-gen", MSr = Mut == "sr-reg", MShd = Mut == "shd-d2", MShdSrc = Mut == "shd-src";
             internal static readonly bool Lim = LimInit();
             internal static readonly bool Skip = Has("skip") && FlowChain != 0;
             internal static readonly bool Sizes = Has("sizes");
+            /// <summary>sr: MOV r, Sreg native. shd: SHLD / SHRD r32, r32, imm8 native (the decoder gives them no kind: DK_INTERP).</summary>
+            internal static readonly bool Sr = Has("sr"), Shd = Has("shd");
             internal static readonly bool Any = Say();
             private static bool LimInit()
             {
@@ -81,7 +83,7 @@ public sealed unsafe partial class I386
             private static bool Say()
             {
                 if (Env.Length == 0 && Mut.Length == 0) return false;
-                Console.Error.WriteLine($"x86 x64 backend: X86_X64DOS=\"{Env}\": lane B1-dos: lim {(Lim ? "ON" : "off")}, skip {(Skip ? "ON" : "off")}, sizes {(Sizes ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
+                Console.Error.WriteLine($"x86 x64 backend: X86_X64DOS=\"{Env}\": lane B1-dos: lim {(Lim ? "ON" : "off")}, skip {(Skip ? "ON" : "off")}, sr {(Sr ? "ON" : "off")}, shd {(Shd ? "ON" : "off")}, sizes {(Sizes ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
                 if (Mut.Length > 0) Console.Error.WriteLine($"x86 x64 backend: X86_X64DOSMUT=\"{Mut}\": lane B1-dos's test \"{Mut}\" is REMOVED ON PURPOSE in this process (a planted mutant)");
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(DosSummary()); if (Sizes) { Console.Error.WriteLine(DosSizeSummary()); Console.Error.WriteLine(DosStepSummary()); } } catch (Exception) { } };
                 return true;
@@ -126,6 +128,51 @@ public sealed unsafe partial class I386
             if (AccLimX) { if (!cpu.LimPageX(nextIp, la)) return false; }
             else if (((ulong)la ^ cpu._ifLaddr) < 4096 - 16 || nextIp <= lim) return false;      // (plain mask: the cached page: no test; another page: Peek8's one byte)
             DosN[DnFindMiss]++; return true;
+        }
+
+        // ---- sr (X86_X64DOS=sr): MOV r32 / r16, Sreg without leaving native code
+        internal static long DosSrSites, DosSrHelper, DosShdSites;
+        /// <summary>MOV Ew, Sw with a register destination: the selector from the CPU's pinned SegSel array (lane L7's pin: the
+        /// address is a constant of this CPU's code), written as the interpreter's SReg does (32 bits: zero-extended; 16 bits:
+        /// the low word only). The memory form, and a CPU without the pin, stay with lane Mem's helper.</summary>
+        private static bool DosEmitMovSr(Ctx c)
+        {
+            var e = c.E; var a = c.A;
+            if (e.Mod != 3 || e.Reg > 5 || c.Cpu == null || c.Cpu._old || c.Denied("movsr") || c.Denied("dos-sr")) { Interlocked.Increment(ref DosSrHelper); return EmitMovSr(c); }
+            var pin = _fpuPins.GetValue(c.Cpu, MakePin);
+            if (pin.Why != null || pin.SelAt == 0) { Interlocked.Increment(ref DosSrHelper); return EmitMovSr(c); }
+            int seg = DosCfg.MSr ? (e.Reg + 1) % 6 : e.Reg;
+            a.MovRI(8, Ctx.T2, (long)pin.SelAt + 4 * seg);
+            if (e.Bits == 32) a.MovzxRM(4, Ctx.G(e.Rm), 2, new X64M(Ctx.T2));
+            else { a.MovzxRM(4, Ctx.T2, 2, new X64M(Ctx.T2)); a.MovRR(2, Ctx.G(e.Rm), Ctx.T2); }
+            Interlocked.Increment(ref DosSrSites);
+            return true;
+        }
+
+        // ---- shd (X86_X64DOS=shd): SHLD / SHRD r32, r32, imm8 native
+        /// <summary>The core's hook for an instruction the decoder has no kind for (DK_INTERP). True = native code was written.
+        /// Only 0F A4 / 0F AC with a register destination and an immediate count 1..31, no prefix, 32-bit operands (an x64 region is
+        /// 32-bit code), the four bytes on one page. The flag record is the interpreter's (ShldShrd): CcSrc1 = the old destination,
+        /// CcDst = the result, CcDst2 = the value shifted by count - 1 (the old destination for count 1), CcOp = SHLD / SHRD,
+        /// CcMask = LOGIC. The clock is the core's Cost[k] (1 + the 0F table's cost: what Step1 adds for the same bytes).</summary>
+        internal static bool DosEmitInterp(Ctx c)
+        {
+            var cpu = c.Cpu; var a = c.A;
+            if (cpu == null || cpu._old || c.E.Len != 4 || (c.Pa & 0xfff) > 0xffc || c.Denied("dos-shd")) return false;
+            uint pa = c.Pa;
+            if (cpu.U8(pa) != 0x0f) return false;
+            uint b1 = cpu.U8(pa + 1), mrm = cpu.U8(pa + 2); int count = (int)cpu.U8(pa + 3) & 31;
+            if (b1 is not (0xa4 or 0xac) || mrm < 0xc0 || count == 0) return false;
+            bool left = b1 == 0xa4;
+            int opc = left ? 0x0FA4 : 0x0FAC;
+            var x = Ctx.G((int)mrm & 7); var y = Ctx.G(DosCfg.MShdSrc ? (int)(mrm >> 3 & 7) ^ 1 : (int)(mrm >> 3 & 7));
+            c.FlagSrc1(32, x);
+            if (count == 1) c.FlagDst2(32, x);
+            else { a.MovRR(4, Ctx.T2, x); a.RR(4, opc, (int)y, (int)Ctx.T2); a.Byte(DosCfg.MShd ? count : count - 1); c.FlagDst2(32, Ctx.T2); }
+            a.RR(4, opc, (int)y, (int)x); a.Byte(count);
+            c.FlagDst(32, x); c.FlagOp(left ? Cc.SHLD : Cc.SHRD, LOGIC, 32);
+            Interlocked.Increment(ref DosShdSites);
+            return true;
         }
 
         // ---- sizes (X86_X64DOS=sizes): bytes of machine code per instruction kind, at compile time
