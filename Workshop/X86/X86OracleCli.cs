@@ -85,6 +85,43 @@ internal static class X86OracleCli
         return checked((int)(at + model.Length));
     }
 
+    /// <summary>--foldtest N [--foldarm il] [--foldmax M] (lane ORC2): does the machine depend on WHEN its lazy flags are folded into EFLAGS? Two machines
+    /// from the same state, stepped one clock unit at a time for N units; machine A folds its flags (GetFlags) after every step, machine B never
+    /// does (its flags are read with PeekFlags, which changes nothing). Both are the interpreter unless --foldarm il (A = the il arm). Every
+    /// first difference of a kind (opcode bytes) is printed with the flags before and after on both; A is then set equal to B again. rc 0 = none.</summary>
+    private static int FoldTest(string[] args, byte[] state, long n, Action<string> Say)
+    {
+        bool il = Arg(args, "--foldarm") == "il"; int max = int.Parse(Arg(args, "--foldmax") ?? "12");
+        var a = Build(args, state, !il); var b = Build(args, state, true); a.Batch = b.Batch = 1;
+        Say($"FOLD TEST: {n} clock units one at a time, A ({a.Cpu.ArmName}) folds its lazy flags after every step, B ({b.Cpu.ArmName}) never");
+        var kinds = new Dictionary<string, int>(); long diffs = 0, steps = 0; var sw = Stopwatch.StartNew();
+        for (long i = 0; i < n; i++, steps++)
+        {
+            var c = b.Cpu; uint ip = c.NextIp; ulong lin = c.SegBase[1] + ip; uint f0 = c.PeekFlags() & c.FlagsMask;
+            string bytes = string.Join(" ", Enumerable.Range(0, 8).Select(j => { uint p = Phys(c, lin + (ulong)j); return p != 0xffffffffu ? c.Mem[p].ToString("X2") : "??"; }));
+            a.RunClock(1); b.RunClock(1);
+            uint fa = a.Cpu.GetFlags() & a.Cpu.FlagsMask, fb = b.Cpu.PeekFlags() & b.Cpu.FlagsMask;
+            bool same = fa == fb && a.Cpu.NextIp == b.Cpu.NextIp && a.Cpu.Cycle == b.Cpu.Cycle;
+            for (int r = 0; r < 8 && same; r++) same = a.Cpu.R[r] == b.Cpu.R[r];
+            if (same && (i & 0xffff) == 0xffff) same = ArchHash(a) == ArchHash(b);   // (every field now and then; flags, registers, EIP and the cycle count after every step)
+            if ((i & 0xfffff) == 0xfffff) Say($"  fold test: {i + 1} steps, {diffs} differences so far, {sw.Elapsed.TotalSeconds:F0} s");
+            if (same) continue;
+            diffs++;
+            if (diffs > 400) { Say("  fold test: 400 differences: stopping early"); break; }
+            string kind = bytes.Substring(0, 5);
+            kinds.TryGetValue(kind, out int kc); kinds[kind] = kc + 1;
+            if (kc == 0 && kinds.Count <= max)
+            {
+                var fA = Arch(a); var fB = Arch(b); var names = new List<string>();
+                for (int j = 0; j < Math.Min(fA.Count, fB.Count); j++) if (fA[j].Item2 != fB[j].Item2) names.Add($"{fA[j].Item1}({fA[j].Item2:X}/{fB[j].Item2:X})");
+                Say($"FOLD DIFFERENCE after step {i} (clock {b.Clock}): instruction at EIP {ip:X8} bytes {bytes}: EFLAGS before {f0:X}, after: A (folded every step) {fa:X}, B (never folded) {fb:X}, xor {fa ^ fb:X}; fields {string.Join(" ", names)}");
+            }
+            a.LoadState(b.SaveState()); a.Batch = 1;
+        }
+        Say($"FOLD TEST {(diffs == 0 ? "PASS" : "DIFFERENCES")}: {steps} steps, {diffs} steps after which the two machines differed, {kinds.Count} kinds by the first two opcode bytes: {string.Join(", ", kinds.OrderByDescending(k => k.Value).Take(24).Select(k => $"{k.Key} x{k.Value}"))}; {sw.Elapsed.TotalSeconds:F0} s");
+        return diffs == 0 ? 0 : 1;
+    }
+
     /// <summary>One number for a save state by rule R4 (trace mode): the header, the CPU's fixed block with the lazy-flag bytes masked, every byte from the device blocks on.</summary>
     private static ulong StateHash(byte[] s, int devOfs)
     {
@@ -158,7 +195,7 @@ internal static class X86OracleCli
 
     private sealed class Mutant
     {
-        public string Kind = "ebx"; public long At; public bool Done, Armed, Said; public I386.OracleMut Blk = new(); public long EditClock = -1, DoneClock = -1;
+        public string Kind = "ebx"; public long At; public bool Done, Armed, Said; public I386.OracleMut Blk = new(); public long EditClock = -1, DoneClock = -1; public int Tries = 1, Dead; public long SaidChunk = -1;
         public bool InBlock => Kind is "alu" or "flag" or "x87" or "store";
         public bool CodeMark => Kind is "codemark" or "codemark-ctl";
         public bool Boundary => !InBlock && !CodeMark;
@@ -272,8 +309,9 @@ internal static class X86OracleCli
         void Say(string s) { Console.WriteLine("x86oracle: " + s); log?.WriteLine(s); }
         byte[] state = File.ReadAllBytes(st);
         var sw = Stopwatch.StartNew();
+        if (Arg(args, "--foldtest") is string ft) return FoldTest(args, state, long.Parse(ft), Say);
         var a = Build(args, state, false); var b = Build(args, state, true);
-        Say($"state {Path.GetFileName(st)} {state.Length >> 20} MB, clock {a.Clock}, chunk {chunk}, total {total}, mutant {(mutant ? mutKind : "False")}, arms A {a.Cpu.ArmName} vs B {b.Cpu.ArmName}");
+        Say($"state {Path.GetFileName(st)} {state.Length >> 20} MB, clock {a.Clock}, chunk {chunk}, total {total}, mutant {(mutant ? mutKind : "none")}, arms A {a.Cpu.ArmName} vs B {b.Cpu.ArmName}");
         if (armGiven && a.Cpu.ArmName != arms[0]) return X86Arms.Refuse("x86oracle", $"arm {arms[0]} REFUSED: machine A runs {a.Cpu.ArmName}");
         arms[0] = a.Cpu.ArmName;   // (no --arm: whatever the environment really gives, X86_NOJIT included)
         bool armSay = armGiven || Environment.GetEnvironmentVariable("X86_BACKEND") != null;   // (without either the tool prints what it always did)
@@ -311,6 +349,7 @@ internal static class X86OracleCli
         byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0, stateChecks = 0, stateWhole = 0; int batch0 = a.Batch;
         long cy0 = a.Cpu.Cycle, ji0 = a.Cpu.JitInstrsTotal, cyW = cy0, jiW = ji0; double minWin = 101;
         int survive = int.Parse(Arg(args, "--survive") ?? "0"), survived = 0, devSeen = -1; bool diffSeen = false;
+        int mutTries = int.Parse(Arg(args, "--muttries") ?? "8");
         Say($"env JITSTAT {(I386.JitStats ? 1 : 0)} JITHOT {Environment.GetEnvironmentVariable("X86_JITHOT") ?? "default"} JITSYNC {Environment.GetEnvironmentVariable("X86_JITSYNC") ?? "-"} JITCACHE {Environment.GetEnvironmentVariable("X86_JITCACHE") ?? "-"}");
         while (a.Clock - start < total)
         {
@@ -345,6 +384,16 @@ internal static class X86OracleCli
                 if (++survived > survive) { ArmVerdict(1); return Bisect(args, ckpt, ckClock, a, b, chunk, memEvery, Say, sw, mu, devSeen, batch0, arms); }
                 continue;
             }
+            if (mu != null && mu.Said && mu.SaidChunk < 0) mu.SaidChunk = n;
+            if (full && mu != null && mu.Said && (mu.InBlock || mu.Kind == "codemark") && mu.Tries < mutTries && (mu.InBlock || n - mu.SaidChunk >= 2 * memEvery))
+            {   // an error that left no trace: both machines are equal in every compared thing (fields, RAM, VGA memory, save states) AFTER it
+                // was made (codemark: for 2 full rounds of checks, then the stale block gets its mark). It is said, counted, and a new one is armed.
+                mu.Dead++; mu.Tries++;
+                Say($"mutant {mu.Kind}: attempt {mu.Dead} LEFT NO TRACE: at the full check at clock {a.Clock} both machines are equal again in every field, all RAM, the VGA memory{(stateCmp ? " and the save states" : "")} ({(mu.InBlock ? "the wrong value was overwritten before anything kept it" : "the stale instruction did not run again, or its result was overwritten")}); arming attempt {mu.Tries} of at most {mutTries}");
+                a.Cpu.OracleMutRetire(mu.Blk);
+                mu.Blk = new I386.OracleMut { N = mu.Blk.N, Bit = mu.Blk.Bit };
+                mu.Armed = mu.Said = mu.Done = false; mu.EditClock = mu.DoneClock = -1; mu.SaidChunk = -1; mu.At = a.Clock;
+            }
             if (full) { ckpt = sa ?? a.SaveState(); ckClock = a.Clock; }
             if (n % 512 == 0)
             {
@@ -370,9 +419,9 @@ internal static class X86OracleCli
             Say("CONTROL codemark-ctl PASS: the same rewrite WITH the code-write mark makes no difference, so the codemark mutant is caught because of the missing mark alone");
             return ArmVerdict(0);
         }
-        Say(mu.InBlock ? (mu.Blk.Fires > 0 ? $"MUTANT {mu.Kind} NOT CAUGHT: the error was made (block {mu.Blk.BlockStart:X8}, cycle {mu.Blk.ExitCycle}) and no compare point saw a difference: a broken net, or an error with no effect"
+        Say(mu.InBlock ? (mu.Blk.Fires > 0 ? $"MUTANT {mu.Kind} NOT CAUGHT: the error was made (block {mu.Blk.BlockStart:X8}, cycle {mu.Blk.ExitCycle}) and no compare point saw a difference: a broken net, or an error with no effect ({mu.Tries} attempt(s), {mu.Dead} of them proven to have left no trace)"
                 : $"MUTANT {mu.Kind} NOT MADE: {(mu.Armed ? $"{mu.Blk.Wrapped} blocks wrapped, {mu.Blk.RunsSeen} runs seen, none met the condition" : "never armed")}")
-            : mu.CodeMark ? (mu.EditClock >= 0 ? $"MUTANT codemark NOT CAUGHT: the stale block {mu.Blk.BlockStart:X8} made no difference (it may never have run that instruction again)" : "MUTANT codemark NOT MADE: no block reached --mutn runs with an immediate")
+            : mu.CodeMark ? (mu.EditClock >= 0 ? $"MUTANT codemark NOT CAUGHT: the stale block {mu.Blk.BlockStart:X8} made no difference (it may never have run that instruction again; {mu.Tries} attempt(s), {mu.Dead} retired after 2 rounds of full checks)" : "MUTANT codemark NOT MADE: no block reached --mutn runs with an immediate")
             : $"MUTANT {mu.Kind} NOT CAUGHT: a broken net (or this model has no such state)");
         return 3;   // a mutant run that never diverges is a broken net
     }

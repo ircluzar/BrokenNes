@@ -160,6 +160,9 @@ public sealed unsafe partial class I386
                 return rc;
             }
             if (Runs < mut.N) return rc;
+            // the run of a block goes on through the blocks it links to: the error is made only where the LAST instruction run is one of this
+            // block's own (the inner blocks' wrappers return first, so the block that really ran last makes it)
+            { uint lp = c.OraclePhys(c.SegBase[SEG_CS] + c.Ip); if (lp == 0xffffffffu || Array.IndexOf(((JitCode)Code).Addrs, lp) < 0) return rc; }
             string? what = null;
             switch (mut.Kind)
             {
@@ -169,7 +172,7 @@ public sealed unsafe partial class I386
                     if (rr >= 0 && rr != 4 && c.R[rr] != _r[rr]) { uint bit = 1u << (mut.Bit & 31); c.R[rr] ^= bit; mut.RpReg = rr; mut.RpXor = bit; what = $"register {rr} (changed by this run of the block: {_r[rr]:X8} -> {c.R[rr] ^ bit:X8}; the next instruction, at EIP {c.NextIp:X8}, reads it) left with bit {mut.Bit & 31} flipped: {c.R[rr]:X8}"; }
                 }
                     break;
-                case "flag": { uint f0 = c.GetFlags(); what = c.OracleFlipFlag(); if (what != null) mut.RpFlag = f0 ^ c.GetFlags(); break; }
+                case "flag": { uint f0 = c.PeekFlags(); what = c.OracleFlipFlag(); if (what != null) mut.RpFlag = (f0 ^ c.PeekFlags()) & (CF | PF | ZF | SF | OF); break; }
                 case "x87":
                 {
                     bool ch = c._ftop != ftop || c._fempty != fempty || c._fsw != fsw;
@@ -211,6 +214,14 @@ public sealed unsafe partial class I386
         if (b0 == 0x89 || b0 == 0x01 || b0 == 0x09 || b0 == 0x21 || b0 == 0x29 || b0 == 0x31 || b0 == 0x39 || b0 == 0x85) return reg;
         return -1;
     }
+    /// <summary>A planted error that left no trace (the tool saw both machines equal in every compared thing afterwards): every wrapper comes off, a
+    /// stale block (codemark) gets its code-write mark after all, and the tool arms a fresh one.</summary>
+    public void OracleMutRetire(OracleMut mut)
+    {
+        OracleMutDisarm(mut, keepTarget: false);
+        if (mut.Kind == "codemark" && mut.EditReady && mut.EditAddr < MemSize) RamWritten(mut.EditAddr, 1);
+    }
+
     /// <summary>Replay: make the recorded error again, now (the tool calls this too, when a replay reaches the cycle through interpreted steps).</summary>
     public void OracleMutReplay(OracleMut mut)
     {
@@ -241,7 +252,7 @@ public sealed unsafe partial class I386
         else if (b0 == 0x0f && b1 >= 0x40 && b1 <= 0x4f) { cc = b1 & 15; ins = "CMOVcc"; }
         else if (b0 is 0x9c or 0x9f || (b0 & 0xe4) == 0x10) { bit = CF; ins = b0 == 0x9c ? "PUSHF" : b0 == 0x9f ? "LAHF" : "ADC/SBB"; }
         else return null;
-        uint f = GetFlags();
+        uint f = PeekFlags();   // (nothing is folded unless the flag is really flipped: folding alone must not be part of the error)
         if (cc >= 0) switch (cc >> 1)
         {
             case 0: bit = OF; break;
