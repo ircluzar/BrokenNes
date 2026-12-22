@@ -91,7 +91,7 @@ internal static class X86Arms
 
     /// <summary>The pair mode of a one-arm tool: run it once per arm (children, side by side), each writing its comparable lines to --armout, then
     /// compare the two files line by line. Returns 0 = identical, 1 = different, 64 = an arm was refused, 2 = a child failed to write.</summary>
-    public static int Pair(string tool, string[] args, string[] arms, int hot, bool stat, Func<int, bool>? rcOk = null)
+    public static int Pair(string tool, string[] args, string[] arms, int hot, bool stat, bool keyed = false)
     {
         string dir = Path.Combine(Path.GetTempPath(), $"x86arms_{Environment.ProcessId}_{DateTime.UtcNow.Ticks & 0xffffff:x}");
         Directory.CreateDirectory(dir);
@@ -113,18 +113,28 @@ internal static class X86Arms
                 if (res[i].Rc == RcRefused) { Console.WriteLine($"{tool}: ARMS {arms[0]} vs {arms[1]}: REFUSED (arm {arms[i]} cannot run in this build); nothing was compared"); return RcRefused; }
                 if (!File.Exists(files[i])) { Console.WriteLine($"{tool}: arm {arms[i]} wrote no result file (rc {res[i].Rc})"); return 2; }
             }
-            int rc = Compare(tool, arms, File.ReadAllLines(files[0]), File.ReadAllLines(files[1]));
+            int rc = Compare(tool, arms, File.ReadAllLines(files[0]), File.ReadAllLines(files[1]), keyed);
             if (Arg(args, "--out") is string op) { File.WriteAllLines(op + "." + arms[0], File.ReadAllLines(files[0])); File.WriteAllLines(op + "." + arms[1], File.ReadAllLines(files[1])); }
             return rc;
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
-    /// <summary>Lines starting with '#' are the arm's own notes (coverage, fallback counts): printed, not compared.</summary>
-    public static int Compare(string tool, string[] arms, string[] a, string[] b)
+    /// <summary>Lines starting with '#' are the arm's own notes (coverage, fallback counts): printed, not compared.
+    /// keyed: the lines are a SET of results (one arm having an extra line must not shift every later one): lines only one arm has are listed.</summary>
+    public static int Compare(string tool, string[] arms, string[] a, string[] b, bool keyed = false)
     {
         foreach (var (arm, ls) in new[] { (arms[0], a), (arms[1], b) }) foreach (var l in ls.Where(x => x.StartsWith('#'))) Console.WriteLine($"{tool}: [{arm}] {l[1..].Trim()}");
         a = a.Where(x => !x.StartsWith('#')).ToArray(); b = b.Where(x => !x.StartsWith('#')).ToArray();
+        if (keyed)
+        {
+            var sa = new HashSet<string>(a); var sb = new HashSet<string>(b);
+            var onlyA = a.Where(x => !sb.Contains(x)).ToList(); var onlyB = b.Where(x => !sa.Contains(x)).ToList();
+            foreach (var x in onlyA.Take(40)) Console.WriteLine($"{tool}: DIFF only {arms[0],-6} {x}");
+            foreach (var x in onlyB.Take(40)) Console.WriteLine($"{tool}: DIFF only {arms[1],-6} {x}");
+            Console.WriteLine(onlyA.Count + onlyB.Count == 0 ? $"{tool}: ARMS {arms[0]} vs {arms[1]}: IDENTICAL ({a.Length} compared lines)" : $"{tool}: ARMS {arms[0]} vs {arms[1]}: DIFFER, {onlyA.Count} result lines only in {arms[0]}, {onlyB.Count} only in {arms[1]} (of {a.Length} / {b.Length})");
+            return onlyA.Count + onlyB.Count == 0 ? 0 : 1;
+        }
         int diff = 0, n = Math.Max(a.Length, b.Length);
         for (int i = 0; i < n; i++)
         {

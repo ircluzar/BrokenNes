@@ -33,7 +33,7 @@ internal static class X86ArmFuzzCli
 {
     private const int MemSize = 0x400000;
     /// <summary>Bumped whenever the generator changes what a seed means (a report names it with its seeds).</summary>
-    private const int GenVersion = 2;
+    private const int GenVersion = 3;
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Low16 = 0x6400, XdLimit = 0x63FF, Sys = 0x7000, Cnt = 0x7100, Vars = 0x7200, Zero = 0x7300,
         Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000, Code = 0x100000, Data = 0x200000, Table = Data + 0xF000, Unmapped = 0x3FE000, Far = 0x300000;
 
@@ -671,7 +671,7 @@ internal static class X86ArmFuzzCli
             Buffer.BlockCopy(p.Img, 0, cpu.Mem, 0, MemSize);
             if (tOn) cpu.Mem[tAddr] = tNew;
             bus.Reset();
-            cpu.ResetPm(Code); cpu.Cycle = 0; cpu.Intr = false;
+            cpu.ResetPm(Code); cpu.Cycle = 0; cpu.Intr = false; cpu.ArmResetModel();   // (every pass starts from the same architectural state, whatever ran before)
             end = "cap";
             for (int b = 0; b < p.Batch.Length; b++)
             {
@@ -682,6 +682,7 @@ internal static class X86ArmFuzzCli
                 {
                     if (fine)
                     {
+                        if (mut is { Kind: 'S' } && pass == sPass && b == sBatch) { StateMutate(cpu, mut.State, mr); applied = true; }
                         for (int i = 0; i < n && !cpu.Halt; i++)
                         {
                             uint ip = cpu.NextIp;
@@ -755,6 +756,9 @@ internal static class X86ArmFuzzCli
         int first = int.Parse(Arg(args, "--first") ?? "0"), seeds = int.Parse(Arg(args, "--seeds") ?? "100"), passes = int.Parse(Arg(args, "--passes") ?? "2");
         string outPath = Arg(args, "--armout")!;
         Mutant? mut = Arg(args, "--mut") is string mn ? Mutants.First(x => x.Name == mn) : null;
+        // --fresh: a new CPU for every program (no compiled blocks left by earlier ones). A mutant run always does: its catches must not come from
+        // the history. The campaign reuses a CPU for 256 programs on purpose (stale blocks must be thrown away correctly).
+        bool fresh = args.Contains("--fresh") || mut != null;
         var rigs = new[] { new Rig { Arm = arm }, new Rig { Arm = arm } };
         using var w = new StreamWriter(outPath);
         if (Arg(args, "--dump") is string ds)
@@ -771,7 +775,7 @@ internal static class X86ArmFuzzCli
         {
             var p = Generate(s);
             var rig = rigs[p.Dev ? 1 : 0];
-            if (rig.Cpu == null || rig.Uses >= 256 || mut != null) rig.Fresh(p.Dev);
+            if (rig.Cpu == null || rig.Uses >= 256 || fresh) rig.Fresh(p.Dev);
             rig.Uses++;
             var (h, pts, ins, end, applied) = RunCase(rig, p, passes, mut, null);
             points += pts; instr += ins; if (mut != null && !applied) na++;
@@ -799,6 +803,7 @@ internal static class X86ArmFuzzCli
             int arc = X86Arms.Apply("x86armfuzz", arms[0], hot, stat); if (arc != 0) return arc;
             return Child(args, arms[0]);
         }
+        if (arms.Length == 1 && args.Contains("--freshA")) arms = new[] { arms[0], arms[0] };   // --arm X --freshA: X on a fresh CPU per program against X with its history
         if (arms.Length != 2) throw new ArgumentException("--x86armfuzz --arm needs two arms (A,B)");
         // refuse here, loudly, before any work (the children would refuse too)
         foreach (var a in arms) { var probe = X86Arms.RunChild(a, new[] { "--x86armfuzz", "--child", "--arm", a, "--seeds", "0", "--armout", Path.Combine(Path.GetTempPath(), $"x86armfuzz_probe_{Environment.ProcessId}.txt") }, hot, stat); if (probe.Rc == X86Arms.RcRefused) { Console.WriteLine(probe.Out.Trim()); Console.WriteLine($"x86armfuzz: ARMS {arms[0]} vs {arms[1]}: REFUSED (arm {a} cannot run in this build); nothing was compared"); return X86Arms.RcRefused; } }
@@ -809,7 +814,7 @@ internal static class X86ArmFuzzCli
         string dir = Path.Combine(Arg(args, "--work") ?? Path.GetTempPath(), $"x86armfuzz_{Environment.ProcessId}"); Directory.CreateDirectory(dir);
         var report = new StringBuilder();
         void Say(string s) { Console.WriteLine(s); report.AppendLine(s); }
-        var cfg = new Cfg(arms, hot, stat, passes, dir, jobs, shard);
+        var cfg = new Cfg(arms, hot, stat, passes, dir, jobs, shard, args.Contains("--freshA"));
         int rc;
         try
         {
@@ -821,12 +826,12 @@ internal static class X86ArmFuzzCli
         return rc;
     }
 
-    private sealed record Cfg(string[] Arms, int Hot, bool Stat, int Passes, string Dir, int Jobs, int Shard);
+    private sealed record Cfg(string[] Arms, int Hot, bool Stat, int Passes, string Dir, int Jobs, int Shard, bool FreshA = false);
 
     private sealed class ArmRun { public readonly Dictionary<int, string> Lines = new(); public readonly List<string> Stats = new(); public string Err = ""; }
 
     /// <summary>One arm over [first, first + seeds), in shards of child processes; extraEnv / mut for a mutant arm.</summary>
-    private static ArmRun RunArm(Cfg c, string arm, int first, int seeds, string? mut, (string, string?)[]? extraEnv, int par, string tag)
+    private static ArmRun RunArm(Cfg c, string arm, int first, int seeds, string? mut, (string, string?)[]? extraEnv, int par, string tag, bool fresh = false)
     {
         var res = new ArmRun(); var shards = new List<(int f, int n)>();
         for (int f = first; f < first + seeds; f += c.Shard) shards.Add((f, Math.Min(c.Shard, first + seeds - f)));
@@ -836,6 +841,7 @@ internal static class X86ArmFuzzCli
             var a = new List<string> { "--x86armfuzz", "--child", "--arm", arm, "--first", sh.f.ToString(), "--seeds", sh.n.ToString(), "--passes", c.Passes.ToString(), "--hot", c.Hot.ToString(), "--armout", file };
             if (!c.Stat) a.Add("--nostat");
             if (mut != null) { a.Add("--mut"); a.Add(mut); }
+            if (fresh) a.Add("--fresh");
             var r = X86Arms.RunChild(arm, a, c.Hot, c.Stat, extraEnv);
             lock (res)
             {
@@ -863,8 +869,8 @@ internal static class X86ArmFuzzCli
     {
         var sw = Stopwatch.StartNew();
         ArmRun? ra = null, rb = null;
-        Parallel.Invoke(() => ra = RunArm(c, c.Arms[0], first, seeds, null, null, c.Jobs / 2, "a"), () => rb = RunArm(c, c.Arms[1], first, seeds, null, null, c.Jobs / 2, "b"));
-        Say($"x86armfuzz: generator v{GenVersion}, arms {c.Arms[0]} vs {c.Arms[1]}, seeds {first}..{first + seeds - 1}, passes {c.Passes}, hot {c.Hot}, stat {(c.Stat ? 1 : 0)}, {sw.Elapsed.TotalSeconds:F0} s");
+        Parallel.Invoke(() => ra = RunArm(c, c.Arms[0], first, seeds, null, null, c.Jobs / 2, "a", c.FreshA), () => rb = RunArm(c, c.Arms[1], first, seeds, null, null, c.Jobs / 2, "b"));
+        Say($"x86armfuzz: generator v{GenVersion}, arms {c.Arms[0]} vs {c.Arms[1]}, seeds {first}..{first + seeds - 1}, passes {c.Passes}, hot {c.Hot}, stat {(c.Stat ? 1 : 0)}{(c.FreshA ? ", arm A on a fresh CPU per program (history check)" : "")}, {sw.Elapsed.TotalSeconds:F0} s");
         Say($"x86armfuzz: [{c.Arms[0]}] {StatSum(ra!)}");
         Say($"x86armfuzz: [{c.Arms[1]}] {StatSum(rb!)}");
         if (ra!.Err.Length + rb!.Err.Length > 0) Say($"x86armfuzz: CHILD ERRORS {ra.Err}{rb.Err}");
@@ -891,7 +897,7 @@ internal static class X86ArmFuzzCli
         var sw = Stopwatch.StartNew();
         // the reference arm once, and the control: arm A without a mutant must equal it on these very seeds
         ArmRun? rb = null, ctl = null;
-        Parallel.Invoke(() => rb = RunArm(c, c.Arms[1], first, cases, null, null, c.Jobs / 2, "ref"), () => ctl = RunArm(c, c.Arms[0], first, cases, null, null, c.Jobs / 2, "ctl"));
+        Parallel.Invoke(() => rb = RunArm(c, c.Arms[1], first, cases, null, null, c.Jobs / 2, "ref", true), () => ctl = RunArm(c, c.Arms[0], first, cases, null, null, c.Jobs / 2, "ctl", true));
         int ctlBad = Enumerable.Range(first, cases).Count(s => !ctl!.Lines.TryGetValue(s, out var x) || !rb!.Lines.TryGetValue(s, out var y) || x != y);
         Say($"x86armfuzz: generator v{GenVersion}, mutants in arm {c.Arms[0]} against reference {c.Arms[1]}, seeds {first}..{first + cases - 1}; control (no mutant): {cases - ctlBad} of {cases} equal{(ctlBad > 0 ? "  *** CONTROL DIFFERS: catches below prove nothing ***" : "")}");
         Say($"x86armfuzz: [{c.Arms[0]} control] {StatSum(ctl!)}");
@@ -901,7 +907,7 @@ internal static class X86ArmFuzzCli
             var m = list[i];
             if (m.Kind == 'E' && c.Arms[0] != "il") { rows[i] = $"  SKIP    {m.Name,-22} (a switch of the IL compiler: arm A is {c.Arms[0]})"; lock (rows) skipped++; return; }
             var one = c with { Shard = cases };
-            var ra = RunArm(one, c.Arms[0], first, cases, m.Kind == 'E' ? null : m.Name, m.Kind == 'E' ? new[] { (m.EnvK!, (string?)m.EnvV) } : null, 1, "m" + i);
+            var ra = RunArm(one, c.Arms[0], first, cases, m.Kind == 'E' ? null : m.Name, m.Kind == 'E' ? new[] { (m.EnvK!, (string?)m.EnvV) } : null, 1, "m" + i, true);
             int applied = 0, hit = 0, firstHit = -1;
             for (int s = first; s < first + cases; s++)
             {

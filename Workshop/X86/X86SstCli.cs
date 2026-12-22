@@ -52,8 +52,9 @@ internal static class X86SstCli
         // (compile threshold 1, synchronous; each test runs 3 times from its initial state: visit, compile, run compiled; the third is checked).
         // --arm A,B: both arms in child processes, their per-test results compared line by line (x64megasprint lane L9, X86Arms.cs).
         var arms = X86Arms.Parse(args, "interp");
-        if (arms.Length == 2) return X86Arms.Pair("x86sst", args, arms, 1, true);
-        string arm = arms[0]; jitArm = arm != "interp"; jitRan = jitTests = 0;
+        // (pair mode: BOTH arms run each test --reps 3 times, so a test that already fails by writing outside its listed RAM leaves the same marks on both)
+        if (arms.Length == 2) return X86Arms.Pair("x86sst", Arg(args, "--reps") == null ? args.Concat(new[] { "--reps", "3" }).ToArray() : args, arms, 1, true, keyed: true);
+        string arm = arms[0]; jitArm = arm != "interp"; jitRan = jitTests = 0; reps = int.Parse(Arg(args, "--reps") ?? (jitArm ? "3" : "1"));
         // a compiled arm compiles the test's ONE instruction (X86_JITMAX=1 unless set): what follows it in memory is not part of the test
         if (jitArm && Environment.GetEnvironmentVariable("X86_JITMAX") == null) Environment.SetEnvironmentVariable("X86_JITMAX", "1");
         int arc = X86Arms.Apply("x86sst", arm, 1, true); if (arc != 0) return arc;
@@ -80,7 +81,8 @@ internal static class X86SstCli
 
         var bus = new X86TestCli.TestBus();
         // --model 8088 / 8086 / 286: a CPU model (x86old lane) instead of the legacy core of --gen
-        var cpu = Arg(args, "--model") is string mid ? new I386(CpuModel.Parse(mid) ?? throw new ArgumentException("--model " + mid), 16 * 1024 * 1024, bus) : new I386(gen, 16 * 1024 * 1024, bus);
+        I386 NewCpu() => Arg(args, "--model") is string mid ? new I386(CpuModel.Parse(mid) ?? throw new ArgumentException("--model " + mid), 16 * 1024 * 1024, bus) : new I386(gen, 16 * 1024 * 1024, bus);
+        var cpu = NewCpu();
         if (!cpu.SetArm(arm, out string armWhy)) return X86Arms.Refuse("x86sst", armWhy);
         var report = new StringBuilder();
         long total = 0, pass = 0, skipped = 0;
@@ -90,12 +92,17 @@ internal static class X86SstCli
         foreach (var f in files)
         {
             string id = Path.GetFileName(f)[..^7];
+            // a compiled arm: a fresh CPU per file. The compiler never retries an address whose region it could not compile (a form it only
+            // interprets), and the tests reuse addresses: one CPU for the whole suite ends up interpreting nearly everything.
+            if (jitArm && total > 0) { cpu = NewCpu(); cpu.SetArm(arm, out _); }
             var (tests, fileMask) = Parse(f);
             uint flagKeep = is8088 ? Flags8088(meta8088!, id) : FlagsCsv(umask386!, id);
             int n = 0, ok = 0, shown = 0;
             var kinds = new Dictionary<string, int>();
+            int from = int.Parse(Arg(args, "--from") ?? "0"), seenT = 0;   // --from N: skip the file's first N tests (one test alone: --from N --max 1)
             foreach (var t in tests)
             {
+                if (seenT++ < from) continue;
                 if (max > 0 && n >= max) break;
                 if (revoked.Contains(t.Hash)) { skipped++; continue; }
                 n++;
@@ -136,14 +143,14 @@ internal static class X86SstCli
     private static readonly string[] Gpr32 = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };   // I386.R order
     private static readonly string[] Gpr16 = { "ax", "cx", "dx", "bx", "sp", "bp", "si", "di" };
 
-    private static bool jitArm; private static long jitRan, jitTests;
+    private static bool jitArm; private static long jitRan, jitTests; private static int reps = 1;
 
     private static string? RunOne(I386 cpu, Test t, Dictionary<string, uint> fileMask, uint flagKeep, bool is8088)
     {
         var ir = t.Init.Regs;
         var gpr = is8088 ? Gpr16 : Gpr32;
         long c0 = 0; uint ip = 0; bool hltFetch = false; long jr0 = 0;
-        for (int rep = 0, reps = jitArm ? 3 : 1; rep < reps; rep++)
+        for (int rep = 0; rep < reps; rep++)
         {
         if (rep > 0) { foreach (var (a, _) in t.Init.Ram) cpu.Mem[a] = 0; foreach (var (a, _) in t.Fina.Ram) cpu.Mem[a] = 0; }
         cpu.Reset();   // (also tells the block compiler that memory was written from outside: a block of the last test at this address compares its bytes)
