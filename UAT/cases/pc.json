@@ -247,7 +247,41 @@
                                      "backend":  "x64",
                                      "x64Native":  "False"
                                  }
+                  },
+                  {
+                      "id":  "pc-freedos-x64-c16",
+                      "description":  "The same boot with X86_BACKEND=x64 and X86_X64C16=1 (native 16-bit code regions, default off): FreeDOS\u0027s real-mode code runs as native x64 code (x64Native True). The picture and the state must equal the IL case\u0027s.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-freedos",
+                                   "pc-c16"
+                               ],
+                      "rom":  "{freedos}/FD14LITE.img",
+                      "args":  [
+                                   "--hdd",
+                                   "{rom}",
+                                   "--rtc",
+                                   "1999-01-01T12:00:00"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_X64C16":  "1"
+                              },
+                      "frames":  600,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  600,
+                                     "frameBufferHash":  "300DD74B7F4D0BC9",
+                                     "allFramesHash":  "A74E60A51B009EC6",
+                                     "stateSha256":  "151B1266AB29A0F8",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
                   }
               ],
-    "goldenGeneratedUtc":  "2026-12-22T08:28:46Z"
+    "goldenGeneratedUtc":  "2026-12-22T09:35:43Z"
 }
