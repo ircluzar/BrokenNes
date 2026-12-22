@@ -1,0 +1,3 @@
+#!/bin/sh
+# sumr.sh PC set : verdict lines of a set on a fleet PC
+timeout 100 python -I C:/BrokenNes-work/x64sprint/ORC2/go.py $1 "Get-Content C:\brokennes\x86\x64s\ORC2\runs\\$2\progress.txt -ErrorAction SilentlyContinue | Select -Last 3; Get-ChildItem C:\brokennes\x86\x64s\ORC2\runs\\$2\*.log | % { \$n = \$_.BaseName; \$v = Select-String -Path \$_ -Pattern '^(MUTANT|CONTROL|PASS|NOT REPRO|FAIL|NOTE: mutant)|LEFT NO TRACE|seen \d+ instructions later|NOTHING was changed|^REAL COMPARE SPACING:' | % { \$l = \$_.Line.Trim(); if (\$l -match 'LEFT NO TRACE') { 'dead' } elseif (\$l.Length -gt ${3:-150}) { \$l.Substring(0,${3:-150}) } else { \$l } }; \$n + ' :: ' + (\$v -join ' | ') }"
