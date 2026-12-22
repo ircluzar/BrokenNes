@@ -37,8 +37,11 @@
 //
 // SWITCHES (all read once; none changes anything unless a caller starts the runtime, which nothing in the core does yet):
 //   X86_X64ARENA=<MB>      arena size, default 64, 1..1024 (rel32 reach and the unwind table's RVAs need it under 2 GB)
-//   X86_X64WX=dual|flip    dual (default): two views, any thread may install code. flip: one view, pages flipped RW <-> RX; code
-//                          may then be installed only on the thread that started the runtime (needs X86_JITSYNC)
+//   X86_X64WX=dual|flip    dual (default): two views, any thread may install code. flip: one view, pages flipped RW <-> RX under
+//                          the arena's gate: a lock that a thread also holds while it runs native code (X64Runtime.EnterGated), so
+//                          no page is flipped under running code and any thread may install (lane CORE VERIFY: before, a write was
+//                          allowed to the thread that STARTED the runtime, which with background compiling is not the thread that
+//                          runs the code: StarCraft died with an access violation and the process hung)
 //   X86_X64DENY=<list>     forms sent back to IL / the interpreter (see X64Rt.Deny); every hit is counted
 //   X86_X64KILL=1          the kill switch by hand: the backend refuses to start, loudly
 //   X86_X64FAIL=<stage>    test only: make the start fail at reserve | commit | map | protect | unwind | probe
@@ -428,7 +431,8 @@ internal sealed unsafe class X64Arena : IDisposable
     private nint _section;
     private readonly long _size;
     private long _top, _committed;
-    private readonly int _owner = Environment.CurrentManagedThreadId;
+    /// <summary>Flip mode only (else null): held by a writer while pages are read+write, and by a thread while it runs code in the arena.</summary>
+    public readonly object? Gate;
     private readonly Dictionary<int, Stack<int>> _free = new();
     private readonly string? _fail;
     private readonly object _lock = new();
@@ -442,7 +446,7 @@ internal sealed unsafe class X64Arena : IDisposable
     public long Live, Allocs, Frees, Reused, Flushes, Flips, Patches;   // (Live: bytes in blocks not freed)
     public bool Contains(nint a) => (ulong)(a - (nint)_rx) < (ulong)_size;
 
-    private X64Arena(long size, X64Wx wx, string? fail) { _size = size; Wx = wx; _fail = fail; }
+    private X64Arena(long size, X64Wx wx, string? fail) { _size = size; Wx = wx; _fail = fail; Gate = wx == X64Wx.Flip ? new object() : null; }
 
     /// <summary>Reserve the arena. Null and <paramref name="why"/> when the system refuses (or the test hook says so): nothing is left behind.</summary>
     public static X64Arena? Create(X64Options o, out string? why)
@@ -510,7 +514,7 @@ internal sealed unsafe class X64Arena : IDisposable
     {
         int n = Round(bytes);
         if (!Contains(at) || (at - (nint)_rx & Class - 1) != 0) throw new ArgumentException("x64 arena: free of an address that is not a block");
-        if (_rw != null || Environment.CurrentManagedThreadId == _owner) Fill(at, n, 0xCC);   // (flip mode, another thread: it cannot write; the block was never run)
+        Fill(at, n, 0xCC);
         lock (_lock)
         {
             if (!_free.TryGetValue(n, out var st)) _free[n] = st = new Stack<int>();
@@ -523,13 +527,12 @@ internal sealed unsafe class X64Arena : IDisposable
         if (_disposed) throw new ObjectDisposedException("x64 arena");
         long off = at - (nint)_rx;
         if (off < 0 || len < 0 || off + len > _committed) throw new ArgumentException("x64 arena: write outside the committed arena");
-        if (_rw == null && Environment.CurrentManagedThreadId != _owner)
-            throw new InvalidOperationException("x64 arena: X86_X64WX=flip installs code only on the thread that started the runtime (use X86_JITSYNC, or the default X86_X64WX=dual)");
     }
     private byte* Open(nint at, int len)
     {
         if (_rw != null) return _rw + (at - (nint)_rx);
-        uint old; if (_fail == "protect" || VirtualProtect((void*)at, (nuint)len, PAGE_READWRITE, &old) == 0) throw new InvalidOperationException($"x64 arena: VirtualProtect to read+write failed ({Err(_fail == "protect")})");
+        Monitor.Enter(Gate!);   // (flip: until Close, no thread runs code in the arena)
+        uint old; if (_fail == "protect" || VirtualProtect((void*)at, (nuint)len, PAGE_READWRITE, &old) == 0) { Monitor.Exit(Gate!); throw new InvalidOperationException($"x64 arena: VirtualProtect to read+write failed ({Err(_fail == "protect")})"); }
         Flips++;
         return (byte*)at;
     }
@@ -537,7 +540,9 @@ internal sealed unsafe class X64Arena : IDisposable
     {
         if (_rw == null)
         {
-            uint old; if (VirtualProtect((void*)at, (nuint)len, PAGE_EXECUTE_READ, &old) == 0) throw new InvalidOperationException($"x64 arena: VirtualProtect back to read+execute failed (error {Marshal.GetLastPInvokeError()})");
+            try { uint old; if (VirtualProtect((void*)at, (nuint)len, PAGE_EXECUTE_READ, &old) == 0) throw new InvalidOperationException($"x64 arena: VirtualProtect back to read+execute failed (error {Marshal.GetLastPInvokeError()})"); FlushInstructionCache(GetCurrentProcess(), (void*)at, (nuint)len); Flushes++; }
+            finally { Monitor.Exit(Gate!); }
+            return;
         }
         FlushInstructionCache(GetCurrentProcess(), (void*)at, (nuint)len); Flushes++;
     }
@@ -762,7 +767,7 @@ internal sealed unsafe class X64Runtime : IDisposable
         Runs++;
         for (;;)
         {
-            int code = _enter(state, (byte*)entry, &r);
+            int code = Gated ? EnterGated(state, entry, &r) : _enter(state, (byte*)entry, &r);
             if ((uint)code <= TerminalMax) { r.Code = code; rec = r; return code; }
             entry = Serve(code, owner, state, &r);
             if (entry == 0) { rec = r; return r.Code; }
@@ -775,6 +780,9 @@ internal sealed unsafe class X64Runtime : IDisposable
     /// be bounded by the step budget and call nothing managed).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public int Enter(byte* state, nint entry, X64ExitRec* rec) => _enter(state, (byte*)entry, rec);
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public int EnterFast(byte* state, nint entry, X64ExitRec* rec) => _enterFast(state, (byte*)entry, rec);
+    /// <summary>X86_X64WX=flip: every entry must be EnterGated (the arena's gate is held while the code runs, so no installer flips a page under it).</summary>
+    public bool Gated => Arena.Gate != null;
+    [MethodImpl(MethodImplOptions.NoInlining)] public int EnterGated(byte* state, nint entry, X64ExitRec* rec) { lock (Arena.Gate!) return _enter(state, (byte*)entry, rec); }
 
     /// <summary>The same without the switch to preemptive mode (cheaper per entry: no transition frame). The block then runs with garbage
     /// collection held off, so it must be SHORT (bounded by the step budget) and must not call back into managed code (no
@@ -785,7 +793,7 @@ internal sealed unsafe class X64Runtime : IDisposable
         Runs++;
         for (;;)
         {
-            int code = _enterFast(state, (byte*)entry, &r);
+            int code = Gated ? EnterGated(state, entry, &r) : _enterFast(state, (byte*)entry, &r);
             if ((uint)code <= TerminalMax) { r.Code = code; rec = r; return code; }
             entry = Serve(code, owner, state, &r);
             if (entry == 0) { rec = r; return r.Code; }
@@ -1081,8 +1089,10 @@ public sealed partial class I386
             Check(threw, "a write outside the arena is refused");
             if (wx == X64Wx.Flip)
             {
-                Exception? ex = null; var t = new Thread(() => { try { a.Write(p2, new byte[] { 1 }); } catch (Exception e) { ex = e; } }); t.Start(); t.Join();
-                Check(ex is InvalidOperationException, "flip mode refuses a write from another thread");
+                Exception? ex = null; var t = new Thread(() => { try { a.Write(p2, new byte[] { 0x90 }); } catch (Exception e) { ex = e; } }); t.Start(); t.Join();
+                Check(ex == null && *(byte*)p2 == 0x90 && X64Arena.ProtectOf(p2) == 0x20, "flip mode takes a write from another thread (under the gate) and the page is read+execute again");
+                bool free = Monitor.TryEnter(a.Gate!); if (free) Monitor.Exit(a.Gate!);
+                Check(free, "the gate is free after the write");
             }
             else
             {
@@ -1584,18 +1594,24 @@ public sealed partial class I386
             all = blocks.Count == 2400 && blocks.Select(b => b.Native).Distinct().Count() == 2400;
             foreach (var b in blocks) { *st = 0; all &= be.Run(null!, b, 5) == OK && *st == N - 5; }
             Check(okThreads == 8 && all, "8 threads compiled 2400 blocks at once: all distinct, all run");
-            // 7. X86_X64WX=flip: a worker thread cannot install (pages would flip under running code): declined as Error, loudly, counted
+            // 7. X86_X64WX=flip: any thread installs, under the arena's gate, which the running thread holds while it is in native code (lane CORE
+            //    VERIFY: the old rule 'only the thread that started the runtime' crashed StarCraft with background compiling)
             {
                 using var frt = Rt(X64Wx.Flip, bytes: 1 << 20);
                 var fb = new X64Backend(frt); fb.Register(TestKind, c => { c.A.Nop(); return true; });
-                bool onOwner = fb.Compile(null!, rn, out var fo, out _, out _, out _), onWorker = true; JitDecline fw = JitDecline.None;
-                long fLive = frt.Arena.Live;
-                long e0 = X64Rt.Counted("install-error"); var err0 = Console.Error; var sw = new StringWriter(); Console.SetError(sw);
-                var wt = new Thread(() => onWorker = fb.Compile(null!, rn, out _, out fw, out _, out _)); wt.Start(); wt.Join();
-                Console.SetError(err0);
-                Check(onOwner && fb.Run(null!, fo, 0) == OK, "flip mode: the owner thread compiles and runs");
-                Check(!onWorker && fw == JitDecline.Error && X64Rt.Counted("install-error") == e0 + 1 && sw.ToString().Contains("X86_JITSYNC"), $"flip mode: a worker thread's Compile is declined (Error), counted and explained: {sw.ToString().Trim()}");
-                Check(frt.Arena.Live == fLive, "and leaves nothing behind in the arena");
+                bool onOwner = fb.Compile(null!, rn, out var fo, out _, out _, out _), onWorker = false; JitDecline fw = JitDecline.None; JitBlockCode wo = default;
+                var wt = new Thread(() => onWorker = fb.Compile(null!, rn, out wo, out fw, out _, out _)); wt.Start(); wt.Join();
+                Check(onOwner && fb.Run(null!, fo, 0) == OK, "flip mode: the starting thread compiles and runs");
+                Check(onWorker && fw == JitDecline.None && fb.Run(null!, wo, 0) == OK, $"flip mode: a worker thread's Compile installs too (under the gate), and its block runs ({fw})");
+                // a worker installs and releases blocks as fast as it can while this thread runs one: no page is flipped under running code
+                bool stop = false; long made = 0, failed = 0;
+                var churn = new Thread(() => { while (!Volatile.Read(ref stop)) { if (fb.Compile(null!, rn, out var x, out _, out _, out _)) { made++; fb.Release(null!, in x); } else failed++; } }) { IsBackground = true };
+                churn.Start();
+                long ran = 0, badRun = 0; var fsw = System.Diagnostics.Stopwatch.StartNew();
+                try { while (fsw.ElapsedMilliseconds < 400) { if (fb.Run(null!, fo, 0) != OK) badRun++; ran++; } }
+                finally { Volatile.Write(ref stop, true); churn.Join(); }
+                Check(badRun == 0 && ran > 100 && made > 10 && failed == 0, $"flip mode: {ran} runs while a worker made and released {made} blocks ({failed} failed, {badRun} wrong exits)");
+                Check(X64Arena.ProtectOf(fo.Native) == 0x20, "and the code page is read+execute at the end");
             }
             // 8. the arena fills up: ArenaFull, not an exception
             var held = new List<JitBlockCode>(); JitDecline last = JitDecline.None;
@@ -1661,9 +1677,9 @@ public sealed partial class I386
                 new(() => { while (!_gcStop) { GC.Collect(0, GCCollectionMode.Forced, false); Interlocked.Increment(ref collections); Thread.Sleep(0); } }),
             };
             for (int t = 0; t < 2; t++) threads.Add(new(() => { var keep = new object[256]; var r = new Random(t); while (!_gcStop) { keep[r.Next(256)] = new byte[r.Next(16, 20000)]; Interlocked.Increment(ref churned); } }));
-            // (dual only) a thread that installs and frees blocks in the arena while the others run code in it
+            // a thread that installs and frees blocks in the arena while the main thread runs code in it (flip: through the arena's gate)
             long installs = 0;
-            if (wx == X64Wx.Dual) threads.Add(new(() => { while (!_gcStop) { var x = new X64Asm(); for (int i = 0; i < 50; i++) x.Nop(4); x.MovRI(4, X64Map.ExitCode, 1); x.JmpTo(rt.ExitStub); nint at = rt.Install(x, out _); if (at != 0) { rt.Free(at, x.Length); installs++; } } }));
+            threads.Add(new(() => { while (!_gcStop) { var x = new X64Asm(); for (int i = 0; i < 50; i++) x.Nop(4); x.MovRI(4, X64Map.ExitCode, 1); x.JmpTo(rt.ExitStub); nint at = rt.Install(x, out _); if (at != 0) { rt.Free(at, x.Length); installs++; } } }));
             foreach (var t in threads) { t.IsBackground = true; t.Start(); }   // (background: a check that throws must not leave the process hanging on them)
             long nA = 0, nB = 0, nC = 0, bad = 0; var sw = System.Diagnostics.Stopwatch.StartNew(); _svc = 0;
             try
@@ -1692,7 +1708,7 @@ public sealed partial class I386
             Check((long*)Unsafe.AsPointer(ref pinned[0]) == st, "the pinned state block did not move");
             int g2 = GC.CollectionCount(2) - gen2Before, g0 = GC.CollectionCount(0) - gen0Before;
             Check(g2 >= 10, $"forced collections really ran meanwhile ({g2} gen2, {g0} gen0)");
-            _note = $" ({seconds:0.#} s: {nA + nB + nC} native runs, {g2} gen2 + {g0} gen0 collections, {_cbCalls} helper calls, {churned} churn allocations{(wx == X64Wx.Dual ? $", {installs} concurrent installs" : "")})";
+            _note = $" ({seconds:0.#} s: {nA + nB + nC} native runs, {g2} gen2 + {g0} gen0 collections, {_cbCalls} helper calls, {churned} churn allocations, {installs} concurrent installs)";
             GC.KeepAlive(noise); NativeMemory.Free(nat);
         }
         private static readonly int[] rngSizes = { 24, 100, 4000, 64, 9000, 300 };
