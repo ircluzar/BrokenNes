@@ -53,6 +53,14 @@ public sealed unsafe partial class I386
     /// [6] block entries published, [7] steps resumed in the block, [8] leaves / steps re-dispatched inside Run.</summary>
     public static long[] LinkStats() => X64Backend.LinkStatsNow();
 
+    /// <summary>Lane S4-link, for --x86link bench: ns of one round trip through the entry stub and the exit stub with a block that
+    /// leaves at once (EnterFast, and Enter with the GC transition), measured over <paramref name="n"/> entries.</summary>
+    public static string LinkStubBench(int n)
+    {
+        var be = BackendX64();
+        return be == null ? "the x64 back end is not available" : be.LinkStubBenchRun(n);
+    }
+
     /// <summary>Lane S4-link: this CPU's link state (X64Backend.LinkCpu), made at the first use.</summary>
     private object? _linkCpu;
 
@@ -60,12 +68,36 @@ public sealed unsafe partial class I386
     {
         internal static long[] LinkStatsNow() => new[] { RunEntries, RunLeaves, RunSteps, RunHelpers, FlowCnt[6], FlowCnt[7], FlowChainPublished, LinkN[LnStepFall], LinkN[LnRunSame] + LinkN[LnRunCross] + LinkN[LnStepRun] };
 
+        internal string LinkStubBenchRun(int n)
+        {
+            var rt = _rt; if (rt == null) return "no native runtime";
+            var a = new X64Asm(); a.MovRI(4, X64Map.ExitCode, 1); a.JmpTo(rt.ExitStub);
+            nint at = rt.Install(a, out string? err); if (at == 0) return "install failed: " + err;
+            byte* h = (byte*)NativeMemory.AllocZeroed(HotState.Size);
+            X64ExitRec rec = default; long sum = 0;
+            for (int i = 0; i < 200000; i++) { sum += rt.EnterFast(h, at, &rec); sum += rt.Enter(h, at, &rec); }
+            double best = double.MaxValue, bestGc = double.MaxValue;
+            for (int r = 0; r < 5; r++)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < n; i++) sum += rt.EnterFast(h, at, &rec);
+                long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < n; i++) sum += rt.Enter(h, at, &rec);
+                long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                best = Math.Min(best, (t1 - t0) * 1e9 / System.Diagnostics.Stopwatch.Frequency / n); bestGc = Math.Min(bestGc, (t2 - t1) * 1e9 / System.Diagnostics.Stopwatch.Frequency / n);
+            }
+            NativeMemory.Free(h); rt.Free(at, a.Length);
+            return $"stub round trip (entry stub + a block that leaves at once + exit stub): EnterFast {best:F2} ns, Enter (GC transition) {bestGc:F2} ns ({n} entries, best of 5; check {sum})";
+        }
+
         /// <summary>The switches (a class of its own: read at first use, after X64Backend's own static fields, FlowChain among them).</summary>
         internal static class LinkCfg
         {
             internal static readonly string Env = Environment.GetEnvironmentVariable("X86_X64LINK") ?? "";
             private static bool Has(string n) => Env.Length > 0 && (Env == "all" || ("," + Env + ",").Contains("," + n + ","));
             internal static readonly string Mut = Environment.GetEnvironmentVariable("X86_X64LINKMUT") ?? "";
+            /// <summary>The planted mutants as constants (a string compare per test would cost more than the test).</summary>
+            internal static readonly bool MRunBud = Mut == "run-bud", MRunGen = Mut == "run-gen", MRunKey = Mut == "run-key", MRunSpec = Mut == "run-spec", MRunTag = Mut == "run-tag", MStepBud = Mut == "step-bud", MStepCode = Mut == "step-code", MStepMode = Mut == "step-mode", MStepPage = Mut == "step-page", MStepSpec = Mut == "step-spec";
             internal static readonly bool Step = Has("step");
             internal static readonly bool Run = Has("run") && RunOk();
             internal static readonly bool Any = Say();
@@ -151,7 +183,6 @@ public sealed unsafe partial class I386
         /// </summary>
         private static bool LinkFind(I386 cpu, byte* h, LinkCpu lc, FlowCpu fc, ref BlockInfo? bi, ref uint ipd, uint nextIp, ref nint at, bool afterStep)
         {
-            string mut = LinkCfg.Mut;
             if (nextIp > 0xfffffff0u) { LinkN[LnRunTop]++; return false; }                // (Exec1's LimNear: never a block from there)
             uint la = cpu.SegBase[SEG_CS] + nextIp, pa; bool cross = false, pg = (cpu.Cr0 & CR0_PG) != 0;
             if (((ulong)la ^ cpu._ifLaddr) < 4096 - 16) pa = cpu._ifXaddr ^ la;           // the fetch page is cached for it: Step1's fast path
@@ -159,17 +190,17 @@ public sealed unsafe partial class I386
             {   // another page: lane Flow's level 2 (FlowCross): the read tag of this CPL holds the target's linear page
                 if (!FlowCross || !pg) { LinkN[LnRunNoCross]++; return false; }
                 uint lp = la >> 12; int ix = TlbIdx(lp);
-                if ((cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0))[ix] != lp && mut != "run-tag") { LinkN[LnRunTag]++; return false; }
+                if ((cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0))[ix] != lp && !LinkCfg.MRunTag) { LinkN[LnRunTag]++; return false; }
                 pa = cpu._tlbXaddr[ix] ^ la; cross = true;
             }
             int idx = FlowHash(pa);
             byte* e = fc.Tab + idx * 32;
             ulong key = *(ulong*)e;
-            if ((uint)key != pa || *(nint*)(e + 16) == 0 || ((key >> 32 & 1) != 0) != pg && mut != "run-key") { LinkN[LnRunNoEntry]++; return false; }
-            if (*(ulong*)(e + 8) != cpu._gwGen && mut != "run-gen") { LinkN[LnRunGen]++; return false; }
+            if ((uint)key != pa || *(nint*)(e + 16) == 0 || ((key >> 32 & 1) != 0) != pg && !LinkCfg.MRunKey) { LinkN[LnRunNoEntry]++; return false; }
+            if (*(ulong*)(e + 8) != cpu._gwGen && !LinkCfg.MRunGen) { LinkN[LnRunGen]++; return false; }
             var b2 = fc.Infos[idx];
             if (b2 == null) { LinkN[LnRunNoEntry]++; return false; }
-            if (mut != "run-spec" && !LinkSpecOk(cpu, lc, b2.Spec, (int)(key >> 33))) { LinkN[afterStep ? LnStepSpec : LnRunSpec]++; return false; }
+            if (!LinkCfg.MRunSpec && !LinkSpecOk(cpu, lc, b2.Spec, (int)(key >> 33))) { LinkN[afterStep ? LnStepSpec : LnRunSpec]++; return false; }
             bi = b2; cpu._jitCur = fc.Codes[idx];
             ipd = nextIp - *(uint*)(e + 24); *(uint*)(h + XIpD) = ipd;
             *(nint*)(h + XBlk) = (nint)e; fc.LastP = (nint)e;                             // (lane Flow's FlowChainExit: "the block the last exit came from")
@@ -185,7 +216,7 @@ public sealed unsafe partial class I386
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool LinkLeave(I386 cpu, byte* h, ref BlockInfo? bi, ref uint ipd, uint nextIp, ref nint at)
         {
-            if (*(int*)(h + XSteps) <= 0 && LinkCfg.Mut != "run-bud") { LinkN[LnRunBud]++; return false; }   // (Exec1's loop ends)
+            if (*(int*)(h + XSteps) <= 0 && !LinkCfg.MRunBud) { LinkN[LnRunBud]++; return false; }   // (Exec1's loop ends)
             if (*(nint*)(h + XChain) == 0) { LinkN[LnRunOff]++; return false; }                              // (the run's CS limit is under 4 GB, or no table yet)
             var lc = LinkOf(cpu);
             var fc = lc.Fc ?? LinkFc(lc, h);
@@ -196,20 +227,20 @@ public sealed unsafe partial class I386
         /// <paramref name="k"/> of the block. True: go on natively at <paramref name="at"/> (see the file header).</summary>
         internal static bool LinkAfterStep(I386 cpu, byte* h, ref BlockInfo? bi0, int k, ref uint ipd, ref nint at)
         {
-            var bi = bi0!; string mut = LinkCfg.Mut;
+            var bi = bi0!;
             int st = cpu._steps - 1;                                                       // (as the IL after its out-of-line call: JSteps - 1)
-            if (st <= 0 && mut != "step-bud") { LinkN[LnStepBud]++; return false; }
-            if ((cpu.Code16 || ((cpu.Cr0 & CR0_PG) != 0) != bi.R.Pg) && mut != "step-mode") { LinkN[LnStepMode]++; return false; }
+            if (st <= 0 && !LinkCfg.MStepBud) { LinkN[LnStepBud]++; return false; }
+            if ((cpu.Code16 || ((cpu.Cr0 & CR0_PG) != 0) != bi.R.Pg) && !LinkCfg.MStepMode) { LinkN[LnStepMode]++; return false; }
             uint next = cpu.NextIp, la = cpu.SegBase[SEG_CS] + next;
             var lc = LinkOf(cpu);
             bool go = false;
             if (next == ipd + bi.NextRel[k] && k + 1 < bi.Entry.Length && bi.IpRel[k + 1] == bi.NextRel[k])
             {   // the block's own next instruction: Step1's fast fetch path must reach exactly its physical address
                 bool page = ((ulong)la ^ cpu._ifLaddr) < 4096 - 16 && !cpu.LimNear(next) && !cpu.LimPage(next, la) && (cpu._ifXaddr ^ la) == bi.R.Pas[k + 1];
-                if (!page && mut != "step-page") { LinkN[LnStepPage]++; return false; }
-                if (mut != "step-code" && !cpu.JCodeSame()) { LinkN[LnStepCode]++; return false; }
+                if (!page && !LinkCfg.MStepPage) { LinkN[LnStepPage]++; return false; }
+                if (!LinkCfg.MStepCode && !cpu.JCodeSame()) { LinkN[LnStepCode]++; return false; }
                 cpu._c16 = false; cpu._spm = cpu.SpMask;                                   // (as Step1 at its start, and JStill)
-                if (mut != "step-spec" && !LinkSpecOk(cpu, lc, bi.Spec, LinkSpecId(lc, bi.Spec))) { LinkN[LnStepSpec]++; return false; }
+                if (!LinkCfg.MStepSpec && !LinkSpecOk(cpu, lc, bi.Spec, LinkSpecId(lc, bi.Spec))) { LinkN[LnStepSpec]++; return false; }
                 at = bi.Native + bi.Entry[k + 1];
                 cpu._seqArm = false;
                 LinkN[LnStepFall]++;

@@ -166,6 +166,7 @@ internal static class X86LinkCli
         string? only = X86Arms.Arg(args, "--only");
         int calls = int.Parse(X86Arms.Arg(args, "--calls") ?? "400"), reps = int.Parse(X86Arms.Arg(args, "--reps") ?? "5");
         Console.WriteLine($"x86link bench gen {LinkGen} arm {arms[0]} calls {calls} x Step(100000), best of {reps}; env: " + string.Join(" ", new[] { "X86_X64CHAIN", "X86_X64LINK", "X86_X64COUNT", "X86_X64DENY" }.Select(k => k + "=" + (Environment.GetEnvironmentVariable(k) ?? "-"))));
+        if (arms[0] == "x64" && (only == null || only.Split(',').Contains("stub"))) Console.WriteLine("bench stub    " + I386.LinkStubBench(20000000));
         foreach (var (name, what) in BenchNames)
         {
             if (only != null && !only.Split(',').Contains(name)) continue;
