@@ -96,6 +96,8 @@ public sealed unsafe partial class I386
         /// <summary>The lane's lines in the run report (after the core's own).</summary>
         private static void StrHook()
         {
+            return;   // TRIAL join: the core's constructor prints StrSummary (see X64Backend.Core.cs)
+#pragma warning disable CS0162
             if (Interlocked.Exchange(ref _strHooked, 1) != 0) return;
             var prev = X64Rt.Extra;
             X64Rt.Extra = () => (prev != null ? prev() + "\n" : "") + StrSummary();

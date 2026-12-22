@@ -307,7 +307,10 @@ public sealed unsafe partial class I386
         {
             _rt = rt;
             RegisterAlu(); RegisterAlu2(); RegisterMem(); RegisterStr(); RegisterFlow(); RegisterFpu();
-            X64Rt.Extra = FormSummary;
+            // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
+            // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
+            Func<string> core = FormSummary;
+            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary();
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file
