@@ -1,0 +1,2 @@
+w98shots|--x86boot --machine WIN98-P166 --hdd {D}\gate\hd_ipx.img --mac 2 --frames 8700 --framelog {O}\{T}.fl --frameshots {O}\w98shots --frameshotlist 1600,2000,2800,4300,4400,8500,8600|
+fdshots|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --frames 4500 --framelog {O}\{T}.fl --frameshots {O}\fdshots --frameshotlist 100,300,600,900,1200,2000,4499|X86_NONIC=1

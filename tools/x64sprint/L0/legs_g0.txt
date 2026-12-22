@@ -1,0 +1,21 @@
+gf256_jit|--x86boot --machine WIN98-P166 --video geforce --apu SB16_D072 --hdd {D}\geforce\q2.img --cd {D}\geforce\quake2.cue --loadstate {L}\gf256_q2_timedemo.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|
+q2fx_jit|--x86boot --machine WIN98-P3-866 --video fx5200 --mem 256 --apu SB16_D072 --hdd {D}\gametest\base.img --hdd2 {D}\gametest\quake2.n98d --loadstate {D}\gametest\q2_demostart.bin --frames 150 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+voodoo_jit|--x86boot --machine WIN98-P166-VOODOO --hdd {L}\voodoo_hd_q2.img --cd {D}\geforce\quake2.cue --loadstate {L}\voodoo_st_q16.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_p166_jit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_p166_f4500.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_386_jit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_386_s30000.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_486dx2_jit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_486dx2_s9000.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_486dx4_jit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_486dx4_s6000.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_p2_jit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_p2_s701.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+qdos_p3_jit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_p3_s301.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
+gf256_census|--x86boot --machine WIN98-P166 --video geforce --apu SB16_D072 --hdd {D}\geforce\q2.img --cd {D}\geforce\quake2.cue --loadstate {L}\gf256_q2_timedemo.bin --frames 2000 --framelog {O}\{T}.fl|X86_JITCENSUS=1;X86_JITSYNC=1
+qdos_p166_nojit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_p166_f4500.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1;X86_NOJIT=1
+qdos_386_nojit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_386_s30000.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1;X86_NOJIT=1
+qdos_486dx2_nojit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_486dx2_s9000.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1;X86_NOJIT=1
+qdos_486dx4_nojit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_486dx4_s6000.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1;X86_NOJIT=1
+qdos_p2_nojit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_p2_s701.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1;X86_NOJIT=1
+qdos_p3_nojit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {L}\qdos_p3_s301.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1;X86_NOJIT=1
+voodoo_nojit|--x86boot --machine WIN98-P166-VOODOO --hdd {L}\voodoo_hd_q2.img --cd {D}\geforce\quake2.cue --loadstate {L}\voodoo_st_q16.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1;X86_NOJIT=1
+gf256_nojit|--x86boot --machine WIN98-P166 --video geforce --apu SB16_D072 --hdd {D}\geforce\q2.img --cd {D}\geforce\quake2.cue --loadstate {L}\gf256_q2_timedemo.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NOJIT=1
+q2fx_nojit|--x86boot --machine WIN98-P3-866 --video fx5200 --mem 256 --apu SB16_D072 --hdd {D}\gametest\base.img --hdd2 {D}\gametest\quake2.n98d --loadstate {D}\gametest\q2_demostart.bin --frames 150 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1;X86_NOJIT=1
+gf256_jit_b|--x86boot --machine WIN98-P166 --video geforce --apu SB16_D072 --hdd {D}\geforce\q2.img --cd {D}\geforce\quake2.cue --loadstate {L}\gf256_q2_timedemo.bin --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav|
+q2fx_jit_b|--x86boot --machine WIN98-P3-866 --video fx5200 --mem 256 --apu SB16_D072 --hdd {D}\gametest\base.img --hdd2 {D}\gametest\quake2.n98d --loadstate {D}\gametest\q2_demostart.bin --frames 150 --framelog {O}\{T}.fl --wav {O}\{T}.wav|X86_NONIC=1
