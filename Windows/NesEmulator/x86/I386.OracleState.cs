@@ -26,7 +26,7 @@ public sealed unsafe partial class I386
     public static readonly string[] OracleRules =
     {
         "R1 EFLAGS: compared with the lazy flags folded in (PeekFlags, which changes nothing) and masked with the model's FlagsMask; the raw lazy-flag fields (CcOp, CcDst, CcDst2, CcSrc1, CcSrc2, CcMask and the stored Flags word) are NOT compared: two arms may keep the same flags lazy in different ways",
-        "R2 x87 double cache (_fd / _fdM / _fdE): NOT compared: it is derived from the 80-bit registers (keyed by their value), never saved",
+        "R2 x87 double cache (_fd / _fdM / _fdE): the cache itself is NOT compared: it is derived from the 80-bit registers (keyed by their value), never saved, and two arms may fill it at different moments. Compared instead: FDCBAD, the mask of physical registers whose cache entry is keyed by the value the register holds NOW but holds another double than that value converts to (must be 0 on both machines)",
         "R3 TLB, fetch-page cache, code marks, page generations, compiled blocks, visit counters: NOT compared: rebuilt, never saved (not machine state)",
         "R4 save state bytes: the CPU's fixed block is compared with the 28 bytes of rule R1 masked; RAM and the model block through their own hashes; every byte after the CPU block (all devices, the disks' changed sectors) raw",
     };
@@ -43,7 +43,7 @@ public sealed unsafe partial class I386
         if (_legacy) s.Add("model block: none (legacy CPU model: no CR4 / FPU / MSR state exists)");
         else
         {
-            s.Add("x87: the 8 physical registers as bit patterns (64-bit significand + 16-bit sign/exponent), TOP, the empty mask and the forced-valid mask (the raw tags), the tag word as FSTENV gives it, control word, status word (with TOP folded in), last instruction / operand pointers and opcode (FIP FCS FDP FDS FOP)");
+            s.Add("x87: FDCBAD (rule R2), the 8 physical registers as bit patterns (64-bit significand + 16-bit sign/exponent), TOP, the empty mask and the forced-valid mask (the raw tags), the tag word as FSTENV gives it, control word, status word (with TOP folded in), last instruction / operand pointers and opcode (FIP FCS FDP FDS FOP)");
             s.Add("MMX: MM0-MM7 are the x87 significands (listed above; their exponent word FFFF is compared too)");
             s.Add("MSR: TSC offset, CESR, CTR0, CTR1" + (_has686 ? ", SYSENTER_CS / ESP / EIP, 28 MTRR, PerfEvtSel0/1, PerfCtr0/1, BIOS_SIGN" : " (no P6 MSRs on this model)"));
             s.Add(_hasSse ? "SSE: XMM0-XMM7 (two 64-bit halves each), MXCSR" : "SSE: none on this model");
@@ -73,6 +73,7 @@ public sealed unsafe partial class I386
         l.Add(("FTOP", (ulong)(uint)_ftop)); l.Add(("FEMPTY", (ulong)(uint)_fempty)); l.Add(("FTAGVALID", (ulong)(uint)_ftagValid)); l.Add(("FTW", FTagWord()));
         l.Add(("FCW", _fcw)); l.Add(("FSW", (_fsw & ~0x3800u) | (uint)((_ftop & 7) << 11))); l.Add(("FSWRAW", _fsw));
         l.Add(("FIP", _fip)); l.Add(("FCS", _fcs)); l.Add(("FDP", _fdp)); l.Add(("FDS", _fds)); l.Add(("FOP", _fop));
+        l.Add(("FDCBAD", OracleFdcBad()));
         if (_has686)
         {
             l.Add(("MSR.SYSENTER_CS", _sysCs)); l.Add(("MSR.SYSENTER_ESP", _sysEsp)); l.Add(("MSR.SYSENTER_EIP", _sysEip));
@@ -88,6 +89,19 @@ public sealed unsafe partial class I386
         l.Add(("MODEL", ArmHash(ArmModelBytes(), 0, -1, 14695981039346656037UL)));
         return l;
     }
+
+    /// <summary>Rule R2: the physical x87 registers whose double-cache entry is LIVE (keyed by the 80-bit value the register holds now, so the
+    /// next St() returns it) and WRONG (not the double that value converts to). 0 on a sound machine, whenever the cache was filled. Reads only.</summary>
+    public uint OracleFdcBad()
+    {
+        uint bad = 0;
+        for (int p = 0; p < 8; p++)
+            if (_fdM[p] == _fm[p] && _fdE[p] == _fe[p] && BitConverter.DoubleToInt64Bits(_fd[p]) != BitConverter.DoubleToInt64Bits(ExtToDouble(_fm[p], _fe[p]))) bad |= 1u << p;
+        return bad;
+    }
+
+    /// <summary>The legacy CPU model (no FPU / CR4 / MSR state).</summary>
+    public bool OracleLegacy => _legacy;
 
     /// <summary>Length of the model block in a save state (0 on the legacy model).</summary>
     public int OracleModelLen => ArmModelBytes().Length;
@@ -119,6 +133,8 @@ public sealed unsafe partial class I386
         public uint BlockStart; public uint[] BlockAddrs = Array.Empty<uint>(); public bool BlockNative, BlockC16;
         public long RunAtFire, EntryCycle, ExitCycle, FirstEntryCycle; public uint EntryIp, ExitIp;
         public string What = "";
+        public Action<I386>? RpAct;          // the edit of the kinds added by the fix pass, replayed as made
+        public int FpBit = 40;               // x87any: the significand bit of ST(0) that is flipped (40 = one float ulp, 11 = one double ulp)
         public int Wrapped; public long RunsSeen; public int Fires;
         internal object? Target;
         internal readonly List<object> Wraps = new();
@@ -127,9 +143,13 @@ public sealed unsafe partial class I386
         public bool InBlock(uint pa) => Array.IndexOf(BlockAddrs, pa) >= 0;
     }
 
+    /// <summary>The planted errors made inside a compiled block's run (the tool's list of kinds).</summary>
+    public static readonly string[] OracleBlockMutants = { "alu", "flag", "x87", "store", "x87any", "x87exp", "x87cw", "x87top", "x87tag", "x87dc", "mmx", "segld", "segov", "seglim" };
+    public static bool OracleX87Kind(string k) => k is "x87" or "x87any" or "x87exp" or "x87cw" or "x87top" or "x87tag" or "x87dc";
+
     private sealed class OracleWrap
     {
-        public I386 Cpu = null!; public OracleMut Mut = null!; public object Code = null!; public Delegate Real = null!; public nint RealFp; public long Runs; public bool X87;
+        public I386 Cpu = null!; public OracleMut Mut = null!; public object Code = null!; public Delegate Real = null!; public nint RealFp; public long Runs; public bool X87, Mmx;
         public JitFn Fn = null!;
         public int Run(I386 c, int k)
         {
@@ -142,13 +162,17 @@ public sealed unsafe partial class I386
                 if (mut.Target == null && Runs >= mut.N && r0 == OK && c.OracleImmAt(jc, ea)) { c.OracleMutPick(mut, this); mut.EditInstr = ea; mut.EditAddr = ea + 1; mut.EditXor = 0x10; mut.EditReady = true; mut.RunAtFire = Runs; }
                 return r0;
             }
-            if (mut.Kind == "x87" && !X87) return real(c, k);
+            bool fk = OracleX87Kind(mut.Kind);
+            if (fk && !X87) return real(c, k);
+            if (mut.Kind == "mmx" && !Mmx) return real(c, k);
             long cy0 = c.Cycle; uint ip0 = c.Ip;
             // (the snapshot is on the stack: a block's run nests the runs of the blocks it links to, this block's own included)
             uint* _r = stackalloc uint[8]; ulong* _f = stackalloc ulong[8];
             for (int i = 0; i < 8; i++) _r[i] = c.R[i];
             int ftop = c._ftop, fempty = c._fempty; uint fsw = c._fsw;
-            if (mut.Kind == "x87") for (int i = 0; i < 8; i++) _f[i] = c._fm[i] ^ c._fe[i];
+            if (fk || mut.Kind == "mmx") for (int i = 0; i < 8; i++) _f[i] = c._fm[i] ^ c._fe[i];
+            uint* _sb = stackalloc uint[8]; uint* _ss = stackalloc uint[8]; for (int i = 0; i < 8; i++) { _sb[i] = c.SegBase[i]; _ss[i] = c.SegSel[i]; }
+            uint fcw0 = c._fcw;
             int rc = real(c, k);
             Runs++; mut.RunsSeen++;
             if (mut.Fired || rc != OK || c.Cycle == cy0) return rc;   // (Fired: a block this run linked to has just made the error: once is once)
@@ -182,6 +206,50 @@ public sealed unsafe partial class I386
                     // next instruction is an x87 one, so ST(0) is read again)
                     uint npa = c.OraclePhys(c.SegBase[SEG_CS] + c.NextIp); bool nx87 = npa != 0xffffffffu && c.Mem[npa] >= 0xd8 && c.Mem[npa] <= 0xdf;
                     if (ch && nx87 && ((c._fempty >> p) & 1) == 0 && (c._fe[p] & 0x7fff) != 0x7fff && c._fm[p] != 0) { c._fm[p] ^= 1UL << 52; mut.RpFp = p; what = $"x87 ST(0) (physical register {p}; the x87 state was changed by this run of the block, the next instruction at EIP {c.NextIp:X8} is an x87 one) left with significand bit 52 flipped: {c._fe[p]:X4}:{c._fm[p]:X16}"; }
+                    break;
+                }
+                case "x87any": case "x87exp": case "x87cw": case "x87top": case "x87tag": case "x87dc":
+                {   // (fix pass, after review REV-ORC2) made where this run of a block with x87 opcodes changed the x87 state. x87any has NO
+                    // condition on the next instruction (the old x87 kind is never made where no run of an x87 block ends before an x87
+                    // instruction: StarCraft) and flips ONE FLOAT ULP by default (bit 40; --x87bit), the size of an emitter's rounding error
+                    bool ch = c._ftop != ftop || c._fempty != fempty || c._fsw != fsw || c._fcw != fcw0;
+                    for (int i = 0; i < 8 && !ch; i++) ch = (c._fm[i] ^ c._fe[i]) != _f[i];
+                    if (!ch) break;
+                    int p = c._ftop & 7; ulong fb = 1UL << (mut.FpBit & 63);
+                    uint npa = c.OraclePhys(c.SegBase[SEG_CS] + c.NextIp); bool nx87 = npa != 0xffffffffu && c.Mem[npa] >= 0xd8 && c.Mem[npa] <= 0xdf;
+                    bool st0 = ((c._fempty >> p) & 1) == 0 && (c._fe[p] & 0x7fff) != 0x7fff && c._fm[p] != 0;
+                    string nxt = $"the next instruction at EIP {c.NextIp:X8} is {(nx87 ? "an x87 one" : "NOT an x87 one")}";
+                    if (mut.Kind == "x87any" && st0) { c._fm[p] ^= fb; mut.RpAct = x => x._fm[p] ^= fb; what = $"x87 ST(0) (physical register {p}; the x87 state was changed by this run of the block; {nxt}) left with significand bit {mut.FpBit & 63} flipped: {c._fe[p]:X4}:{c._fm[p]:X16}"; }
+                    else if (mut.Kind == "x87exp" && st0 && nx87) { c._fe[p] ^= 1; mut.RpAct = x => x._fe[p] ^= 1; what = $"x87 ST(0) (physical register {p}) left with exponent bit 0 flipped: {c._fe[p]:X4}:{c._fm[p]:X16}; {nxt}"; }
+                    else if (mut.Kind == "x87cw" && nx87) { c._fcw ^= 0x400; mut.RpAct = x => x._fcw ^= 0x400; what = $"x87 control word left with rounding-control bit 10 flipped: {c._fcw:X4}; {nxt}"; }
+                    else if (mut.Kind == "x87top" && nx87) { c._ftop = (c._ftop + 1) & 7; mut.RpAct = x => x._ftop = (x._ftop + 1) & 7; what = $"x87 TOP left one too high: {p} -> {c._ftop}; {nxt}"; }
+                    else if (mut.Kind == "x87tag" && st0 && nx87) { c._fempty ^= 1 << p; mut.RpAct = x => x._fempty ^= 1 << p; what = $"x87 ST(0) (physical register {p}) left marked empty: FEMPTY {c._fempty:X2}; {nxt}"; }
+                    else if (mut.Kind == "x87dc" && st0 && c._fdM[p] == c._fm[p] && c._fdE[p] == c._fe[p] && c._fd[p] != 0)
+                    { double was = c._fd[p]; c._fd[p] = was * 1.5; mut.RpAct = x => { if (x._fdM[p] == x._fm[p] && x._fdE[p] == x._fe[p]) x._fd[p] *= 1.5; }; what = $"the double cache of x87 ST(0) (physical register {p}) left wrong with its key kept (rule R2: FDCBAD): {was:R} -> {c._fd[p]:R} for {c._fe[p]:X4}:{c._fm[p]:X16}; {nxt}"; }
+                    break;
+                }
+                case "mmx":
+                {   // an MMX register this run of a block with MMX opcodes wrote: bit 33 flipped
+                    for (int i = 0; i < 8 && what == null; i++)
+                        if ((c._fm[i] ^ c._fe[i]) != _f[i] && c._fe[i] == 0xffff) { int q = i; c._fm[q] ^= 1UL << 33; mut.RpAct = x => x._fm[q] ^= 1UL << 33; what = $"MM{q} (written by this run of the block) left with bit 33 flipped: {c._fm[q]:X16}"; }
+                    break;
+                }
+                case "segld":
+                {   // a segment register this run of the block loaded (selector or base changed): its cached base bit 12 flipped
+                    for (int i = 0; i < 6 && what == null; i++)
+                        if (i != SEG_CS && (c.SegBase[i] != _sb[i] || c.SegSel[i] != _ss[i])) { int q = i; c.SegBase[q] ^= 0x1000; c.SegGen++; mut.RpAct = x => { x.SegBase[q] ^= 0x1000; x.SegGen++; }; what = $"segment register {q} (loaded by this run of the block: selector {_ss[q]:X4} -> {c.SegSel[q]:X4}) left with cached base bit 12 flipped: {c.SegBase[q]:X8}"; }
+                    break;
+                }
+                case "segov":
+                {   // the segment the next instruction names with an override prefix (26 ES, 64 FS, 65 GS): its cached base bit 4 flipped
+                    uint npa = c.OraclePhys(c.SegBase[SEG_CS] + c.NextIp); if (npa == 0xffffffffu) break;
+                    byte b0 = c.Mem[npa]; int q = b0 == 0x26 ? 0 : b0 == 0x64 ? 4 : b0 == 0x65 ? 5 : -1;
+                    if (q >= 0) { c.SegBase[q] ^= 0x10; c.SegGen++; mut.RpAct = x => { x.SegBase[q] ^= 0x10; x.SegGen++; }; what = $"segment register {q} (the next instruction at EIP {c.NextIp:X8} has prefix {b0:X2}) left with cached base bit 4 flipped: {c.SegBase[q]:X8}"; }
+                    break;
+                }
+                case "seglim":
+                {   // the cached limit of DS cut to 0FFF (an emitter that writes a wrong limit); the segment generation is not moved
+                    if (c.SegLimit[3] > 0xfff && c.R[4] != 0) { uint was = c.SegLimit[3]; c.SegLimit[3] = 0xfff; mut.RpAct = x => x.SegLimit[3] = 0xfff; what = $"DS left with cached limit {was:X8} -> 00000FFF (segment generation not moved)"; }
                     break;
                 }
                 case "store":
@@ -230,6 +298,7 @@ public sealed unsafe partial class I386
         if (mut.RpFlag != 0) { uint f = GetFlags(); SetFlags(~f & mut.RpFlag, f & mut.RpFlag); }
         if (mut.RpFp >= 0) _fm[mut.RpFp] ^= 1UL << 52;
         if (mut.RpMem != 0xffffffffu) { Mem[mut.RpMem] ^= 1; RamWritten(mut.RpMem, 1); }
+        mut.RpAct?.Invoke(this);
         mut.Fired = true; mut.Fires++; mut.ReplayCycle = Cycle;
     }
 
@@ -291,6 +360,7 @@ public sealed unsafe partial class I386
             if (code.Fn.Target is OracleWrap) continue;
             var w = new OracleWrap { Cpu = this, Mut = mut, Code = code, Real = code.Fn, RealFp = (nint)code.Fp };
             foreach (uint a in code.Addrs) if (a < MemSize && Mem[a] >= 0xd8 && Mem[a] <= 0xdf) w.X87 = true;
+            foreach (uint a in code.Addrs) if (a + 1 < MemSize && Mem[a] == 0x0f && ((Mem[a + 1] >= 0x60 && Mem[a + 1] <= 0x7f && Mem[a + 1] != 0x77) || (Mem[a + 1] >= 0xd1 && Mem[a + 1] <= 0xfe))) w.Mmx = true;
             w.Fn = w.Run;
             code.Fn = w.Fn; code.Fp = null;
             mut.Wraps.Add(w);
@@ -359,7 +429,7 @@ public sealed unsafe partial class I386
     }
 
     /// <summary>State errors made between two chunks (they prove the comparator sees a field class, not that compiled code is checked).</summary>
-    public static readonly string[] OracleStateMutants = { "ebx", "foldflags", "eflags", "fpr", "fpexp", "ftop", "ftag", "fcw", "fsw", "fop", "mmx", "xmm", "mxcsr", "cr4", "cr2", "dr", "msr", "segbase", "seglimit", "gdt", "tsc" };
+    public static readonly string[] OracleStateMutants = { "ebx", "foldflags", "eflags", "fpr", "fpexp", "ftop", "ftag", "fcw", "fsw", "fop", "mmx", "xmm", "mxcsr", "cr4", "cr2", "dr", "msr", "segbase", "seglimit", "gdt", "tsc", "fdc", "tlb" };
     public bool OracleMutState(string what)
     {
         switch (what)
@@ -372,6 +442,7 @@ public sealed unsafe partial class I386
             case "gdt": GdtLimit ^= 8; return true;
             case "cr2": Cr2 ^= 4; return true;
             case "dr": Dr[3] ^= 0x10; return true;
+            case "tlb": TlbClear(); return true;   // NOT an error (rule R3: not machine state): a control, must make no difference
         }
         if (_legacy) return false;
         switch (what)
@@ -389,6 +460,8 @@ public sealed unsafe partial class I386
             case "msr": if (_has686) { _sysEip ^= 1; return true; } _msrCesr ^= 1; return true;
             case "xmm": if (!_hasSse) return false; _xmm[7 * 4 + 3] ^= 1; return true;
             case "mxcsr": if (!_hasSse) return false; _mxcsr ^= 0x8000; return true;
+            // rule R2: a wrong double in a LIVE cache entry of ST(0) (the entry is filled first, as St() would)
+            case "fdc": { int p = _ftop & 7; if (_fdM[p] != _fm[p] || _fdE[p] != _fe[p]) { _fd[p] = ExtToDouble(_fm[p], _fe[p]); _fdM[p] = _fm[p]; _fdE[p] = _fe[p]; } _fd[p] = _fd[p] * 1.5 + 1; return true; }
         }
         return false;
     }
