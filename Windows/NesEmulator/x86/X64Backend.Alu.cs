@@ -7,27 +7,32 @@
 // THIS LANE'S KINDS (DEntry.Kind; * = has a worked example below that runs natively today):
 //   DK_MOVEG  (1)  * MOV E, G   88 / 89          Reg = source register, Rm / memory = destination
 //   DK_MOVGE  (2)  * MOV G, E   8A / 8B          Reg = destination
-//   DK_ALUEG  (3)  * ALU E, G   00..39 (Op = 0..7: ADD OR ADC SBB AND SUB XOR CMP)   * all but ADC / SBB
+//   DK_ALUEG  (3)  * ALU E, G   00..39 (Op = 0..7: ADD OR ADC SBB AND SUB XOR CMP)
 //   DK_ALUGE  (4)  * ALU G, E
 //   DK_ALUAI  (5)  * ALU eAX, imm
 //   DK_GRP1   (6)  * ALU E, imm (80 / 81 / 83; the operation is Reg, the immediate Imm)
 //   DK_TESTEG (8)  * TEST E, G
 //   DK_G3TEST (9)  * TEST E, imm (F6 / F7 /0, /1)
-//   DK_MOVEI  (11)   MOV E, imm
+//   DK_MOVEI  (11) * MOV E, imm
 //   DK_LEA    (12) * LEA G, M
 //   DK_MOVRI  (13) * MOV r, imm (Op = the register; Live: the immediate is read from guest RAM at run time)
-//   DK_INC    (14)   INC r16 / r32 (Op = the register)     c.LoadCF: these keep CF
-//   DK_DEC    (15)   DEC r16 / r32
-//   DK_MOVX   (23)   MOVZX / MOVSX
-//   DK_CBW    (24)   CBW / CWDE / CWD / CDQ
-//   DK_SETCC  (25)   SETcc E                               c.Cond
-//   DK_XCHG   (35)   XCHG
-//   DK_CMOV   (39)   CMOVcc G, E                           c.Cond
+//   DK_INC    (14) * INC r16 / r32 (Op = the register)     these keep CF (AluCarryToFlags)   (INC / DEC E are DK_GRP5: lane Flow's)
+//   DK_DEC    (15) * DEC r16 / r32
+//   DK_MOVX   (23) * MOVZX / MOVSX
+//   DK_CBW    (24) * CBW / CWDE / CWD / CDQ
+//   DK_SETCC  (25) * SETcc E                               c.Cond
+//   DK_XCHG   (35) * XCHG
+//   DK_CMOV   (39) * CMOVcc G, E                           c.Cond
 // A form of a Kind that the handler does not do: `return c.Interp();` (counted). Bits = e.Bits (8 / 16 / 32).
 //
-// The worked examples are written for clarity, not speed: operands go through T0 / T1 and the whole flag record is stored. Faster
-// forms (the host operation straight on the guest's host register, immediates folded, the record stored from the operands) are this
-// lane's work; what must stay is the result: registers, memory and the lazy-flag record exactly as the interpreter's Alu leaves them.
+// STATE (lane L4, 2026-12-22): every Kind above is native in all its forms: 8 / 16 / 32 bits, register, immediate and memory operands
+// (memory through c.MemOperand: what that service refuses is a counted MemShape / MemSlow / CodeLine step, lane Mem's). The only other
+// counted exits of this file: X64Why.Flags (SETcc / CMOVcc when c.Cond has no answer; the carry of INC / DEC / ADC / SBB when the record
+// is an IMUL / MUL / SHLD / SHRD) and the kill switches. EmitAlu's direct form works on the guest's own host registers; the general form
+// (lane core's worked example) is kept for AH / CH / DH / BH operands.
+// SWITCHES of this file (all default off, read only when X86_BACKEND=x64): X86_X64DENY=alu-direct / lea-direct (the general forms),
+// X86_X64ALUCF=known (the carry from the core's knowledge of the producer, with its entry stubs), X86_X64ALUMUT=<family,...> (planted mutants: incdec cf movx movei
+// cbw setcc cmov xchg adc alu).
 
 namespace NesEmulator.X86;
 
@@ -50,7 +55,6 @@ public sealed unsafe partial class I386
             Register(DK_SETCC, EmitSetcc);
             Register(DK_CMOV, EmitCmov);
             Register(DK_XCHG, EmitXchg);
-            if (AluGrp5) Register(DK_GRP5, EmitGrp5IncDecOnly);
         }
 
         // ------------------------------------------------------------------------------------------------ lane Alu's switches
@@ -65,12 +69,11 @@ public sealed unsafe partial class I386
             return h;
         }
         private static bool AMut(string name) => AluMut != null && AluMut.Contains(name);
-        /// <summary>X86_X64ALUGRP5=1 (bring-up only, default off): this lane registers DK_GRP5 itself, INC / DEC E native through
-        /// EmitIncDecE and every other /n interpreted. For proving EmitIncDecE until lane Flow's GRP5 handler calls it; with the switch
-        /// on AND a Flow handler for DK_GRP5 the backend refuses to start (two emitters), so it is never silently one or the other.</summary>
-        private static readonly bool AluGrp5 = Environment.GetEnvironmentVariable("X86_X64ALUGRP5") == "1";
-        private static bool EmitGrp5IncDecOnly(Ctx c) => c.E.Reg <= 1 ? EmitIncDecE(c) : c.Interp(X64Why.NoEmitter);
-
+        /// <summary>X86_X64ALUCF=known (default off): the carry of INC / DEC / ADC / SBB is computed from what the core knows about the
+        /// producer (c.LoadCF) when it knows one. Default: always read from the record at run time (AluLazyCF), which needs no
+        /// interpreter stubs at the entries between producer and consumer: measured on OPAL bin a3, 300 frames, StarCraft: steps with
+        /// reason Flags outside Jcc 137,866 -> 30,927 (INC / DEC 56,601 -> 0), AoE 15,192 -> 2,020.</summary>
+        private static readonly bool AluCfKnown = Environment.GetEnvironmentVariable("X86_X64ALUCF") == "known";
         private const uint IncMask = PF | AF | ZF | SF | OF;
 
         // ------------------------------------------------------------------------------------------------ the carry
@@ -113,13 +116,13 @@ public sealed unsafe partial class I386
             a.Bind(done);
         }
 
-        /// <summary>dst (T0 or T1) = the guest's CF, 0 or 1, as GetCF(). A guard: before the first guest-visible write. The core's own
-        /// c.LoadCF when it knows the producer (it then also protects the entries in between); else at run time, with more producers
-        /// than c.LoadCF knows (ADC / SBB chains, NEG, the shifts). Clobbers T2 and the host flags.</summary>
+        /// <summary>dst (T0 or T1) = the guest's CF, 0 or 1, as GetCF(). A guard: before the first guest-visible write. Read from the
+        /// record at run time, with more producers than c.LoadCF knows (ADC / SBB chains, NEG, the shifts); with X86_X64ALUCF=known the
+        /// core's own c.LoadCF when it knows the producer (it then also protects the entries in between). Clobbers T2 and the host flags.</summary>
         private static void AluLoadCF(Ctx c, X64R dst)
         {
             if (dst == Ctx.T2) throw new ArgumentException("x64 alu: the carry's register is not T2");
-            if (!CondDyn && c.Known != Ctx.Kn.None) { c.LoadCF(dst); return; }
+            if (!CondDyn && AluCfKnown && c.Known != Ctx.Kn.None) { c.LoadCF(dst); return; }
             var a = c.A; int lazy = a.NewLabel(), done = a.NewLabel();
             a.TestMI(4, St(HotState.OfsCcMask), (int)CF); a.Jcc(X64Cc.NE, lazy, true);
             a.MovRM(4, dst, St(HotState.OfsFlags)); a.AluRI(X64Alu.And, 4, dst, 1); a.Jmp(done);
@@ -134,7 +137,7 @@ public sealed unsafe partial class I386
         private static void AluCarryToFlags(Ctx c)
         {
             var a = c.A; X64M fl = St(HotState.OfsFlags);
-            if (!CondDyn && c.Known != Ctx.Kn.None)
+            if (!CondDyn && AluCfKnown && c.Known != Ctx.Kn.None)
             {
                 if (c.Known == Ctx.Kn.Logic && !AMut("cf")) { c.LoadCF(Ctx.T0); a.AluMI(X64Alu.And, 4, fl, unchecked((int)~CF)); return; }   // (LoadCF: the core must know its knowledge was used)
                 c.LoadCF(Ctx.T0);
@@ -158,46 +161,6 @@ public sealed unsafe partial class I386
             if (dec ^ AMut("incdec")) a.DecR(bits / 8, r); else a.IncR(bits / 8, r);
             c.FlagDst(bits, r);
             c.FlagOp(dec ? (bits == 16 ? Cc.DEC16 : Cc.DEC32) : (bits == 16 ? Cc.INC16 : Cc.INC32), IncMask, bits);
-            return true;
-        }
-
-        /// <summary>
-        /// INC / DEC E (FE /0 /1, FF /0 /1: DK_GRP5 with Reg 0 or 1), 8 / 16 / 32 bits, a register or memory. The interpreter's
-        /// IncDec(bits, dec) after TranslateE(bits, 3). DK_GRP5 is lane Flow's Kind: its handler calls this for Reg &lt;= 1
-        /// (`if (c.E.Reg &lt;= 1) return EmitIncDecE(c);`); returns what a handler returns.
-        /// </summary>
-        internal static bool EmitIncDecE(Ctx c)
-        {
-            var e = c.E; var a = c.A; int bits = e.Bits, sz = bits / 8; bool dec = e.Reg == 1;
-            if (e.Reg > 1) return c.Interp();
-            Cc op = dec ? (bits == 8 ? Cc.DEC8 : bits == 16 ? Cc.DEC16 : Cc.DEC32) : (bits == 8 ? Cc.INC8 : bits == 16 ? Cc.INC16 : Cc.INC32);
-            bool down = dec ^ AMut("incdec");
-            if (c.Mem)
-            {
-                if (!c.MemOperand(sz, true, out var m)) return c.Interp(c.MemWhy);
-                AluCarryToFlags(c);
-                if (sz == 4) a.MovRM(4, Ctx.T1, m); else a.MovzxRM(4, Ctx.T1, sz, m);
-                if (down) a.DecR(4, Ctx.T1); else a.IncR(4, Ctx.T1);
-                a.MovMR(sz, m, Ctx.T1);
-                c.FlagDst(bits, Ctx.T1);
-            }
-            else
-            {
-                AluCarryToFlags(c);
-                if (sz == 1 && e.Rm >= 4)
-                {
-                    c.LoadG(8, Ctx.T1, e.Rm);
-                    if (down) a.DecR(4, Ctx.T1); else a.IncR(4, Ctx.T1);
-                    c.StoreG(8, e.Rm, Ctx.T1);
-                    c.FlagDst(8, Ctx.T1);
-                }
-                else
-                {
-                    if (down) a.DecR(sz, Ctx.G(e.Rm)); else a.IncR(sz, Ctx.G(e.Rm));
-                    c.FlagDst(bits, Ctx.G(e.Rm));
-                }
-            }
-            c.FlagOp(op, IncMask, bits);
             return true;
         }
 
