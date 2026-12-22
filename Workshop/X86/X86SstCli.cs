@@ -52,8 +52,9 @@ internal static class X86SstCli
         // (compile threshold 1, synchronous; each test runs 3 times from its initial state: visit, compile, run compiled; the third is checked).
         // --arm A,B: both arms in child processes, their per-test results compared line by line (x64megasprint lane L9, X86Arms.cs).
         var arms = X86Arms.Parse(args, "interp");
-        if (arms.Length == 2) return X86Arms.Pair("x86sst", args, arms, 1, true, keyed: true);
-        string arm = arms[0]; jitArm = arm != "interp"; jitRan = jitTests = 0;
+        // (pair mode: BOTH arms run each test --reps 3 times, so a test that already fails by writing outside its listed RAM leaves the same marks on both)
+        if (arms.Length == 2) return X86Arms.Pair("x86sst", Arg(args, "--reps") == null ? args.Concat(new[] { "--reps", "3" }).ToArray() : args, arms, 1, true, keyed: true);
+        string arm = arms[0]; jitArm = arm != "interp"; jitRan = jitTests = 0; reps = int.Parse(Arg(args, "--reps") ?? (jitArm ? "3" : "1"));
         // a compiled arm compiles the test's ONE instruction (X86_JITMAX=1 unless set): what follows it in memory is not part of the test
         if (jitArm && Environment.GetEnvironmentVariable("X86_JITMAX") == null) Environment.SetEnvironmentVariable("X86_JITMAX", "1");
         int arc = X86Arms.Apply("x86sst", arm, 1, true); if (arc != 0) return arc;
@@ -136,14 +137,14 @@ internal static class X86SstCli
     private static readonly string[] Gpr32 = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };   // I386.R order
     private static readonly string[] Gpr16 = { "ax", "cx", "dx", "bx", "sp", "bp", "si", "di" };
 
-    private static bool jitArm; private static long jitRan, jitTests;
+    private static bool jitArm; private static long jitRan, jitTests; private static int reps = 1;
 
     private static string? RunOne(I386 cpu, Test t, Dictionary<string, uint> fileMask, uint flagKeep, bool is8088)
     {
         var ir = t.Init.Regs;
         var gpr = is8088 ? Gpr16 : Gpr32;
         long c0 = 0; uint ip = 0; bool hltFetch = false; long jr0 = 0;
-        for (int rep = 0, reps = jitArm ? 3 : 1; rep < reps; rep++)
+        for (int rep = 0; rep < reps; rep++)
         {
         if (rep > 0) { foreach (var (a, _) in t.Init.Ram) cpu.Mem[a] = 0; foreach (var (a, _) in t.Fina.Ram) cpu.Mem[a] = 0; }
         cpu.Reset();   // (also tells the block compiler that memory was written from outside: a block of the last test at this address compares its bytes)
