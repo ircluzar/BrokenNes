@@ -1532,7 +1532,7 @@ public sealed partial class I386
         private const byte TestKind = 250, TestKindDecline = 251, TestKindNone = 252;
         private static void BackendSeam()
         {
-            using var rt = Rt(X64Wx.Dual, bytes: 4 << 20);
+            using var rt = Rt(X64Wx.Dual, bytes: 16 << 20);
             long stubs = rt.Arena.Live;
             IJitBackend be = new X64Backend(rt);
             var xb = (X64Backend)be;
@@ -1572,9 +1572,9 @@ public sealed partial class I386
             *st = 0; Check(be.Run(null!, blk2, 0) == OK && *st == N / 2, "which runs");
             // 5. Release gives the space back; compile + release 20000 times does not grow the arena
             be.Compile(null!, rn, out var first, out _, out _, out _); be.Release(null!, first);
-            long used0 = rt.Arena.Used;
+            long used0 = rt.Arena.Used, rel0 = xb.Released;
             for (int i = 0; i < 20000; i++) { be.Compile(null!, rn, out var t, out _, out _, out _); be.Release(null!, t); }
-            Check(rt.Arena.Used == used0 && xb.Released == 20001, $"20000 compile + release pairs reuse the same space (used {rt.Arena.Used} = {used0})");
+            Check(rt.Arena.Used == used0 && xb.Released == rel0 + 20000, $"20000 compile + release pairs reuse the same space (used {rt.Arena.Used} = {used0})");
             be.Release(null!, blk); be.Release(null!, blk2); be.Release(null!, empty);
             Check(rt.Arena.Live == stubs, $"after releasing everything only the stubs are live ({rt.Arena.Live} bytes)");
             // 6. compiling from worker threads at once is safe (dual mode)
@@ -1639,9 +1639,9 @@ public sealed partial class I386
             nint blkA = rt.Install(a, out _);
             // block B: calls a managed helper (which allocates and forces collections) and goes on using its registers after it
             var b = new X64Asm();
-            b.MovRI(8, X64R.RSI, 0x1111); b.MovRI(8, X64R.RDI, 0x2222); b.MovRI(8, X64R.RBP, 0x3333); b.MovRI(8, X64R.R12, 0x4444); b.MovRI(8, X64R.R13, 0x5555); b.MovRI(8, X64R.R14, 0x6666); b.MovRI(8, X64R.R15, 0x7777);
+            b.MovRI(8, X64R.RSI, 0x1111); b.MovRI(8, X64R.RDI, 0x2222); b.MovRI(8, X64R.RBP, 0x3333); b.MovRI(8, X64R.R12, 0x4444); b.MovRI(8, X64R.R13, 0x5555); b.MovRI(8, X64R.RBX, 0x6666); b.MovRI(8, X64R.R15, 0x7777);   // (r14 is the state pointer)
             b.MovRR(8, X64R.RCX, X64Map.State); b.CallAbs64((nint)(delegate* unmanaged<long*, void>)&GcCallback);
-            b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RDI); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RBP); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R12); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R13); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R14); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R15);
+            b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RDI); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RBP); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R12); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R13); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.RBX); b.AluRR(X64Alu.Add, 8, X64R.RSI, X64R.R15);
             b.AluMR(X64Alu.Add, 8, new X64M(X64Map.State, 16), X64R.RSI);   // st[2] += 0x1111 + ... + 0x7777 (callee-saved registers survive the helper)
             b.AluMI(X64Alu.Add, 8, new X64M(X64Map.State, 32), 1);
             b.MovRI(4, X64Map.ExitCode, 2); b.JmpTo(rt.ExitStub);

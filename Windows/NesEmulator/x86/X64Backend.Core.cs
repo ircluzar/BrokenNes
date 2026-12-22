@@ -348,6 +348,8 @@ public sealed unsafe partial class I386
             // ---- what the core knows about the lazy-flag record at this point (along a fall-through path only)
             internal enum Kn : byte { None, Sub, Add, Logic }
             internal Kn Known; internal int KnownBits;
+            /// <summary>The instruction that made the known record; a handler used the knowledge (so every entry after the producer up to here must not run natively).</summary>
+            internal int KnownFrom; private bool _usedKnown;
 
             internal Ctx(X64Backend be, I386? cpu, JitRegion r, X64Runtime rt)
             {
@@ -432,7 +434,7 @@ public sealed unsafe partial class I386
             {
                 A.MovMI(4, St(HotState.OfsCcOp), (int)op); A.MovMI(4, St(HotState.OfsCcMask), unchecked((int)mask));
                 Known = op == Cc.SUB && mask == ALL ? Kn.Sub : op == Cc.ADD && mask == ALL ? Kn.Add : op is Cc.AND or Cc.OR or Cc.XOR && mask == LOGIC ? Kn.Logic : Kn.None;
-                KnownBits = bits;
+                KnownBits = bits; KnownFrom = K;
             }
             /// <summary>The handler changed Flags or the record without FlagOp (or does not know what a helper did).</summary>
             public void FlagsTouched() => Known = Kn.None;
@@ -445,7 +447,7 @@ public sealed unsafe partial class I386
             /// Call it BEFORE the instruction's first guest-visible write: it may contain a guard (-> c.Restart(Flags)).
             ///  - The producer is known (a SUB / CMP, an ADD, or an AND / OR / XOR / TEST made with FlagOp earlier on the same fall-through
             ///    path): the same sized host operation is repeated on the stored fields; all sixteen conditions. A block entered AT such
-            ///    an instruction interprets it (its entry is a stub; counted).
+            ///    an instruction, or between the producer and it, interprets that instruction (those entries are stubs; counted).
             ///  - Not known: tested at run time as the IL emitter's CondTop does. ZF / SF conditions (E NE S NS): always (CcDst when the
             ///    flag is lazy, else Flags). B AE BE A L GE LE G: when the record is a SUB or a logic operation with the needed flags
             ///    lazy, else the guard fails and the interpreter runs the instruction. O NO P NP: false.
@@ -459,9 +461,9 @@ public sealed unsafe partial class I386
                 var kn = CondDyn ? Kn.None : Known;
                 switch (kn)
                 {
-                    case Kn.Sub: A.MovRM(4, T2, St(HotState.OfsCcSrc1)); A.AluRM(X64Alu.Cmp, sz, T2, St(HotState.OfsCcSrc2)); EntryStub[K] = true; return true;
-                    case Kn.Add: A.MovRM(4, T2, St(HotState.OfsCcSrc1)); A.AluRM(X64Alu.Add, sz, T2, St(HotState.OfsCcSrc2)); EntryStub[K] = true; return true;
-                    case Kn.Logic: A.AluMI(X64Alu.Cmp, 4, St(HotState.OfsCcDst), 0); EntryStub[K] = true; return true;
+                    case Kn.Sub: A.MovRM(4, T2, St(HotState.OfsCcSrc1)); A.AluRM(X64Alu.Cmp, sz, T2, St(HotState.OfsCcSrc2)); _usedKnown = true; return true;
+                    case Kn.Add: A.MovRM(4, T2, St(HotState.OfsCcSrc1)); A.AluRM(X64Alu.Add, sz, T2, St(HotState.OfsCcSrc2)); _usedKnown = true; return true;
+                    case Kn.Logic: A.AluMI(X64Alu.Cmp, 4, St(HotState.OfsCcDst), 0); _usedKnown = true; return true;
                 }
                 if (cc is 4 or 5 or 8 or 9)
                 {   // ZF / SF: lazy -> from CcDst (every lazy operation: ZF = CcDst == 0, SF = its bit 31), else the bit in Flags. T2 != 0 = set
@@ -505,11 +507,11 @@ public sealed unsafe partial class I386
             {
                 int sz = KnownBits / 8;
                 var kn = CondDyn ? Kn.None : Known;
-                if (kn == Kn.Logic) { A.AluRR(X64Alu.Xor, 4, dst, dst); EntryStub[K] = true; return; }
+                if (kn == Kn.Logic) { A.AluRR(X64Alu.Xor, 4, dst, dst); _usedKnown = true; return; }
                 if (kn is Kn.Sub or Kn.Add)
                 {
                     A.MovRM(4, T2, St(HotState.OfsCcSrc1)); A.AluRM(kn == Kn.Sub ? X64Alu.Cmp : X64Alu.Add, sz, T2, St(HotState.OfsCcSrc2));
-                    A.AluRR(X64Alu.Sbb, 4, dst, dst); A.Grp3R(3, 4, dst); EntryStub[K] = true; return;   // sbb: -CF; neg: CF
+                    A.AluRR(X64Alu.Sbb, 4, dst, dst); A.Grp3R(3, 4, dst); _usedKnown = true; return;   // sbb: -CF; neg: CF
                 }
                 int lazy = A.NewLabel(), notSub = A.NewLabel(), notAdd = A.NewLabel(), have = A.NewLabel();
                 A.TestMI(4, St(HotState.OfsCcMask), (int)CF); A.Jcc(X64Cc.NE, lazy, true);
@@ -657,12 +659,13 @@ public sealed unsafe partial class I386
                     if (kind == DK_INTERP) w = X64Why.InterpForm;
                     else if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind]) w = X64Why.Denied;
                     else if (Be._emit[kind] == null) w = X64Why.NoEmitter;
+                    int knf = KnownFrom; _usedKnown = false;
                     if (w == X64Why.None)
                     {
                         var mk = A.Mark(); int coldMk = Cold.Count; var kn = Known; int knb = KnownBits; _stubExit = false;
                         if (!Be._emit[kind]!(this) || _stubExit)
                         {   // the handler gave up (or it is the seam test's stub): drop what it wrote, interpret the instruction
-                            A.Rewind(mk); Cold.RemoveRange(coldMk, Cold.Count - coldMk); Known = kn; KnownBits = knb; EntryStub[k] = false; Ended = false; Fell = false;
+                            A.Rewind(mk); Cold.RemoveRange(coldMk, Cold.Count - coldMk); Known = kn; KnownBits = knb; KnownFrom = knf; _usedKnown = false; Ended = false; Fell = false;
                             foreach (var key in _restart.Keys.Where(q => q.Item1 == k).ToArray()) _restart.Remove(key);
                             if (_stubExit) OutOfLine--;   // (the seam test's stub counted it itself)
                             w = _stubExit ? X64Why.NoEmitter : _interpWhy == X64Why.None ? X64Why.Declined : _interpWhy;
@@ -675,6 +678,11 @@ public sealed unsafe partial class I386
                         fell = false;
                         continue;
                     }
+                    // the handler relied on what the core knows about the flag record: that is true only when the producer ran in this very
+                    // run of the block, so a run may not START after the producer and before the end of this instruction: those entries
+                    // interpret their instruction (counted as Flags at run time). (To do, core only: a cold copy of that stretch that tests
+                    // the record at run time, instead of the interpreter.)
+                    if (_usedKnown) for (int i = knf + 1; i <= k; i++) EntryStub[i] = true;
                     Native++; Interlocked.Increment(ref SitesNative[kind]);
                     if (!Ended) Edge(Pe, true);
                     fell = Fell;
