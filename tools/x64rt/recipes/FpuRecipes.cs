@@ -1334,7 +1334,7 @@ namespace X64Rt.Recipes
             Add("load", "DF /0 FILD m16int", "FILD m16int", e => e.F.FldMem(X64FpuMem.M16Int, e.In0M, e.Slow), (Ref r, ref Io io) => { r.LongToExt((short)(ushort)io.In0, out ulong m, out ushort se); r.FPushRaw(m, se); }, Gen.I16, pushes: true);
             Add("load", "DB /0 FILD m32int", "FILD m32int", e => e.F.FldMem(X64FpuMem.M32Int, e.In0M, e.Slow), (Ref r, ref Io io) => { r.LongToExt((int)U32(io.In0), out ulong m, out ushort se); r.FPushRaw(m, se); }, Gen.I32, pushes: true);
             Add("load", "DF /5 FILD m64int", "FILD m64int", e => e.F.FldMem(X64FpuMem.M64Int, e.In0M, e.Slow), (Ref r, ref Io io) => { r.LongToExt((long)io.In0, out ulong m, out ushort se); r.FPushRaw(m, se); }, Gen.I64, pushes: true);
-            for (int i = 0; i < 8; i++) { int i_ = i; Add("load", "D9 C0+i FLD ST(i)", $"FLD ST({i})", e => e.F.FldSt(i_, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 0, i_), sti: i, pushes: true, neverPlain: true); }
+            for (int i = 0; i < 8; i++) { int i_ = i; Add("load", "D9 C0+i FLD ST(i)", $"FLD ST({i})", e => e.F.FldSt(i_, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 0, i_), sti: i, pushes: true); }
             for (int k = 0; k < 7; k++) { int k_ = k; Add("load", "D9 E8+k FLD1 .. FLDZ", $"FLD const {k}", e => e.F.FldConst(FConst[k_].m, FConst[k_].e, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 5, k_), pushes: true); }
             // ---- stores
             foreach (bool pop in new[] { false, true })
@@ -1373,16 +1373,16 @@ namespace X64Rt.Recipes
             for (int i = 0; i < 8; i++)
             {
                 int i_ = i;
-                Add("misc", "D9 C8+i FXCH ST(i)", $"FXCH ST({i})", e => e.F.Fxch(i_, false, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 1, i_), st0: true, sti: i, neverPlain: true);
-                Add("misc", "D9 C8+i FXCH ST(i), cache swapped", $"FXCH ST({i}) +cache", e => e.F.Fxch(i_, true, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 1, i_), st0: true, sti: i, neverPlain: true);
+                Add("misc", "D9 C8+i FXCH ST(i)", $"FXCH ST({i})", e => e.F.Fxch(i_, false, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 1, i_), st0: true, sti: i);
+                Add("misc", "D9 C8+i FXCH ST(i), cache swapped", $"FXCH ST({i}) +cache", e => e.F.Fxch(i_, true, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 1, i_), st0: true, sti: i);
                 Add("misc", "DD C0+i FFREE ST(i)", $"FFREE ST({i})", e => e.F.Ffree(i_, false), (Ref r, ref Io io) => r.FpuReg(5, 0, i_));
                 Add("misc", "DF C0+i FFREEP ST(i)", $"FFREEP ST({i})", e => e.F.Ffree(i_, true), (Ref r, ref Io io) => r.FpuReg(7, 0, i_));
             }
             foreach (bool kc in new[] { false, true })
             {
                 bool kc_ = kc; string s = kc ? ", cache kept" : "";
-                Add("misc", "D9 E0 FCHS" + s, "FCHS" + s, e => e.F.FchsFabs(false, kc_, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 4, 0), st0: true, neverPlain: true);
-                Add("misc", "D9 E1 FABS" + s, "FABS" + s, e => e.F.FchsFabs(true, kc_, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 4, 1), st0: true, neverPlain: true);
+                Add("misc", "D9 E0 FCHS" + s, "FCHS" + s, e => e.F.FchsFabs(false, kc_, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 4, 0), st0: true);
+                Add("misc", "D9 E1 FABS" + s, "FABS" + s, e => e.F.FchsFabs(true, kc_, e.Slow), (Ref r, ref Io io) => r.FpuReg(1, 4, 1), st0: true);
             }
             Add("misc", "D9 /7 FNSTCW", "FNSTCW m16", e => { e.F.Fnstcw(e.R.D); e.A.MovMR(8, e.Out0M, e.R.D); }, (Ref r, ref Io io) => io.Exp0 = r.Fcw, noWait: true);
             Add("misc", "D9 /5 FLDCW", "FLDCW m16", e => { e.A.MovzxRM(4, e.R.P0, 2, e.In0M); e.F.Fldcw(e.R.P0, e.Slow); }, (Ref r, ref Io io) => { r.Fcw = (ushort)io.In0 | 0x40u; r.FRecheck(); }, Gen.Cw,
