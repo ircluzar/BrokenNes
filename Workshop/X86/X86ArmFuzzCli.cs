@@ -638,14 +638,14 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
     private sealed class Rig
     {
         public readonly Bus Bus = new(); public I386 Cpu = null!; public int Uses; public string Arm = "";
-        public long JitInstr, Compiled, Declines, Invalid;
+        public long JitInstr, Compiled, Declines, Invalid, RunX64, RunIl;
         public void Fresh(bool dev)
         {
             if (Cpu != null) Bank();
             Bus.Dev = dev; Cpu = new I386(CpuModel.PentiumII, MemSize, Bus); Uses = 0;
             if (!Cpu.SetArm(Arm, out string why)) throw new InvalidOperationException(why);
         }
-        public void Bank() { if (Cpu == null) return; if (I386.JitStats) JitInstr += Cpu.JitInstrsTotal; Compiled += Cpu.JitCompiled; Declines += Cpu.JitDeclines; Invalid += Cpu.JitInvalid; }
+        public void Bank() { if (Cpu == null) return; if (I386.JitStats) { JitInstr += Cpu.JitInstrsTotal; var (x, i) = Cpu.ArmRunInstrs(); RunX64 += x; RunIl += i; } Compiled += Cpu.JitCompiled; Declines += Cpu.JitDeclines; Invalid += Cpu.JitInvalid; }
     }
 
     private static ulong Mix(ulong h, ulong v) { h ^= v; h *= 1099511628211UL; return h ^ h >> 29; }
@@ -773,7 +773,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
             return 0;
         }
         long points = 0, instr = 0; int na = 0; var ends = new Dictionary<string, int>();
-        var sw = Stopwatch.StartNew();
+        var sw = Stopwatch.StartNew(); var bc0 = I386.ArmBackendNow();
         for (int s = first; s < first + seeds; s++)
         {
             var p = Generate(s);
@@ -787,7 +787,8 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         }
         foreach (var r in rigs) r.Bank();
         long ji = rigs.Sum(r => r.JitInstr);
-        w.WriteLine($"#stat arm {arm} cases {seeds} points {points} instr {instr} jitinstr {(I386.JitStats ? ji : -1)} compiled {rigs.Sum(r => r.Compiled)} declines {rigs.Sum(r => r.Declines)} invalid {rigs.Sum(r => r.Invalid)} na {na} secs {sw.Elapsed.TotalSeconds:F1} ends {string.Join(",", ends.OrderBy(e => e.Key).Select(e => e.Key + ":" + e.Value))}");
+        // (runx64 / runil + the backend counters: what really ran natively and what fell back to il; the parent adds the shards up and judges the arm)
+        w.WriteLine($"#stat arm {arm} cases {seeds} points {points} instr {instr} jitinstr {(I386.JitStats ? ji : -1)} compiled {rigs.Sum(r => r.Compiled)} declines {rigs.Sum(r => r.Declines)} invalid {rigs.Sum(r => r.Invalid)} na {na} secs {sw.Elapsed.TotalSeconds:F1} ends {string.Join(",", ends.OrderBy(e => e.Key).Select(e => e.Key + ":" + e.Value))} runx64 {(I386.JitStats ? rigs.Sum(r => r.RunX64) : -1)} runil {(I386.JitStats ? rigs.Sum(r => r.RunIl) : -1)} {(I386.ArmBackendNow() - bc0).Wire()}");
         return 0;
     }
 
@@ -868,6 +869,29 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         return $"cases {G("cases")}, compare points {G("points")}, instructions {instr}, run compiled {(ji < 0 ? "n/a" : $"{ji} ({100.0 * ji / Math.Max(1, instr):F1}%)")}, regions compiled {G("compiled")}, declines {G("declines")}, invalidated {G("invalid")}; ends: {string.Join(" ", ends.OrderByDescending(e => e.Value).Select(e => $"{e.Key} {e.Value}"))}";
     }
 
+    /// <summary>The backend line of one arm's run (all shards): native share, fallbacks; invalid = why it is not a result for that arm (or null).</summary>
+    private static string ArmNote(string arm, ArmRun r, out string? invalid)
+    {
+        long G(string k) => r.Stats.Sum(l => { var t = l.Split(' '); int i = Array.IndexOf(t, k); return i >= 0 ? long.Parse(t[i + 1]) : 0; });
+        var c = r.Stats.Aggregate(default(I386.ArmBackendCounts), (s, l) => s + I386.ArmBackendCounts.FromWire(l));
+        long rx = G("runx64"), ri = G("runil");
+        string note = I386.ArmBackendNote(arm, c, rx < 0 ? -1 : rx, ri < 0 ? -1 : ri, G("instr"), out invalid);
+        if (invalid == null && r.Stats.Count == 0) invalid = "no shard reported its counters";
+        return note;
+    }
+
+    /// <summary>Print both arms' backend lines; returns the arms that are invalid ("arm x64: all 12 compiled regions FELL BACK to il", ...).</summary>
+    private static List<string> ArmNotes(Cfg c, ArmRun[] runs, Action<string> Say)
+    {
+        var bad = new List<string>();
+        for (int i = 0; i < 2; i++)
+        {
+            Say($"x86armfuzz: [{c.Arms[i]}] {ArmNote(c.Arms[i], runs[i], out string? inv)}");
+            if (inv != null) { bad.Add($"arm {c.Arms[i]}: {inv}"); Say($"x86armfuzz: *** [{c.Arms[i]}] INVALID as an {c.Arms[i]} run: {inv} ***"); }
+        }
+        return bad;
+    }
+
     private static int Campaign(Cfg c, int first, int seeds, int detail, Action<string> Say, int maxClassify)
     {
         var sw = Stopwatch.StartNew();
@@ -876,6 +900,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         Say($"x86armfuzz: generator v{GenVersion}, arms {c.Arms[0]} vs {c.Arms[1]}, seeds {first}..{first + seeds - 1}, passes {c.Passes}, hot {c.Hot}, stat {(c.Stat ? 1 : 0)}{(c.FreshA ? ", arm A on a fresh CPU per program (history check)" : "")}, {sw.Elapsed.TotalSeconds:F0} s");
         Say($"x86armfuzz: [{c.Arms[0]}] {StatSum(ra!)}");
         Say($"x86armfuzz: [{c.Arms[1]}] {StatSum(rb!)}");
+        var invalidArms = ArmNotes(c, new[] { ra!, rb! }, Say);
         if (ra!.Err.Length + rb!.Err.Length > 0) Say($"x86armfuzz: CHILD ERRORS {ra.Err}{rb.Err}");
         var bad = new List<int>(); int missing = 0;
         for (int s = first; s < first + seeds; s++)
@@ -886,12 +911,19 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         }
         if (missing > 0) Say($"x86armfuzz: {missing} seeds have no result from one arm (a child crashed): counted as differences");
         // every difference is replayed and classified (the first --detail of them in full)
+        // (byte SHL/SAL/SHR by 16/24: the IL front end's inline form; fixed behind X86_JITSHB=1 in x64-L2, default off)
         var classes = new Dictionary<string, List<int>>(); int di = 0;
         foreach (int s in bad.Take(maxClassify)) { string cl = Detail(c, s, null, null, Say, di++ >= detail); if (!classes.TryGetValue(cl, out var l)) classes[cl] = l = new List<int>(); l.Add(s); }
         foreach (var kv in classes.OrderByDescending(k => k.Value.Count)) Say($"x86armfuzz: DIFFERENCE CLASS [{kv.Key}]: {kv.Value.Count} programs (seeds {string.Join(",", kv.Value.Take(12))}{(kv.Value.Count > 12 ? ",..." : "")})");
         if (bad.Count > maxClassify) Say($"x86armfuzz: {bad.Count - maxClassify} more differences not classified (--classify N)");
         Say($"x86armfuzz: RESULT {seeds - missing - bad.Count} of {seeds} programs equal on both arms, {bad.Count} DIFFERENT{(bad.Count > 0 ? " (seeds " + string.Join(",", bad.Take(40)) + (bad.Count > 40 ? ",..." : "") + ")" : "")}, {missing} missing");
-        return bad.Count == 0 && missing == 0 && ra.Err.Length + rb.Err.Length == 0 ? 0 : 1;
+        int rc = bad.Count == 0 && missing == 0 && ra.Err.Length + rb.Err.Length == 0 ? 0 : 1;
+        if (invalidArms.Count > 0)
+        {
+            Say($"x86armfuzz: ARMS {c.Arms[0]} vs {c.Arms[1]}: INVALID COMPARISON: {string.Join("; ", invalidArms)}. The result above compares what really ran, it is NOT a result for the arm named (exit {(rc == 0 ? X86Arms.RcInvalid : rc)})");
+            if (rc == 0) rc = X86Arms.RcInvalid;
+        }
+        return rc;
     }
 
     private static int MutantRun(Cfg c, string spec, int first, int cases, Action<string> Say, bool mutDetail)
@@ -913,6 +945,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         ctlBad += ctl2Bad;
         Say($"x86armfuzz: generator v{GenVersion}, mutants in arm {c.Arms[0]} against reference {c.Arms[1]}, seeds {first}..{first + cases - 1}; control (no mutant): {cases - ctlBad} of {cases} equal (the CPU-kept control for the compiler's mutants: {ctl2Bad} different){(ctlBad > 0 ? "  *** CONTROL DIFFERS: catches below prove nothing ***" : "")}");
         Say($"x86armfuzz: [{c.Arms[0]} control] {StatSum(ctl!)}");
+        var invalidArms = ArmNotes(c, new[] { ctl!, rb! }, Say);
         int caught = 0, missed = 0, skipped = 0; var rows = new string[list.Count];
         Parallel.For(0, list.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, c.Jobs) }, i =>
         {
@@ -935,7 +968,13 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         });
         foreach (var r in rows) Say(r);
         Say($"x86armfuzz: MUTANTS caught {caught} of {caught + missed}{(skipped > 0 ? $" ({skipped} skipped: not for this arm)" : "")}, missed {missed}, control differences {ctlBad}, {sw.Elapsed.TotalSeconds:F0} s");
-        return missed == 0 && ctlBad == 0 ? 0 : 1;
+        int rc = missed == 0 && ctlBad == 0 ? 0 : 1;
+        if (invalidArms.Count > 0)
+        {
+            Say($"x86armfuzz: MUTANTS: INVALID RUN: {string.Join("; ", invalidArms)}. The catches above are catches against what really ran, NOT against the arm named (exit {(rc == 0 ? X86Arms.RcInvalid : rc)})");
+            if (rc == 0) rc = X86Arms.RcInvalid;
+        }
+        return rc;
     }
 
     /// <summary>A seed that differs: replay both arms alone, name the first differing compare point, the fields and bytes there, then the first
