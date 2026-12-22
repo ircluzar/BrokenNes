@@ -767,8 +767,11 @@ public sealed partial class I386
 
     private static FieldInfo Fld(string name) => typeof(I386).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
         ?? throw new MissingFieldException(nameof(I386), name);
-    private static readonly FieldInfo FSrc1 = Fld("_ccSrc1"), FSrc2 = Fld("_ccSrc2"), FDst = Fld("_ccDst"), FDst2 = Fld("_ccDst2"), FOp = Fld("_ccOp"),
-        FMask = Fld("_ccMask"), FFlags = Fld("Flags"), FR = Fld("R"), FMem = Fld("Mem"), FSpm = Fld("_spm"),
+    /// <summary>A field of the pinned hot-state block (I386.Hot.cs), reached from the compiled code's `rref` local (= the block's base) by its byte offset.</summary>
+    private sealed class HotFld { public readonly int Ofs; public HotFld(int ofs) { Ofs = ofs; } }
+    private static readonly HotFld FSrc1 = new(HotState.OfsCcSrc1), FSrc2 = new(HotState.OfsCcSrc2), FDst = new(HotState.OfsCcDst), FDst2 = new(HotState.OfsCcDst2), FOp = new(HotState.OfsCcOp),
+        FMask = new(HotState.OfsCcMask), FFlags = new(HotState.OfsFlags);
+    private static readonly FieldInfo FHot = Fld("_hs"), FMem = Fld("Mem"), FSpm = Fld("_spm"),
         FTlbL = Fld("_tlbLpgno"), FTlbX = Fld("_tlbXaddr"), FTlbT = Fld("_tlbTag"), FCpl = Fld("Cpl"), FCodeMark = Fld("_codeMark"), FDeclWhy = Fld("_declWhy"), FJitCur = Fld("_jitCur"),
         FSegKey = typeof(JitCode).GetField("SegKey")!,
         FIfL = Fld("_ifLaddr"), FIfX = Fld("_ifXaddr"), FSegGen = Fld("SegGen"), FJsGen = Fld("_jsGen"), FJsMode = Fld("_jsMode"), FCr0 = Fld("Cr0");
@@ -792,7 +795,7 @@ public sealed partial class I386
     /// lines since it was last checked (the same page generations, no outside write): yes at once; else its bytes are compared (and the
     /// generations taken again when they are still the same).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool JitSame(JitCode code)
+    private unsafe bool JitSame(JitCode code)
     {
         if (GwGenOn && code.GwGen == _gwGen) { if (JitStats) GwStat[0]++; return true; }   // (no code line anywhere written since it was last the same)
         if (code.Epoch == _memEpoch)
@@ -810,7 +813,7 @@ public sealed partial class I386
     private ulong _gwGen;
     /// <summary>JITSTAT: JitSame by path - 0 global-generation hit, 1 per-page generations same, 2 byte compare (slow path).</summary>
     public readonly long[] GwStat = new long[3];
-    private bool JitGensSame(uint[] p, uint[] g)
+    private unsafe bool JitGensSame(uint[] p, uint[] g)
     {
         for (int i = 0; i < p.Length; i++) if (_pgGen[p[i]] != g[i]) return false;
         return true;
@@ -830,7 +833,7 @@ public sealed partial class I386
         return true;
     }
     /// <summary>The code lines are marked (a store there moves the page on) and the block takes the generations of now.</summary>
-    private void JitStamp(JitCode code)
+    private unsafe void JitStamp(JitCode code)
     {
         if (code.Pages.Length == 0)
         {
@@ -838,13 +841,13 @@ public sealed partial class I386
             for (int i = 0; i < code.RunAt.Length; i++)
             {
                 uint a = (uint)code.RunAt[i], e = a + (uint)code.RunLen[i] - 1;
-                for (uint l = a >> 6; l <= e >> 6; l++) _codeMark[l] = 1;
+                for (uint l = a >> 6; l <= e >> 6; l++) { if (l >= (uint)_codeMarkLen) throw new IndexOutOfRangeException(); _codeMark[l] = 1; }
                 for (uint pg = a >> 12; pg <= e >> 12; pg++) { pages.Add(pg); if (M7Cpg && _pgCode[pg] == 0) CodePageNew(pg); }
             }
             code.Pages = pages.ToArray(); code.Gens = new uint[code.Pages.Length];
         }
         ulong gw = _gwGen;
-        for (int i = 0; i < code.Pages.Length; i++) code.Gens[i] = _pgGen[code.Pages[i]];
+        for (int i = 0; i < code.Pages.Length; i++) { if (code.Pages[i] >= (uint)_pgGenLen) throw new IndexOutOfRangeException(); code.Gens[i] = _pgGen[code.Pages[i]]; }
         code.Epoch = _memEpoch; code.GwGen = gw;
     }
 
@@ -1190,7 +1193,7 @@ public sealed partial class I386
         var index = new Dictionary<uint, int>();
         for (int k = 0; k < n; k++) index[pas[k]] = k;
 
-        var rref = il.DeclareLocal(typeof(uint).MakeByRefType());   // ref R[0]
+        var rref = il.DeclareLocal(typeof(uint).MakeByRefType());   // the pinned hot-state block's base = ref R[0] (I386.Hot.cs)
         var mref = il.DeclareLocal(typeof(byte).MakeByRefType());   // ref Mem[0]
         var cmref = il.DeclareLocal(typeof(byte).MakeByRefType());   // ref _codeMark[0]
         var spm = il.DeclareLocal(typeof(uint));
@@ -1245,6 +1248,10 @@ public sealed partial class I386
         void Op(OpCode o) => il.Emit(o);
         void LdF(FieldInfo f) { Ld0(); il.Emit(OpCodes.Ldfld, f); }
         void StF(FieldInfo f, Action v) { Ld0(); v(); il.Emit(OpCodes.Stfld, f); }
+        // a hot-state field (Flags, the lazy flags): through rref = the pinned block's base (the same 6 IL bytes as ldarg.0 + ldfld / stfld)
+        void HotAddr(HotFld f) { Ld(rref); il.Emit(OpCodes.Ldc_I4_S, (sbyte)f.Ofs); Op(OpCodes.Add); }
+        void LdH(HotFld f) { HotAddr(f); Op(OpCodes.Ldind_U4); }
+        void StH(HotFld f, Action v) { HotAddr(f); v(); Op(OpCodes.Stind_I4); }
         // sign-extend the uint on the stack from `bits` (as Sext)
         void SextTop(int bits) { if (bits == 8) Op(OpCodes.Conv_I1); else if (bits == 16) Op(OpCodes.Conv_I2); }
 
@@ -1354,13 +1361,13 @@ public sealed partial class I386
             {
                 case 0: case 5: case 7:
                     Ld(A); SextTop(bits); Stl(A); Ld(B); SextTop(bits); Stl(B);
-                    StF(FSrc1, () => Ld(A)); StF(FSrc2, () => Ld(B));
+                    StH(FSrc1, () => Ld(A)); StH(FSrc2, () => Ld(B));
                     Ld(A); Ld(B); Op(op == 0 ? OpCodes.Add : OpCodes.Sub); SextTop(bits); Stl(D);
-                    StF(FDst, () => Ld(D)); StF(FOp, () => I4(op == 0 ? (int)Cc.ADD : (int)Cc.SUB)); StF(FMask, () => U4(ALL));
+                    StH(FDst, () => Ld(D)); StH(FOp, () => I4(op == 0 ? (int)Cc.ADD : (int)Cc.SUB)); StH(FMask, () => U4(ALL));
                     break;
                 case 1: case 4: case 6:
                     Ld(A); Ld(B); Op(op == 1 ? OpCodes.Or : op == 4 ? OpCodes.And : OpCodes.Xor); SextTop(bits); Stl(D);
-                    StF(FDst, () => Ld(D)); StF(FOp, () => I4(op == 1 ? (int)Cc.OR : op == 4 ? (int)Cc.AND : (int)Cc.XOR)); StF(FMask, () => U4(LOGIC));
+                    StH(FDst, () => Ld(D)); StH(FOp, () => I4(op == 1 ? (int)Cc.OR : op == 4 ? (int)Cc.AND : (int)Cc.XOR)); StH(FMask, () => U4(LOGIC));
                     break;
                 default:
                     Ld0(); I4(op); I4(bits); Ld(A); Ld(B); Call("JAlu"); Stl(D);
@@ -1375,11 +1382,11 @@ public sealed partial class I386
             {
                 uint flag = cc < 8 ? ZF : SF;
                 var lazy = il.DefineLabel(); var done = il.DefineLabel();
-                LdF(FMask); U4(flag); Op(OpCodes.And); il.Emit(OpCodes.Brtrue, lazy);
-                LdF(FFlags); U4(flag); Op(OpCodes.And); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Cgt_Un); il.Emit(OpCodes.Br, done);
+                LdH(FMask); U4(flag); Op(OpCodes.And); il.Emit(OpCodes.Brtrue, lazy);
+                LdH(FFlags); U4(flag); Op(OpCodes.And); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Cgt_Un); il.Emit(OpCodes.Br, done);
                 il.MarkLabel(lazy);
-                if (cc < 8) { LdF(FDst); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Ceq); }
-                else { LdF(FDst); I4(31); Op(OpCodes.Shr_Un); }
+                if (cc < 8) { LdH(FDst); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Ceq); }
+                else { LdH(FDst); I4(31); Op(OpCodes.Shr_Un); }
                 il.MarkLabel(done);
                 if ((cc & 1) != 0) { Op(OpCodes.Ldc_I4_0); Op(OpCodes.Ceq); }
                 return;
@@ -1388,21 +1395,21 @@ public sealed partial class I386
                 uint need = cc switch { 0 or 1 => OF, 2 or 3 => CF, 6 or 7 => CF | ZF, 0xc or 0xd => SF | OF, 0xa or 0xb => 0, _ => ZF | SF | OF };
                 if (need == 0) { Ld0(); U4(c); Call("JCond"); return; }
                 var slow = il.DefineLabel(); var notSub = il.DefineLabel(); var done = il.DefineLabel();
-                LdF(FMask); U4(need); Op(OpCodes.And); U4(need); il.Emit(OpCodes.Bne_Un, slow);
-                LdF(FOp); I4((int)Cc.SUB); il.Emit(OpCodes.Bne_Un, notSub);
+                LdH(FMask); U4(need); Op(OpCodes.And); U4(need); il.Emit(OpCodes.Bne_Un, slow);
+                LdH(FOp); I4((int)Cc.SUB); il.Emit(OpCodes.Bne_Un, notSub);
                 uint bc = cc & 0xe;   // the taken-when-true form; odd cc negates
-                if (bc == 0) { LdF(FSrc1); LdF(FSrc2); Op(OpCodes.Xor); LdF(FDst); LdF(FSrc1); Op(OpCodes.Xor); Op(OpCodes.And); I4(31); Op(OpCodes.Shr_Un); }
-                else if (bc == 2) { LdF(FSrc1); LdF(FSrc2); Op(OpCodes.Clt_Un); }
-                else if (bc == 6) { LdF(FSrc1); LdF(FSrc2); Op(OpCodes.Cgt_Un); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Ceq); }
-                else if (bc == 0xc) { LdF(FSrc1); LdF(FSrc2); Op(OpCodes.Clt); }
-                else { LdF(FSrc1); LdF(FSrc2); Op(OpCodes.Cgt); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Ceq); }
+                if (bc == 0) { LdH(FSrc1); LdH(FSrc2); Op(OpCodes.Xor); LdH(FDst); LdH(FSrc1); Op(OpCodes.Xor); Op(OpCodes.And); I4(31); Op(OpCodes.Shr_Un); }
+                else if (bc == 2) { LdH(FSrc1); LdH(FSrc2); Op(OpCodes.Clt_Un); }
+                else if (bc == 6) { LdH(FSrc1); LdH(FSrc2); Op(OpCodes.Cgt_Un); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Ceq); }
+                else if (bc == 0xc) { LdH(FSrc1); LdH(FSrc2); Op(OpCodes.Clt); }
+                else { LdH(FSrc1); LdH(FSrc2); Op(OpCodes.Cgt); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Ceq); }
                 il.Emit(OpCodes.Br, done);
                 il.MarkLabel(notSub);
-                LdF(FOp); I4((int)Cc.AND); Op(OpCodes.Sub); I4(2); il.Emit(OpCodes.Bgt_Un, slow);
+                LdH(FOp); I4((int)Cc.AND); Op(OpCodes.Sub); I4(2); il.Emit(OpCodes.Bgt_Un, slow);
                 if (bc == 0 || bc == 2) Op(OpCodes.Ldc_I4_0);
-                else if (bc == 6) { LdF(FDst); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Ceq); }
-                else if (bc == 0xc) { LdF(FDst); I4(31); Op(OpCodes.Shr_Un); }
-                else { LdF(FDst); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Clt); }   // (int)dst <= 0
+                else if (bc == 6) { LdH(FDst); Op(OpCodes.Ldc_I4_0); Op(OpCodes.Ceq); }
+                else if (bc == 0xc) { LdH(FDst); I4(31); Op(OpCodes.Shr_Un); }
+                else { LdH(FDst); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Clt); }   // (int)dst <= 0
                 il.Emit(OpCodes.Br, done);
                 il.MarkLabel(slow);
                 Ld0(); U4(c & 0xe); Call("JCond");
@@ -1433,7 +1440,7 @@ public sealed partial class I386
             if (NoSegInl || NoSegMemo) { Ld0(); I4(segMask); Call("JSegLoad"); return; }
             var skip = il.DefineLabel(); var call = il.DefineLabel();
             Ld0(); il.Emit(OpCodes.Ldfld, FSegGen); Ld0(); il.Emit(OpCodes.Ldfld, FJsGen); il.Emit(OpCodes.Bne_Un, call);
-            LdF(FFlags); I4(16); Op(OpCodes.Shr_Un); I4(2); Op(OpCodes.And); Ld0(); il.Emit(OpCodes.Ldfld, FCr0); I4(1); Op(OpCodes.And); Op(OpCodes.Or);
+            LdH(FFlags); I4(16); Op(OpCodes.Shr_Un); I4(2); Op(OpCodes.And); Ld0(); il.Emit(OpCodes.Ldfld, FCr0); I4(1); Op(OpCodes.And); Op(OpCodes.Or);
             Ld0(); il.Emit(OpCodes.Ldfld, FJsMode); il.Emit(OpCodes.Beq, skip);
             il.MarkLabel(call); Ld0(); I4(segMask); Call("JSegLoad");
             il.MarkLabel(skip);
@@ -1442,6 +1449,7 @@ public sealed partial class I386
         // key its last full check passed with; the same key again = nothing segment-related changed: no JSegLoad, no per-segment checks
         bool segGenFast = !NoSegGen && segLoad && spec != null && spec.Mask != 0 && (segMask & ~spec.Mask) == 0;
         var segKeyL = segGenFast ? il.DeclareLocal(typeof(uint)) : null; var segFastOk = il.DefineLabel(); var segAfter = il.DefineLabel();
+        Ld0(); il.Emit(OpCodes.Ldfld, FHot); Stl(rref);   // the pinned hot-state block: registers at +0, Flags and the lazy flags after them (I386.Hot.cs)
         if (segGenFast)
         {
             Ld0(); Call("JSegKey"); Stl(segKeyL!);
@@ -1507,13 +1515,13 @@ public sealed partial class I386
         bool anyLazy = segOkL.Any(x => x != null);   // (`ran` is read only by the lazy segment tests)
         Ld0(); Call("JCycle"); il.Emit(OpCodes.Stloc, cyc);
         Ld0(); Call("JSteps"); il.Emit(OpCodes.Stloc, st);
-        LdF(FR); I4(0); il.Emit(OpCodes.Ldelema, typeof(uint)); Stl(rref);
+        // (rref: set at the very start of the method, before the segment prologue reads Flags through it)
         LdF(FMem); I4(0); il.Emit(OpCodes.Ldelema, typeof(byte)); Stl(mref);
-        LdF(FCodeMark); I4(0); il.Emit(OpCodes.Ldelema, typeof(byte)); Stl(cmref);
+        LdF(FCodeMark); Stl(cmref);   // (a pointer into the pinned block)
         if (!spSpec) { LdF(FSpm); Stl(spm); }
         if (pg)
         {
-            LdF(FTlbT); I4(0); il.Emit(OpCodes.Ldelema, typeof(uint)); Stl(tlbL);
+            LdF(FTlbT); Stl(tlbL);   // (a pointer into the pinned block)
             LdF(FTlbX); I4(0); il.Emit(OpCodes.Ldelema, typeof(uint)); Stl(tlbX);
             LdPerm();
         }
@@ -1880,7 +1888,7 @@ public sealed partial class I386
                 uint nb = e.FoldNb;
                 uint rel = e.FoldRel;
                 var notTaken = il.DefineLabel();
-                LdF(FDst); if ((nb & 1) != 0) il.Emit(OpCodes.Brfalse, notTaken); else il.Emit(OpCodes.Brtrue, notTaken);
+                LdH(FDst); if ((nb & 1) != 0) il.Emit(OpCodes.Brfalse, notTaken); else il.Emit(OpCodes.Brtrue, notTaken);
                 IpAt(pe); U4(rel + 2); il.Emit(OpCodes.Add);
                 if (c16) { I4(0xffff); il.Emit(OpCodes.And); }
                 il.Emit(OpCodes.Stloc, t);
@@ -1998,25 +2006,25 @@ public sealed partial class I386
                     {   // IncDecReg inline: CF is kept (made concrete in Flags when it is lazy: SUB / ADD / logic inline, the rest through GetCF)
                         int ib = e.O16 ? 16 : 32;
                         var skipCf = il.DefineLabel(); var notSub = il.DefineLabel(); var notAdd = il.DefineLabel(); var slowCf = il.DefineLabel(); var haveCf = il.DefineLabel();
-                        LdF(FMask); U4(CF); Op(OpCodes.And); il.Emit(OpCodes.Brfalse, skipCf);
-                        LdF(FOp); I4((int)Cc.SUB); il.Emit(OpCodes.Bne_Un, notSub);
-                        LdF(FSrc1); LdF(FSrc2); Op(OpCodes.Clt_Un); il.Emit(OpCodes.Br, haveCf);
+                        LdH(FMask); U4(CF); Op(OpCodes.And); il.Emit(OpCodes.Brfalse, skipCf);
+                        LdH(FOp); I4((int)Cc.SUB); il.Emit(OpCodes.Bne_Un, notSub);
+                        LdH(FSrc1); LdH(FSrc2); Op(OpCodes.Clt_Un); il.Emit(OpCodes.Br, haveCf);
                         il.MarkLabel(notSub);
-                        LdF(FOp); I4((int)Cc.ADD); il.Emit(OpCodes.Bne_Un, notAdd);
-                        LdF(FDst); LdF(FSrc2); Op(OpCodes.Clt_Un); il.Emit(OpCodes.Br, haveCf);
+                        LdH(FOp); I4((int)Cc.ADD); il.Emit(OpCodes.Bne_Un, notAdd);
+                        LdH(FDst); LdH(FSrc2); Op(OpCodes.Clt_Un); il.Emit(OpCodes.Br, haveCf);
                         il.MarkLabel(notAdd);
-                        LdF(FOp); I4((int)Cc.AND); Op(OpCodes.Sub); I4(2); il.Emit(OpCodes.Bgt_Un, slowCf);
+                        LdH(FOp); I4((int)Cc.AND); Op(OpCodes.Sub); I4(2); il.Emit(OpCodes.Bgt_Un, slowCf);
                         Op(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Br, haveCf);
                         il.MarkLabel(slowCf);
                         Ld0(); Call("JGetCF");
                         il.MarkLabel(haveCf);
                         Stl(Y);
-                        StF(FFlags, () => { LdF(FFlags); U4(~CF); Op(OpCodes.And); Ld(Y); Op(OpCodes.Or); });
+                        StH(FFlags, () => { LdH(FFlags); U4(~CF); Op(OpCodes.And); Ld(Y); Op(OpCodes.Or); });
                         il.MarkLabel(skipCf);
                         LdReg(ib, op); SextTop(ib); Op(OpCodes.Ldc_I4_1); Op(e.Kind == DK_DEC ? OpCodes.Sub : OpCodes.Add); SextTop(ib); Stl(D);
-                        StF(FDst, () => Ld(D));
-                        StF(FOp, () => I4((int)(e.Kind == DK_DEC ? (ib == 16 ? Cc.DEC16 : Cc.DEC32) : (ib == 16 ? Cc.INC16 : Cc.INC32))));
-                        StF(FMask, () => U4(PF | AF | ZF | SF | OF));
+                        StH(FDst, () => Ld(D));
+                        StH(FOp, () => I4((int)(e.Kind == DK_DEC ? (ib == 16 ? Cc.DEC16 : Cc.DEC32) : (ib == 16 ? Cc.INC16 : Cc.INC32))));
+                        StH(FMask, () => U4(PF | AF | ZF | SF | OF));
                         StReg(ib, op, () => Ld(D));
                     }
                     break;
@@ -2054,27 +2062,27 @@ public sealed partial class I386
                     if (e.Reg is 4 or 6)
                     {   // _ccDst = Sext(x << y); _ccDst2 = (x >> (bits - y)) & 1
                         Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shl); SextTop(bits); Stl(D);
-                        StF(FDst, () => Ld(D));
-                        StF(FDst2, () => { Ld(A); I4(bits); Ld(Y); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
-                        StF(FOp, () => I4((int)Cc.SHL));
+                        StH(FDst, () => Ld(D));
+                        StH(FDst2, () => { Ld(A); I4(bits); Ld(Y); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
+                        StH(FOp, () => I4((int)Cc.SHL));
                     }
                     else if (e.Reg == 5)
                     {   // _ccSrc1 = Sext(x); _ccDst = Sext(x >> y); _ccDst2 = (x >> (y - 1)) & 1
-                        StF(FSrc1, () => { Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Shl); SextTop(bits); });
+                        StH(FSrc1, () => { Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Shl); SextTop(bits); });
                         Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); SextTop(bits); Stl(D);
-                        StF(FDst, () => Ld(D));
-                        StF(FDst2, () => { Ld(A); Ld(Y); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
-                        StF(FOp, () => I4((int)Cc.SHR));
+                        StH(FDst, () => Ld(D));
+                        StH(FDst2, () => { Ld(A); Ld(Y); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
+                        StH(FOp, () => I4((int)Cc.SHR));
                     }
                     else
                     {   // sx = (int)Sext(x); _ccDst = sx >> y; _ccDst2 = (sx >> (y - 1)) & 1
                         Ld(A); SextTop(bits); Stl(A);
                         Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shr); Stl(D);
-                        StF(FDst, () => Ld(D));
-                        StF(FDst2, () => { Ld(A); Ld(Y); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
-                        StF(FOp, () => I4((int)Cc.SAR));
+                        StH(FDst, () => Ld(D));
+                        StH(FDst2, () => { Ld(A); Ld(Y); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
+                        StH(FOp, () => I4((int)Cc.SAR));
                     }
-                    StF(FMask, () => U4(LOGIC));
+                    StH(FMask, () => U4(LOGIC));
                     Ld(D); Stl(t); WriteET();
                     il.MarkLabel(skip);
                     break;
@@ -2233,17 +2241,17 @@ public sealed partial class I386
                     else { ReadE(); Stl(A); U4(e.Imm); Stl(B); }
                     if (NoIncInline || bits == 8) { Ld0(); I4(bits); I4(e.Reg); Ld(A); Ld(B); Call("JImul2"); break; }
                     // Imul2 inline (X86_NOINCINLINE: the call): the same lazy-flag fields
-                    StF(FSrc1, () => { Ld(A); SextTop(bits); }); StF(FSrc2, () => { Ld(B); SextTop(bits); });
-                    if (bits == 16) { LdF(FSrc1); LdF(FSrc2); Op(OpCodes.Mul); Stl(D); StF(FOp, () => I4((int)Cc.IMUL16)); }
+                    StH(FSrc1, () => { Ld(A); SextTop(bits); }); StH(FSrc2, () => { Ld(B); SextTop(bits); });
+                    if (bits == 16) { LdH(FSrc1); LdH(FSrc2); Op(OpCodes.Mul); Stl(D); StH(FOp, () => I4((int)Cc.IMUL16)); }
                     else
                     {
                         var res = il.DeclareLocal(typeof(long));
                         Ld(A); Op(OpCodes.Conv_I8); Ld(B); Op(OpCodes.Conv_I8); Op(OpCodes.Mul); Stl(res);
                         Ld(res); Op(OpCodes.Conv_U4); Stl(D);
-                        StF(FDst2, () => { Ld(res); I4(32); Op(OpCodes.Shr); Op(OpCodes.Conv_U4); });
-                        StF(FOp, () => I4((int)Cc.IMUL32));
+                        StH(FDst2, () => { Ld(res); I4(32); Op(OpCodes.Shr); Op(OpCodes.Conv_U4); });
+                        StH(FOp, () => I4((int)Cc.IMUL32));
                     }
-                    StF(FDst, () => Ld(D)); StF(FMask, () => U4(ALL));
+                    StH(FDst, () => Ld(D)); StH(FMask, () => U4(ALL));
                     StReg(bits, e.Reg, () => Ld(D));
                     break;
                 case DK_GRP5 when Grp5Inline(e):
@@ -2300,7 +2308,7 @@ public sealed partial class I386
                     LdReg(bits, 0); Stl(t);
                     StMem(bits, la, t);
                     var up = il.DefineLabel(); var adv = il.DefineLabel();
-                    LdF(FFlags); U4(DF); Op(OpCodes.And); il.Emit(OpCodes.Brfalse, up);
+                    LdH(FFlags); U4(DF); Op(OpCodes.And); il.Emit(OpCodes.Brfalse, up);
                     I4(-n1); il.Emit(OpCodes.Br, adv);
                     il.MarkLabel(up); I4(n1);
                     il.MarkLabel(adv); Stl(Y);
@@ -2352,7 +2360,7 @@ public sealed partial class I386
                     if (op != 3) { At(e.Seg, 6, false); LdMem(bits, la); Ld(V); Stl(A); }   // A = the source
                     if (op == 0) { At(SEG_ES, 7, true); Ld(A); Stl(t); StMem(bits, la, t); }
                     else if (op != 2) { At(SEG_ES, 7, false); LdMem(bits, la); Ld(V); Stl(B); }
-                    LdF(FFlags); U4(DF); Op(OpCodes.And); il.Emit(OpCodes.Brfalse, up);
+                    LdH(FFlags); U4(DF); Op(OpCodes.And); il.Emit(OpCodes.Brfalse, up);
                     I4(-n1); il.Emit(OpCodes.Br, adv);
                     il.MarkLabel(up); I4(n1);
                     il.MarkLabel(adv); Stl(Y);

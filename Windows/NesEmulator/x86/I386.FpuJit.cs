@@ -10,7 +10,7 @@ using System.Runtime.CompilerServices;
 
 namespace NesEmulator.X86;
 
-public sealed partial class I386
+public sealed unsafe partial class I386
 {
     private static readonly bool NoFpuFast = Environment.GetEnvironmentVariable("X86_NOFPUFAST") != null;
     /// <summary>JITSTAT: x87 instructions the fast path ran / handed back to the ordinary helper.</summary>

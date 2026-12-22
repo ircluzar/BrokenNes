@@ -1989,8 +1989,8 @@ public sealed partial class I386
                 }
                 return OK;
             }
-            case 0x21: { if (_strict) return MovDrStrict(false); if (!Fetch8(out uint modrm)) return FAIL; R[modrm & 7] = Dr[(modrm >> 3) & 7]; return OK; }
-            case 0x23: { if (_strict) return MovDrStrict(true); if (!Fetch8(out uint modrm)) return FAIL; Dr[(modrm >> 3) & 7] = R[modrm & 7]; return OK; }
+            case 0x21: { if (_strict) return MovDrStrict(false); if (!Fetch8(out uint modrm)) return FAIL; R[(int)(modrm & 7)] = Dr[(modrm >> 3) & 7]; return OK; }
+            case 0x23: { if (_strict) return MovDrStrict(true); if (!Fetch8(out uint modrm)) return FAIL; Dr[(modrm >> 3) & 7] = R[(int)(modrm & 7)]; return OK; }
             case 0x24: case 0x26: return K(Fetch8(out _));
             case 0x31: return Rdtsc(); // RDTSC: legacy = the instruction count (deterministic; tiny386 reads the host clock), a model = its clock
             case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: case 0x48: case 0x49: case 0x4a: case 0x4b: case 0x4c: case 0x4d: case 0x4e: case 0x4f: // CMOVcc (P6)
@@ -2106,7 +2106,7 @@ public sealed partial class I386
             case 0xc8: case 0xc9: case 0xca: case 0xcb: case 0xcc: case 0xcd: case 0xce: case 0xcf: // BSWAP
             {
                 if (_opsz16) return K(Throw0(EX_UD));
-                R[b1 & 7] = BinaryPrimitivesReverse(R[b1 & 7]);
+                R[(int)(b1 & 7)] = BinaryPrimitivesReverse(R[(int)(b1 & 7)]);
                 return OK;
             }
         }

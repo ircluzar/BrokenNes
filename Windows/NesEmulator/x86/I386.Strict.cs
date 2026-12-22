@@ -187,13 +187,13 @@ public sealed partial class I386
 
     private CpuSnap Snap() => new()
     {
-        R = (uint[])R.Clone(), Sel = (uint[])SegSel.Clone(), Base = (uint[])SegBase.Clone(), Lim = (uint[])SegLimit.Clone(), Fl = (uint[])SegFlags.Clone(),
+        R = R.ToArray(), Sel = (uint[])SegSel.Clone(), Base = (uint[])SegBase.Clone(), Lim = (uint[])SegLimit.Clone(), Fl = (uint[])SegFlags.Clone(),
         Flags = Flags, Ip = Ip, NextIp = NextIp, Cr0 = Cr0, Cr3 = Cr3, Cpl = Cpl, Code16 = Code16, SpMask = SpMask,
     };
 
     private void Restore(in CpuSnap s)
     {
-        s.R.CopyTo(R, 0); s.Sel.CopyTo(SegSel, 0); s.Base.CopyTo(SegBase, 0); s.Lim.CopyTo(SegLimit, 0); s.Fl.CopyTo(SegFlags, 0);
+        s.R.CopyTo(R); s.Sel.CopyTo(SegSel, 0); s.Base.CopyTo(SegBase, 0); s.Lim.CopyTo(SegLimit, 0); s.Fl.CopyTo(SegFlags, 0);
         Flags = s.Flags; Ip = s.Ip; NextIp = s.NextIp; Cr0 = s.Cr0; Cpl = s.Cpl; Code16 = s.Code16; SpMask = s.SpMask;
         if (Cr3 != s.Cr3) { Cr3 = s.Cr3; TlbClear(); }
         SegGen++; _ccMask = 0; _ifLim = true;   // (part 80: CS may have changed)

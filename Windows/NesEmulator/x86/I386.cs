@@ -44,12 +44,11 @@ public sealed class I386AbortException : Exception
 /// decodes its operand and does nothing, unless CR0.EM/TS ask for #NM), no MMX/SSE, no long mode, no fast path.
 /// One <see cref="Step"/> runs up to <c>n</c> instructions (fewer when HLT, an interrupt window or a fault ends the batch).
 /// </summary>
-public sealed partial class I386
+public sealed unsafe partial class I386
 {
     // ---- architectural state ----
-    public readonly uint[] R = new uint[8];          // EAX ECX EDX EBX ESP EBP ESI EDI
+    // (R and Flags: in the pinned hot-state block, I386.Hot.cs)
     public uint Ip, NextIp;
-    public uint Flags;                               // EFLAGS, but the arithmetic flags may be lazy: read them with GetFlags()
     public uint FlagsMask;
     public int Cpl;
     public bool Code16;
@@ -71,12 +70,10 @@ public sealed partial class I386
     public bool Intr;
     public readonly int Gen;
 
-    // ---- lazy flags ----
-    private int _ccOp;
-    private uint _ccDst, _ccDst2, _ccSrc1, _ccSrc2, _ccMask;
+    // ---- lazy flags: _ccOp, _ccDst, _ccDst2, _ccSrc1, _ccSrc2, _ccMask in the pinned hot-state block (I386.Hot.cs) ----
 
     // ---- memory ----
-    public readonly byte[] Mem;                      // physical RAM (16 spare bytes at the end so a word access at the last byte stays in the array)
+    public readonly byte[] Mem;                      // physical RAM, pinned (I386.Hot.cs) (16 spare bytes at the end so a word access at the last byte stays in the array)
     public readonly uint MemSize;
     private readonly IX86Bus _bus;
     private readonly IX86BulkBus? _bulk;
@@ -99,11 +96,7 @@ public sealed partial class I386
     private readonly uint[] _tlbLpgno = new uint[TlbSize], _tlbXaddr = new uint[TlbSize];
     private readonly int[] _tlbLookup = new int[TlbSize];    // index into PteLookup: wp*4 + ((pte >> 1) & 3)
     private readonly int[] _tlbPpte = new int[TlbSize];      // physical address of the PTE's low byte
-    /// <summary>The compiled code's TLB hit test (I386.Jit.cs Xlat): [(user * 2 + write) * TlbSize + entry] = the entry's page number once a translation
-    /// at that privilege (and a write: its dirty bit set) passed, else FFFFFFFF; cleared with the entry.
-    /// [4 * TlbSize + the same]: the same tags for pages at 64 KB and up only (X86_M7LO, stage M7-3: the compiled code's test for an expand-down
-    /// segment with base 0 whose limit is under 64 KB, as Win98's SS / DS; an access below 64 KB misses and is limit-checked in the slow path).</summary>
-    private readonly uint[] _tlbTag = new uint[8 * TlbSize];
+    // (_tlbTag: in the pinned hot-state block, I386.Hot.cs)
     internal const uint LoPages = 16;
     /// <remarks>Default ON (round 4, DIAMOND 6 interleaved rounds: AoE -1.8%, StarCraft -0.1% (noise), hashes identical); X86_M7LO=0 = the old form.</remarks>
     /// <summary>X86_ACCFIX=1 (x86r-accuracy, default off): 386EX-measured corner cases from SingleStepTests (rotate OF at count = k*width, 16-bit SHLD/SHRD count 17-31, ...).</summary>
@@ -164,10 +157,9 @@ public sealed partial class I386
             if ((pc.Contains("nofpu") || pc.Contains("flat")) && _opCost != null) for (int i = 0xd8; i <= 0xdf; i++) _opCost[i] = 0;
             if (pc.Contains("flat")) { if (_opCost != null) Array.Clear(_opCost); if (_opCost0F != null) Array.Clear(_opCost0F); if (_mulCost != null) Array.Clear(_mulCost); if (_divCost != null) Array.Clear(_divCost); _repCost16 = null; }
         }
-        Mem = new byte[memSize + 16];
+        _hotPin = HotAlloc(memSize, out Mem, out _hs);   // RAM + the pinned hot-state block (I386.Hot.cs)
+        _tlbTag = _hs->TlbTag; _codeMark = _hs->CodeMark; _pgGen = _hs->PgGen; _codeMarkLen = _hs->CodeMarkLen; _pgGenLen = _hs->PgGenLen;
         MemSize = (uint)memSize;
-        _codeMark = new byte[(memSize >> 6) + 2];
-        _pgGen = new uint[(memSize >> 12) + 2];
         _pgCode = new byte[(memSize >> 12) + 2];
         _bus = bus;
         _bulk = NoBulk ? null : bus as IX86BulkBus;
@@ -208,8 +200,7 @@ public sealed partial class I386
     // ---- the compiled blocks' code-change test (I386.Jit.cs JitSame): a store to a 64-byte line some compiled block was made from bumps the
     // generation of its 4 KB page; a block runs without comparing its bytes while its pages' generations (and _memEpoch) are the ones it saw.
     // Writes to memory from outside the CPU (the BIOS, DMA, disk loads, save states, tools) bump _memEpoch: every block compares once.
-    private readonly byte[] _codeMark;   // per 64-byte line of RAM: 1 = a compiled block's bytes are there
-    private readonly uint[] _pgGen;      // per 4 KB page: the code write generation
+    // (_codeMark, per 64-byte line of RAM: 1 = a compiled block's bytes are there; _pgGen, per 4 KB page: the code write generation: both in the pinned block, I386.Hot.cs)
     /// <summary>X86_M7CPG (stage M7-1, exact): per physical 4 KB page, 1 = a compiled block's bytes were ever there (never cleared, as _codeMark).
     /// A TLB entry that maps such a page gets no write tag, so the compiled code's stores to it take the inline TLB test's slow branch,
     /// which raises a flag; an inline store tests the code lines only under that flag (I386.Jit.cs StMem).</summary>
@@ -229,7 +220,7 @@ public sealed partial class I386
         for (int e = 0; e < TlbSize; e++)
             if (_tlbLpgno[e] != 0xffffffff && ((_tlbXaddr[e] ^ (_tlbLpgno[e] << 12)) >> 12) == pg) _tlbTag[e + TlbSize] = _tlbTag[e + 3 * TlbSize] = _tlbTag[e + 5 * TlbSize] = _tlbTag[e + 7 * TlbSize] = 0xffffffff;
     }
-    private uint _memEpoch;
+    // (_memEpoch: in the pinned hot-state block, I386.Hot.cs)
     /// <summary>Memory was written by something other than the CPU's own stores (the BIOS, DMA, a disk load, a tool): compiled blocks check their bytes.</summary>
     public void MemTouched() { _memEpoch++; _gwGen++; }
     /// <summary>RAM [a, a+n) was written from outside the CPU (bus-master DMA): only the pages holding compiled code lines in that range move to a new generation
@@ -237,15 +228,15 @@ public sealed partial class I386
     public void RamWritten(uint a, int n)
     {
         if (n <= 0) return;
-        for (uint l = a >> 6, e = (uint)((a + n - 1) >> 6); l <= e; l++) if (_codeMark[l] != 0) { CodeWrite(l << 6, 64); }
+        for (uint l = a >> 6, e = (uint)((a + n - 1) >> 6); l <= e; l++) { if (l >= (uint)_codeMarkLen) throw new IndexOutOfRangeException(); if (_codeMark[l] != 0) { CodeWrite(l << 6, 64); } }
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void CodeWr1(uint a) { if (Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_codeMark), (nint)(a >> 6)) != 0) CodeWrite(a, 1); }
+    private void CodeWr1(uint a) { if (_codeMark[a >> 6] != 0) CodeWrite(a, 1); }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void CodeWr(uint a, uint n)
     {
-        ref byte m = ref MemoryMarshal.GetArrayDataReference(_codeMark);
-        if ((Unsafe.Add(ref m, (nint)(a >> 6)) | Unsafe.Add(ref m, (nint)((a + n - 1) >> 6))) != 0) CodeWrite(a, n);
+        byte* m = _codeMark;
+        if ((m[a >> 6] | m[(a + n - 1) >> 6]) != 0) CodeWrite(a, n);
     }
     /// <summary>A store of <paramref name="n"/> bytes at RAM address <paramref name="a"/> touched a code line: its page(s) move to a new generation.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -263,7 +254,10 @@ public sealed partial class I386
     {
         if (bytes == 0) return;
         for (uint l = a >> 6, le = (a + bytes - 1) >> 6; l <= le; l++)
+        {
+            if (l >= (uint)_codeMarkLen) throw new IndexOutOfRangeException();   // (as the array's own test did before the block was pinned)
             if (_codeMark[l] != 0) { CodeWrite(l << 6, 64); }
+        }
     }
 
     private bool Throw(int ex, uint err) { Excno = ex; Excerr = err; return false; }
@@ -373,7 +367,7 @@ public sealed partial class I386
     private void TlbClear()
     {
         for (int i = 0; i < TlbSize; i++) _tlbLpgno[i] = 0xffffffff;
-        Array.Fill(_tlbTag, 0xffffffff);
+        new Span<uint>(_tlbTag, 8 * TlbSize).Fill(0xffffffff);
         _ifLaddr = ulong.MaxValue;
         _ifPaddr = 0;
     }
@@ -972,7 +966,7 @@ public sealed partial class I386
     public void Reset()
     {
         _memEpoch++; _gwGen++;
-        Array.Clear(R);
+        R.Clear();
         Flags = 0x2; Cpl = 0; Code16 = true; SpMask = 0xffff; Halt = false;
         for (int i = 0; i < 8; i++) { SegSel[i] = 0; SegBase[i] = 0; SegLimit[i] = i < 6 ? 0xffffu : 0; SegFlags[i] = 0; }
         SegFlags[2] = 1 << 22; SegFlags[1] = 1 << 22;
