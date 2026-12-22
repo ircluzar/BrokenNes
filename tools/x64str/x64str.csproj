@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- x64 megasprint, lane L5B: runs the string forms' differential test (I386.X64StrTest in Windows/NesEmulator/x86/X64Backend.StrTest.cs)
+       inside a real build, by reflection:   x64str - <BrokenNes.Workshop.dll> [seeds=N] [first=S] [kind=movs|cmps|lods|scas|stos] [rep=0|1|2] [a16=0|1] [verbose]
+       It sets X86_BACKEND=x64, X86_JITHOT=2, X86_JITSYNC=1 and X86_X64STRCOUNT=1 (unless they are set) before the emulator loads.
+       Exit code = programs that differ (0 = all equal), 64 = the x64 arm is not available. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>x64str</AssemblyName>
+  </PropertyGroup>
+</Project>
