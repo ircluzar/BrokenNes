@@ -44,12 +44,11 @@ public sealed class I386AbortException : Exception
 /// decodes its operand and does nothing, unless CR0.EM/TS ask for #NM), no MMX/SSE, no long mode, no fast path.
 /// One <see cref="Step"/> runs up to <c>n</c> instructions (fewer when HLT, an interrupt window or a fault ends the batch).
 /// </summary>
-public sealed partial class I386
+public sealed unsafe partial class I386
 {
     // ---- architectural state ----
-    public readonly uint[] R = new uint[8];          // EAX ECX EDX EBX ESP EBP ESI EDI
+    // (R and Flags: in the pinned hot-state block, I386.Hot.cs)
     public uint Ip, NextIp;
-    public uint Flags;                               // EFLAGS, but the arithmetic flags may be lazy: read them with GetFlags()
     public uint FlagsMask;
     public int Cpl;
     public bool Code16;
@@ -71,12 +70,10 @@ public sealed partial class I386
     public bool Intr;
     public readonly int Gen;
 
-    // ---- lazy flags ----
-    private int _ccOp;
-    private uint _ccDst, _ccDst2, _ccSrc1, _ccSrc2, _ccMask;
+    // ---- lazy flags: _ccOp, _ccDst, _ccDst2, _ccSrc1, _ccSrc2, _ccMask in the pinned hot-state block (I386.Hot.cs) ----
 
     // ---- memory ----
-    public readonly byte[] Mem;                      // physical RAM (16 spare bytes at the end so a word access at the last byte stays in the array)
+    public readonly byte[] Mem;                      // physical RAM, pinned (I386.Hot.cs) (16 spare bytes at the end so a word access at the last byte stays in the array)
     public readonly uint MemSize;
     private readonly IX86Bus _bus;
     private readonly IX86BulkBus? _bulk;
@@ -99,11 +96,7 @@ public sealed partial class I386
     private readonly uint[] _tlbLpgno = new uint[TlbSize], _tlbXaddr = new uint[TlbSize];
     private readonly int[] _tlbLookup = new int[TlbSize];    // index into PteLookup: wp*4 + ((pte >> 1) & 3)
     private readonly int[] _tlbPpte = new int[TlbSize];      // physical address of the PTE's low byte
-    /// <summary>The compiled code's TLB hit test (I386.Jit.cs Xlat): [(user * 2 + write) * TlbSize + entry] = the entry's page number once a translation
-    /// at that privilege (and a write: its dirty bit set) passed, else FFFFFFFF; cleared with the entry.
-    /// [4 * TlbSize + the same]: the same tags for pages at 64 KB and up only (X86_M7LO, stage M7-3: the compiled code's test for an expand-down
-    /// segment with base 0 whose limit is under 64 KB, as Win98's SS / DS; an access below 64 KB misses and is limit-checked in the slow path).</summary>
-    private readonly uint[] _tlbTag = new uint[8 * TlbSize];
+    // (_tlbTag: in the pinned hot-state block, I386.Hot.cs)
     internal const uint LoPages = 16;
     /// <remarks>Default ON (round 4, DIAMOND 6 interleaved rounds: AoE -1.8%, StarCraft -0.1% (noise), hashes identical); X86_M7LO=0 = the old form.</remarks>
     /// <summary>X86_ACCFIX=1 (x86r-accuracy, default off): 386EX-measured corner cases from SingleStepTests (rotate OF at count = k*width, 16-bit SHLD/SHRD count 17-31, ...).</summary>
@@ -164,10 +157,9 @@ public sealed partial class I386
             if ((pc.Contains("nofpu") || pc.Contains("flat")) && _opCost != null) for (int i = 0xd8; i <= 0xdf; i++) _opCost[i] = 0;
             if (pc.Contains("flat")) { if (_opCost != null) Array.Clear(_opCost); if (_opCost0F != null) Array.Clear(_opCost0F); if (_mulCost != null) Array.Clear(_mulCost); if (_divCost != null) Array.Clear(_divCost); _repCost16 = null; }
         }
-        Mem = new byte[memSize + 16];
+        _h = HotAlloc(memSize, out Mem, out _hotTab, out _hPin, out _hAddr);   // RAM, the tables and the header, all pinned (I386.Hot.cs)
+        _tlbTag = (uint*)_h.TlbTag; _codeMark = (byte*)_h.CodeMark; _pgGen = (uint*)_h.PgGen; _codeMarkLen = _h.CodeMarkLen; _pgGenLen = _h.PgGenLen;
         MemSize = (uint)memSize;
-        _codeMark = new byte[(memSize >> 6) + 2];
-        _pgGen = new uint[(memSize >> 12) + 2];
         _pgCode = new byte[(memSize >> 12) + 2];
         _bus = bus;
         _bulk = NoBulk ? null : bus as IX86BulkBus;
@@ -184,19 +176,19 @@ public sealed partial class I386
     private static uint SetBit(uint w, bool f, uint m) => f ? w | m : w & ~m;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public uint LReg(int bits, int i) => bits == 8 ? (i > 3 ? (R[i - 4] >> 8) & 0xff : R[i] & 0xff) : bits == 16 ? R[i] & 0xffff : R[i];
+    public uint LReg(int bits, int i) => bits == 8 ? (i > 3 ? (Unsafe.Add(ref _h.R0, i - 4) >> 8) & 0xff : Unsafe.Add(ref _h.R0, i) & 0xff) : bits == 16 ? Unsafe.Add(ref _h.R0, i) & 0xffff : Unsafe.Add(ref _h.R0, i);
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void SReg(int bits, int i, uint v)
     {
-        if (bits == 8) { if (i > 3) R[i - 4] = (R[i - 4] & 0xffff00ff) | ((v & 0xff) << 8); else R[i] = (R[i] & 0xffffff00) | (v & 0xff); }
-        else if (bits == 16) R[i] = (R[i] & 0xffff0000) | (v & 0xffff);
-        else R[i] = v;
+        if (bits == 8) { if (i > 3) Unsafe.Add(ref _h.R0, i - 4) = (Unsafe.Add(ref _h.R0, i - 4) & 0xffff00ff) | ((v & 0xff) << 8); else Unsafe.Add(ref _h.R0, i) = (Unsafe.Add(ref _h.R0, i) & 0xffffff00) | (v & 0xff); }
+        else if (bits == 16) Unsafe.Add(ref _h.R0, i) = (Unsafe.Add(ref _h.R0, i) & 0xffff0000) | (v & 0xffff);
+        else Unsafe.Add(ref _h.R0, i) = v;
     }
     private uint L8(int i) => LReg(8, i);
-    private uint L16(int i) => R[i] & 0xffff;
+    private uint L16(int i) => Unsafe.Add(ref _h.R0, i) & 0xffff;
     private void S8(int i, uint v) => SReg(8, i, v);
-    private void S16(int i, uint v) => R[i] = (R[i] & 0xffff0000) | (v & 0xffff);
-    private void SetSp(uint v, uint mask) => R[4] = (v & mask) | (R[4] & ~mask);
+    private void S16(int i, uint v) => Unsafe.Add(ref _h.R0, i) = (Unsafe.Add(ref _h.R0, i) & 0xffff0000) | (v & 0xffff);
+    private void SetSp(uint v, uint mask) => Unsafe.Add(ref _h.R0, 4) = (v & mask) | (Unsafe.Add(ref _h.R0, 4) & ~mask);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private byte P8(uint a) => Mem[a];
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint P16(uint a) => Unsafe.ReadUnaligned<ushort>(ref Mem[a]);
@@ -208,8 +200,7 @@ public sealed partial class I386
     // ---- the compiled blocks' code-change test (I386.Jit.cs JitSame): a store to a 64-byte line some compiled block was made from bumps the
     // generation of its 4 KB page; a block runs without comparing its bytes while its pages' generations (and _memEpoch) are the ones it saw.
     // Writes to memory from outside the CPU (the BIOS, DMA, disk loads, save states, tools) bump _memEpoch: every block compares once.
-    private readonly byte[] _codeMark;   // per 64-byte line of RAM: 1 = a compiled block's bytes are there
-    private readonly uint[] _pgGen;      // per 4 KB page: the code write generation
+    // (_codeMark, per 64-byte line of RAM: 1 = a compiled block's bytes are there; _pgGen, per 4 KB page: the code write generation: both in the pinned block, I386.Hot.cs)
     /// <summary>X86_M7CPG (stage M7-1, exact): per physical 4 KB page, 1 = a compiled block's bytes were ever there (never cleared, as _codeMark).
     /// A TLB entry that maps such a page gets no write tag, so the compiled code's stores to it take the inline TLB test's slow branch,
     /// which raises a flag; an inline store tests the code lines only under that flag (I386.Jit.cs StMem).</summary>
@@ -229,23 +220,23 @@ public sealed partial class I386
         for (int e = 0; e < TlbSize; e++)
             if (_tlbLpgno[e] != 0xffffffff && ((_tlbXaddr[e] ^ (_tlbLpgno[e] << 12)) >> 12) == pg) _tlbTag[e + TlbSize] = _tlbTag[e + 3 * TlbSize] = _tlbTag[e + 5 * TlbSize] = _tlbTag[e + 7 * TlbSize] = 0xffffffff;
     }
-    private uint _memEpoch;
+    // (_memEpoch: in the pinned hot-state block, I386.Hot.cs)
     /// <summary>Memory was written by something other than the CPU's own stores (the BIOS, DMA, a disk load, a tool): compiled blocks check their bytes.</summary>
-    public void MemTouched() { _memEpoch++; _gwGen++; }
+    public void MemTouched() { _h.MemEpoch++; _gwGen++; }
     /// <summary>RAM [a, a+n) was written from outside the CPU (bus-master DMA): only the pages holding compiled code lines in that range move to a new generation
     /// (cheaper than <see cref="MemTouched"/>, which makes every compiled block compare its bytes once).</summary>
     public void RamWritten(uint a, int n)
     {
         if (n <= 0) return;
-        for (uint l = a >> 6, e = (uint)((a + n - 1) >> 6); l <= e; l++) if (_codeMark[l] != 0) { CodeWrite(l << 6, 64); }
+        for (uint l = a >> 6, e = (uint)((a + n - 1) >> 6); l <= e; l++) { if (l >= (uint)_codeMarkLen) throw new IndexOutOfRangeException(); if (_codeMark[l] != 0) { CodeWrite(l << 6, 64); } }
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void CodeWr1(uint a) { if (Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_codeMark), (nint)(a >> 6)) != 0) CodeWrite(a, 1); }
+    private void CodeWr1(uint a) { if (_codeMark[a >> 6] != 0) CodeWrite(a, 1); }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void CodeWr(uint a, uint n)
     {
-        ref byte m = ref MemoryMarshal.GetArrayDataReference(_codeMark);
-        if ((Unsafe.Add(ref m, (nint)(a >> 6)) | Unsafe.Add(ref m, (nint)((a + n - 1) >> 6))) != 0) CodeWrite(a, n);
+        byte* m = _codeMark;
+        if ((m[a >> 6] | m[(a + n - 1) >> 6]) != 0) CodeWrite(a, n);
     }
     /// <summary>A store of <paramref name="n"/> bytes at RAM address <paramref name="a"/> touched a code line: its page(s) move to a new generation.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -263,7 +254,10 @@ public sealed partial class I386
     {
         if (bytes == 0) return;
         for (uint l = a >> 6, le = (a + bytes - 1) >> 6; l <= le; l++)
+        {
+            if (l >= (uint)_codeMarkLen) throw new IndexOutOfRangeException();   // (as the array's own test did before the block was pinned)
             if (_codeMark[l] != 0) { CodeWrite(l << 6, 64); }
+        }
     }
 
     private bool Throw(int ex, uint err) { Excno = ex; Excerr = err; return false; }
@@ -275,23 +269,23 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int GetCF()
     {
-        if ((_ccMask & CF) == 0) return (Flags & CF) != 0 ? 1 : 0;
-        switch ((Cc)_ccOp)
+        if ((_h.CcMask & CF) == 0) return (_h.Flags & CF) != 0 ? 1 : 0;
+        switch ((Cc)_h.CcOp)
         {
-            case Cc.ADC: return _ccDst <= _ccSrc2 ? 1 : 0;
-            case Cc.ADD: return _ccDst < _ccSrc2 ? 1 : 0;
-            case Cc.SBB: return _ccSrc1 <= _ccSrc2 ? 1 : 0;
-            case Cc.SUB: return _ccSrc1 < _ccSrc2 ? 1 : 0;
-            case Cc.NEG8: case Cc.NEG16: case Cc.NEG32: return _ccDst != 0 ? 1 : 0;
-            case Cc.IMUL8: return Sext8(_ccDst) != _ccDst ? 1 : 0;
-            case Cc.IMUL16: return Sext16(_ccDst) != _ccDst ? 1 : 0;
-            case Cc.IMUL32: return (uint)((int)_ccDst >> 31) != _ccDst2 ? 1 : 0;
-            case Cc.MUL8: return (_ccDst >> 8) != 0 ? 1 : 0;
-            case Cc.MUL16: return (_ccDst >> 16) != 0 ? 1 : 0;
-            case Cc.MUL32: return _ccDst2 != 0 ? 1 : 0;
-            case Cc.SHL: case Cc.SHR: case Cc.SAR: return (int)(_ccDst2 & 1);
-            case Cc.SHLD: return (int)(_ccDst2 >> 31);
-            case Cc.SHRD: return (int)(_ccDst2 & 1);
+            case Cc.ADC: return _h.CcDst <= _h.CcSrc2 ? 1 : 0;
+            case Cc.ADD: return _h.CcDst < _h.CcSrc2 ? 1 : 0;
+            case Cc.SBB: return _h.CcSrc1 <= _h.CcSrc2 ? 1 : 0;
+            case Cc.SUB: return _h.CcSrc1 < _h.CcSrc2 ? 1 : 0;
+            case Cc.NEG8: case Cc.NEG16: case Cc.NEG32: return _h.CcDst != 0 ? 1 : 0;
+            case Cc.IMUL8: return Sext8(_h.CcDst) != _h.CcDst ? 1 : 0;
+            case Cc.IMUL16: return Sext16(_h.CcDst) != _h.CcDst ? 1 : 0;
+            case Cc.IMUL32: return (uint)((int)_h.CcDst >> 31) != _h.CcDst2 ? 1 : 0;
+            case Cc.MUL8: return (_h.CcDst >> 8) != 0 ? 1 : 0;
+            case Cc.MUL16: return (_h.CcDst >> 16) != 0 ? 1 : 0;
+            case Cc.MUL32: return _h.CcDst2 != 0 ? 1 : 0;
+            case Cc.SHL: case Cc.SHR: case Cc.SAR: return (int)(_h.CcDst2 & 1);
+            case Cc.SHLD: return (int)(_h.CcDst2 >> 31);
+            case Cc.SHRD: return (int)(_h.CcDst2 & 1);
             default: return 0;   // BSF BSR AND OR XOR (INC/DEC never have CF in the mask)
         }
     }
@@ -304,59 +298,59 @@ public sealed partial class I386
         return t;
     }
 
-    private int GetPF() => (_ccMask & PF) != 0 ? ParityTab[_ccDst & 0xff] : ((Flags & PF) != 0 ? 1 : 0);
+    private int GetPF() => (_h.CcMask & PF) != 0 ? ParityTab[_h.CcDst & 0xff] : ((_h.Flags & PF) != 0 ? 1 : 0);
 
     private int GetAF()
     {
-        if ((_ccMask & AF) == 0) return (Flags & AF) != 0 ? 1 : 0;
-        switch ((Cc)_ccOp)
+        if ((_h.CcMask & AF) == 0) return (_h.Flags & AF) != 0 ? 1 : 0;
+        switch ((Cc)_h.CcOp)
         {
-            case Cc.ADC: case Cc.ADD: case Cc.SBB: case Cc.SUB: return (int)(((_ccSrc1 ^ _ccSrc2 ^ _ccDst) >> 4) & 1);
-            case Cc.NEG8: case Cc.NEG16: case Cc.NEG32: return (_ccDst & 0xf) != 0 ? 1 : 0;
-            case Cc.DEC8: case Cc.DEC16: case Cc.DEC32: return (_ccDst & 0xf) == 0xf ? 1 : 0;
-            case Cc.INC8: case Cc.INC16: case Cc.INC32: return (_ccDst & 0xf) == 0 ? 1 : 0;
+            case Cc.ADC: case Cc.ADD: case Cc.SBB: case Cc.SUB: return (int)(((_h.CcSrc1 ^ _h.CcSrc2 ^ _h.CcDst) >> 4) & 1);
+            case Cc.NEG8: case Cc.NEG16: case Cc.NEG32: return (_h.CcDst & 0xf) != 0 ? 1 : 0;
+            case Cc.DEC8: case Cc.DEC16: case Cc.DEC32: return (_h.CcDst & 0xf) == 0xf ? 1 : 0;
+            case Cc.INC8: case Cc.INC16: case Cc.INC32: return (_h.CcDst & 0xf) == 0 ? 1 : 0;
             default: return 0;
         }
     }
 
-    private int GetZF() => (_ccMask & ZF) != 0 ? (_ccDst == 0 ? 1 : 0) : ((Flags & ZF) != 0 ? 1 : 0);
-    private int GetSF() => (_ccMask & SF) != 0 ? (int)(_ccDst >> 31) : ((Flags & SF) != 0 ? 1 : 0);
+    private int GetZF() => (_h.CcMask & ZF) != 0 ? (_h.CcDst == 0 ? 1 : 0) : ((_h.Flags & ZF) != 0 ? 1 : 0);
+    private int GetSF() => (_h.CcMask & SF) != 0 ? (int)(_h.CcDst >> 31) : ((_h.Flags & SF) != 0 ? 1 : 0);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int GetOF()
     {
-        if ((_ccMask & OF) == 0) return (Flags & OF) != 0 ? 1 : 0;
-        switch ((Cc)_ccOp)
+        if ((_h.CcMask & OF) == 0) return (_h.Flags & OF) != 0 ? 1 : 0;
+        switch ((Cc)_h.CcOp)
         {
-            case Cc.ADC: case Cc.ADD: return (int)((~(_ccSrc1 ^ _ccSrc2) & (_ccDst ^ _ccSrc2)) >> 31);
-            case Cc.SBB: case Cc.SUB: return (int)(((_ccSrc1 ^ _ccSrc2) & (_ccDst ^ _ccSrc1)) >> 31);
-            case Cc.DEC8: return _ccDst == 0x7f ? 1 : 0;
-            case Cc.DEC16: return _ccDst == 0x7fff ? 1 : 0;
-            case Cc.DEC32: return _ccDst == 0x7fffffff ? 1 : 0;
-            case Cc.INC8: case Cc.NEG8: return _ccDst == 0xffffff80 ? 1 : 0;
-            case Cc.INC16: case Cc.NEG16: return _ccDst == 0xffff8000 ? 1 : 0;
-            case Cc.INC32: case Cc.NEG32: return _ccDst == 0x80000000 ? 1 : 0;
+            case Cc.ADC: case Cc.ADD: return (int)((~(_h.CcSrc1 ^ _h.CcSrc2) & (_h.CcDst ^ _h.CcSrc2)) >> 31);
+            case Cc.SBB: case Cc.SUB: return (int)(((_h.CcSrc1 ^ _h.CcSrc2) & (_h.CcDst ^ _h.CcSrc1)) >> 31);
+            case Cc.DEC8: return _h.CcDst == 0x7f ? 1 : 0;
+            case Cc.DEC16: return _h.CcDst == 0x7fff ? 1 : 0;
+            case Cc.DEC32: return _h.CcDst == 0x7fffffff ? 1 : 0;
+            case Cc.INC8: case Cc.NEG8: return _h.CcDst == 0xffffff80 ? 1 : 0;
+            case Cc.INC16: case Cc.NEG16: return _h.CcDst == 0xffff8000 ? 1 : 0;
+            case Cc.INC32: case Cc.NEG32: return _h.CcDst == 0x80000000 ? 1 : 0;
             case Cc.IMUL8: case Cc.IMUL16: case Cc.IMUL32: case Cc.MUL8: case Cc.MUL16: case Cc.MUL32: return GetCF();
-            case Cc.SHL: return (int)((_ccDst >> 31) ^ (_ccDst2 & 1));
-            case Cc.SHR: return (int)(_ccSrc1 >> 31);
-            case Cc.SHLD: case Cc.SHRD: return (int)((_ccSrc1 ^ _ccDst) >> 31);
+            case Cc.SHL: return (int)((_h.CcDst >> 31) ^ (_h.CcDst2 & 1));
+            case Cc.SHR: return (int)(_h.CcSrc1 >> 31);
+            case Cc.SHLD: case Cc.SHRD: return (int)((_h.CcSrc1 ^ _h.CcDst) >> 31);
             default: return 0;
         }
     }
 
     private void RefreshFlags()
     {
-        uint f = Flags;
+        uint f = _h.Flags;
         f = SetBit(f, GetCF() != 0, CF);
         f = SetBit(f, GetPF() != 0, PF);
         f = SetBit(f, GetAF() != 0, AF);
         f = SetBit(f, GetZF() != 0, ZF);
         f = SetBit(f, GetSF() != 0, SF);
         f = SetBit(f, GetOF() != 0, OF);
-        Flags = f;
+        _h.Flags = f;
     }
 
-    private int GetIOPL() => (int)((Flags & IOPL) >> 12);
+    private int GetIOPL() => (int)((_h.Flags & IOPL) >> 12);
 
     // ================= MMU =================
 
@@ -373,7 +367,7 @@ public sealed partial class I386
     private void TlbClear()
     {
         for (int i = 0; i < TlbSize; i++) _tlbLpgno[i] = 0xffffffff;
-        Array.Fill(_tlbTag, 0xffffffff);
+        new Span<uint>(_tlbTag, 8 * TlbSize).Fill(0xffffffff);
         _ifLaddr = ulong.MaxValue;
         _ifPaddr = 0;
     }
@@ -797,16 +791,16 @@ public sealed partial class I386
             if (b == 5 && mod == 0) { if (!Fetch32(out addr)) return false; }
             else
             {
-                addr = R[b];
+                addr = Unsafe.Add(ref _h.R0, b);
                 if ((b == 4 || b == 5) && seg == -1) seg = SEG_SS;
             }
             int i = (int)((sib >> 3) & 7);
-            if (i != 4) addr += R[i] << (int)(sib >> 6);
+            if (i != 4) addr += Unsafe.Add(ref _h.R0, i) << (int)(sib >> 6);
         }
         else if (rm == 5 && mod == 0) { if (!Fetch32(out addr)) return false; }
         else
         {
-            addr = R[rm];
+            addr = Unsafe.Add(ref _h.R0, rm);
             if (rm == 5 && seg == -1) seg = SEG_SS;
         }
         if (mod == 1) { if (!Fetch8(out v)) return false; addr += Sext8(v); }
@@ -824,14 +818,14 @@ public sealed partial class I386
         {
             switch (rm)
             {
-                case 0: addr = R[3] + R[6]; break;
-                case 1: addr = R[3] + R[7]; break;
-                case 2: addr = R[5] + R[6]; break;
-                case 3: addr = R[5] + R[7]; break;
-                case 4: addr = R[6]; break;
-                case 5: addr = R[7]; break;
-                case 6: addr = R[5]; break;
-                default: addr = R[3]; break;
+                case 0: addr = Unsafe.Add(ref _h.R0, 3) + Unsafe.Add(ref _h.R0, 6); break;
+                case 1: addr = Unsafe.Add(ref _h.R0, 3) + Unsafe.Add(ref _h.R0, 7); break;
+                case 2: addr = Unsafe.Add(ref _h.R0, 5) + Unsafe.Add(ref _h.R0, 6); break;
+                case 3: addr = Unsafe.Add(ref _h.R0, 5) + Unsafe.Add(ref _h.R0, 7); break;
+                case 4: addr = Unsafe.Add(ref _h.R0, 6); break;
+                case 5: addr = Unsafe.Add(ref _h.R0, 7); break;
+                case 6: addr = Unsafe.Add(ref _h.R0, 5); break;
+                default: addr = Unsafe.Add(ref _h.R0, 3); break;
             }
             if (mod == 1) { if (!Fetch8(out v)) return false; addr += Sext8(v); }
             else if (mod == 2) { if (!Fetch16(out v)) return false; addr += v; }
@@ -890,7 +884,7 @@ public sealed partial class I386
     private bool LoadSegChecked(int seg, uint sel)
     {
         sel &= 0xffff;
-        if ((Cr0 & 1) == 0 || (Flags & VM) != 0) return SetSeg(seg, sel);
+        if ((Cr0 & 1) == 0 || (_h.Flags & VM) != 0) return SetSeg(seg, sel);
         if ((sel & ~3u) == 0)
         {
             if (seg == SEG_SS) return Throw(EX_GP, 0);
@@ -914,13 +908,13 @@ public sealed partial class I386
     private bool SetSeg(int seg, uint sel)
     {
         sel &= 0xffff;
-        if ((Cr0 & 1) == 0 || (Flags & VM) != 0)
+        if ((Cr0 & 1) == 0 || (_h.Flags & VM) != 0)
         {
             uint s0 = SegSel[seg], b0 = SegBase[seg], f0 = SegFlags[seg], l0 = SegLimit[seg];
-            SegSel[seg] = sel; SegBase[seg] = sel << 4; SegFlags[seg] = 0; if ((Flags & VM) != 0) SegLimit[seg] = 0xffff;
+            SegSel[seg] = sel; SegBase[seg] = sel << 4; SegFlags[seg] = 0; if ((_h.Flags & VM) != 0) SegLimit[seg] = 0xffff;
             if (AccLim && seg == SEG_CS && b0 != SegBase[seg]) { _ifLaddr = ulong.MaxValue; _ifPaddr = 0; }   // X86_ACCFIX: the cached fetch page was checked against the old CS's limit
             if (s0 != SegSel[seg] || b0 != SegBase[seg] || f0 != SegFlags[seg] || l0 != SegLimit[seg]) SegGen++;   // (only a real change: Win98 reloads the same segments on every ring transition)   // a real-mode load keeps the cached limit, as a 386 does ("unreal mode"); V86 = 64 KB
-            if (seg == SEG_CS) { _ifLim = true; Cpl = (Flags & VM) != 0 ? 3 : 0; Code16 = true; }
+            if (seg == SEG_CS) { _ifLim = true; Cpl = (_h.Flags & VM) != 0 ? 3 : 0; Code16 = true; }
             if (seg == SEG_SS) SpMask = 0xffff;
             return true;
         }
@@ -971,9 +965,9 @@ public sealed partial class I386
 
     public void Reset()
     {
-        _memEpoch++; _gwGen++;
-        Array.Clear(R);
-        Flags = 0x2; Cpl = 0; Code16 = true; SpMask = 0xffff; Halt = false;
+        _h.MemEpoch++; _gwGen++;
+        R.Clear();
+        _h.Flags = 0x2; Cpl = 0; Code16 = true; SpMask = 0xffff; Halt = false;
         for (int i = 0; i < 8; i++) { SegSel[i] = 0; SegBase[i] = 0; SegLimit[i] = i < 6 ? 0xffffu : 0; SegFlags[i] = 0; }
         SegFlags[2] = 1 << 22; SegFlags[1] = 1 << 22;
         Ip = 0xfff0; NextIp = Ip;
@@ -985,7 +979,7 @@ public sealed partial class I386
         if (_hasSse) SseReset();
         if (_has686) { _sysCs = _sysEsp = _sysEip = 0; Array.Clear(_mtrr); _pmcEvt0 = _pmcEvt1 = _pmc0 = _pmc1 = _biosSign = 0; }
         Array.Clear(Dr);
-        _ccMask = 0; SegGen++;
+        _h.CcMask = 0; SegGen++;
         TlbClear();
         Excno = 0; Excerr = 0; InShutdown = false;
     }
@@ -1012,25 +1006,25 @@ public sealed partial class I386
     /// <summary>EFLAGS with the lazy flags folded in (tiny386 cpu_getflags).</summary>
     public uint GetFlags()
     {
-        if (_ccMask != 0) { RefreshFlags(); _ccMask = 0; }
-        return Flags;
+        if (_h.CcMask != 0) { RefreshFlags(); _h.CcMask = 0; }
+        return _h.Flags;
     }
 
     /// <summary>EFLAGS with the lazy flags folded in, without touching any state (for tracers and tests).</summary>
     public uint PeekFlags()
     {
-        uint save = Flags;
+        uint save = _h.Flags;
         RefreshFlags();
-        uint f = Flags;
-        Flags = save;
+        uint f = _h.Flags;
+        _h.Flags = save;
         return f;
     }
 
     /// <summary>tiny386 cpu_setflags.</summary>
     public void SetFlags(uint setMask, uint clearMask)
     {
-        if ((_ccMask & (setMask | clearMask)) != 0) { RefreshFlags(); _ccMask = 0; }
-        Flags |= setMask; Flags &= ~clearMask; Flags &= FlagsMask;
+        if ((_h.CcMask & (setMask | clearMask)) != 0) { RefreshFlags(); _h.CcMask = 0; }
+        _h.Flags |= setMask; _h.Flags &= ~clearMask; _h.Flags &= FlagsMask;
     }
 
     /// <summary>tiny386 cpui386_step: take a pending interrupt, then run up to <paramref name="stepcount"/> instructions; a fault is delivered through the IDT/IVT.</summary>
@@ -1040,7 +1034,7 @@ public sealed partial class I386
     {
         if (_strict) { StepStrict(stepcount); return; }
         if (Debug != null && Debug.Stop) return;
-        if ((Flags & IF) != 0 && Intr)
+        if ((_h.Flags & IF) != 0 && Intr)
         {
             Intr = false; Halt = false;
             if (Census) CenS(CS_IRQ);

@@ -4,6 +4,8 @@
 // breakpoints and the step budget, and recorded in the trace ring. A stop ends the batch at an instruction boundary; PcMachine.RunFrame
 // returns early (the frame is not finished: the next RunFrame carries on in it).
 
+using System.Runtime.CompilerServices;
+
 namespace NesEmulator.X86;
 
 /// <summary>One stop reason / log line of the x86 debugger.</summary>
@@ -91,8 +93,8 @@ public sealed partial class I386
             }
             d.SkipLin = 0xffffffff;
             int t = (int)(d.TrCount++ % mask);
-            d.TrCs[t] = SegSel[SEG_CS]; d.TrEip[t] = NextIp; d.TrLin[t] = lin; d.TrEsp[t] = R[4];
-            d.TrMode[t] = (byte)((Cr0 & 1) == 0 ? 0 : (Flags & VM) != 0 ? 1 : Code16 ? 2 : 3);
+            d.TrCs[t] = SegSel[SEG_CS]; d.TrEip[t] = NextIp; d.TrLin[t] = lin; d.TrEsp[t] = Unsafe.Add(ref _h.R0, 4);
+            d.TrMode[t] = (byte)((Cr0 & 1) == 0 ? 0 : (_h.Flags & VM) != 0 ? 1 : Code16 ? 2 : 3);
             int r = _pq != null ? PqStep1(false) : Step1(false);
             if (d.StepBudget > 0 && --d.StepBudget == 0 && !d.Stop)
             {
