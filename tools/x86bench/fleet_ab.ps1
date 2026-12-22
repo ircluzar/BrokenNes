@@ -22,7 +22,7 @@ foreach ($rep in 1..$S.reps) {
       $oth = Others
       $load = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
       $psi = New-Object System.Diagnostics.ProcessStartInfo $arm.exe
-      $psi.Arguments = "$($gm.args) --frames $($S.frames) --framelog $O\$t.fl --wav $O\$t.wav"
+      $psi.Arguments = "$($gm.args) --frames $($S.frames) --framelog $O\$t.fl --wav $O\$t.wav$(if ($S.jitstat) { ' --jitstat' })"
       $psi.UseShellExecute = $false; $psi.WorkingDirectory = $O; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
       foreach ($k in @($S.clearEnv)) { $psi.EnvironmentVariables.Remove($k) }
       foreach ($p in $gm.env.PSObject.Properties) { $psi.EnvironmentVariables[$p.Name] = [string]$p.Value }

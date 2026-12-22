@@ -278,13 +278,16 @@ def do_run(exe, state, margs, env, frames, out, label="", shots=None, shotlist=N
     """One Workshop run (the caller holds a heavy slot). Returns the run record (also written to OUT/run.json)."""
     os.makedirs(out, exist_ok=True)
     flog = os.path.join(out, "framelog.txt"); rlog = os.path.join(out, "run.log")
-    cmd = [exe, "--x86boot", *margs, "--loadstate", state, "--frames", str(frames), "--frametimes", "--irqstat",
+    cmd = [exe, "--x86boot", *margs, "--loadstate", state, "--frames", str(frames), "--frametimes", "--irqstat", "--jitstat",
            "--framelog", flog, "--shot", os.path.join(out, "end.png")]
     if shots:
         cmd += ["--frameshots", shots]
         if shotlist:
             cmd += ["--frameshotlist", ",".join(str(x) for x in shotlist)]
-    full_env = dict(os.environ); full_env.update(env)
+    full_env = dict(os.environ)
+    for k in fleetab.CLEAR_ENV:      # the back end comes from --arm / --env only, never from the caller's shell
+        full_env.pop(k, None)
+    full_env.update(env)
     t0 = time.perf_counter()
     with open(rlog, "w", encoding="utf-8") as fh:
         rc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env=full_env, timeout=timeout).returncode
@@ -302,6 +305,7 @@ def do_run(exe, state, margs, env, frames, out, label="", shots=None, shotlist=N
             except (IndexError, ValueError):
                 pass
     rec = {"label": label, "exe": exe, "state": state, "frames_asked": frames, "args": margs, "env": env, "cmd": cmd,
+           "backend": fleetab.backend_of_output(text, env, is_text=True),
            "rc": rc, "wall_ms": round(wall), "loadstate_ms": loadms, "when": datetime.datetime.now().isoformat(timespec="seconds"),
            "summary": summarize(fr), "summary_skip10": summarize(fr, 10) if len(fr) > 20 else None,
            "memory": {k: (int(v) if v.isdigit() else v) for k, v in tail.items()},
@@ -319,7 +323,17 @@ def line_of(rec):
     ipf = s.get("instr_per_frame")
     return (f"{rec['label']:<6} mean {s['mean_ms']:9.2f} ms  p50 {s['p50_ms']:9.2f}  p99 {s['p99_ms']:9.2f}  "
             f"({s['real_time_pct']:.2f}% real time)  instr/frame {ipf if ipf is not None else '-'}  "
-            f"peak {m.get('peak_ws_mb', '?')} MB  frames {s['frames']}  rc {rec['rc']}")
+            f"peak {m.get('peak_ws_mb', '?')} MB  frames {s['frames']}  rc {rec['rc']}  backend {backend_word(rec)}")
+
+
+def backend_word(rec):
+    b = rec.get("backend") or {}
+    st = b.get("status", "?")
+    return f"{b.get('claim', '?')} {st.upper() if st in ('unconfirmed', 'wrong') else st}"
+
+
+def backend_bad(rec):
+    return (rec.get("backend") or {}).get("status") in ("unconfirmed", "wrong")
 
 
 # ---------------------------------------------------------------- commands
@@ -349,7 +363,11 @@ def cmd_run(args):
     log(line_of(rec))
     if rec.get("summary_skip10"):
         s = rec["summary_skip10"]; log(f"       without the first 10 frames: mean {s['mean_ms']:.2f} p50 {s['p50_ms']:.2f} p99 {s['p99_ms']:.2f}")
+    log(f"       back end: {rec['backend']['why']}")
     log(f"x86bench: {out}")
+    if backend_bad(rec):
+        log(f"x86bench: PROBLEM: back end {backend_word(rec)}: this run's numbers and hashes say nothing about {rec['backend']['claim']}")
+        return 3
     return 0 if rec["rc"] == 0 else 1
 
 
@@ -375,7 +393,16 @@ def cmd_ab(args):
                            os.path.join(out, f"{side.lower()}{rep}"), label=f"{side}{rep}", timeout=args.timeout)
                 recs[side].append(r); log(line_of(r))
     res = {"a": a_info, "b": b_info, "state": state, "args": margs, "env": env, "frames": frames, "reps": args.reps, "runs": {},
-           "arm": args.arm, "arm_a": args.arm_a, "arm_b": args.arm_b}
+           "arm": args.arm, "arm_a": args.arm_a, "arm_b": args.arm_b, "problems": []}
+    # the back end each side really ran, from its runs' own output: an arm that is not confirmed there is not timed
+    badside = {}
+    for side in ("A", "B"):
+        rs = recs[side]; bad = [r for r in rs if backend_bad(r)]
+        res["backend_" + side.lower()] = [r["backend"] for r in rs]
+        log(f"{side} back end: {backend_word(rs[0])} in {len(rs) - len(bad)} of {len(rs)} run(s): {rs[0]['backend']['why']}")
+        if bad:
+            badside[side] = True
+            res["problems"].append(f"side {side}: back end {backend_word(bad[0])} in {len(bad)} of {len(rs)} run(s) (timings excluded): {bad[0]['backend']['why']}")
     log("")
     log(f"{'side':<5} {'mean ms (per rep)':<40} {'median mean':>12} {'median p50':>11} {'median p99':>11} {'real time':>10} {'peak MB':>8}")
     med = {}
@@ -391,7 +418,9 @@ def cmd_ab(args):
                              "mean_ms": [s["mean_ms"] for s in sm], "p50_ms": [s["p50_ms"] for s in sm], "p99_ms": [s["p99_ms"] for s in sm],
                              "median_mean_ms": mm, "median_p50_ms": m50, "median_p99_ms": m99, "peak_ws_mb": peak,
                              "instr_per_frame": sm[0].get("instr_per_frame")}
-    if "A" in med and "B" in med:
+    if badside:
+        log("timings of side " + " and ".join(sorted(badside)) + " are EXCLUDED (back end not confirmed): no speed-up and no delta is given")
+    if "A" in med and "B" in med and not badside:
         sp = med["A"] / med["B"]; res["speedup_b_over_a"] = round(sp, 4)
         log(f"B vs A: {sp:.3f}x speed (B takes {(med['B'] / med['A'] - 1) * 100:+.1f}% time per frame)")
     # N and noise band: the round-to-round spread of each side's per-run median (frames 10+), and the paired per-round deltas
@@ -401,12 +430,15 @@ def cmd_ab(args):
             bd = fleetab._band(wm[side]); res["runs"].setdefault(side, {})["warm_median"] = bd
             log(f"{side}: N={bd['n']} median of per-run medians {bd['median']:.3f} ms, range {bd['min']:.3f}..{bd['max']:.3f}, "
                 f"noise band +-{bd['band_pct']:.2f}% (spread {bd['spread_pct']:.2f}%)")
-    if wm["A"] and len(wm["A"]) == len(wm["B"]):
+    if wm["A"] and len(wm["A"]) == len(wm["B"]) and not badside:
         ds = [(b / a - 1) * 100 for a, b in zip(wm["A"], wm["B"])]; md = statistics.median(ds); lo, hi = fleetab._boot_ci(ds)
         inside = abs(md) <= res["runs"]["A"]["warm_median"]["band_pct"]
-        res["delta_b_vs_a"] = {"n": len(ds), "median_pct": md, "min_pct": min(ds), "max_pct": max(ds), "ci95_pct": [lo, hi], "inside_a_band": inside}
+        under, gl = fleetab.gate_line(md, hi, inside)
+        res["delta_b_vs_a"] = {"n": len(ds), "median_pct": md, "min_pct": min(ds), "max_pct": max(ds), "ci95_pct": [lo, hi], "inside_a_band": inside,
+                               "gate_pct": fleetab.GATE_PCT, "under_gate": under, "m1_gate": gl}
         log(f"B vs A paired per-round delta: median {md:+.2f}% (range {min(ds):+.2f}..{max(ds):+.2f}, 95% CI of the median {lo:+.2f}..{hi:+.2f}, "
-            f"N={len(ds)}): {'INSIDE' if inside else 'OUTSIDE'} A's noise band")
+            f"N={len(ds)}): {'INSIDE' if inside else 'OUTSIDE'} A's noise band; under {fleetab.GATE_PCT:g}%: {'yes' if under else 'NO'}; "
+            f"M1 gate (band AND under {fleetab.GATE_PCT:g}%, read with the interval): {gl}")
     # exactness: every run against A1 (A reps against each other = determinism; B against A = the change)
     ref = recs["A"][0]["frame_hashes"]; ex = {}
     for side in ("A", "B"):
@@ -425,10 +457,13 @@ def cmd_ab(args):
     bd = ex.get("B1", {}).get("differing_frames")
     if bd:
         log(f"x86bench: B's pictures differ from A's: list them with\n  python -I tools/x86bench/x86bench.py diff {os.path.join(out, 'a1')} {os.path.join(out, 'b1')}")
+    log("problems: " + ("none" if not res["problems"] else ""))
+    for pr in res["problems"]:
+        log("  - " + pr)
     with open(os.path.join(out, "ab.json"), "w", encoding="utf-8") as fh:
         json.dump(res, fh, indent=1)
     log(f"x86bench: {os.path.join(out, 'ab.json')}")
-    return 0
+    return 3 if res["problems"] else 0
 
 
 def _expect(args):
@@ -455,13 +490,13 @@ def cmd_fleet_poll(args):
 def cmd_fleet_sum(args):
     dest = args.out or os.path.join(RUNS, f"fleet_{args.pc}_{args.name}")
     fleetab.fetch(args.pc, args.name, args.pcdir, dest)
-    res = fleetab.stats(dest, warm=args.warm, expect=_expect(args), max_other=args.max_other)
+    res = fleetab.stats(dest, warm=args.warm, expect=_expect(args), max_other=args.max_other, gate=args.gate_pct)
     log(f"x86bench: {os.path.join(dest, 'ab.json')}")
     return 0 if res["complete"] and not res["problems"] else 3
 
 
 def cmd_stats(args):
-    res = fleetab.stats(args.dir, warm=args.warm, expect=_expect(args), max_other=args.max_other)
+    res = fleetab.stats(args.dir, warm=args.warm, expect=_expect(args), max_other=args.max_other, gate=args.gate_pct)
     return 0 if res["complete"] and not res["problems"] else 3
 
 
@@ -600,10 +635,11 @@ def main(argv=None):
     p.add_argument("--out"); p.add_argument("--warm", type=int, default=100, help="frames skipped at the start of each run (default 100)")
     p.add_argument("--expect", action="append", metavar="game=pic/wav", help="hashes every arm must give")
     p.add_argument("--max-other", type=float, default=fleetab.MAX_OTHER, help="cores the rest of the PC may use during a timed run")
+    p.add_argument("--gate-pct", type=float, default=fleetab.GATE_PCT, help="the 'under N%%' slowdown test printed next to INSIDE/OUTSIDE (default 1)")
     p.set_defaults(fn=cmd_fleet_sum)
     p = sub.add_parser("stats", help="the same table again from a fetched folder"); p.add_argument("dir")
     p.add_argument("--warm", type=int, default=100); p.add_argument("--expect", action="append", metavar="game=pic/wav")
-    p.add_argument("--max-other", type=float, default=fleetab.MAX_OTHER)
+    p.add_argument("--max-other", type=float, default=fleetab.MAX_OTHER); p.add_argument("--gate-pct", type=float, default=fleetab.GATE_PCT)
     p.set_defaults(fn=cmd_stats)
     a = ap.parse_args(argv)
     return a.fn(a) or 0

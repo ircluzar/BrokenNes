@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -26,15 +27,21 @@ FRAME_MS_60 = 1000.0 / 60       # the fleet reports' "real time" convention (CEI
 MIN_FREE_GB = 6.0
 MAX_OTHER = 0.5                 # a timed run is "disturbed" when the rest of the PC used more than this many cores on average during it (DIAMOND idle: median 0.08, max 0.20 over 40 runs; a scan or a build is 1+)
 
+GATE_PCT = 1.0                  # the M1 "under 1%" test on the paired slowdown (PLAN.md section 3); INSIDE the noise band alone is not the gate
+
 # --arm: which CPU back end a run uses. il = the IL block compiler (today's default); interp = the
-# interpreter (ground truth); x64 = the native emitter (X86_BACKEND comes with lane L2; a build without
-# it ignores the variable, so only use x64 on a build that has it: the run log must show the back end).
+# interpreter (ground truth); x64 = the native emitter. X86_BACKEND comes with lane L2 (I386.Backend.cs);
+# a build without it IGNORES the variable and runs IL. So an arm's back end is never taken on trust:
+# every run is made with --jitstat, and backend_seen / backend_check read the run's own output
+# (X86_BACKENDSTAT=1 makes an L2 build print its "x86 backend:" line with il too; x64 always prints it).
+# A run whose output does not confirm the arm's back end is a problem (exit 3) and its timing is left out.
 ARMS = {
     "default": {},
-    "il": {"X86_BACKEND": "il"},
+    "il": {"X86_BACKEND": "il", "X86_BACKENDSTAT": "1"},
     "interp": {"X86_NOJIT": "1"},
     "x64": {"X86_BACKEND": "x64"},
 }
+CLEAR_ENV = sorted({k for a in ARMS.values() for k in a} | {"X86_X64STUB", "X86_X64DENY"})   # never inherited from the caller's shell
 
 # Games on a fleet PC (the x86 kit layout under C:\brokennes\x86\data). sc98 / aoe are the M0 states.
 _SC = r"--x86boot --machine WIN98-P166 --hdd {D}\sc98\hd_scpairC_256.img --hdd2 {D}\sc98\hd_scpairD.img --cd {D}\sc98\starcraft_xp_cd1.iso --apu SB16_D072 --loadstate {D}\sc98\%s"
@@ -55,6 +62,105 @@ def arm_env(name):
     if name not in ARMS:
         raise SystemExit(f"x86bench: --arm {name}: have {', '.join(ARMS)}")
     return dict(ARMS[name])
+
+
+def claimed_backend(env):
+    """The back end a run's environment asks for: 'interp', 'il', 'x64', or None (the build's own default: nothing to confirm)."""
+    if env.get("X86_NOJIT") is not None:
+        return "interp"
+    b = (env.get("X86_BACKEND") or "").strip().lower()
+    if not b:
+        return None
+    return b if b in ("il", "x64") else "bad:" + b
+
+
+_RE_JIT = re.compile(r"^jit: compiled (\d+) reused", re.M)
+_RE_BE = re.compile(r"^x86 backend: asked (\w+).*?; regions il (\d+) x64 (\d+); guest instructions compiled il (\d+) x64 (\d+)(.*)$", re.M)
+_RE_FB = re.compile(r"FELL BACK to il: (\d+) regions \((\d+) instructions\), to interp: (\d+); native block runs (\d+)")
+
+
+def backend_seen(text):
+    """What a run's output says about its back end (the --jitstat line of X86BootCli and lane L2's BackendSummary line)."""
+    seen = {"jit_compiled": None, "asked": None}
+    m = _RE_JIT.search(text)
+    if m:
+        seen["jit_compiled"] = int(m.group(1))
+    ms = list(_RE_BE.finditer(text))
+    if ms:
+        m = ms[-1]
+        seen.update({"asked": m.group(1), "regions_il": int(m.group(2)), "regions_x64": int(m.group(3)),
+                     "instr_il": int(m.group(4)), "instr_x64": int(m.group(5))})
+        f = _RE_FB.search(m.group(6))
+        if f:
+            seen.update({"fell_back_il_regions": int(f.group(1)), "fell_back_il_instr": int(f.group(2)),
+                         "fell_back_interp": int(f.group(3)), "native_runs": int(f.group(4))})
+        tot = seen["instr_il"] + seen["instr_x64"]
+        seen["x64_instr_share_pct"] = 100.0 * seen["instr_x64"] / tot if tot else 0.0
+    seen["kill_switch"] = "*** KILL SWITCH ***" in text
+    seen["stub"] = "X86_X64STUB=1 (seam test)" in text
+    seen["bad_env"] = "is not il or x64 ***" in text
+    return seen
+
+
+def backend_check(claim, seen):
+    """(status, why): 'confirmed', 'not claimed', 'unconfirmed' (the output does not say) or 'wrong' (it says something else).
+    Only 'confirmed' and 'not claimed' runs are timed; the others are listed as problems."""
+    jc = seen.get("jit_compiled")
+    if seen.get("bad_env"):
+        return "wrong", "the build did not understand X86_BACKEND and ran il"
+    if claim is None:
+        if seen.get("asked") == "x64":
+            return "wrong", "no back end asked for, but the output says x64"
+        return "not claimed", "the build's default back end" + ("" if jc is None else f" (block compiler: {jc} regions)")
+    if claim.startswith("bad:"):
+        return "wrong", f"X86_BACKEND={claim[4:]} is not il or x64"
+    if claim == "interp":
+        if jc is None:
+            return "unconfirmed", "no 'jit: compiled' line in the output (was the run made with --jitstat?)"
+        return ("confirmed", "interpreter: 0 regions compiled") if jc == 0 else ("wrong", f"asked interp but the block compiler made {jc} regions")
+    if seen.get("asked") is None:
+        return "unconfirmed", (f"no 'x86 backend: asked' line in the output: this build has no back-end switch (before lane L2) and ignores "
+                               f"X86_BACKEND, so the run is NOT a confirmed {claim} run" + (" (it ran the build's default)" if jc else ""))
+    if seen["asked"] != claim:
+        return "wrong", f"asked {claim} but the output says 'asked {seen['asked']}'"
+    if claim == "il":
+        if seen.get("regions_x64"):
+            return "wrong", f"asked il but {seen['regions_x64']} regions were compiled by x64"
+        if jc == 0 or not seen.get("regions_il"):
+            return "wrong", "asked il but no region was compiled (interpreter run?)"
+        return "confirmed", f"il: {seen['regions_il']} regions"
+    # x64
+    if seen.get("kill_switch"):
+        return "wrong", "the x64 kill switch fired: every region stayed on il"
+    if seen.get("stub"):
+        return "wrong", "X86_X64STUB seam test: guest code was interpreted, not a native run"
+    if not seen.get("regions_x64") or not seen.get("native_runs"):
+        return "wrong", (f"asked x64 but no native code ran (x64 regions {seen.get('regions_x64')}, native block runs {seen.get('native_runs')}, "
+                         f"fell back to il {seen.get('fell_back_il_regions')} regions): this is an il run")
+    return "confirmed", (f"x64: {seen['regions_x64']} native regions = {seen['x64_instr_share_pct']:.2f}% of compiled instructions, "
+                         f"{seen['native_runs']} native block runs; fell back to il {seen.get('fell_back_il_regions')} regions, to interp {seen.get('fell_back_interp')}")
+
+
+def backend_of_output(path_or_text, env, is_text=False):
+    """The check for one run: {claim, status, why, seen}."""
+    text = path_or_text if is_text else (open(path_or_text, encoding="utf-8", errors="replace").read() if os.path.exists(path_or_text) else "")
+    claim = claimed_backend(env); seen = backend_seen(text)
+    st, why = backend_check(claim, seen)
+    return {"claim": claim or "default", "status": st, "why": why, "seen": seen}
+
+
+def gate_line(md, hi, inside, gate=GATE_PCT):
+    """The M1 reading of a paired delta (positive = slower): the band test, the under-1% test, and both with the 95% interval."""
+    under = md < gate
+    if inside and under and hi < gate:
+        g = "PASS"
+    elif not under or (not inside and md > 0):
+        g = "FAIL"
+    elif not inside:
+        g = "n/a (faster, outside the band)"
+    else:
+        g = f"NOT RESOLVED (median under {gate:g}% but the interval reaches {hi:+.2f}%: more rounds needed)"
+    return under, g
 
 
 def parse_arms(specs, default_backend="default"):
@@ -118,7 +224,7 @@ def start(pc, name, arms, games, reps, frames, pcdir, timed=True, keep_wav=False
         raise SystemExit(f"x86bench: {pc} is busy ({others} process(es)): a timed run must be alone (--untimed for exactness-only runs)")
     out = pcdir + "\\" + name
     spec = {"out": out, "reps": reps, "frames": frames, "keepWav": bool(keep_wav), "timed": bool(timed), "pc": pc,
-            "clearEnv": sorted({k for a in ARMS.values() for k in a}),
+            "clearEnv": CLEAR_ENV, "jitstat": True,
             "arms": [{"tag": a["tag"], "exe": a["exe"], "env": a["env"], "backend": a["backend"], "bin": a["bin"]} for a in arms],
             "games": [{"name": g, "args": GAMES[g]["args"].replace("{D}", PC_DATA), "env": GAMES[g]["env"]} for g in games]}
     exes = sorted({a["exe"] for a in arms})
@@ -198,7 +304,7 @@ def run_record(path, warm):
         rec["instr_drift_pct"] = (b / a - 1) * 100 if a else 0.0
     if w:
         n = len(w); wm = ms[warm:]
-        rec.update({"warm_median_ms": w[n // 2], "warm_mean_ms": sum(w) / n, "p99_ms": w[min(n - 1, int(.99 * n))], "max_ms": w[-1],
+        rec.update({"warm_median_ms": statistics.median(w), "warm_mean_ms": sum(w) / n, "p99_ms": w[min(n - 1, int(.99 * n))], "max_ms": w[-1],
                     "total_ms": sum(ms), "over_50ms": sum(1 for x in wm if x > 50), "over_33ms": sum(1 for x in wm if x > 33.333),
                     "deciles_ms": [round(statistics.median(wm[i * n // 10:(i + 1) * n // 10]), 4) for i in range(10)] if n >= 100 else []})
     return rec
@@ -223,8 +329,10 @@ def _boot_ci(vals, seed=1, n=4000):
     return (meds[int(.025 * n)], meds[int(.975 * n) - 1])
 
 
-def stats(d, warm=100, expect=None, quiet=False, max_other=MAX_OTHER):
+def stats(d, warm=100, expect=None, quiet=False, max_other=MAX_OTHER, gate=GATE_PCT):
     """Summary of a fetched run folder -> dict (also written to d/ab.json and d/ab.md)."""
+    if not os.path.isfile(os.path.join(d, "results.tsv")):
+        raise SystemExit(f"x86bench: {d}: no results.tsv there (give the folder fleet-sum wrote, e.g. ...\\x86bench\\runs\\fleet_PC_NAME)")
     spec = json.load(open(os.path.join(d, "spec.json"), encoding="utf-8")) if os.path.exists(os.path.join(d, "spec.json")) else {}
     rows, alldone = [], False
     for line in open(os.path.join(d, "results.tsv"), encoding="utf-8", errors="replace"):
@@ -240,6 +348,9 @@ def stats(d, warm=100, expect=None, quiet=False, max_other=MAX_OTHER):
                     "wall_s": float(wall) if wall else None, "own_cpu_s": float(own) if own else None,
                     "other_cores": (float(ocpu) / float(wall)) if wall and ocpu and float(wall) > 0 else None})
         rows.append(rec)
+    armenv = {a["tag"]: a.get("env") or {} for a in spec.get("arms", [])}
+    for r in rows:      # the back end each run really used, from its own output (NAME.txt)
+        r["backend"] = backend_of_output(os.path.join(d, r["name"] + ".txt"), armenv.get(r["arm"], {}))
     games = [g["name"] for g in spec.get("games", [])] or sorted({r["game"] for r in rows})
     arms = [a["tag"] for a in spec.get("arms", [])] or sorted({r["arm"] for r in rows})
     frames = spec.get("frames")
@@ -251,6 +362,17 @@ def stats(d, warm=100, expect=None, quiet=False, max_other=MAX_OTHER):
              f"RT = {FRAME_MS_60:.3f} / ms" + ("" if alldone else "  ** INCOMPLETE (no ALLDONE) **"))
     for a in spec.get("arms", []):
         L.append(f"  arm {a['tag']}: {a['exe']}  backend {a.get('backend', 'default')}  env {a['env'] or '{}'}")
+        ra = [r for r in rows if r["arm"] == a["tag"]]
+        if ra:
+            st = sorted({r["backend"]["status"] for r in ra}); cf = [r for r in ra if r["backend"]["status"] in ("confirmed", "not claimed")]
+            extra = ""
+            sh = [r["backend"]["seen"]["x64_instr_share_pct"] for r in ra if r["backend"]["claim"] == "x64" and r["backend"]["seen"].get("asked") == "x64"]
+            if sh:
+                fb = [r["backend"]["seen"].get("fell_back_il_regions") or 0 for r in ra if r["backend"]["seen"].get("asked") == "x64"]
+                fi = [r["backend"]["seen"].get("fell_back_interp") or 0 for r in ra if r["backend"]["seen"].get("asked") == "x64"]
+                extra = f"; x64 share of compiled instructions {min(sh):.2f}..{max(sh):.2f}%, FELL BACK to il {min(fb)}..{max(fb)} regions, to interp {min(fi)}..{max(fi)} (per run)"
+            L.append(f"      back end from the runs' output: {ra[0]['backend']['claim']} {'/'.join(st).upper() if st != ['confirmed'] and st != ['not claimed'] else st[0]} "
+                     f"in {len(cf)} of {len(ra)} run(s): {ra[0]['backend']['why']}{extra}")
     bad = [r for r in rows if r["rc"] != 0 or (frames and r["frames"] != frames)]
     busy = [r for r in rows if r["others"] > 0]
     for r in bad:
@@ -263,6 +385,13 @@ def stats(d, warm=100, expect=None, quiet=False, max_other=MAX_OTHER):
         res["problems"].append(f"disturbed (the rest of the PC used over {max_other} core during the run; timings excluded): "
                                + ", ".join("%s %.2f" % (r["name"], r["other_cores"]) for r in dist))
     res["max_other_cores"] = max_other
+    unconf = [r for r in rows if r["backend"]["status"] in ("unconfirmed", "wrong")]
+    for a in arms:
+        ua = [r for r in unconf if r["arm"] == a]
+        if ua:
+            res["problems"].append(f"arm {a}: back end {ua[0]['backend']['claim']} {'NOT CONFIRMED' if ua[0]['backend']['status'] == 'unconfirmed' else 'WRONG'} "
+                                   f"in {len(ua)} of {len([r for r in rows if r['arm'] == a])} run(s) (timings excluded; hashes of this arm prove nothing about "
+                                   f"{ua[0]['backend']['claim']}): {ua[0]['name']}: {ua[0]['backend']['why']}")
     oc = [r["other_cores"] for r in rows if r.get("other_cores") is not None]
     if oc:
         L.append(f"rest of the PC during the runs: median {statistics.median(oc):.3f} core, max {max(oc):.3f} (limit {max_other})")
@@ -275,11 +404,11 @@ def stats(d, warm=100, expect=None, quiet=False, max_other=MAX_OTHER):
         for a in arms:
             rs = sorted([r for r in rows if r["game"] == g and r["arm"] == a], key=lambda r: r["rep"])
             ok = [r for r in rs if r["rc"] == 0 and "warm_median_ms" in r and not (r["others"] > 0 and timed) and r not in dist
-                  and not (frames and r["frames"] != frames)]
+                  and r not in unconf and not (frames and r["frames"] != frames)]
             hs = sorted({(r["pic"], r["wav"]) for r in rs if r["frames"]})
             entry = {"runs": [{k: r.get(k) for k in ("name", "rep", "rc", "frames", "warm_median_ms", "warm_mean_ms", "p99_ms", "max_ms", "over_50ms",
                                                     "over_33ms", "total_ms", "pic", "wav", "others", "load", "deciles_ms", "tail", "instr",
-                                                    "wall_s", "own_cpu_s", "other_cores", "instr_drift_pct", "start_utc")} for r in rs],
+                                                    "wall_s", "own_cpu_s", "other_cores", "instr_drift_pct", "start_utc", "backend")} for r in rs],
                      "hashes": ["%s/%s" % h for h in hs]}
             if len(hs) > 1:
                 res["problems"].append(f"{g}.{a}: runs of one arm differ: {entry['hashes']}")
@@ -304,13 +433,16 @@ def stats(d, warm=100, expect=None, quiet=False, max_other=MAX_OTHER):
                     continue
                 md = statistics.median(ds); lo, hi = _boot_ci(ds)
                 inside = abs(md) <= rb["band_pct"]
+                under, gl = gate_line(md, hi, inside, gate)
                 same = G["arms"][a]["hashes"] == G["arms"][ref]["hashes"]
                 G["delta_vs_" + ref][a] = {"n": len(ds), "median_pct": md, "min_pct": min(ds), "max_pct": max(ds), "ci95_pct": [lo, hi],
                                            "per_round_pct": [round(x, 3) for x in ds], "inside_ref_band": inside, "hashes_equal_ref": same,
+                                           "gate_pct": gate, "under_gate": under, "m1_gate": gl,
                                            "ratio_of_medians_pct": (G["arms"][a]["warm_median"]["median"] / rb["median"] - 1) * 100}
                 L.append(f"{a} vs {ref}: paired per-round delta median {md:+.2f}% (range {min(ds):+.2f}..{max(ds):+.2f}, 95% CI of the median "
                          f"{lo:+.2f}..{hi:+.2f}, N={len(ds)}); {'INSIDE' if inside else 'OUTSIDE'} {ref}'s noise band (+-{rb['band_pct']:.2f}%); "
-                         f"hashes {'identical' if same else 'DIFFER'}")
+                         f"under {gate:g}%: {'yes' if under else 'NO'} (median {md:+.2f}%, interval upper end {hi:+.2f}%); "
+                         f"M1 gate (band AND under {gate:g}%, read with the interval): {gl}; hashes {'identical' if same else 'DIFFER'}")
         if expect and g in expect:
             for a in arms:
                 h = G["arms"][a]["hashes"]
@@ -334,6 +466,8 @@ def stats(d, warm=100, expect=None, quiet=False, max_other=MAX_OTHER):
     for p in res["problems"]:
         L.append("  - " + p)
     L.append("drift % = median ms of the last tenth against the first; instr dr % = the same for guest instructions per frame.") if frames and frames >= 6000 else None
+    L.append(f"INSIDE the noise band alone is not the M1 gate: with a +-1.1% band a real 1.1% slowdown still prints INSIDE. The gate line needs the band test AND a median under {gate:g}% AND the 95% interval's upper end under {gate:g}%.")
+    L.append("back end: read from each run's own output (--jitstat 'jit: compiled N', and lane L2's 'x86 backend: asked ...' line); an arm that names il / interp / x64 and is not confirmed there is a problem and is not timed.")
     L.append("noise band = half the range of the per-round warm medians of one arm, as % of its median (spread % = the full range).")
     res["text"] = "\n".join(L)
     with open(os.path.join(d, "ab.json"), "w", encoding="utf-8") as fh:
