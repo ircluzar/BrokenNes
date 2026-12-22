@@ -12,6 +12,7 @@ if (dll != null)
     Console.WriteLine($"x64rt: the test inside {full}");
 }
 else Console.WriteLine("x64rt: the runtime compiled alone (shim)");
+if (rest.Count > 0 && rest[0] == "fpu") return X64Rt.Recipes.FpuRecipeTests.Run(rest, dll != null ? asm : null);   // lane R-FPU: the x87 recipes (recipes/FpuRecipes.cs)
 Type? t = asm.GetType("NesEmulator.X86.I386");
 MethodInfo? m = t?.GetMethod("X64SelfTest", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
 if (m == null) { Console.Error.WriteLine("x64rt: I386.X64SelfTest not found in " + asm.FullName); return 99; }
