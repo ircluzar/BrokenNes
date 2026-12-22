@@ -47,7 +47,7 @@ public sealed partial class I386
         public bool Super, Want; public int Heat, Asked;   // X86_SUPERB (I386.Super.cs): a superblock; its ticks, asked for a superblock
         public uint[]? Waited;   // the addresses that were set to wait for it, when fewer of them made it into the code
         public AhRec? Ah;   // X86_AHEAD (I386.Ahead.cs): what a hot list keeps of it
-        public int CvRuns, CvRet; public bool CvDone;   // W3-S5 (I386.JitCover.cs, X86_X64DEMOTE): the first runs from Exec1, what they retired, judged
+        public int CvRuns, CvRet, CvBack; public bool CvDone;   // W3-S5 (I386.JitCover.cs, X86_X64DEMOTE): runs from Exec1 being judged (-1: given back), what they retired (given back: when), times given back, judged
         public bool Native;   // compiled by the x64 backend (X86_BACKEND=x64, I386.Backend.cs): Fn enters native code through its dispatcher
         public uint SegKey = 0xffffffff;   // the JSegKey its last full segment check passed with (segment generation)   // its segment specialization no longer held at a run: compiled again without it
     }

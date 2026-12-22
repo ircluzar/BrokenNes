@@ -27,6 +27,7 @@ namespace NesEmulator.X86;
 // exit stubs), and a region that leaves after one or two instructions (Win98's ring-0 thunks full of segment loads) pays it every time.
 // Exact for the same reason as above: the interpreter runs that code instead. Counted and printed at process end (never silent).
 // Works with either back end. The region's code stays in the variant table (a chain or a link into it stays valid).
+// X86_X64DEMOTERETRY: a region given back is tried again later (see CvRetry); X86_X64DEMOTEAGAIN=1: a region that passed is judged again.
 public sealed partial class I386
 {
     private static int CvEnvPow2(string name, int lo, int hi)
@@ -143,20 +144,30 @@ public sealed partial class I386
     /// <summary>X86_X64DEMOTE: regions judged, regions given back to the interpreter, their guest instructions, table entries cleared.</summary>
     public long CvJudged, CvDemoted, CvDemotedInstrs, CvDemotedEntries;
     private static I386? _cvDemCpu;
-    public string CvDemoteReport() => $"x86 demote: under {CvDemoteMin} retired per run over the first {CvDemoteRuns} runs; regions judged {CvJudged}, GIVEN BACK to the interpreter {CvDemoted} ({CvDemotedInstrs} guest instructions, {CvDemotedEntries} table entries), compiles refused later {CvVetoes}";
+    public string CvDemoteReport() => $"x86 demote: under {CvDemoteMin} retired per run over the first {CvDemoteRuns} runs; regions judged {CvJudged}, GIVEN BACK to the interpreter {CvDemoted} ({CvDemotedInstrs} guest instructions, {CvDemotedEntries} table entries; a region given back twice counts twice), installs refused later {CvVetoes}, new trials {CvRetrials} (retry {CvRetry}, kept after one {CvRetrialKept})";
 
-    /// <summary>JitCompile's hook: the start of a region that was given back is not compiled again while memory still holds the bytes
-    /// it was compiled from (its entry was evicted from the table by another address and has counted up to JITHOT once more; without
-    /// this JitCompile would find the old code in the variant table and install it, judged already). Other bytes there: a new region,
-    /// judged anew.</summary>
+    /// <summary>X86_X64DEMOTERETRY=E (default 1200, 0 = never): a region that was given back gets another trial once E * 2^20 clock units
+    /// (E = 1200: about 600 frames of these games) have passed since, twice as long after every further time it is given back (at most
+    /// 64 times as long). The first runs of a region can be untypical (the block it chains into is not compiled yet, a state was just
+    /// loaded): without this one early judgment would hold for the rest of the session. A trial costs the judge window's runs.</summary>
+    private static readonly int CvRetry = int.TryParse(Environment.GetEnvironmentVariable("X86_X64DEMOTERETRY"), out int rt) && rt >= 0 ? rt : 1200;
+    /// <summary>JitCompile's hook: the start of a region that was given back has counted up to JITHOT again. While memory still holds the
+    /// bytes it was compiled from it is not installed again (JitCompile would find the old code in the variant table and install it,
+    /// judged already), unless its time for another trial has come: then it is judged anew. Other bytes there: a new region.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool CvVeto(ref JitEntry en)
     {
         if (CvDemoted == 0) return false;
         if (JitFindVariant(en.Start | (_c16 ? 1UL << 32 : 0) | ((Cr0 & CR0_PG) != 0 ? 1UL << 33 : 0)) is not JitCode v || v.CvRuns >= 0) return false;
-        en.Visits = int.MinValue / 2; CvVetoes++;
+        if (CvRetry > 0 && (int)(Cycle >> 20) - v.CvRet >= (long)CvRetry << Math.Min(v.CvBack - 1, 6))
+        {
+            v.CvRuns = 0; v.CvRet = 0; v.CvDone = false; CvRetrials++;   // (JitCompile goes on: it finds this code and installs it)
+            return false;
+        }
+        en.Visits = CvRetry > 0 ? 0 : int.MinValue / 2; CvVetoes++;
         return true;
     }
+    public long CvRetrials, CvRetrialKept;
     public long CvVetoes;
 
     /// <summary>JitTry's hook: one of a region's first runs from Exec1 (the run itself is JitTry's own three lines).</summary>
@@ -172,15 +183,16 @@ public sealed partial class I386
         bool pays = ((long)code.CvRet >= (long)CvDemoteMin * code.CvRuns) != (CvMut == 5);
         if (pays && CvDemoteAgain) { code.CvRuns = 0; code.CvRet = 0; } else code.CvDone = true;
         if (_cvDemCpu == null) { _cvDemCpu = this; AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(_cvDemCpu?.CvDemoteReport()); } catch (Exception) { } }; }
-        if (pays) return rc;
+        if (pays) { if (code.CvBack > 0 && !CvDemoteAgain) CvRetrialKept++; return rc; }
         CvDemoted++; CvDemotedInstrs += code.Count;
-        code.CvRuns = -1;   // (given back: CvVeto reads it)
+        code.CvRuns = -1; code.CvRet = (int)(Cycle >> 20); code.CvBack++; code.CvDone = true;   // (given back: CvVeto reads these)
         foreach (uint pa in code.Addrs)
         {
             int ji = JitIndex(pa);
             if (_jcd[ji] != code) continue;
             ref var e = ref _je[ji];
-            _jcd[ji] = null; e.Failed = false; e.Pending = false; e.Visits = int.MinValue / 2; e.K = 0;
+            _jcd[ji] = null; e.Failed = false; e.Pending = false; e.K = 0;
+            e.Visits = CvRetry > 0 && pa == code.Start ? 0 : int.MinValue / 2;   // (the start asks again every JITHOT visits: CvVeto decides; the others never ask)
             CvDemotedEntries++;
         }
         return rc;
