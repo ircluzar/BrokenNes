@@ -1664,8 +1664,10 @@ public sealed partial class I386
             // (dual only) a thread that installs and frees blocks in the arena while the others run code in it
             long installs = 0;
             if (wx == X64Wx.Dual) threads.Add(new(() => { while (!_gcStop) { var x = new X64Asm(); for (int i = 0; i < 50; i++) x.Nop(4); x.MovRI(4, X64Map.ExitCode, 1); x.JmpTo(rt.ExitStub); nint at = rt.Install(x, out _); if (at != 0) { rt.Free(at, x.Length); installs++; } } }));
-            foreach (var t in threads) t.Start();
+            foreach (var t in threads) { t.IsBackground = true; t.Start(); }   // (background: a check that throws must not leave the process hanging on them)
             long nA = 0, nB = 0, nC = 0, bad = 0; var sw = System.Diagnostics.Stopwatch.StartNew(); _svc = 0;
+            try
+            {
             while (sw.Elapsed.TotalSeconds < seconds)
             {
                 for (int i = 0; i < 200; i++)
@@ -1678,7 +1680,8 @@ public sealed partial class I386
                 }
                 var junk = new long[100]; junk[0] = st[0];   // the managed side allocates too
             }
-            _gcStop = true; foreach (var t in threads) t.Join();
+            }
+            finally { _gcStop = true; foreach (var t in threads) t.Join(); }   // (always: lane core's report, two hung self-test processes)
             long n = nA * 2000, tri = (long)((Int128)n * (n + 1) / 2);
             Check(bad == 0, $"{bad} wrong exit codes");
             Check(st[0] == n && st[1] == tri && nat[1] == 3 * n, $"block A: {nA} runs, state exact (count {st[0]} of {n}, sum {(st[1] == tri ? "ok" : "WRONG")}, native {(nat[1] == 3 * n ? "ok" : "WRONG")})");
