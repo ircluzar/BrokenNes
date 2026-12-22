@@ -90,7 +90,7 @@ internal static class X86SstCli
                 n++;
                 string? why;
                 try { why = RunOne(cpu, t, fileMask, flagKeep, is8088); }
-                catch (Exception e) { why = "crash " + e.GetType().Name + ": " + e.Message; }
+                catch (Exception e) { why = "crash " + e.GetType().Name + ": " + e.Message; Wipe(cpu); }
                 if (why == null) { ok++; continue; }
                 string kind = why.Split(' ')[0];
                 kinds[kind] = kinds.GetValueOrDefault(kind) + 1;
@@ -187,7 +187,19 @@ internal static class X86SstCli
         // clear what the test touched (the next test writes its own bytes; RAM is otherwise left as is to stay fast)
         foreach (var (a, _) in t.Init.Ram) cpu.Mem[a] = 0;
         foreach (var (a, _) in t.Fina.Ram) cpu.Mem[a] = 0;
+        if (why != null) Wipe(cpu);
         return why;
+    }
+
+    /// <summary>After a FAILED test: all the RAM the core could have reached back to 0. A failing test may have written bytes the hardware never touched
+    /// (so the test does not list them and the loop above leaves them), and a later failing test that reads an unlisted address then saw them: failure
+    /// lines and about 30 pass counts per 440,000 tests depended on which tests the CPU object had run before (x64 lane L9; x86-reffix). Real mode reaches
+    /// at most FFFF0 + FFFF (the suites here are real-mode); anything else wipes everything.</summary>
+    private static void Wipe(I386 cpu)
+    {
+        bool real = (cpu.Cr0 & 1) == 0;
+        for (int s = 0; s < 6 && real; s++) real = cpu.SegLimit[s] <= 0xffff && cpu.SegBase[s] <= 0xffff0;
+        Array.Clear(cpu.Mem, 0, real ? Math.Min(cpu.Mem.Length, 0x110000) : cpu.Mem.Length);
     }
 
     // ---------------- masks ----------------
