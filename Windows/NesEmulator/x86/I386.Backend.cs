@@ -13,7 +13,8 @@
 // With x64 each region goes to X64Backend first; a region it does not compile (a form without an emitter yet, X86_X64DENY, a shape it
 // does not handle, the kill switch, a full arena, an error) is compiled by IlBackend instead. That fallback is NEVER silent: every one is
 // counted by reason and by form (the DEntry Kind of the first instruction the backend refused), the first 16 are written to stderr, and
-// the process prints the counters when it ends (I386.BackendSummary()).
+// the process prints the counters to stderr when it ends (I386.BackendSummary(); also with X86_BACKEND=il set explicitly or
+// X86_BACKENDSTAT=1; with X86_BACKEND unset, the default, nothing is printed).
 //
 // A native block reaches the front-end as a JitFn (NativeBlock.Run -> IJitBackend.Run, the backend's exit-code dispatcher), so every
 // call site of a block (JitTry, JRun, JExitLink, the flat trampoline, the census and JITSTAT runners) is the same for both backends and
@@ -72,7 +73,8 @@ public sealed partial class I386
     public static int BackendBadEnv;
     /// <summary>X86_X64STUB=1: the seam test (see the file header).</summary>
     private static readonly bool X64Stub = Environment.GetEnvironmentVariable("X86_X64STUB") == "1";
-    /// <summary>X86_BACKENDSTAT=1: print the counters at process end also with the il backend (x64 always prints them).</summary>
+    /// <summary>X86_BACKENDSTAT=1: print the counters at process end also when X86_BACKEND is unset (any run that sets X86_BACKEND prints them:
+    /// a harness that asked for a backend can confirm which one ran; tools/x86bench reads the `x86 backend: asked` line).</summary>
     private static readonly bool BackendStat = Environment.GetEnvironmentVariable("X86_BACKENDSTAT") == "1";
 
     private static bool BackendPick()
@@ -84,7 +86,7 @@ public sealed partial class I386
             BackendBadEnv = 1;
             Console.Error.WriteLine($"x86 backend: *** X86_BACKEND=\"{BackendEnv}\" is not il or x64 *** this run uses the il backend (counted: bad-env 1)");
         }
-        if (x64 || BackendStat || BackendBadEnv != 0) AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(BackendSummary()); } catch (Exception) { } };
+        if (BackendEnv != null || BackendStat) AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(BackendSummary()); } catch (Exception) { } };
         return x64;
     }
 
@@ -249,7 +251,7 @@ public sealed partial class I386
 
     /// <summary>The backend counters of this process, as the lines a run's report needs: which backend was asked for, regions and guest
     /// instructions per backend, every decline by reason and by form, the fallbacks, and the native runtime's own line. Printed to
-    /// stderr at process end when X86_BACKEND=x64 (or X86_BACKENDSTAT=1).</summary>
+    /// stderr at process end when X86_BACKEND is set (or X86_BACKENDSTAT=1). The first line's wording is read by tools/x86bench (fleetab.py).</summary>
     public static string BackendSummary()
     {
         var sb = new System.Text.StringBuilder();
