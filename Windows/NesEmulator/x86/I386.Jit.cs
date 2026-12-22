@@ -1817,7 +1817,7 @@ public sealed partial class I386
                 if (e.Kind is not (DK_LEA or DK_FPU or DK_MMX))   // (an ESC: the helper checks the limit after #NM, as the interpreter)
                 {
                     // (the forms that run through a helper translate there themselves)
-                    bool helper = e.Kind is DK_GRP3 || (e.Kind == DK_GRP5 && !Grp5Inline(e)) || (e.Kind == DK_GRP2 && e.Reg is not (4 or 5 or 6 or 7));
+                    bool helper = e.Kind is DK_GRP3 || (e.Kind == DK_GRP5 && !Grp5Inline(e)) || (e.Kind == DK_GRP2 && (e.Reg is not (4 or 5 or 6 or 7) || Shb8(e)));
                     if (!((M6Ceil & 32) != 0 || M6Stat.On) || !PrfHas(e, Math.Max(1, bits / 8)) || (M6Ceil & 32) == 0) LimitCheck(k, e.Seg, ea, Math.Max(1, bits / 8), !helper);
                     LdBase(e.Seg); il.Emit(OpCodes.Ldloc, ea); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, la);
                     bool write = e.Kind is DK_MOVEG or DK_MOVSR or DK_MOVEI or DK_SETCC or DK_GRP2 or DK_XCHG ||
@@ -2043,7 +2043,7 @@ public sealed partial class I386
                     if (ends) { il.Emit(OpCodes.Ldc_I4, FAIL); il.Emit(OpCodes.Ret); }   // not reached
                     break;
                 }
-                case DK_GRP2 when (e.Reg is 4 or 5 or 6 or 7):
+                case DK_GRP2 when (e.Reg is 4 or 5 or 6 or 7) && !Shb8(e):
                 {
                     // SHL / SHR / SAR inline (as Grp2): x = E, y = count & 31, nothing at all when y is 0
                     int ck = op & 3;
@@ -2538,6 +2538,11 @@ public sealed partial class I386
         || (e.Kind == DK_ALUEG && e.Op == 7) || (e.Kind == DK_GRP1 && e.Reg == 7) || (e.Kind == DK_GRP5 && e.Reg is 2 or 4 or 6);   // (MOV Sreg / CALL / JMP / PUSH [mem]: reads)
     private static readonly bool SegLazy = Environment.GetEnvironmentVariable("X86_SEGLAZY") != "0";
 
+    /// <summary>A byte SHL / SHR whose count may be 16 or 24 (immediate: is; CL: may be): X86_ACCFIX part 8 gives those CF = the old bit 0 / 7
+    /// (Grp2, SST D2.4 / D2.5), which the inline form does not do, so they go through the JGrp2 helper (found by --x86armfuzz, x64 lane L9).</summary>
+    /// <summary>X86_JITSHB=1 (default off until its speed and hashes are judged; lane L2 as front-end owner): the fix above. Off: the inline form as before, the IL unchanged.</summary>
+    private static readonly bool JitShb = Environment.GetEnvironmentVariable("X86_JITSHB") == "1";
+    private static bool Shb8(in DEntry e) => JitShb && AccShb && e.Bits == 8 && e.Reg is 4 or 5 or 6 && ((e.Op & 3) == 2 || ((e.Op & 3) == 0 && (e.Imm & 0x1f) is 16 or 24));
     private static bool DcHasModrm(byte kind) => kind is DK_MOVEG or DK_MOVGE or DK_ALUEG or DK_ALUGE or DK_GRP1 or DK_GRP2 or DK_TESTEG
         or DK_G3TEST or DK_GRP3 or DK_MOVEI or DK_LEA or DK_MOVX or DK_SETCC or DK_IMUL or DK_GRP5 or DK_MOVSR or DK_SRMOV or DK_FPU or DK_MMX or DK_XCHG or DK_CMOV;
     /// <summary>X86_XCHGMEM: compile XCHG r, mem inline (opt-in: Garage2 A/B 2026-11-20 StarCraft -0.6%, AoE +2.1%, within noise).</summary>
