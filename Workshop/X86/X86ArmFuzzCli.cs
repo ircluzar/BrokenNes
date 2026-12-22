@@ -13,7 +13,7 @@ namespace BrokenNes.Workshop.X86;
 /// <c>--x86armfuzz [--arm A,B] [--seeds N] [--first S] [--shard K] [--jobs J] [--passes P] [--hot H] [--nostat] [--detail D] [--mutant NAME|all|list] [--mutcases N] [--out FILE]</c>:
 /// the random-block fuzzer of the x64 megasprint (lane L9). It compares any two ARMS (interp | il | x64, see X86Arms.cs) on random guest programs.
 /// <para>Each seed is one program: 32-bit protected mode (paging on in 3 of 4, a device window at A0000 in 1 of 2, expand-down flat DS/ES/SS as
-/// Win98's in 1 of 5), 3-7 functions spread over up to 32 code pages (some straddle a page), called from a counted main loop so the code gets hot and is
+/// Win98's in 1 of 5, their limit inside a page that is in use), 3-7 functions spread over up to 32 code pages (some straddle a page), called from a counted main loop so the code gets hot and is
 /// compiled while it runs. The functions are random instructions of every integer form the emitter must get right (ALU / MOV / MOVZX / LEA / XCHG /
 /// INC / DEC / NEG / NOT / MUL / DIV / IMUL / shifts and rotates / SHLD / SHRD / BT* / BSF / BSR / SETcc / CMOVcc / flag ops / stack / string ops with
 /// REP / BSWAP / XADD / CMPXCHG, 8-, 16- and 32-bit, register and memory operands that split over pages, FS / GS / address-size prefixes), x87 and MMX
@@ -32,7 +32,9 @@ namespace BrokenNes.Workshop.X86;
 internal static class X86ArmFuzzCli
 {
     private const int MemSize = 0x400000;
-    private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x6000, Cnt = 0x6100, Vars = 0x6200, Zero = 0x6300, Low16 = 0x6400,
+    /// <summary>Bumped whenever the generator changes what a seed means (a report names it with its seeds).</summary>
+    private const int GenVersion = 2;
+    private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Low16 = 0x6400, XdLimit = 0x63FF, Sys = 0x7000, Cnt = 0x7100, Vars = 0x7200, Zero = 0x7300,
         Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000, Code = 0x100000, Data = 0x200000, Table = Data + 0xF000, Unmapped = 0x3FE000, Far = 0x300000;
 
     // ---------------- the device ----------------
@@ -474,7 +476,7 @@ internal static class X86ArmFuzzCli
 
         // tables: GDT (flat code 08, flat data 10, data based at Data 18, expand-down flat data 20), IDT, the handler stubs
         Put(Gdt + 0x08, 0xFF, 0xFF, 0, 0, 0, 0x9B, 0xCF, 0); Put(Gdt + 0x10, 0xFF, 0xFF, 0, 0, 0, 0x93, 0xCF, 0);
-        Put(Gdt + 0x18, 0xFF, 0xFF, 0, 0, 0x20, 0x93, 0x4F, 0); Put(Gdt + 0x20, 0xFF, 0x5F, 0, 0, 0, 0x97, 0x40, 0);
+        Put(Gdt + 0x18, 0xFF, 0xFF, 0, 0, 0x20, 0x93, 0x4F, 0); Put(Gdt + 0x20, (int)(XdLimit & 0xff), (int)(XdLimit >> 8), 0, 0, 0, 0x97, 0x40, 0);   // (the limit falls inside page 6: its upper part is in use, as on Win98)
         for (uint n = 0; n < 256; n++)
         {
             uint stub = Stubs + n * 8, gate = Idt + n * 8;
@@ -564,8 +566,8 @@ internal static class X86ArmFuzzCli
             case 2: f.Db(0x89, 0x05).D32(Unmapped + 0xFFE); break;                          // write over the end of that page
             case 3: f.Db(0x0F, 0x0B); break;                                                // UD2
             case 4: f.Db(0x64, 0x8B, 0x05).D32(0x100000 - (uint)g.Rnd(4)); break;           // fs: past / at its limit: #GP (or the last bytes)
-            case 5: f.Db(0x8B, 0x05).D32(0x3000 + (uint)g.Rnd(0x2FF0)); break;              // below the expand-down limit: #GP with those segments
-            default: f.Db(0x88, 0x05).D32(0x5FFD + (uint)g.Rnd(6)); break;                  // a store around that limit
+            case 5: f.Db(0x8B, 0x05).D32(Low16 + (uint)g.Rnd(0x800)).Db(0x8B, 0x05).D32(0x6000 + (uint)g.Rnd(0x3FC)); break;   // the page's valid part, then below the expand-down limit on the same page: #GP with those segments
+            default: f.Db(0x8A, 0x05).D32(Low16 + (uint)g.Rnd(0x800)).Db(0x88, 0x05).D32(XdLimit - 2 + (uint)g.Rnd(6)); break;   // a store around that limit
         }
         g.Db(0x83, 0x3D).D32(Vars).Db(0x01, 0x75, f.B.Count);                               // cmp dword [rounds], 1; jne over
         foreach (byte b in f.B) g.B.Add(b);
@@ -682,15 +684,17 @@ internal static class X86ArmFuzzCli
                     {
                         for (int i = 0; i < n && !cpu.Halt; i++)
                         {
-                            uint ip = cpu.NextIp; cpu.Step(1);
-                            tap!.W!.WriteLine($"fine {i} eip {ip:X8} cycle {cpu.Cycle} arch {cpu.ArmDigest():X16} win {Win(cpu):X16} bus {bus.H:X16}");
+                            uint ip = cpu.NextIp;
+                            uint cl0 = cpu.R[1] & 0xff; cpu.Step(1);
+                            tap!.W!.WriteLine($"fine {i} eip {ip:X8} cl {cl0:X2} cycle {cpu.Cycle} arch {cpu.ArmDigest():X16} win {Win(cpu):X16} bus {bus.H:X16}");
                         }
                     }
-                    else if (mut is { Kind: 'S' } && pass == sPass && b == sBatch)
-                    {
-                        cpu.Step(n / 2); StateMutate(cpu, mut.State, mr); applied = true; if (n - n / 2 > 0) cpu.Step(n - n / 2);
+                    else
+                    {   // a state mutant: the state is wrong when a batch starts (what a wrong block exit leaves at a sync point); the batch then runs
+                        // as on the other arm, so a wrong bit that the program overwrites before the next compare is rightly not seen
+                        if (mut is { Kind: 'S' } && pass == sPass && b == sBatch) { StateMutate(cpu, mut.State, mr); applied = true; }
+                        cpu.Step(n);
                     }
-                    else cpu.Step(n);
                 }
                 catch (I386AbortException e) { end = "abort " + e.Message; h = Mix(h, (ulong)e.Message.Sum(ch => (long)ch) + 0xAB0u); }
                 ulong d = Mix(Mix(cpu.ArmDigest(), Win(cpu)), bus.H ^ (ulong)bus.N << 40);
@@ -719,7 +723,7 @@ internal static class X86ArmFuzzCli
         return (h, points, instr, end, applied);
     }
 
-    private static ulong Win(I386 c) => c.ArmMemHash(Data, Data + 0x10000) ^ c.ArmMemHash(0x7E000, 0x80000) * 3 ^ c.ArmMemHash(Sys, 0x7000) * 5;
+    private static ulong Win(I386 c) => c.ArmMemHash(Data, Data + 0x10000) ^ c.ArmMemHash(0x7E000, 0x80000) * 3 ^ c.ArmMemHash(0x6000, 0x8000) * 5;
 
     private static void StateMutate(I386 c, int st, Random r)
     {
@@ -810,7 +814,7 @@ internal static class X86ArmFuzzCli
         try
         {
             if (Arg(args, "--mutant") is string mspec) rc = MutantRun(cfg, mspec, first, int.Parse(Arg(args, "--mutcases") ?? seeds.ToString()), Say, args.Contains("--mutdetail"));
-            else rc = Campaign(cfg, first, seeds, detail, Say);
+            else rc = Campaign(cfg, first, seeds, detail, Say, int.Parse(Arg(args, "--classify") ?? "400"));
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
         if (Arg(args, "--out") is string op) File.WriteAllText(op, report.ToString());
@@ -852,15 +856,15 @@ internal static class X86ArmFuzzCli
         var ends = new Dictionary<string, long>();
         foreach (var l in r.Stats) { var t = l.Split(' '); int i = Array.IndexOf(t, "ends"); if (i >= 0) foreach (var e in t[i + 1].Split(',')) { var kv = e.Split(':'); ends[kv[0]] = ends.GetValueOrDefault(kv[0]) + long.Parse(kv[1]); } }
         long instr = G("instr"), ji = G("jitinstr");
-        return $"cases {G("cases")}, compare points {G("points")}, instructions {instr}, run compiled {(ji < 0 ? "n/a (--nostat)" : $"{ji} ({100.0 * ji / Math.Max(1, instr):F1}%)")}, regions compiled {G("compiled")}, declines {G("declines")}, invalidated {G("invalid")}; ends: {string.Join(" ", ends.OrderByDescending(e => e.Value).Select(e => $"{e.Key} {e.Value}"))}";
+        return $"cases {G("cases")}, compare points {G("points")}, instructions {instr}, run compiled {(ji < 0 ? "n/a" : $"{ji} ({100.0 * ji / Math.Max(1, instr):F1}%)")}, regions compiled {G("compiled")}, declines {G("declines")}, invalidated {G("invalid")}; ends: {string.Join(" ", ends.OrderByDescending(e => e.Value).Select(e => $"{e.Key} {e.Value}"))}";
     }
 
-    private static int Campaign(Cfg c, int first, int seeds, int detail, Action<string> Say)
+    private static int Campaign(Cfg c, int first, int seeds, int detail, Action<string> Say, int maxClassify)
     {
         var sw = Stopwatch.StartNew();
         ArmRun? ra = null, rb = null;
         Parallel.Invoke(() => ra = RunArm(c, c.Arms[0], first, seeds, null, null, c.Jobs / 2, "a"), () => rb = RunArm(c, c.Arms[1], first, seeds, null, null, c.Jobs / 2, "b"));
-        Say($"x86armfuzz: arms {c.Arms[0]} vs {c.Arms[1]}, seeds {first}..{first + seeds - 1}, passes {c.Passes}, hot {c.Hot}, stat {(c.Stat ? 1 : 0)}, {sw.Elapsed.TotalSeconds:F0} s");
+        Say($"x86armfuzz: generator v{GenVersion}, arms {c.Arms[0]} vs {c.Arms[1]}, seeds {first}..{first + seeds - 1}, passes {c.Passes}, hot {c.Hot}, stat {(c.Stat ? 1 : 0)}, {sw.Elapsed.TotalSeconds:F0} s");
         Say($"x86armfuzz: [{c.Arms[0]}] {StatSum(ra!)}");
         Say($"x86armfuzz: [{c.Arms[1]}] {StatSum(rb!)}");
         if (ra!.Err.Length + rb!.Err.Length > 0) Say($"x86armfuzz: CHILD ERRORS {ra.Err}{rb.Err}");
@@ -872,7 +876,11 @@ internal static class X86ArmFuzzCli
             if (la != lb) bad.Add(s);
         }
         if (missing > 0) Say($"x86armfuzz: {missing} seeds have no result from one arm (a child crashed): counted as differences");
-        foreach (int s in bad.Take(detail)) Detail(c, s, null, null, Say);
+        // every difference is replayed and classified (the first --detail of them in full)
+        var classes = new Dictionary<string, List<int>>(); int di = 0;
+        foreach (int s in bad.Take(maxClassify)) { string cl = Detail(c, s, null, null, Say, di++ >= detail); if (!classes.TryGetValue(cl, out var l)) classes[cl] = l = new List<int>(); l.Add(s); }
+        foreach (var kv in classes.OrderByDescending(k => k.Value.Count)) Say($"x86armfuzz: DIFFERENCE CLASS [{kv.Key}]: {kv.Value.Count} programs (seeds {string.Join(",", kv.Value.Take(12))}{(kv.Value.Count > 12 ? ",..." : "")})");
+        if (bad.Count > maxClassify) Say($"x86armfuzz: {bad.Count - maxClassify} more differences not classified (--classify N)");
         Say($"x86armfuzz: RESULT {seeds - missing - bad.Count} of {seeds} programs equal on both arms, {bad.Count} DIFFERENT{(bad.Count > 0 ? " (seeds " + string.Join(",", bad.Take(40)) + (bad.Count > 40 ? ",..." : "") + ")" : "")}, {missing} missing");
         return bad.Count == 0 && missing == 0 && ra.Err.Length + rb.Err.Length == 0 ? 0 : 1;
     }
@@ -885,7 +893,7 @@ internal static class X86ArmFuzzCli
         ArmRun? rb = null, ctl = null;
         Parallel.Invoke(() => rb = RunArm(c, c.Arms[1], first, cases, null, null, c.Jobs / 2, "ref"), () => ctl = RunArm(c, c.Arms[0], first, cases, null, null, c.Jobs / 2, "ctl"));
         int ctlBad = Enumerable.Range(first, cases).Count(s => !ctl!.Lines.TryGetValue(s, out var x) || !rb!.Lines.TryGetValue(s, out var y) || x != y);
-        Say($"x86armfuzz: mutants in arm {c.Arms[0]} against reference {c.Arms[1]}, seeds {first}..{first + cases - 1}; control (no mutant): {cases - ctlBad} of {cases} equal{(ctlBad > 0 ? "  *** CONTROL DIFFERS: catches below prove nothing ***" : "")}");
+        Say($"x86armfuzz: generator v{GenVersion}, mutants in arm {c.Arms[0]} against reference {c.Arms[1]}, seeds {first}..{first + cases - 1}; control (no mutant): {cases - ctlBad} of {cases} equal{(ctlBad > 0 ? "  *** CONTROL DIFFERS: catches below prove nothing ***" : "")}");
         Say($"x86armfuzz: [{c.Arms[0]} control] {StatSum(ctl!)}");
         int caught = 0, missed = 0, skipped = 0; var rows = new string[list.Count];
         Parallel.For(0, list.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, c.Jobs) }, i =>
@@ -914,8 +922,9 @@ internal static class X86ArmFuzzCli
 
     /// <summary>A seed that differs: replay both arms alone, name the first differing compare point, the fields and bytes there, then the first
     /// differing instruction of that batch.</summary>
-    private static void Detail(Cfg c, int seed, string? mut, (string, string?)[]? env, Action<string> Say)
+    private static string Detail(Cfg c, int seed, string? mut, (string, string?)[]? env, Action<string> Say0, bool quiet = false)
     {
+        Action<string> Say = quiet ? _ => { } : Say0;
         var p = Generate(seed);
         Say($"--- seed {seed}: paging {(p.Paging ? 1 : 0)} device {(p.Dev ? 1 : 0)} expand-down {(p.Xd ? 1 : 0)}, {p.Funcs.Count} functions{(mut != null ? ", mutant " + mut : "")}{(env != null ? ", " + env[0].Item1 + "=" + env[0].Item2 : "")}");
         string[] Dump(int i, params string[] extra)
@@ -932,11 +941,11 @@ internal static class X86ArmFuzzCli
         }
         var ta = Dump(0); var tb = Dump(1);
         int k = 0; while (k < Math.Min(ta.Length, tb.Length) && ta[k] == tb[k]) k++;
-        if (k >= Math.Max(ta.Length, tb.Length)) { Say("    no difference when this seed is replayed alone on a fresh CPU: it needs the compiled blocks earlier seeds left (rerun the shard with --first at its start)"); return; }
+        if (k >= Math.Max(ta.Length, tb.Length)) { Say("    no difference when this seed is replayed alone on a fresh CPU: it needs the compiled blocks earlier seeds left (rerun the shard with --first at its start)"); return "not reproduced alone (needs earlier seeds' blocks)"; }
         Say($"    first differing line {k}:\n      {c.Arms[0],-6} {(k < ta.Length ? ta[k] : "(none)")}\n      {c.Arms[1],-6} {(k < tb.Length ? tb[k] : "(none)")}");
         string at = k < ta.Length ? ta[k] : tb[k]; var tok = at.Split(' ');
         int point = tok[0] == "point" ? int.Parse(tok[1]) : tok[0] == "passend" ? ta.Take(k).Count(l => l.StartsWith("point ")) - 1 : -1;
-        if (point < 0) return;
+        if (point < 0) return "unclassified";
         string ma = Path.Combine(c.Dir, $"mem{seed}_a.bin"), mb = Path.Combine(c.Dir, $"mem{seed}_b.bin");
         var da = Dump(0, "--at", point.ToString(), "--memout", ma); var db = Dump(1, "--at", point.ToString(), "--memout", mb);
         var fa = da.Where(l => l.StartsWith("field ")).ToArray(); var fb = db.Where(l => l.StartsWith("field ")).ToArray();
@@ -953,12 +962,23 @@ internal static class X86ArmFuzzCli
         var fna = Dump(0, "--fine", point.ToString()); var fnb = Dump(1, "--fine", point.ToString());
         var ga = fna.Where(l => l.StartsWith("fine ")).ToArray(); var gb = fnb.Where(l => l.StartsWith("fine ")).ToArray();
         int j = 0; while (j < Math.Min(ga.Length, gb.Length) && ga[j] == gb[j]) j++;
-        if (j >= Math.Min(ga.Length, gb.Length) && ga.Length == gb.Length) { Say("      stepping that batch one instruction at a time shows no difference: it depends on the batch shape (block boundaries / budget)"); return; }
+        if (j >= Math.Min(ga.Length, gb.Length) && ga.Length == gb.Length) { Say("      stepping that batch one instruction at a time shows no difference: it depends on the batch shape (block boundaries / budget)"); return "batch-shape dependent (no difference when single-stepped)"; }
         string la = j < ga.Length ? ga[j] : "(none)", lb = j < gb.Length ? gb[j] : "(none)";
         uint eip = Convert.ToUInt32((j < gb.Length ? gb[j] : ga[j]).Split(' ')[3], 16);
         var (len, text) = X86Disasm.Decode(a => a < MemSize ? p.Img[a] : -1, eip, eip, true);
         Say($"      FIRST DIVERGENT INSTRUCTION (step {j} of that batch) at EIP {eip:X8} [{Region(eip)}]: {text}   bytes {Convert.ToHexString(p.Img, (int)Math.Min(eip, MemSize - 16), Math.Max(1, len))}\n        {c.Arms[0],-6} {la}\n        {c.Arms[1],-6} {lb}");
+        // the class of the difference: the instruction's form (opcode, the reg field of a group, a shift count), not its operands
+        int o = (int)eip; while (o < MemSize - 8 && p.Img[o] is 0x66 or 0x67 or 0x64 or 0x65 or 0xF2 or 0xF3 or 0x26 or 0x2E or 0x36 or 0x3E) o++;
+        byte b0 = p.Img[o], b1 = p.Img[o + 1]; string cls = text.Split(' ')[0];
+        string size = b0 is 0xC0 or 0xD0 or 0xD2 ? " r/m8" : b0 is 0xC1 or 0xD1 or 0xD3 ? (o > eip && p.Img[eip] == 0x66 ? " r/m16" : " r/m32") : "";
+        uint cl = Convert.ToUInt32((j < gb.Length ? gb[j] : ga[j]).Split(' ')[5], 16);
+        int mod = b1 >> 6, rm = b1 & 7, immAt = o + 2 + (mod == 3 ? 0 : (rm == 4 ? 1 : 0) + (mod == 1 ? 1 : mod == 2 || (mod == 0 && rm == 5) ? 4 : 0));
+        if (b0 is 0xC0 or 0xC1) cls += $"{size}, count {p.Img[immAt] & 31}";
+        else if (b0 is 0xD2 or 0xD3) cls += $"{size}, count {cl & 31} (CL)";
+        else if (b0 is 0xD0 or 0xD1) cls += $"{size}, count 1";
+        else cls = text.Length > 40 ? text[..40] : text;
+        return cls;
     }
 
-    private static string Region(uint a) => a >= Data && a < Data + 0x10000 ? "data" : a >= Code && a < Code + 0x20000 ? "code" : a >= 0x70000 && a < 0x80000 ? "stack" : a >= Stubs && a < Stubs + 0x800 ? "handler stubs" : a >= Sys && a < 0x7000 ? "counters / low scratch" : a >= Pd && a < Pt + 0x1000 ? "page tables" : a >= 0xA0000 && a < 0xC0000 ? "device window" : "other";
+    private static string Region(uint a) => a >= Data && a < Data + 0x10000 ? "data" : a >= Code && a < Code + 0x20000 ? "code" : a >= 0x70000 && a < 0x80000 ? "stack" : a >= Stubs && a < Stubs + 0x800 ? "handler stubs" : a >= 0x6000 && a < 0x8000 ? "counters / low scratch" : a >= Pd && a < Pt + 0x1000 ? "page tables" : a >= 0xA0000 && a < 0xC0000 ? "device window" : "other";
 }

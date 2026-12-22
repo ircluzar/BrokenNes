@@ -54,6 +54,8 @@ internal static class X86SstCli
         var arms = X86Arms.Parse(args, "interp");
         if (arms.Length == 2) return X86Arms.Pair("x86sst", args, arms, 1, true);
         string arm = arms[0]; jitArm = arm != "interp"; jitRan = jitTests = 0;
+        // a compiled arm compiles the test's ONE instruction (X86_JITMAX=1 unless set): what follows it in memory is not part of the test
+        if (jitArm && Environment.GetEnvironmentVariable("X86_JITMAX") == null) Environment.SetEnvironmentVariable("X86_JITMAX", "1");
         int arc = X86Arms.Apply("x86sst", arm, 1, true); if (arc != 0) return arc;
         string? armOut = Arg(args, "--armout"); var armLines = new List<string>();
         string dir = args.Length > 1 && !args[1].StartsWith("--") ? args[1] : throw new ArgumentException("--x86sst DIR");
@@ -74,6 +76,7 @@ internal static class X86SstCli
 
         var files = Directory.GetFiles(testDir, "*.MOO.gz").OrderBy(f => f, StringComparer.Ordinal).ToList();
         if (only != null) files = files.Where(f => only.Contains(Path.GetFileName(f)[..^7].ToUpperInvariant())).ToList();
+        if (Arg(args, "--part") is string part) { var pq = part.Split('/'); int pi = int.Parse(pq[0]), pn = int.Parse(pq[1]); files = files.Where((_, i) => i % pn == pi).ToList(); }   // --part i/n: every n-th file (side-by-side runs)
 
         var bus = new X86TestCli.TestBus();
         // --model 8088 / 8086 / 286: a CPU model (x86old lane) instead of the legacy core of --gen
