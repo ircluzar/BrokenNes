@@ -8,6 +8,10 @@ Commands (run with python -I; see README.md next to this file):
         (pixels changed, max channel delta) -> OUT/diff.json + OUT/diff.md
   build build a repo checkout's Workshop (Release) into the bench's bin folder and print the exe
   presets  list the presets
+  fleet-ab / fleet-poll / fleet-sum / stats
+        N interleaved rounds of several arms on one fleet PC (the m8g scripts, generalised): the median
+        ms/frame per arm with its round-to-round noise band, paired deltas, picture + sound hashes
+  --arm il|interp|x64|default (run, ab, fleet-ab): the CPU back end of the run (fleetab.ARMS)
 
 A build is an exe path (BrokenNes.Workshop.exe) or a repo checkout directory (built with dotnet into
 C:\\BrokenNes-work\\x86bench\\bin\\<dirname>_<commit>[_dirty<hash>]).
@@ -23,6 +27,9 @@ import statistics
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fleetab  # noqa: E402  (next to this file; python -I does not add the script folder)
 
 WORK = r"C:\BrokenNes-work"
 BENCH = os.path.join(WORK, "x86bench")
@@ -253,8 +260,18 @@ def setup_from(args):
     env = dict(pr["env"]) if pr else {}
     for e in args.env or []:
         k, v = e.split("=", 1); env[k] = v
+    if getattr(args, "arm", None):
+        env.update(fleetab.arm_env(args.arm))
     frames = args.frames or (pr and pr["frames"]) or 120
     return state, margs, env, frames
+
+
+def side_env(env, arm):
+    """env of one ab side: the common env plus that side's --arm-a / --arm-b back end."""
+    e = dict(env)
+    if arm:
+        e.update(fleetab.arm_env(arm))
+    return e
 
 
 def do_run(exe, state, margs, env, frames, out, label="", shots=None, shotlist=None, timeout=None):
@@ -354,9 +371,11 @@ def cmd_ab(args):
         for rep in range(1, args.reps + 1):
             for side in order:
                 exe = a_exe if side == "A" else b_exe
-                r = do_run(exe, state, margs, env, frames, os.path.join(out, f"{side.lower()}{rep}"), label=f"{side}{rep}", timeout=args.timeout)
+                r = do_run(exe, state, margs, side_env(env, args.arm_a if side == "A" else args.arm_b), frames,
+                           os.path.join(out, f"{side.lower()}{rep}"), label=f"{side}{rep}", timeout=args.timeout)
                 recs[side].append(r); log(line_of(r))
-    res = {"a": a_info, "b": b_info, "state": state, "args": margs, "env": env, "frames": frames, "reps": args.reps, "runs": {}}
+    res = {"a": a_info, "b": b_info, "state": state, "args": margs, "env": env, "frames": frames, "reps": args.reps, "runs": {},
+           "arm": args.arm, "arm_a": args.arm_a, "arm_b": args.arm_b}
     log("")
     log(f"{'side':<5} {'mean ms (per rep)':<40} {'median mean':>12} {'median p50':>11} {'median p99':>11} {'real time':>10} {'peak MB':>8}")
     med = {}
@@ -375,6 +394,19 @@ def cmd_ab(args):
     if "A" in med and "B" in med:
         sp = med["A"] / med["B"]; res["speedup_b_over_a"] = round(sp, 4)
         log(f"B vs A: {sp:.3f}x speed (B takes {(med['B'] / med['A'] - 1) * 100:+.1f}% time per frame)")
+    # N and noise band: the round-to-round spread of each side's per-run median (frames 10+), and the paired per-round deltas
+    wm = {s_: [statistics.median(r["frame_ms"][10:] or r["frame_ms"]) for r in recs[s_] if r["frame_ms"]] for s_ in ("A", "B")}
+    for side in ("A", "B"):
+        if wm[side]:
+            bd = fleetab._band(wm[side]); res["runs"].setdefault(side, {})["warm_median"] = bd
+            log(f"{side}: N={bd['n']} median of per-run medians {bd['median']:.3f} ms, range {bd['min']:.3f}..{bd['max']:.3f}, "
+                f"noise band +-{bd['band_pct']:.2f}% (spread {bd['spread_pct']:.2f}%)")
+    if wm["A"] and len(wm["A"]) == len(wm["B"]):
+        ds = [(b / a - 1) * 100 for a, b in zip(wm["A"], wm["B"])]; md = statistics.median(ds); lo, hi = fleetab._boot_ci(ds)
+        inside = abs(md) <= res["runs"]["A"]["warm_median"]["band_pct"]
+        res["delta_b_vs_a"] = {"n": len(ds), "median_pct": md, "min_pct": min(ds), "max_pct": max(ds), "ci95_pct": [lo, hi], "inside_a_band": inside}
+        log(f"B vs A paired per-round delta: median {md:+.2f}% (range {min(ds):+.2f}..{max(ds):+.2f}, 95% CI of the median {lo:+.2f}..{hi:+.2f}, "
+            f"N={len(ds)}): {'INSIDE' if inside else 'OUTSIDE'} A's noise band")
     # exactness: every run against A1 (A reps against each other = determinism; B against A = the change)
     ref = recs["A"][0]["frame_hashes"]; ex = {}
     for side in ("A", "B"):
@@ -397,6 +429,40 @@ def cmd_ab(args):
         json.dump(res, fh, indent=1)
     log(f"x86bench: {os.path.join(out, 'ab.json')}")
     return 0
+
+
+def _expect(args):
+    ex = {}
+    for e in args.expect or []:
+        g, h = e.split("=", 1); ex[g] = h
+    return ex
+
+
+def cmd_fleet_ab(args):
+    games = args.games.split(",")
+    for g in games:
+        if g not in fleetab.GAMES:
+            raise SystemExit(f"x86bench: no fleet game {g} (have {', '.join(fleetab.GAMES)})")
+    arms = fleetab.parse_arms(args.arms, args.arm or "default")
+    return fleetab.start(args.pc, args.name, arms, games, args.reps, args.frames, args.pcdir, timed=not args.untimed,
+                         keep_wav=args.keep_wav, limit_h=args.limit_hours, force=args.force)
+
+
+def cmd_fleet_poll(args):
+    return fleetab.poll(args.pc, args.name, args.pcdir)
+
+
+def cmd_fleet_sum(args):
+    dest = args.out or os.path.join(RUNS, f"fleet_{args.pc}_{args.name}")
+    fleetab.fetch(args.pc, args.name, args.pcdir, dest)
+    res = fleetab.stats(dest, warm=args.warm, expect=_expect(args))
+    log(f"x86bench: {os.path.join(dest, 'ab.json')}")
+    return 0 if res["complete"] and not res["problems"] else 3
+
+
+def cmd_stats(args):
+    res = fleetab.stats(args.dir, warm=args.warm, expect=_expect(args))
+    return 0 if res["complete"] and not res["problems"] else 3
 
 
 def load_run(p):
@@ -500,6 +566,7 @@ def main(argv=None):
         p.add_argument("--out", help="output folder (default C:\\BrokenNes-work\\x86bench\\runs\\...)")
         p.add_argument("--no-lock", action="store_true", help="do not claim a heavylock slot (the caller holds one)")
         p.add_argument("--timeout", type=int, default=None, help="seconds per Workshop run")
+        p.add_argument("--arm", choices=list(fleetab.ARMS), help="CPU back end of the run(s): il, interp, x64 (default: the build's own)")
 
     p = sub.add_parser("presets"); p.set_defaults(fn=cmd_presets)
     p = sub.add_parser("build"); p.add_argument("build"); p.add_argument("--rebuild", action="store_true"); p.set_defaults(fn=cmd_build)
@@ -508,11 +575,34 @@ def main(argv=None):
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("ab"); p.add_argument("a"); p.add_argument("b"); common(p)
     p.add_argument("--reps", type=int, default=3); p.add_argument("--b-first", action="store_true")
+    p.add_argument("--arm-a", choices=list(fleetab.ARMS), help="back end of side A only (e.g. --arm-a il --arm-b x64 on one build)")
+    p.add_argument("--arm-b", choices=list(fleetab.ARMS), help="back end of side B only")
     p.set_defaults(fn=cmd_ab)
     p = sub.add_parser("diff"); p.add_argument("run_a"); p.add_argument("run_b")
     p.add_argument("--out"); p.add_argument("--no-lock", action="store_true"); p.add_argument("--timeout", type=int, default=None)
     p.add_argument("--max-shots", type=int, default=50, help="picture at most this many differing frames (0 = all)")
     p.set_defaults(fn=cmd_diff)
+
+    def fl(p):
+        p.add_argument("pc", help="fleet PC name (never PEARL / STONE)"); p.add_argument("name", help="job and folder name")
+        p.add_argument("--pcdir", default=r"C:\brokennes\x86\x64s\bench", help="folder on the PC that holds the run folders")
+
+    p = sub.add_parser("fleet-ab", help="start N interleaved rounds on a fleet PC (claim its lease first)"); fl(p)
+    p.add_argument("--arms", nargs="+", required=True, metavar="tag|bin|K=V;K=V|backend", help="the first arm is the reference")
+    p.add_argument("--arm", choices=list(fleetab.ARMS), help="back end of every arm that names none")
+    p.add_argument("--games", default="sc98,aoe"); p.add_argument("--reps", type=int, default=10); p.add_argument("--frames", type=int, default=2000)
+    p.add_argument("--untimed", action="store_true", help="exactness only: may share the PC (timings are then not usable)")
+    p.add_argument("--force", action="store_true", help="start a timed run although other emulator/build processes run (they are recorded per run)")
+    p.add_argument("--keep-wav", action="store_true"); p.add_argument("--limit-hours", type=float, default=12)
+    p.set_defaults(fn=cmd_fleet_ab)
+    p = sub.add_parser("fleet-poll", help="exit 0 = all done, 2 = running, 1 = ended early"); fl(p); p.set_defaults(fn=cmd_fleet_poll)
+    p = sub.add_parser("fleet-sum", help="fetch the framelogs and print the table with N and the noise band"); fl(p)
+    p.add_argument("--out"); p.add_argument("--warm", type=int, default=100, help="frames skipped at the start of each run (default 100)")
+    p.add_argument("--expect", action="append", metavar="game=pic/wav", help="hashes every arm must give")
+    p.set_defaults(fn=cmd_fleet_sum)
+    p = sub.add_parser("stats", help="the same table again from a fetched folder"); p.add_argument("dir")
+    p.add_argument("--warm", type=int, default=100); p.add_argument("--expect", action="append", metavar="game=pic/wav")
+    p.set_defaults(fn=cmd_stats)
     a = ap.parse_args(argv)
     return a.fn(a) or 0
 
