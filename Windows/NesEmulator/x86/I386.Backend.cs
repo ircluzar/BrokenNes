@@ -136,7 +136,9 @@ public sealed partial class I386
         public int Run(I386 c, int k)
         {
             if (k >= 0) X64BlockRuns++;   // (entry -1 is the compile-only call, also made by worker threads: not a run)
-            return _be.Run(c, in _blk, k);
+            int rc = _be.Run(c, in _blk, k);
+            GC.KeepAlive(this);   // (not collected, so not queued for release, while its code runs: a dispatcher service may reach X64Reap)
+            return rc;
         }
         ~NativeBlock() { _x64Dead.Enqueue(_blk); }
     }
