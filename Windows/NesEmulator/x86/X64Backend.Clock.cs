@@ -66,7 +66,7 @@ public sealed unsafe partial class I386
         // ---- counters (per process; compile time: Interlocked; run time: the CPU thread)
         internal static long S1Regions, S1Instrs, S1HotBytes, S1ColdBytes, S1RunsMade, S1RunInstrs, S1Heads, S1EdgesCold;
         /// <summary>Run time: entries the dispatcher gave to the interpreter because the steps left did not cover the rest of the run.</summary>
-        internal static long S1Tails;
+        internal static long S1Tails, S1TailMore;
 
         internal static string S1Summary()
         {
@@ -79,19 +79,34 @@ public sealed unsafe partial class I386
                 long runs = Interlocked.Read(ref S1RunsMade), ri = Interlocked.Read(ref S1RunInstrs);
                 long bud = 0; for (int k = 0; k < 256; k++) bud += RunInterp[k, (int)X64Why.Budget];
                 sb.AppendLine();
-                sb.Append($"x86 x64 runs (X86_X64RUNS={S1Level}): {runs} runs of {ri} native instructions ({(runs == 0 ? 0 : (double)ri / runs):F2} per run), {Interlocked.Read(ref S1Heads)} with a head, {Interlocked.Read(ref S1EdgesCold)} taken edges out of line; budget tails: {S1Tails} entries given to the interpreter by the dispatcher, {bud - S1Tails} by a head inside native code (both are in 'interpreter steps' above as Budget)");
+                sb.Append($"x86 x64 runs (X86_X64RUNS={S1Level}): {runs} runs of {ri} native instructions ({(runs == 0 ? 0 : (double)ri / runs):F2} per run), {Interlocked.Read(ref S1Heads)} with a head, {Interlocked.Read(ref S1EdgesCold)} taken edges out of line; budget tails: {S1Tails} entries given to the interpreter by the dispatcher, {bud - S1Tails} by a head inside native code (both are in 'interpreter steps' above as Budget){(S1TailAll ? $"; X86_X64TAIL=1: {S1TailMore} more steps interpreted in those calls (not in 'interpreter steps')" : "")}");
             }
             if (S1Probe != 0) { sb.AppendLine(); sb.Append($"*** x86 x64 X86_X64S1PROBE={(S1Probe == 1 ? "dbl" : "pad")}: a CEILING TEST is active (extra code per instruction): timings are not the product's ***"); }
             return sb.ToString();
         }
 
-        /// <summary>The dispatcher's budget tail: the entry's instruction through the interpreter (as an XC_STEP at the entry), counted.</summary>
+        /// <summary>X86_X64TAIL=1 (default 0): at a budget tail the interpreter runs ALL the steps that are left (at most S1Cap; the
+        /// same instructions Exec1 would run one by one, each coming back through the dispatcher), not just one.</summary>
+        internal static readonly bool S1TailAll = Environment.GetEnvironmentVariable("X86_X64TAIL") == "1";
+
+        /// <summary>The budget tail (the dispatcher's entry test, or a head's `short` stub inside native code): instruction k at Ip
+        /// through the interpreter, as an XC_STEP; counted. With X86_X64TAIL=1 the steps left after it too (they are fewer than the
+        /// run's: every one would be a tail of its own or an interpreter step anyway... or not: the interpreter is exact either way).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int S1Tail(I386 cpu, BlockInfo bi, int entry, long cyc0, int st0)
+        private static int S1Tail(I386 cpu, BlockInfo bi, int k, uint ip, long cyc, int st, bool atEntry)
         {
-            RunInterp[bi.R.Ins[entry].Kind, (int)X64Why.Budget]++; RunSteps++; RunStepsAtEntry++; S1Tails++;
-            int r = cpu.JInterp(cpu.Ip, cyc0, st0);
-            return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
+            RunInterp[bi.R.Ins[k].Kind, (int)X64Why.Budget]++; RunSteps++; if (atEntry) { RunStepsAtEntry++; S1Tails++; }
+            int r = cpu.JInterp(ip, cyc, st);
+            if (!S1TailAll) return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
+            // Exec1's loop for the rest of the batch: `for (; _steps > 0; _steps--) Step1`, without the compiled code. The interpreter
+            // may change _steps itself (STI, MOV SS, a device's EndBatch): it is read again after every step, as Exec1 does.
+            for (;;)
+            {
+                if (r != OK) return r == FAIL ? FAIL : JIT_END;
+                if (cpu._steps <= 1) return OK;            // (Exec1 takes the last one off and ends the batch)
+                S1TailMore++;
+                r = cpu.JInterp(cpu.NextIp, cpu.Cycle, cpu._steps - 1);
+            }
         }
 
         internal sealed partial class Ctx

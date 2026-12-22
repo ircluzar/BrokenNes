@@ -863,7 +863,7 @@ public sealed unsafe partial class I386
             long cyc0 = cpu.Cycle; int st0 = cpu._steps;
             *(uint*)(h + XIpD) = ipd; *(long*)(h + XCycle) = cyc0; *(int*)(h + XSteps) = st0;
             if (RunsOn && bi.S1Rem != null)   // W3-S1: the head's work for this entry (K = Cycle + steps in the XCycle slot), or the budget tail
-            { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) return S1Tail(cpu, bi, entry, cyc0, st0); *(long*)(h + XCycle) = cyc0 + st0 - bi.S1Pre![entry]; *(int*)(h + XSteps) = st0 - rem; }
+            { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) return S1Tail(cpu, bi, entry, cpu.Ip, cyc0, st0, true); *(long*)(h + XCycle) = cyc0 + st0 - bi.S1Pre![entry]; *(int*)(h + XSteps) = st0 - rem; }
             *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
             nint at = bi.Native + bi.Entry[entry];
             var rt = _rt!;
@@ -888,6 +888,7 @@ public sealed unsafe partial class I386
                     case XC_STEP:
                     {
                         int k = (int)(rec.Arg1 & 0xffff), w = (int)(rec.Arg1 >> 16) & 0xff;
+                        if (w == (int)X64Why.Budget) return S1Tail(cpu, bi, k, ipd + (uint)rec.Arg0, *(long*)(h + XCycle), *(int*)(h + XSteps), false);   // W3-S1
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
                         long cyc = *(long*)(h + XCycle); int st = *(int*)(h + XSteps);
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
