@@ -170,7 +170,7 @@ public sealed unsafe partial class I386
             _hardLastFlushInstalls = rt.Installs;
             if (won < ar.Size / 4)
             {
-                if (HardFlushPoor++ < 4) Console.Error.WriteLine($"x86 x64 backend: *** ARENA FLUSH {HardFlushes} won back only {won} of {ar.Size} bytes ({ar.Live} still live, {dropped} blocks dropped) *** blocks of other CPUs, of the running chain or of the background compiler are still alive, or the arena is smaller than the code that is hot at once: raise X86_X64ARENA");
+                if (HardFlushPoor++ < 4) Console.Error.WriteLine($"x86 x64 backend: *** ARENA FLUSH {HardFlushes} won back only {won} of {ar.Size} bytes ({ar.Live} still live, {dropped} blocks dropped) ***{(I386.JitStats ? " X86_JITSTAT IS SET: it keeps every block of the run for its statistics, so a flush frees nothing in this run (test the flush without it; --x86armfuzz: --nostat);" : "")} blocks of other CPUs, of the running chain or of the background compiler are still alive, or the arena is smaller than the code that is hot at once: raise X86_X64ARENA");
             }
         }
 
