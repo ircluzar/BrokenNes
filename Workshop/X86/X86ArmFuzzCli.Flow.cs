@@ -11,8 +11,9 @@
 //                             and then maps the other version and reloads CR3, every round; template 17 calls it from the functions.
 //                             Catches X86_X64FLOWMUT=chaintag (a chain to another page that does not test the TLB tag keeps running
 //                             the version of the old mapping). =2: the strong form (see FlowTables / FlowFarMain): the remap loop
-//                             in a routine of its own, and a stale-block routine (self-modified functions called through chains,
-//                             a chain over 200 NOPs) that catches the mutants chaingen and chainip.
+//                             in a routine of its own, and a stale-block routine (self-modified functions called through chains:
+//                             mutant chaingen) and a late-edge routine (a Jcc first taken after its block was compiled: a chain
+//                             on a static edge of the same page: mutant chainip).
 // The switches are read by the parent and by its children alike (environment), so both arms run the same programs.
 //
 // TEMPLATES: 0 LOOP on CX (67 E2) with a random upper ECX; 1 JCXZ on CX (67 E3); 2 JECXZ with 0 / 10000h / small; 3, 4 LOOPE /
@@ -32,7 +33,7 @@ internal static partial class X86ArmFuzzCli
     private static readonly bool FlowLim = FlowOn && Environment.GetEnvironmentVariable("X86_ARMFUZZ_FLOWLIM") == "1";
     private static readonly int FlowFar = FlowOn && !FlowLim && int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_FLOWFAR"), out int ff) && ff is 1 or 2 ? ff : 0;
     private const uint FlowSaveSp = Cnt + 0xC0, FlowFarCnt = Cnt + 0xC4, FlowFarSlot = Table + 0x7F0, FlowFarJmpSlot = Table + 0x7F4, FlowFarBack = Table + 0x7F8, FlowFarAcc = Data + 0x40, FlowFarLoop = Far + 0x2000,
-        FlowStale = Far + 0x3000, FlowStaleS3 = Far + 0x3800, FlowStaleS1 = Far + 0x4000, FlowStaleSlot = Table + 0x7FC;
+        FlowStale = Far + 0x3000, FlowStaleS3 = Far + 0x3800, FlowStaleS1 = Far + 0x4000, FlowStaleSlot = Table + 0x7FC, FlowLate = Far + 0x5000, FlowLateFn = Far + 0x5800;
     private static bool FlowSay()
     {
         if (Environment.GetCommandLineArgs().Contains("--child")) return true;
@@ -80,27 +81,51 @@ internal static partial class X86ArmFuzzCli
         x.Db(0xC3);
         x.B.CopyTo(m, (int)FlowFarLoop); p.Funcs.Add((FlowFarLoop, x.Here, "far loop"));
 
-        // THE STALE-BLOCK ROUTINE (page Far + 3000h; catches the mutants chaingen and chainip). Two small functions whose immediate
-        // the routine rewrites before every call: S1 on another page (Far + 4000h), called directly (a chain to another page), S3 on
-        // the routine's own page, called through a slot (a chain to a computed target on the same page). The store onto the
-        // function's code line moves the code-write generation on, so the block entry published for the function is stale when
-        // the call comes: a chain that does not test the generation runs the function's old code with the old immediate.
-        // Then a JMP over 200 never-run NOPs: its target is on the same page but past the 128 instructions a region holds, so the
-        // edge is a chain to a block of its own, which starts with a CALL (a chain that hands over a wrong Ip pushes a wrong return).
+        // THE STALE-BLOCK ROUTINE (page Far + 3000h; catches the mutant chaingen). Two small functions whose immediate
+        // the routine rewrites, then calls 4 times: S1 on another page (Far + 4000h), called directly (a chain to another page), S3 on
+        // the routine's own page, called through a slot (a chain to a computed target on the same page). The 4 calls let the
+        // rewritten function be compiled again and its block entry be published; the next rewrite (a store onto its code line)
+        // moves the code-write generation on, so that entry is stale when the next call comes: a chain that does not test the
+        // generation runs the function's old code with the old immediate.
         void Fn(uint at, uint imm, uint acc) { m[at] = 0xB8; P32(at + 1, imm); m[at + 5] = 0x01; m[at + 6] = 0x05; P32(at + 7, acc); m[at + 11] = 0xC3; }   // mov eax, imm; add [acc], eax; ret
         Fn(FlowStaleS1, 0x1000, FlowFarAcc + 4); Fn(FlowStaleS3, 0x100000, FlowFarAcc + 8); P32(FlowStaleSlot, FlowStaleS3);
         var y = new Gen(rng, FlowStale, p);
         y.Db(0xC7, 0x05).D32(FlowFarCnt + 8).D32((uint)(6 + y.Rnd(6)));
         uint g1 = y.Here;
         y.Db(0xFF, 0x05).D32(FlowStaleS1 + 1);                                                  // inc dword [S1's immediate]
+        y.Db(0xC7, 0x05).D32(FlowFarCnt + 12).D32(4);
+        uint k1 = y.Here;
         y.Db(0xE8).D32(FlowStaleS1 - (y.Here + 4));                                             // call S1
+        y.Db(0xFF, 0x0D).D32(FlowFarCnt + 12); y.Db(0x75, (int)(k1 - (y.Here + 2)));
         y.Db(0xFF, 0x05).D32(FlowStaleS3 + 1);                                                  // inc dword [S3's immediate]
+        y.Db(0xC7, 0x05).D32(FlowFarCnt + 12).D32(4);
+        uint k2 = y.Here;
         y.Db(0xFF, 0x15).D32(FlowStaleSlot);                                                    // call [slot]
-        y.Db(0xE9).D32(200); for (int i = 0; i < 200; i++) y.Db(0x90);                          // jmp over 200 nops
-        y.Db(0xE8).D32(FlowStaleS1 - (y.Here + 4));                                             // call S1
+        y.Db(0xFF, 0x0D).D32(FlowFarCnt + 12); y.Db(0x75, (int)(k2 - (y.Here + 2)));
         y.Db(0xFF, 0x0D).D32(FlowFarCnt + 8); y.Db(0x0F, 0x85).D32(g1 - (y.Here + 4));          // dec [count]; jnz g1
         y.Db(0xC3);
         y.B.CopyTo(m, (int)FlowStale); p.Funcs.Add((FlowStale, y.Here, "stale-block loop"));
+
+        // THE LATE-EDGE ROUTINE (page Far + 5000h, no self-modifying code: the generation stands still; catches the mutant chainip).
+        // A Jcc that is not taken while the routine's block is compiled (the count is still above 5) and taken 5 times later: its
+        // target T is on the same page but not in the block (never-run code is left out of a region), so the edge is a chain to a
+        // block of its own (a static edge on the same page). T uses DS and SS as the routine does, and calls a function: a chain
+        // that hands over a wrong Ip pushes a wrong return address.
+        { uint f5 = FlowLateFn; m[f5] = 0xFF; m[f5 + 1] = 0x05; P32(f5 + 2, FlowFarAcc + 16); m[f5 + 6] = 0xC3; }   // inc dword [acc + 16]; ret
+        var z = new Gen(rng, FlowLate, p);
+        z.Db(0xC7, 0x05).D32(FlowFarCnt + 16).D32((uint)(9 + z.Rnd(6)));
+        uint h1 = z.Here;
+        z.Db(0x50, 0x58);                                                                       // push eax; pop eax (SS: the loop's block must use DS and SS, as the block at T does, for the chain's key to match)
+        z.Db(0x83, 0x3D).D32(FlowFarCnt + 16).Db(0x05);                                         // cmp dword [count], 5
+        z.Db(0x0F, 0x86); int jat = z.B.Count; z.D32(0);                                        // jbe T
+        uint back = z.Here;
+        z.Db(0xFF, 0x0D).D32(FlowFarCnt + 16); z.Db(0x0F, 0x85).D32(h1 - (z.Here + 4));         // dec [count]; jnz h1
+        z.Db(0xC3);
+        uint tAt = z.Here; { uint rel = tAt - back; for (int i = 0; i < 4; i++) z.B[jat + i] = (byte)(rel >> (8 * i)); }
+        z.Db(0xFF, 0x05).D32(FlowFarAcc + 12);                                                  // T: inc dword [acc + 12]
+        z.Db(0xE8).D32(FlowLateFn - (z.Here + 4));                                              //    call the function
+        z.Db(0xE9).D32(back - (z.Here + 4));                                                    //    jmp back
+        z.B.CopyTo(m, (int)FlowLate); p.Funcs.Add((FlowLate, z.Here, "late-edge loop"));
     }
 
     /// <summary>
@@ -124,7 +149,8 @@ internal static partial class X86ArmFuzzCli
             return;
         }
         x.Db(0xE8).D32(FlowFarLoop - (x.Here + 4));                                             // the strong form: call the loop routine (FlowTables)
-        x.Db(0xE8).D32(FlowStale - (x.Here + 4));                                               // and the stale-block routine
+        x.Db(0xE8).D32(FlowStale - (x.Here + 4));                                               // the stale-block routine
+        x.Db(0xE8).D32(FlowLate - (x.Here + 4));                                                // and the late-edge routine
     }
 
     /// <summary>Hook in Item: one directed item. False: nothing was written (the stock item follows).</summary>

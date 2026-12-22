@@ -172,7 +172,7 @@ public sealed partial class I386
             }
             if (en.Pending && JitHotQ) en.Visits++;   // (X86_JITHOTQ: the queue compiles the most-run waiting region first)
             if (en.Failed || en.Pending) { if (JtWhyOn) _jtWhy = en.Failed ? 2 : 3; return JIT_DECLINE; }
-            if (++en.Visits >= (JitHotPg > 0 && _jitPgCode != null && (paddr >> 12) < (uint)_jitPgCode.Length && _jitPgCode[paddr >> 12] ? Math.Min(JitHotPg, _jitHotNow) : _jitHotNow)) { if (JtWhyOn) _jtWhy = 4; JitCompile(ref en); }
+            if (JitAdapt ? JaHot(ref en, paddr, ji) /* COV-L11 hook (I386.JitAdapt.cs) */ : ++en.Visits >= (JitHotPg > 0 && _jitPgCode != null && (paddr >> 12) < (uint)_jitPgCode.Length && _jitPgCode[paddr >> 12] ? Math.Min(JitHotPg, _jitHotNow) : _jitHotNow)) { if (JtWhyOn) _jtWhy = 4; JitCompile(ref en); }
             else { if (JtWhyOn) _jtWhy = 5; _seqArm = true; }
             return JIT_DECLINE;
         }
@@ -253,6 +253,7 @@ public sealed partial class I386
             JitRegister(v);
             int j2 = JitIndex(en.Start);
             ref var e2 = ref _je[j2];
+            if (InterpCensus && e2.Used && _jcd[j2] == v) { _jitCur = v; return IcRun(v, e2.K); }   // COV-L10 hook
             if (e2.Used && _jcd[j2] == v) { _jitCur = v; if (Census) CenS(CS_INVVARIANT); return Flat && !Census ? JitFlatRun(v, e2.K) : v.Fn(this, e2.K); }
         }
         _jcd[ji] = null; en.Visits = 0; en.Failed = false; en.Pending = false;
@@ -264,8 +265,10 @@ public sealed partial class I386
     {
         int ji = JitIndex(paddr);
         ref var en = ref _je[ji];
+        if (JitRunsStat) JitRunEvict(ref en, ji, paddr);   // COV-L12 hook (X86_JITRUNSSTAT counters only)
         en.Used = true;
         en.Start = paddr; en.C16 = _c16; en.Pg = (Cr0 & CR0_PG) != 0; en.Visits = 1; en.Failed = false; en.Pending = false; _jcd[ji] = null; en.K = 0;
+        if (JitRunsOn) en.Visits += JitRunCreditOf(paddr);   // COV-L12 hook (X86_JITRUNS=1: I386.JitRuns.cs; off = Visits stays 1)
         if (_ahWaiting != null) AhVisited(paddr);
         return JIT_DECLINE;
     }
@@ -495,6 +498,7 @@ public sealed partial class I386
     {
         Cycle = cyc; _steps = st; NextIp = ip;
         if (Census) CenOol(ip);
+        if (InterpCensus) IcOol(ip);   // COV-L10 hook
         uint opa = 0xffffffff;
         if (JitStats && _jitCur != null) _jitCur.NOol++;
         if (JitStats && _jitCur != null) { uint pa = ((uint)_ifLaddr ^ _ifXaddr) & ~0xfffu | ((SegBase[SEG_CS] + ip) & 0xfff); if (pa + 2 < MemSize) { _oolOps[Mem[pa] << 8 | Mem[pa + 1]]++; JitOolAt(pa); opa = pa; } }   // (the cached fetch page is the instruction's own)
@@ -2048,6 +2052,10 @@ public sealed partial class I386
                     // SHL / SHR / SAR inline (as Grp2): x = E, y = count & 31, nothing at all when y is 0
                     int ck = op & 3;
                     var skip = il.DefineLabel();
+                    // X86_ACCFIX part 8 (as Grp2; the inline form lacked it until x86-reffix: found by --x86armfuzz, SST D2.4 / D2.5): a byte SHL / SHR by 16 or 24
+                    // leaves CF = the old bit 0 / bit 7. shb: 0 = the plain rule, 1 = the count is 16 or 24 (known here), 2 = the count is CL (tested as it runs).
+                    int shb = !AccShb || bits != 8 || e.Reg == 7 ? 0 : ck == 2 ? 2 : ck == 0 && (e.Imm & 0x1f) is 16 or 24 ? 1 : 0;
+                    void Shb16() { Ld(Y); I4(0x17); Op(OpCodes.And); I4(0x10); Op(OpCodes.Ceq); }   // 1 when y (1..31) is 16 or 24
                     if (ck == 0) U4(e.Imm); else if (ck == 1) Op(OpCodes.Ldc_I4_1); else LdReg(8, 1);
                     I4(0x1f); Op(OpCodes.And); Stl(Y);
                     ReadE(); Stl(A);   // read even when nothing shifts (as Grp2)
@@ -2056,7 +2064,12 @@ public sealed partial class I386
                     {   // _ccDst = Sext(x << y); _ccDst2 = (x >> (bits - y)) & 1
                         Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shl); SextTop(bits); Stl(D);
                         StH(FDst, () => Ld(D));
-                        StH(FDst2, () => { Ld(A); I4(bits); Ld(Y); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
+                        StH(FDst2, () =>
+                        {
+                            if (shb == 1) { Ld(A); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); return; }   // (x & 1)
+                            Ld(A); I4(bits); Ld(Y); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And);
+                            if (shb == 2) { Ld(A); Shb16(); Op(OpCodes.And); Op(OpCodes.Or); }   // (the plain rule gives 0 at 16 / 24) | (x & 1 when y is 16 or 24)
+                        });
                         StH(FOp, () => I4((int)Cc.SHL));
                     }
                     else if (e.Reg == 5)
@@ -2064,7 +2077,12 @@ public sealed partial class I386
                         StH(FSrc1, () => { Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Shl); SextTop(bits); });
                         Ld(A); Ld(Y); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); SextTop(bits); Stl(D);
                         StH(FDst, () => Ld(D));
-                        StH(FDst2, () => { Ld(A); Ld(Y); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); });
+                        StH(FDst2, () =>
+                        {
+                            if (shb == 1) { Ld(A); I4(7); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And); return; }   // ((x >> 7) & 1)
+                            Ld(A); Ld(Y); Op(OpCodes.Ldc_I4_1); Op(OpCodes.Sub); I4(31); Op(OpCodes.And); Op(OpCodes.Shr_Un); Op(OpCodes.Ldc_I4_1); Op(OpCodes.And);
+                            if (shb == 2) { Ld(A); I4(7); Op(OpCodes.Shr_Un); Shb16(); Op(OpCodes.And); Op(OpCodes.Or); }   // | ((x >> 7) & 1 when y is 16 or 24)
+                        });
                         StH(FOp, () => I4((int)Cc.SHR));
                     }
                     else

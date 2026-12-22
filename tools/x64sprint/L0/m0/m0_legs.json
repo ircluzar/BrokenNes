@@ -1,0 +1,1189 @@
+{
+ "generated": "2026-12-21 21:21:33",
+ "ref_bin": "ref8c05",
+ "ref_commit": "8c05d286943ffe515b2fb92bdeb70d532265ea64",
+ "ref_dll_sha256": "495a5895eaab9dc3dfac9f112e820bd901fa905c5365cfcb56ef798d36d8ae76",
+ "units": "guest_cycles = sum of the framelog column 3 = guest Cycle delta (cost-model cycles), not retired instructions. No timing fields: L0 runs shared their PCs.",
+ "hash_convention": "pic_md5_10 = first 10 hex of MD5 over the concatenated 16-hex per-frame --framelog hashes (r9 sum.ps1 convention); pic_sha256_16 = first 16 hex of SHA-256 over the same string; wav_* = MD5/SHA-256 of the --wav file",
+ "golden": {
+  "sc98": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166 --hdd sc98/hd_scpairC_256.img --hdd2 sc98/hd_scpairD.img --cd sc98/starcraft_xp_cd1.iso --loadstate sc98/st_sbingame2.bin --apu SB16_D072 --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "bc92d925bf",
+   "pic_sha256_16": "3cd277ccf969a756",
+   "last_frame_hash": "574997106AF403F5",
+   "guest_cycles_total": 4255476070,
+   "wav_md5_10": "82ac75aaf4",
+   "wav_sha256_16": "f3a48e0e8d6837f8",
+   "savestate_sha256_16": "ccd1a9670677a08b",
+   "measured_on": "OPAL",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "sc_census": true,
+    "sc_cen_a": true,
+    "sc_cen_b": true,
+    "sc_s3pci0": true,
+    "sc_s3pci1": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "sc_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/sc98_2000.hashes",
+   "hash_list_sha256": "43007115ef620f686abf3ea54eaa5fc67f2c1e10600f9629740b256c695be99c"
+  },
+  "aoe": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166 --hdd aoe/hd_aoeC.img --hdd2 aoe/hd_aoeD.img --cd aoe/age_of_empires.iso --loadstate aoe/st_a23.bin --apu SB16_D072 --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "25e5088e17",
+   "pic_sha256_16": "4aaf1459c10b2c71",
+   "last_frame_hash": "F28709884BFD0ED0",
+   "guest_cycles_total": 4078296012,
+   "wav_md5_10": "d38c89e60e",
+   "wav_sha256_16": "68ddcc1cbf41b258",
+   "savestate_sha256_16": "571fd84f13d5186c",
+   "measured_on": "OPAL",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "aoe_census": true,
+    "aoe_cen_a": true,
+    "aoe_cen_b": true,
+    "aoe_s3pci0": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "aoe_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/aoe_2000.hashes",
+   "hash_list_sha256": "4b65330b95904c46fbffe71dbd0fbf305c65e7ec8d5446fb92a4db4de7c427d4"
+  },
+  "gf256": {
+   "env": {},
+   "args": "--x86boot --machine WIN98-P166 --video geforce --apu SB16_D072 --hdd geforce/q2.img (= gf256_q2_c.img) --cd geforce/quake2.cue --loadstate gf256_q2_timedemo.bin --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "a1ef37b907",
+   "pic_sha256_16": "fd66f0518598a2aa",
+   "last_frame_hash": "2FBDCA57F10CDBCA",
+   "guest_cycles_total": 4298961668,
+   "wav_md5_10": "eb2aad92d5",
+   "wav_sha256_16": "d4faee96cc548e2e",
+   "measured_on": "SAPPHIRE",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "gf256_jit_b": true,
+    "gf256_census": true,
+    "gf256_cen_a": true,
+    "gf256_cen_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "gf256_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/gf256_2000.hashes",
+   "hash_list_sha256": "c54f109624a7880417bcaa2dcf2bd0830f575899524952b0069c5cf32eedd723"
+  },
+  "q2": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P3-866 --video fx5200 --mem 256 --apu SB16_D072 --hdd gametest/base.img (= q2_win98_fx5200_2gb.img) --hdd2 gametest/quake2.n98d (= q2_game.n98d) --loadstate q2_demostart.bin --frames 150",
+   "frames": 150,
+   "pic_md5_10": "290396c3fb",
+   "pic_sha256_16": "dd30f11bc0819573",
+   "last_frame_hash": "9E7BEFA48A0E8224",
+   "guest_cycles_total": 1812449727,
+   "wav_md5_10": "3db953f630",
+   "wav_sha256_16": "5f77897046a8adc9",
+   "measured_on": "SAPPHIRE",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "q2fx_jit_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "q2fx_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/q2_150.hashes",
+   "hash_list_sha256": "cfa16b1a9ae058e31bb481e4a9796ef98a1f447e127c81fb5cf00f4cf3e4f9ae"
+  },
+  "voodoo": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166-VOODOO --hdd voodoo_hd_q2.img --cd geforce/quake2.cue --loadstate voodoo_st_q16.bin --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "38df536cb3",
+   "pic_sha256_16": "f93a302a29eeaadf",
+   "last_frame_hash": "E7B0C7BBF9048758",
+   "guest_cycles_total": 3691441148,
+   "wav_md5_10": "a539ebd5da",
+   "wav_sha256_16": "991cd2a53281fab2",
+   "measured_on": "SAPPHIRE",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "voodoo_jit@OPAL": true,
+    "voodoo_census": true,
+    "voodoo_cen_a": true,
+    "voodoo_cen_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "voodoo_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/voodoo_2000.hashes",
+   "hash_list_sha256": "6aa3a9dd45cca539415f08ca901666505176b6a4de4c88007aa4267fd1dd7dd7"
+  },
+  "qdos": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166 --hdd bench/quakedos.img (= qdos_quakedos.img) --loadstate <state> --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "04141e2b25",
+   "pic_sha256_16": "e7555a4f3fbbb45d",
+   "last_frame_hash": "AE1B9EA0CA6F4C9D",
+   "guest_cycles_total": 2682019741,
+   "wav_md5_10": "a539ebd5da",
+   "wav_sha256_16": "991cd2a53281fab2",
+   "measured_on": "SAPPHIRE",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "qdos_p166_jit@OPAL": true,
+    "qdos_p166_census": true,
+    "qdos_p166_cen_a": true,
+    "qdos_p166_cen_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "qdos_p166_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_2000.hashes",
+   "hash_list_sha256": "6068bb978ea0018371b5449b7c9fb5ca7f682a973a5116369db99056cf1cdf6e"
+  },
+  "qdos_386": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166 --cpu 386DX+387 --hdd bench/quakedos.img (= qdos_quakedos.img) --loadstate <state> --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "b999cbe5d1",
+   "pic_sha256_16": "4851550c7493596d",
+   "last_frame_hash": "4BC370C63689B23D",
+   "guest_cycles_total": 213249533,
+   "wav_md5_10": "a539ebd5da",
+   "wav_sha256_16": "991cd2a53281fab2",
+   "measured_on": "SAPPHIRE",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "qdos_386_jit_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "qdos_386_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_386_2000.hashes",
+   "hash_list_sha256": "96f236311455571d9c95588f109f9015a6499e7707313c6334f5684575a8427d"
+  },
+  "qdos_486": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166 --cpu 486DX2 --hdd bench/quakedos.img (= qdos_quakedos.img) --loadstate <state> --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "69827c758c",
+   "pic_sha256_16": "7c3101ce22dd8e10",
+   "last_frame_hash": "673A5E6FFE0CC8E1",
+   "guest_cycles_total": 931982048,
+   "wav_md5_10": "a539ebd5da",
+   "wav_sha256_16": "991cd2a53281fab2",
+   "measured_on": "SAPPHIRE",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "qdos_486dx2_jit_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "qdos_486dx2_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_486_2000.hashes",
+   "hash_list_sha256": "5a9dfdad602330dd50555d012b55007681867569818390b6d94b9beef454c2fb"
+  },
+  "qdos_dx4": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166 --cpu 486DX4 --hdd bench/quakedos.img (= qdos_quakedos.img) --loadstate <state> --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "09f255d2d2",
+   "pic_sha256_16": "aec6ec0fffd10b5a",
+   "last_frame_hash": "B89ED0705922F22D",
+   "guest_cycles_total": 1403301552,
+   "wav_md5_10": "a539ebd5da",
+   "wav_sha256_16": "991cd2a53281fab2",
+   "measured_on": "SAPPHIRE",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "qdos_486dx4_jit_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "qdos_486dx4_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_dx4_2000.hashes",
+   "hash_list_sha256": "a4f702130a7164cb76e4c535b46c1fc82f85a97ebd7597c4c0c8fbbb1c2d14b6"
+  },
+  "qdos_p2": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166 --cpu P2 --hdd bench/quakedos.img (= qdos_quakedos.img) --loadstate <state> --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "a44e9a9053",
+   "pic_sha256_16": "259f3a3efb9d7af7",
+   "last_frame_hash": "E8DBA163A90F1D05",
+   "guest_cycles_total": 4955641226,
+   "wav_md5_10": "a539ebd5da",
+   "wav_sha256_16": "991cd2a53281fab2",
+   "measured_on": "SAPPHIRE",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "qdos_p2_jit_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "qdos_p2_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_p2_2000.hashes",
+   "hash_list_sha256": "4e2ca18499c697c20c887c8e93985fc0e47d2935b0364027b0e1e669c19cd389"
+  },
+  "qdos_p3": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166 --cpu P3 --hdd bench/quakedos.img (= qdos_quakedos.img) --loadstate <state> --frames 2000",
+   "frames": 2000,
+   "pic_md5_10": "b099d6520f",
+   "pic_sha256_16": "de118a9ca6c2670c",
+   "last_frame_hash": "6BD0CCF1AB332041",
+   "guest_cycles_total": 6708363047,
+   "wav_md5_10": "a539ebd5da",
+   "wav_sha256_16": "991cd2a53281fab2",
+   "measured_on": "SAPPHIRE",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "qdos_p3_jit_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "qdos_p3_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/qdos_p3_2000.hashes",
+   "hash_list_sha256": "5f3cf3ae87f7674c9650fafb79bf136a5d6863ad0746c25654e6ee63ca78119c"
+  },
+  "boot_win98": {
+   "env": {},
+   "args": "--x86boot --machine WIN98-P166 --hdd gate/hd_ipx.img --mac 2 --frames 12500   (cold boot, no state)",
+   "fixed_frame": 12499,
+   "desktop_frame": 2703,
+   "desktop_frame_hash": "DBD2A0B8487C5E21",
+   "desktop_note": "frame 2703 = first frame of the finished desktop with the Welcome to Windows 98 dialog (clock 12:00 PM), held 1631 frames; the clock redraws at 4334 (12:01) and 8539 (12:02). Screenshots reports/L0/boots/w98_f02800.png, w98_f04400.png, w98_f08600.png",
+   "s3pcibus": "pictures identical with X86_S3PCIBUS unset (PCI, CR36=1Ah) and =0 (VL): leg w98boot_vl; only the end savestate differs (1f581f2435dfc821 with =0). Gate runs leave it unset.",
+   "frames": 12500,
+   "pic_md5_10": "77c5a8c665",
+   "pic_sha256_16": "8d577c1fb55b3e4b",
+   "last_frame_hash": "DE48A149351EEA35",
+   "guest_cycles_total": 5026918207,
+   "savestate_sha256_16": "161988b058f1a634",
+   "measured_on": "OPAL",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "w98boot_b": true,
+    "w98boot_vl": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "w98boot_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/boot_win98_12500.hashes",
+   "hash_list_sha256": "46e8874ad97ddef56317e7196d75d23b7253c4723df291b5991e8c0a386b610a"
+  },
+  "boot_freedos": {
+   "env": {
+    "X86_NONIC": "1"
+   },
+   "args": "--x86boot --machine WIN98-P166 --hdd bench/quakedos.img --frames 4500   (cold boot, no state)",
+   "fixed_frame": 4499,
+   "desktop_frame": 860,
+   "desktop_note": "FreeDOS boots and AUTOEXEC starts Quake: 720x400 text until frame 859, mode 13h (shown 640x400) from frame 860. Screenshots reports/L0/boots/fd_f*.png. Frame 4500 is where qdos_p166_f4500.bin was saved.",
+   "frames": 4500,
+   "pic_md5_10": "e8ef64a9a3",
+   "pic_sha256_16": "c80355f1b11fc226",
+   "last_frame_hash": "FC3BE63742FF0DA9",
+   "guest_cycles_total": 9345288524,
+   "savestate_sha256_16": "6cc61fbaa5e97cc6",
+   "measured_on": "OPAL",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "fdboot_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "fdboot_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/boot_freedos_4500.hashes",
+   "hash_list_sha256": "d9f077ec71a55530bc59e16d83f5fd9b30127fbcba942dc83a5b86495a57ad05"
+  },
+  "boot_win2k_cd": {
+   "env": {},
+   "args": "--x86boot --machine win2k-p3-866 --hdd x86_win2k/hd_w2k.img --cd x86_win2k/win2000_pro_sp4_nokey.iso --rtc 2026-12-06T12:00:00 --frames 6000   (cold boot from the key-free CD, no state)",
+   "fixed_frame": 5999,
+   "desktop_frame": 1127,
+   "desktop_frame_hash": "F340F434534EDD55",
+   "desktop_note": "NOT the Windows 2000 desktop: the only disk that boots to the desktop is key-bearing (x86_win2k/finish, never opened). This leg is the NT kernel booting into text-mode Setup; frame 1127 = the partition list screen (final picture). Screenshot reports/L0/boots/w2kcd_end.png. --rtc is pinned because the NT preset starts the RTC at the host date.",
+   "inputs_sha256": {
+    "hd_w2k.img": "274fbb979251bcaceab594dd89d5adfec310e8851e320b5b5f90fd5f18d76149",
+    "win2000_pro_sp4_nokey.iso": "643f3e82e25b889f294cf2ad6d8a2990a47f86d64828fea0be26cab4ef4a7754"
+   },
+   "frames": 6000,
+   "pic_md5_10": "a6428c7729",
+   "pic_sha256_16": "4b9b7011822fd5e2",
+   "last_frame_hash": "F340F434534EDD55",
+   "guest_cycles_total": 74111750426,
+   "measured_on": "DEV",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "w2kcd_jit_b": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "w2kcd_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/boot_win2k_cd_6000.hashes",
+   "hash_list_sha256": "24377fa7324eb5e53cba7b13ebe391f4deaacc525cc7b19825d4bc33c2245638"
+  },
+  "win2k_st_eula": {
+   "env": {},
+   "args": "--x86boot --machine win2k-p3-866 --hdd x86_win2k/hd_w2k.img --cd x86_win2k/win2000_pro_sp4_nokey.iso --loadstate x86_win2k/st_eula.bin --frames 2000",
+   "desktop_note": "GUI Setup at the License Agreement page (key-free state). Weak leg: only the caret blinks (2 distinct pictures); identical with and without --rtc.",
+   "inputs_sha256": {
+    "st_eula.bin": "207266a771d738a0c89dfa5b62d0261c081c46adaea8702edeea8750632e928f"
+   },
+   "frames": 2000,
+   "pic_md5_10": "1d8504a6a0",
+   "pic_sha256_16": "098a8f8834558345",
+   "last_frame_hash": "A6E060AF32CF321D",
+   "guest_cycles_total": 2495358,
+   "measured_on": "DEV",
+   "bin": "ref8c05 (8c05d286)",
+   "repeats_identical": {
+    "w2k_jit_rtc": true
+   },
+   "interp_agrees": true,
+   "interp_leg": "w2k_nojit",
+   "hash_list": "C:/BrokenNes-work/x64sprint/reports/L0/golden/win2k_st_eula_2000.hashes",
+   "hash_list_sha256": "5e6ebdff97cf9aba37e924790c2a410518cb52526bc8e4fdd8264b1f428bb689"
+  }
+ },
+ "legs": {
+  "sst": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "m0a"
+  },
+  "t386_f3": {
+   "rc": "0",
+   "pc": "OPAL",
+   "set": "m0a"
+  },
+  "t386_f4": {
+   "rc": "0",
+   "pc": "OPAL",
+   "set": "m0a"
+  },
+  "t386_f3_nojit": {
+   "rc": "0",
+   "pc": "OPAL",
+   "set": "m0a"
+  },
+  "t386_f4_nojit": {
+   "rc": "0",
+   "pc": "OPAL",
+   "set": "m0a"
+  },
+  "x87jitdiff": {
+   "rc": "0",
+   "pc": "OPAL",
+   "set": "m0a"
+  },
+  "sc_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "bc92d925bf",
+   "picsha": "3cd277ccf969a756",
+   "last": "574997106AF403F5",
+   "wav": "82ac75aaf4",
+   "wavsha": "f3a48e0e8d6837f8",
+   "state": "ccd1a9670677a08b",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "4255476070"
+  },
+  "aoe_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "25e5088e17",
+   "picsha": "4aaf1459c10b2c71",
+   "last": "F28709884BFD0ED0",
+   "wav": "d38c89e60e",
+   "wavsha": "68ddcc1cbf41b258",
+   "state": "571fd84f13d5186c",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "4078296012"
+  },
+  "sc_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "bc92d925bf",
+   "picsha": "3cd277ccf969a756",
+   "last": "574997106AF403F5",
+   "wav": "82ac75aaf4",
+   "wavsha": "f3a48e0e8d6837f8",
+   "state": "ccd1a9670677a08b",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "4255476070"
+  },
+  "aoe_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "25e5088e17",
+   "picsha": "4aaf1459c10b2c71",
+   "last": "F28709884BFD0ED0",
+   "wav": "d38c89e60e",
+   "wavsha": "68ddcc1cbf41b258",
+   "state": "571fd84f13d5186c",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "4078296012"
+  },
+  "w98boot": {
+   "rc": "0",
+   "frames": "12500",
+   "pic": "77c5a8c665",
+   "picsha": "8d577c1fb55b3e4b",
+   "last": "DE48A149351EEA35",
+   "state": "161988b058f1a634",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "5026918207"
+  },
+  "fdboot": {
+   "rc": "0",
+   "frames": "4500",
+   "pic": "e8ef64a9a3",
+   "picsha": "c80355f1b11fc226",
+   "last": "FC3BE63742FF0DA9",
+   "state": "6cc61fbaa5e97cc6",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "9345288524"
+  },
+  "sc_census": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "bc92d925bf",
+   "picsha": "3cd277ccf969a756",
+   "last": "574997106AF403F5",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "4255476070"
+  },
+  "aoe_census": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "25e5088e17",
+   "picsha": "4aaf1459c10b2c71",
+   "last": "F28709884BFD0ED0",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "4078296012"
+  },
+  "qdos_p166_census": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "04141e2b25",
+   "picsha": "e7555a4f3fbbb45d",
+   "last": "AE1B9EA0CA6F4C9D",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "2682019741"
+  },
+  "voodoo_census": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "38df536cb3",
+   "picsha": "f93a302a29eeaadf",
+   "last": "E7B0C7BBF9048758",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "3691441148"
+  },
+  "w98boot_b": {
+   "rc": "0",
+   "frames": "12500",
+   "pic": "77c5a8c665",
+   "picsha": "8d577c1fb55b3e4b",
+   "last": "DE48A149351EEA35",
+   "state": "161988b058f1a634",
+   "pc": "OPAL",
+   "set": "m0a",
+   "guest_cycles": "5026918207"
+  },
+  "sc_cen_a": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "bc92d925bf",
+   "picsha": "3cd277ccf969a756",
+   "last": "574997106AF403F5",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "4255476070"
+  },
+  "aoe_cen_a": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "25e5088e17",
+   "picsha": "4aaf1459c10b2c71",
+   "last": "F28709884BFD0ED0",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "4078296012"
+  },
+  "qdos_p166_cen_a": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "04141e2b25",
+   "picsha": "e7555a4f3fbbb45d",
+   "last": "AE1B9EA0CA6F4C9D",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "2682019741"
+  },
+  "voodoo_cen_a": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "38df536cb3",
+   "picsha": "f93a302a29eeaadf",
+   "last": "E7B0C7BBF9048758",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "3691441148"
+  },
+  "sc_cen_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "bc92d925bf",
+   "picsha": "3cd277ccf969a756",
+   "last": "574997106AF403F5",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "4255476070"
+  },
+  "aoe_cen_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "25e5088e17",
+   "picsha": "4aaf1459c10b2c71",
+   "last": "F28709884BFD0ED0",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "4078296012"
+  },
+  "qdos_p166_cen_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "04141e2b25",
+   "picsha": "e7555a4f3fbbb45d",
+   "last": "AE1B9EA0CA6F4C9D",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "2682019741"
+  },
+  "voodoo_cen_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "38df536cb3",
+   "picsha": "f93a302a29eeaadf",
+   "last": "E7B0C7BBF9048758",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "3691441148"
+  },
+  "voodoo_jit@OPAL": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "38df536cb3",
+   "picsha": "f93a302a29eeaadf",
+   "last": "E7B0C7BBF9048758",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "3691441148"
+  },
+  "qdos_p166_jit@OPAL": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "04141e2b25",
+   "picsha": "e7555a4f3fbbb45d",
+   "last": "AE1B9EA0CA6F4C9D",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "OPAL",
+   "set": "cen",
+   "guest_cycles": "2682019741"
+  },
+  "w98boot_vl": {
+   "rc": "0",
+   "frames": "12500",
+   "pic": "77c5a8c665",
+   "picsha": "8d577c1fb55b3e4b",
+   "last": "DE48A149351EEA35",
+   "state": "1f581f2435dfc821",
+   "pc": "OPAL",
+   "set": "s3",
+   "guest_cycles": "5026918207"
+  },
+  "sc_s3pci0": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "bc92d925bf",
+   "picsha": "3cd277ccf969a756",
+   "last": "574997106AF403F5",
+   "wav": "82ac75aaf4",
+   "wavsha": "f3a48e0e8d6837f8",
+   "state": "ccd1a9670677a08b",
+   "pc": "OPAL",
+   "set": "s3",
+   "guest_cycles": "4255476070"
+  },
+  "sc_s3pci1": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "bc92d925bf",
+   "picsha": "3cd277ccf969a756",
+   "last": "574997106AF403F5",
+   "wav": "82ac75aaf4",
+   "wavsha": "f3a48e0e8d6837f8",
+   "state": "ccd1a9670677a08b",
+   "pc": "OPAL",
+   "set": "s3",
+   "guest_cycles": "4255476070"
+  },
+  "aoe_s3pci0": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "25e5088e17",
+   "picsha": "4aaf1459c10b2c71",
+   "last": "F28709884BFD0ED0",
+   "wav": "d38c89e60e",
+   "wavsha": "68ddcc1cbf41b258",
+   "state": "571fd84f13d5186c",
+   "pc": "OPAL",
+   "set": "s3",
+   "guest_cycles": "4078296012"
+  },
+  "orc_sc": {
+   "rc": "0",
+   "pc": "OPAL",
+   "set": "orc"
+  },
+  "orc_aoe": {
+   "rc": "0",
+   "pc": "OPAL",
+   "set": "orc"
+  },
+  "orc_sc_mut": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "orc"
+  },
+  "orc_aoe_mut": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "orc"
+  },
+  "w98boot_nojit": {
+   "rc": "0",
+   "frames": "12500",
+   "pic": "77c5a8c665",
+   "picsha": "8d577c1fb55b3e4b",
+   "last": "DE48A149351EEA35",
+   "state": "161988b058f1a634",
+   "pc": "OPAL",
+   "set": "bn",
+   "guest_cycles": "5026918207"
+  },
+  "fdboot_nojit": {
+   "rc": "0",
+   "frames": "4500",
+   "pic": "e8ef64a9a3",
+   "picsha": "c80355f1b11fc226",
+   "last": "FC3BE63742FF0DA9",
+   "state": "6cc61fbaa5e97cc6",
+   "pc": "OPAL",
+   "set": "bn",
+   "guest_cycles": "9345288524"
+  },
+  "fdboot_b": {
+   "rc": "0",
+   "frames": "4500",
+   "pic": "e8ef64a9a3",
+   "picsha": "c80355f1b11fc226",
+   "last": "FC3BE63742FF0DA9",
+   "state": "6cc61fbaa5e97cc6",
+   "pc": "OPAL",
+   "set": "bn",
+   "guest_cycles": "9345288524"
+  },
+  "gf256_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "a1ef37b907",
+   "picsha": "fd66f0518598a2aa",
+   "last": "2FBDCA57F10CDBCA",
+   "wav": "eb2aad92d5",
+   "wavsha": "d4faee96cc548e2e",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "4298961668"
+  },
+  "q2fx_jit": {
+   "rc": "0",
+   "frames": "150",
+   "pic": "290396c3fb",
+   "picsha": "dd30f11bc0819573",
+   "last": "9E7BEFA48A0E8224",
+   "wav": "3db953f630",
+   "wavsha": "5f77897046a8adc9",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "1812449727"
+  },
+  "voodoo_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "38df536cb3",
+   "picsha": "f93a302a29eeaadf",
+   "last": "E7B0C7BBF9048758",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "3691441148"
+  },
+  "qdos_p166_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "04141e2b25",
+   "picsha": "e7555a4f3fbbb45d",
+   "last": "AE1B9EA0CA6F4C9D",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "2682019741"
+  },
+  "qdos_386_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "b999cbe5d1",
+   "picsha": "4851550c7493596d",
+   "last": "4BC370C63689B23D",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "213249533"
+  },
+  "qdos_486dx2_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "69827c758c",
+   "picsha": "7c3101ce22dd8e10",
+   "last": "673A5E6FFE0CC8E1",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "931982048"
+  },
+  "qdos_486dx4_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "09f255d2d2",
+   "picsha": "aec6ec0fffd10b5a",
+   "last": "B89ED0705922F22D",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "1403301552"
+  },
+  "qdos_p2_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "a44e9a9053",
+   "picsha": "259f3a3efb9d7af7",
+   "last": "E8DBA163A90F1D05",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "4955641226"
+  },
+  "qdos_p3_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "b099d6520f",
+   "picsha": "de118a9ca6c2670c",
+   "last": "6BD0CCF1AB332041",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "6708363047"
+  },
+  "gf256_census": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "a1ef37b907",
+   "picsha": "fd66f0518598a2aa",
+   "last": "2FBDCA57F10CDBCA",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "4298961668"
+  },
+  "qdos_p166_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "04141e2b25",
+   "picsha": "e7555a4f3fbbb45d",
+   "last": "AE1B9EA0CA6F4C9D",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "2682019741"
+  },
+  "qdos_386_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "b999cbe5d1",
+   "picsha": "4851550c7493596d",
+   "last": "4BC370C63689B23D",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "213249533"
+  },
+  "qdos_486dx2_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "69827c758c",
+   "picsha": "7c3101ce22dd8e10",
+   "last": "673A5E6FFE0CC8E1",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "931982048"
+  },
+  "qdos_486dx4_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "09f255d2d2",
+   "picsha": "aec6ec0fffd10b5a",
+   "last": "B89ED0705922F22D",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "1403301552"
+  },
+  "qdos_p2_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "a44e9a9053",
+   "picsha": "259f3a3efb9d7af7",
+   "last": "E8DBA163A90F1D05",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "4955641226"
+  },
+  "qdos_p3_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "b099d6520f",
+   "picsha": "de118a9ca6c2670c",
+   "last": "6BD0CCF1AB332041",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "6708363047"
+  },
+  "voodoo_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "38df536cb3",
+   "picsha": "f93a302a29eeaadf",
+   "last": "E7B0C7BBF9048758",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "3691441148"
+  },
+  "gf256_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "a1ef37b907",
+   "picsha": "fd66f0518598a2aa",
+   "last": "2FBDCA57F10CDBCA",
+   "wav": "eb2aad92d5",
+   "wavsha": "d4faee96cc548e2e",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "4298961668"
+  },
+  "q2fx_nojit": {
+   "rc": "0",
+   "frames": "150",
+   "pic": "290396c3fb",
+   "picsha": "dd30f11bc0819573",
+   "last": "9E7BEFA48A0E8224",
+   "wav": "3db953f630",
+   "wavsha": "5f77897046a8adc9",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "1812449727"
+  },
+  "gf256_jit_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "a1ef37b907",
+   "picsha": "fd66f0518598a2aa",
+   "last": "2FBDCA57F10CDBCA",
+   "wav": "eb2aad92d5",
+   "wavsha": "d4faee96cc548e2e",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "4298961668"
+  },
+  "q2fx_jit_b": {
+   "rc": "0",
+   "frames": "150",
+   "pic": "290396c3fb",
+   "picsha": "dd30f11bc0819573",
+   "last": "9E7BEFA48A0E8224",
+   "wav": "3db953f630",
+   "wavsha": "5f77897046a8adc9",
+   "pc": "SAPPHIRE",
+   "set": "g0",
+   "guest_cycles": "1812449727"
+  },
+  "gf256_cen_a": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "a1ef37b907",
+   "picsha": "fd66f0518598a2aa",
+   "last": "2FBDCA57F10CDBCA",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "4298961668"
+  },
+  "gf256_cen_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "a1ef37b907",
+   "picsha": "fd66f0518598a2aa",
+   "last": "2FBDCA57F10CDBCA",
+   "pc": "SAPPHIRE",
+   "set": "g1",
+   "guest_cycles": "4298961668"
+  },
+  "qdos_386_jit_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "b999cbe5d1",
+   "picsha": "4851550c7493596d",
+   "last": "4BC370C63689B23D",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "OPAL",
+   "set": "g2",
+   "guest_cycles": "213249533"
+  },
+  "qdos_486dx2_jit_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "69827c758c",
+   "picsha": "7c3101ce22dd8e10",
+   "last": "673A5E6FFE0CC8E1",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "OPAL",
+   "set": "g2",
+   "guest_cycles": "931982048"
+  },
+  "qdos_486dx4_jit_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "09f255d2d2",
+   "picsha": "aec6ec0fffd10b5a",
+   "last": "B89ED0705922F22D",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "OPAL",
+   "set": "g2",
+   "guest_cycles": "1403301552"
+  },
+  "qdos_p2_jit_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "a44e9a9053",
+   "picsha": "259f3a3efb9d7af7",
+   "last": "E8DBA163A90F1D05",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "OPAL",
+   "set": "g2",
+   "guest_cycles": "4955641226"
+  },
+  "qdos_p3_jit_b": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "b099d6520f",
+   "picsha": "de118a9ca6c2670c",
+   "last": "6BD0CCF1AB332041",
+   "wav": "a539ebd5da",
+   "wavsha": "991cd2a53281fab2",
+   "pc": "OPAL",
+   "set": "g2",
+   "guest_cycles": "6708363047"
+  },
+  "m00": {
+   "rc": "0",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m01": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m02": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m03": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m04": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m05": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m06": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m07": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m08": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m09": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m10": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m11": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m12": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "m13": {
+   "rc": "1",
+   "pc": "OPAL",
+   "set": "sd"
+  },
+  "w2k_jit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "1d8504a6a0",
+   "picsha": "098a8f8834558345",
+   "last": "A6E060AF32CF321D",
+   "guest_cycles": "2495358",
+   "pc": "DEV",
+   "set": "w2k"
+  },
+  "w2k_jit_rtc": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "1d8504a6a0",
+   "picsha": "098a8f8834558345",
+   "last": "A6E060AF32CF321D",
+   "guest_cycles": "2495358",
+   "pc": "DEV",
+   "set": "w2k"
+  },
+  "w2k_nojit": {
+   "rc": "0",
+   "frames": "2000",
+   "pic": "1d8504a6a0",
+   "picsha": "098a8f8834558345",
+   "last": "A6E060AF32CF321D",
+   "guest_cycles": "2495358",
+   "pc": "DEV",
+   "set": "w2k"
+  },
+  "w2kcd_jit": {
+   "rc": "0",
+   "frames": "6000",
+   "pic": "a6428c7729",
+   "picsha": "4b9b7011822fd5e2",
+   "last": "F340F434534EDD55",
+   "guest_cycles": "74111750426",
+   "pc": "DEV",
+   "set": "w2k"
+  },
+  "w2kcd_jit_b": {
+   "rc": "0",
+   "frames": "6000",
+   "pic": "a6428c7729",
+   "picsha": "4b9b7011822fd5e2",
+   "last": "F340F434534EDD55",
+   "guest_cycles": "74111750426",
+   "pc": "DEV",
+   "set": "w2k"
+  },
+  "w2kcd_nojit": {
+   "rc": "0",
+   "frames": "6000",
+   "pic": "a6428c7729",
+   "picsha": "4b9b7011822fd5e2",
+   "last": "F340F434534EDD55",
+   "guest_cycles": "74111750426",
+   "pc": "DEV",
+   "set": "w2k"
+  }
+ }
+}

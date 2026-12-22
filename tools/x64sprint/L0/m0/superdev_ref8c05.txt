@@ -1,0 +1,17 @@
+SUPERDEV twin on ref8c05 (8c05d286), OPAL, default env + X86_SUPERDEV=1;X86_TWINMUT=n, --x86superb --seeds 8 --batches 2500 (legs_sd.txt). Run side by side (2 at a time, shared lease): the seconds are not timings.
+m00 rc=0 diffs=0 
+m01 rc=1 diffs=124 8 ARM(S) FAILED
+m02 rc=1 diffs=122 8 ARM(S) FAILED
+m03 rc=1 diffs=120 8 ARM(S) FAILED
+m04 rc=1 diffs=104 8 ARM(S) FAILED
+m05 rc=1 diffs=128 8 ARM(S) FAILED
+m06 rc=1 diffs=96 8 ARM(S) FAILED
+m07 rc=1 diffs=98 8 ARM(S) FAILED
+m08 rc=1 diffs=82 8 ARM(S) FAILED
+m09 rc=1 diffs=54 8 ARM(S) FAILED
+m10 rc=1 diffs=86 8 ARM(S) FAILED
+m11 rc=1 diffs=104 8 ARM(S) FAILED
+m12 rc=1 diffs=82 8 ARM(S) FAILED
+m13 rc=1 diffs=82 8 ARM(S) FAILED
+m00 last line: 
+Result: control m00 clean (rc 0, 0 DIFF); mutants m01..m13 all caught (rc 1, 8 of 8 arms each) = 13/13.

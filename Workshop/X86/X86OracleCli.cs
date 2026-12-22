@@ -200,8 +200,8 @@ internal static class X86OracleCli
     private sealed class Mutant
     {
         public string Kind = "ebx"; public long At; public bool Done, Armed, Said; public I386.OracleMut Blk = new(); public long EditClock = -1, DoneClock = -1; public int Tries = 1, Dead; public long SaidChunk = -1;
-        public long RunsBefore; public int MadeBefore; public bool Nothing; public long[] WhyBefore = new long[7];
-        public string WhyAll() { var t = new I386.OracleMut(); for (int i = 0; i < 7; i++) t.Why[i] = WhyBefore[i] + Blk.Why[i]; return t.WhyText(); }   // runs seen / errors made by the attempts already retired; a state error this CPU model has no field for
+        public long RunsBefore; public int MadeBefore; public bool Nothing; public long[] WhyBefore = new long[8]; public HashSet<uint> DeadBlocks = new();
+        public string WhyAll() { var t = new I386.OracleMut(); for (int i = 0; i < 8; i++) t.Why[i] = WhyBefore[i] + Blk.Why[i]; return t.WhyText(); }   // runs seen / errors made by the attempts already retired; a state error this CPU model has no field for
         public bool InBlock => Array.IndexOf(I386.OracleBlockMutants, Kind) >= 0;
         public bool CodeMark => Kind is "codemark" or "codemark-ctl";
         public bool Boundary => !InBlock && !CodeMark;
@@ -303,6 +303,9 @@ internal static class X86OracleCli
         var arms = X86Arms.Parse(args, "il,interp");
         if (Arg(args, "--armout") != null) return TraceChild(args, arms[0], st, total, chunk, memEvery, mutant);
         if (arms.Length == 1) throw new ArgumentException("--x86oracle --arm needs two arms (A,B)");
+        // --hot N (as --x86t386 / --x86armfuzz): compile after N visits and at once (X86_JITHOT=N, X86_JITSYNC=1), so a short run is compiled code
+        // and the same on every run. The two-children modes drop an inherited X86_JITHOT / X86_JITSYNC (X86Arms.Env): there --hot is the only way.
+        if (Arg(args, "--hot") is string hs && int.Parse(hs) > 0) { Environment.SetEnvironmentVariable("X86_JITHOT", hs); Environment.SetEnvironmentVariable("X86_JITSYNC", "1"); }
         if (armGiven)
         {
             if (args.Contains("--trace") || arms[0] == arms[1] || (arms[0] != "interp" && arms[1] != "interp"))
@@ -357,7 +360,7 @@ internal static class X86OracleCli
         if (FullHash(a) != FullHash(b)) { Say("FAIL: the two machines differ right after the load"); return 2; }
         long start = a.Clock;
         Mutant? mu = mutant ? new Mutant { Kind = mutKind!, At = start + long.Parse(Arg(args, "--mutat") ?? (total / 2).ToString()) } : null;
-        if (mu != null) { mu.Blk.N = int.Parse(Arg(args, "--mutn") ?? "200"); mu.Blk.Bit = int.Parse(Arg(args, "--mutbit") ?? "20"); mu.Blk.FpBit = int.Parse(Arg(args, "--x87bit") ?? "40"); }
+        if (mu != null) { mu.Blk.N = int.Parse(Arg(args, "--mutn") ?? (mutKind != null && (I386.OracleX87Kind(mutKind) || mutKind == "mmx") ? "20" : "200")); mu.Blk.Bit = int.Parse(Arg(args, "--mutbit") ?? "20"); mu.Blk.FpBit = int.Parse(Arg(args, "--x87bit") ?? "40"); }
         // a chunk under the board's batch: the batch is lowered to it on BOTH machines (a batch is the least the board runs), and said
         int batchDef = a.Batch; if (chunk < batchDef) a.Batch = b.Batch = Math.Max(1, chunk);
         byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0, stateChecks = 0, stateWhole = 0; int batch0 = a.Batch;
@@ -409,10 +412,11 @@ internal static class X86OracleCli
             {   // an error that left no trace: both machines are equal in every compared thing (fields, RAM, VGA memory, save states) AFTER it
                 // was made (codemark: for 2 full rounds of checks, then the stale block gets its mark). It is said, counted, and a new one is armed.
                 mu.Dead++; mu.Tries++;
-                Say($"mutant {mu.Kind}: attempt {mu.Dead} LEFT NO TRACE: at the full check at clock {a.Clock} both machines are equal again in every field, all RAM, the VGA memory{(stateCmp ? " and the save states" : "")} ({(mu.InBlock ? "the wrong value was overwritten before anything kept it" : "the stale instruction did not run again, or its result was overwritten")}); arming attempt {mu.Tries} of at most {mutTries}");
+                Say($"mutant {mu.Kind}: attempt {mu.Dead} LEFT NO TRACE: at the full check at clock {a.Clock} both machines are equal again in every field, all RAM, the VGA memory{(stateCmp ? " and the save states" : "")} ({(mu.InBlock ? "the wrong value was overwritten before anything kept it" : "the stale instruction did not run again, or its result was overwritten")}); arming attempt {mu.Tries} of at most {mutTries}, to be made by another block");
                 a.Cpu.OracleMutRetire(mu.Blk);
-                mu.RunsBefore += mu.Blk.RunsSeen; for (int i = 0; i < 7; i++) mu.WhyBefore[i] += mu.Blk.Why[i]; if (mu.Blk.Fires > 0 || mu.EditClock >= 0) mu.MadeBefore++;
-                mu.Blk = new I386.OracleMut { N = mu.Blk.N, Bit = mu.Blk.Bit, FpBit = mu.Blk.FpBit };
+                mu.RunsBefore += mu.Blk.RunsSeen; for (int i = 0; i < 8; i++) mu.WhyBefore[i] += mu.Blk.Why[i];
+                if (mu.InBlock && mu.Blk.Fires > 0) mu.DeadBlocks.Add(mu.Blk.BlockStart); if (mu.Blk.Fires > 0 || mu.EditClock >= 0) mu.MadeBefore++;
+                mu.Blk = new I386.OracleMut { N = mu.Blk.N, Bit = mu.Blk.Bit, FpBit = mu.Blk.FpBit, Skip = mu.DeadBlocks };
                 mu.Armed = mu.Said = mu.Done = false; mu.EditClock = mu.DoneClock = -1; mu.SaidChunk = -1; mu.At = a.Clock;
             }
             if (full) { ckpt = sa ?? a.SaveState(); ckClock = a.Clock; }
@@ -459,7 +463,7 @@ internal static class X86OracleCli
     /// --fineat I, every architectural field before and after instruction I. --mutant: flips a bit of EBX halfway (the parent gives it to arm A only).</summary>
     private static int TraceChild(string[] args, string arm, string st, long total, int chunk, int memEvery, bool mutant)
     {
-        int arc = X86Arms.Apply("x86oracle", arm, 0, Environment.GetEnvironmentVariable("X86_JITSTAT") != null); if (arc != 0) return arc;
+        int arc = X86Arms.Apply("x86oracle", arm, int.Parse(Arg(args, "--hot") ?? "0"), Environment.GetEnvironmentVariable("X86_JITSTAT") != null); if (arc != 0) return arc;
         foreach (var kv in (Arg(args, "--armenv") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)) { var p = kv.Split('=', 2); Environment.SetEnvironmentVariable(p[0], p.Length > 1 ? p[1] : "1"); }
         var bc0 = I386.ArmBackendNow();
         var m = Build(args, File.ReadAllBytes(st), arm == "interp");
@@ -494,7 +498,7 @@ internal static class X86OracleCli
         if (fineFrom < 0)
         {
             w.WriteLine($"end clock {m.Clock} full {FullHash(m):X16} stopped {m.Stopped ?? "-"}");
-            w.WriteLine($"# arm {m.Cpu.ArmName}: {m.Clock - start} instructions, compiled regions {m.Cpu.JitCompiled}, {(I386.JitStats ? Cov(m, 0, 0, out _) : "coverage n/a (X86_JITSTAT)")}, declines {m.Cpu.JitDeclines}");
+            w.WriteLine($"# arm {m.Cpu.ArmName}: {m.Clock - start} instructions, compiled regions {m.Cpu.JitCompiled}, {(I386.JitStats ? Cov(m, cyA0, 0, out _) : "coverage n/a (X86_JITSTAT)")}, declines {m.Cpu.JitDeclines}");
             var (rx, ri) = m.Cpu.ArmRunInstrs();
             foreach (var nl in X86Arms.Notes(arm, bc0, rx < 0 ? -1 : rx - rx0, ri < 0 ? -1 : ri - ri0, m.Cpu.Cycle - cyA0, out _)) w.WriteLine(nl);
         }
@@ -511,7 +515,7 @@ internal static class X86OracleCli
             X86Arms.ChildResult[] Both(string tag, params string[] extra)
             {
                 var r = new X86Arms.ChildResult[2];
-                System.Threading.Tasks.Parallel.For(0, 2, i => r[i] = X86Arms.RunChild(arms[i], pass.Concat(extra).Concat(new[] { "--arm", arms[i], "--armout", Path.Combine(dir, $"{tag}{i}.txt") }).Concat(i == 0 && mutant ? new[] { "--mutant" } : Array.Empty<string>()), 0, Environment.GetEnvironmentVariable("X86_JITSTAT") != null));
+                System.Threading.Tasks.Parallel.For(0, 2, i => r[i] = X86Arms.RunChild(arms[i], pass.Concat(extra).Concat(new[] { "--arm", arms[i], "--armout", Path.Combine(dir, $"{tag}{i}.txt") }).Concat(i == 0 && mutant ? new[] { "--mutant" } : Array.Empty<string>()), int.Parse(Arg(args, "--hot") ?? "0"), Environment.GetEnvironmentVariable("X86_JITSTAT") != null));
                 return r;
             }
             var res = Both("t");

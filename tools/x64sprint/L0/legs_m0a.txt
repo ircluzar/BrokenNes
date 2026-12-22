@@ -1,0 +1,17 @@
+sst|--x86sst {D}\tests\sst80386 --detail --out {O}\sst_detail.txt|
+t386_f3|--x86t386 {D}\tests\test386\test386_f3.bin --gen 3 --ee {D}\tests\test386\src\test386-EE-reference.txt|
+t386_f4|--x86t386 {D}\tests\test386\test386_f4.bin --gen 4 --ee {D}\tests\test386\src\test386-EE-reference.txt|
+t386_f3_nojit|--x86t386 {D}\tests\test386\test386_f3.bin --gen 3 --ee {D}\tests\test386\src\test386-EE-reference.txt|X86_NOJIT=1
+t386_f4_nojit|--x86t386 {D}\tests\test386\test386_f4.bin --gen 4 --ee {D}\tests\test386\src\test386-EE-reference.txt|X86_NOJIT=1
+x87jitdiff|--x87jitdiff|
+sc_jit|--x86boot --machine WIN98-P166 --hdd {D}\sc98\hd_scpairC_256.img --hdd2 {D}\sc98\hd_scpairD.img --cd {D}\sc98\starcraft_xp_cd1.iso --loadstate {D}\sc98\st_sbingame2.bin --apu SB16_D072 --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav --savestate {O}\{T}.st|X86_NONIC=1
+aoe_jit|--x86boot --machine WIN98-P166 --hdd {D}\aoe\hd_aoeC.img --hdd2 {D}\aoe\hd_aoeD.img --cd {D}\aoe\age_of_empires.iso --loadstate {D}\aoe\st_a23.bin --apu SB16_D072 --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav --savestate {O}\{T}.st|X86_NONIC=1
+sc_nojit|--x86boot --machine WIN98-P166 --hdd {D}\sc98\hd_scpairC_256.img --hdd2 {D}\sc98\hd_scpairD.img --cd {D}\sc98\starcraft_xp_cd1.iso --loadstate {D}\sc98\st_sbingame2.bin --apu SB16_D072 --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav --savestate {O}\{T}.st|X86_NONIC=1;X86_NOJIT=1
+aoe_nojit|--x86boot --machine WIN98-P166 --hdd {D}\aoe\hd_aoeC.img --hdd2 {D}\aoe\hd_aoeD.img --cd {D}\aoe\age_of_empires.iso --loadstate {D}\aoe\st_a23.bin --apu SB16_D072 --frames 2000 --framelog {O}\{T}.fl --wav {O}\{T}.wav --savestate {O}\{T}.st|X86_NONIC=1;X86_NOJIT=1
+w98boot|--x86boot --machine WIN98-P166 --hdd {D}\gate\hd_ipx.img --mac 2 --frames 12500 --framelog {O}\{T}.fl --shot {O}\{T}.png --savestate {O}\{T}.st|
+fdboot|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --frames 4500 --framelog {O}\{T}.fl --shot {O}\{T}.png --savestate {O}\{T}.st|X86_NONIC=1
+sc_census|--x86boot --machine WIN98-P166 --hdd {D}\sc98\hd_scpairC_256.img --hdd2 {D}\sc98\hd_scpairD.img --cd {D}\sc98\starcraft_xp_cd1.iso --loadstate {D}\sc98\st_sbingame2.bin --apu SB16_D072 --frames 2000 --framelog {O}\{T}.fl|X86_NONIC=1;X86_JITCENSUS=1;X86_JITSYNC=1
+aoe_census|--x86boot --machine WIN98-P166 --hdd {D}\aoe\hd_aoeC.img --hdd2 {D}\aoe\hd_aoeD.img --cd {D}\aoe\age_of_empires.iso --loadstate {D}\aoe\st_a23.bin --apu SB16_D072 --frames 2000 --framelog {O}\{T}.fl|X86_NONIC=1;X86_JITCENSUS=1;X86_JITSYNC=1
+qdos_p166_census|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --loadstate {D}\trickle\qdos_p166_f4500.bin --frames 2000 --framelog {O}\{T}.fl|X86_NONIC=1;X86_JITCENSUS=1;X86_JITSYNC=1
+voodoo_census|--x86boot --machine WIN98-P166-VOODOO --hdd {D}\trickle\vd_hd_q2.img --cd {D}\geforce\quake2.cue --loadstate {D}\trickle\vd_st_q16.bin --frames 2000 --framelog {O}\{T}.fl|X86_NONIC=1;X86_JITCENSUS=1;X86_JITSYNC=1
+w98boot_b|--x86boot --machine WIN98-P166 --hdd {D}\gate\hd_ipx.img --mac 2 --frames 12500 --framelog {O}\{T}.fl --shot {O}\{T}.png --savestate {O}\{T}.st|
