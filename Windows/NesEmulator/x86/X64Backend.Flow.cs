@@ -6,7 +6,9 @@
 //
 // THIS LANE'S KINDS AND WHAT IS NATIVE (everything else is a counted interpreter site: c.Interp):
 //   DK_JCC  (18)  Jcc rel8 / rel32 (core's example), and Op >= 0xE0: LOOPNE / LOOPE / LOOP / JCXZ / JECXZ (count register by the ADDRESS
-//                 size: CX with a 67 prefix, else ECX). Not native: an operand-size prefix (66) on any of them.
+//                 size: CX with a 67 prefix, else ECX). Not native: an operand-size prefix (66) on any of them. LOOPE / LOOPNE are
+//                 native since the fix pass (proven by the directed templates of Workshop/X86/X86ArmFuzzCli.Flow.cs, mutant loopz);
+//                 X86_X64LOOPZ=0 or X86_X64DENY=flow-loopz sends them back to the interpreter (counted).
 //   DK_JMP  (19)  JMP rel8 / rel32 (core's example). Not native: with a 66 prefix.
 //   DK_CALL (20)  CALL rel32 on a 32-bit stack whose SS is specialised: the push (guards first, lane Mem's MemAt), then the edge. The
 //                 target is a join of the region (MarkJoinsFlow): a CALL whose target is one of the region's instructions on the same
@@ -16,20 +18,25 @@
 //                 region (the superblock's RetTo list, same page only; X86_X64DENY=flow-ret-in: never) or leave with the popped Ip.
 //   DK_GRP5 (27)  FF /2 CALL Ev, /4 JMP Ev, /6 PUSH Ev (32-bit operand; register or memory), FE / FF /0 /1 INC / DEC Eb / Ev (8 / 16 / 32
 //                 bits, register or memory; CF kept through c.LoadCF). Indirect targets always leave (no native chaining yet).
-// Names for X86_X64DENY: flow-call, flow-call-in, flow-ret, flow-ret-in, flow-callev, flow-jmpev, flow-pushev, flow-incdec, flow-loop.
+// Names for X86_X64DENY: flow-call, flow-call-in, flow-ret, flow-ret-in, flow-callev, flow-jmpev, flow-pushev, flow-incdec, flow-loop,
+// flow-loopz, flow-chain, flow-chain-dyn, flow-chain-cross.
 //
 // PLANTED MUTANTS (tests only; default off, read once): X86_X64FLOWMUT=<name> makes ONE form wrong on purpose, to show that
-// --x86armfuzz --arm interp,x64 catches it: call (pushes the return Ip + 1), ret (ESP 4 too far), retlim (no CS-limit guard: not
-// catchable by the fuzzer's programs, they never return past the limit), retin (a return to an in-region site skips the budget test),
-// callev (pushes the target instead of the return Ip), jmpev (target + 1), pushev (ESP not moved), incdec (CF not kept: cleared),
-// loop (the count is not decremented when it becomes 0), loopz (LOOPE / LOOPNE ignore ZF), jcxz (inverted).
+// --x86armfuzz --arm interp,x64 catches it: call (pushes the return Ip + 1), ret (ESP 4 too far), retlim (no CS-limit guard: caught
+// only with X86_ARMFUZZ_FLOW=1 X86_ARMFUZZ_FLOWLIM=1, a RET past a CS limit of 1FFFFF), retin (a return to an in-region site skips the
+// budget test), callev (pushes the target instead of the return Ip), jmpev (target + 1), pushev (ESP not moved), incdec (CF not kept:
+// cleared), loop (the count is not decremented when it becomes 0), loopz (LOOPE / LOOPNE ignore ZF: caught with X86_ARMFUZZ_FLOW=1),
+// jcxz (inverted); chaining: chainip, chaingen, chainbud, chainkey, chaintag (no TLB tag test on a chain to another page: caught
+// with X86_ARMFUZZ_FLOW=1 X86_ARMFUZZ_FLOWFAR=1, a linear page remapped between two versions of a function); xclash (not a wrong
+// form: makes the X-record overlap check of FlowXCheck see a foreign field on XChain, to show that chaining is then refused).
+// THE DIRECTED TEMPLATES (lane Flow's tests): Workshop/X86/X86ArmFuzzCli.Flow.cs; they change what a seed means only when
+// X86_ARMFUZZ_FLOW is set.
 //
 // RUN-TIME COUNTS (X86_X64COUNT=1; printed at process end as `x86 x64 flow:`): CALLs that went on inside the region / left, RETs that
 // went back to a region site / left with a computed Ip, CALL Ev / JMP Ev exits.
 //
-// NOT HERE YET (see reports/L6.md, REQUESTS): native block-to-block chaining and unlinking (needs the dispatcher to know which block an
-// exit came from, and lane L2's invalidation notice), in-region edges onto another page of a superblock (needs the fetch page
-// _ifLaddr / _ifXaddr in the pinned block), 16-bit operand forms, 16-bit stacks.
+// NOT HERE YET (see reports/L6.md, REQUESTS): the dispatcher hooks of native chaining are the core's to add (reports/L6/core_chain.patch),
+// 16-bit operand forms, 16-bit stacks.
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -51,7 +58,7 @@ public sealed unsafe partial class I386
         {
             long* p = (long*)NativeMemory.AllocZeroed(16 * sizeof(long));
             if (Environment.GetEnvironmentVariable("X86_X64COUNT") == "1") AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-                Console.Error.WriteLine($"x86 x64 flow: CALL rel in-region {p[0]} not in-region {p[1]}; RET to a region site {p[2]} left {p[3]}; CALL Ev left {p[4]}; JMP Ev left {p[5]}; static edges to another page not chained {p[9]}; chains taken: static edges {p[6]}, computed targets {p[7]}; lookups for another page (limit and TLB tag passed) {p[8]} (X86_X64CHAIN={FlowChain}; block entries published {FlowChainPublished}, dispatcher exits from a chained block {FlowChainedExits}, of them on another fetch page {FlowCrossExits}, native runs with chaining off for a CS limit under 4 GB {FlowChainLimitRuns}; chain lookups that missed: no block entry at the target {p[10]}, entry of an older code-write generation {p[11]}); 'CALL rel not in-region' includes its chained ones");
+                Console.Error.WriteLine($"x86 x64 flow: CALL rel in-region {p[0]} not in-region {p[1]}; RET to a region site {p[2]} left {p[3]}; CALL Ev left {p[4]}; JMP Ev left {p[5]}; static edges to another page not chained {p[9]}; chains taken: static edges {p[6]}, computed targets {p[7]}; lookups for another page (limit and TLB tag passed) {p[8]} (X86_X64CHAIN={FlowChain}; block entries published {FlowChainPublished}, dispatcher exits from a chained block {FlowChainedExits}, of them on another fetch page {FlowCrossExits}, native runs with chaining off for a CS limit under 4 GB {FlowChainLimitRuns}, dispatcher entries with no block entry published (the CPU's current block is not the entered one) {FlowChainNoPublish}{(FlowChainRefused != 0 ? "; CHAINING WAS ASKED FOR AND REFUSED: X-record overlap" : "")}; chain lookups that missed: no block entry at the target {p[10]}, entry of an older code-write generation {p[11]}); 'CALL rel not in-region' includes its chained ones");
             return p;
         }
 
@@ -66,7 +73,7 @@ public sealed unsafe partial class I386
 
         // ============================================================================================ native chaining (X86_X64CHAIN)
         // X86_X64CHAIN=1 (default off; needs the three dispatcher hook lines of reports/L6/core_chain.patch in X64Backend.Core.cs's Run:
-        // without them the chain code is emitted but never taken, because XChain stays 0). A block-to-block edge no longer returns to
+        // without them the chain code is emitted but never taken, because XChain (a byte range no other lane writes: FlowXCheck) stays 0). A block-to-block edge no longer returns to
         // C#: it looks the target up in a per-CPU table of block entries and jumps there. No code is patched and nothing is unlinked:
         //   THE TABLE (native, per CPU, FlowTabN entries of 32 bytes, direct-mapped by the target's physical address):
         //     +0  key    u64  physical address | paging << 32 | segment-specialisation id << 33
@@ -88,9 +95,41 @@ public sealed unsafe partial class I386
         //   AFTER A CHAIN the dispatcher must know which block an exit came from: the chain stores the entry's address in XBlk, and
         //   FlowChainExit gives Run that block's BlockInfo, the new XIpD, and sets the CPU's current block (_jitCur) for helpers.
         // A RULE FOR EVERY LANE: a native store onto a marked code line is forbidden while chaining exists (today's MemAt obeys it).
-        internal const int XChain = 152, XGwGen = 224, XBlk = 232, XChainObj = 240;
+        // X-RECORD BYTES OF THIS LANE: 224..255 (XGwGen, XBlk, XChainObj, XChain; 8 bytes each). XChain was 152 until the fix pass: that
+        // is lane Mem's XSeg (review REV-L6, issue 1). FlowXCheck (below) tests at start that no other X-record field of the build
+        // lies on these bytes, and refuses chaining (loud, counted) when one does.
+        internal const int XGwGen = 224, XBlk = 232, XChainObj = 240, XChain = 248;
         /// <summary>X86_X64CHAIN: 0 off (default), 1 chaining to targets on the page being fetched from, 2 also onto another page (see FlowCross).</summary>
-        internal static readonly int FlowChain = Environment.GetEnvironmentVariable("X86_X64CHAIN") is string fch && int.TryParse(fch, out int fchn) && fchn is 1 or 2 ? FlowChainSay(fchn) : 0;
+        internal static readonly int FlowChain = Environment.GetEnvironmentVariable("X86_X64CHAIN") is string fch && int.TryParse(fch, out int fchn) && fchn is 1 or 2 && FlowXCheck(fchn) ? FlowChainSay(fchn) : 0;
+        /// <summary>1 when X86_X64CHAIN was asked for and refused because another field of the X-record overlaps this lane's bytes (printed with the flow counts).</summary>
+        internal static int FlowChainRefused;
+        /// <summary>
+        /// The X-record is shared by every lane's file, and a lane cannot see the others' offsets at compile time before the join.
+        /// At start: every `const int X...` of the backend class whose value is an X-record offset (120..255), other than this lane's
+        /// four, must lie outside 224..255, and this lane's must lie past the core's spill slots. Else chaining is refused: an
+        /// overlap would hand another lane's pointer to the chain code. (X86_X64FLOWMUT=xclash plants a foreign field at XChain.)
+        /// </summary>
+        private static bool FlowXCheck(int level)
+        {
+            var mine = new[] { nameof(XGwGen), nameof(XBlk), nameof(XChainObj), nameof(XChain) };
+            var bad = new List<string>();
+            var seen = new List<(string name, int at)>();
+            foreach (var f in typeof(X64Backend).GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                if (f.IsLiteral && f.FieldType == typeof(int) && f.Name.Length > 1 && f.Name[0] == 'X' && char.IsUpper(f.Name[1]) && !f.Name.StartsWith("XC_") && Array.IndexOf(mine, f.Name) < 0)
+                    seen.Add((f.Name, (int)f.GetRawConstantValue()!));
+            if (Environment.GetEnvironmentVariable("X86_X64FLOWMUT") == "xclash") seen.Add(("XClashPlanted", XChain));
+            foreach (var (name, at) in seen)
+            {
+                if (at < 120 || at > 255) continue;                                             // (not an offset of the X-record)
+                int len = name == nameof(XSpill) ? 64 : 8;
+                if (at + len > XGwGen) bad.Add($"{name} = {at} (bytes {at}..{at + len - 1})");
+            }
+            if (XGwGen < XSpill + 64 || XChain + 8 > 256 || XBlk != XGwGen + 8 || XChainObj != XBlk + 8 || XChain != XChainObj + 8) bad.Add("lane Flow's own layout");
+            if (bad.Count == 0) return true;
+            FlowChainRefused = 1;
+            Console.Error.WriteLine($"x86 x64 backend: X86_X64CHAIN={level} REFUSED (native chaining stays OFF in this process): lane Flow's X-record bytes {XGwGen}..{XChain + 7} are also used by {string.Join(", ", bad)}");
+            return false;
+        }
         /// <summary>
         /// Level 2: a chain onto ANOTHER page does natively what Exec1's next fetch (Peek8) does on a TLB hit, and nothing when that
         /// is not certain: the CS limit is 4 GB (FlowChainEnter: so the fetch is allowed, the page may be cached under every
@@ -130,7 +169,7 @@ public sealed unsafe partial class I386
         }
         private static readonly ConditionalWeakTable<I386, FlowCpu> _flowCpus = new();
         /// <summary>Dispatcher statistics: block entries published, runs that ended in a block reached by a chain, of them on another fetch page than the run began on.</summary>
-        internal static long FlowChainPublished, FlowChainedExits, FlowCrossExits, FlowChainLimitRuns;
+        internal static long FlowChainPublished, FlowChainedExits, FlowCrossExits, FlowChainLimitRuns, FlowChainNoPublish;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static FlowCpu FlowCpuNew(I386 cpu, byte* h)
@@ -154,7 +193,7 @@ public sealed unsafe partial class I386
             // fetch a chain to the fetched page would skip. (CS does not change inside a native run.) Else XChain = 0: counted.
             if (cpu.SegLimit[SEG_CS] == 0xffffffffu) *(nint*)(h + XChain) = (nint)fc.Tab; else { *(nint*)(h + XChain) = 0; FlowChainLimitRuns++; }
             var code = cpu._jitCur;
-            if (code == null || code.Start != bi.R.Start) return;   // (not entered through the front-end's lookup: nothing to publish)
+            if (code == null || code.Start != bi.R.Start) { FlowChainNoPublish++; return; }   // (not entered through the front-end's lookup: nothing to publish; a lost chain, never an interpreter fallback: counted)
             uint pa = bi.R.Pas[entry];
             int idx = FlowHash(pa);
             byte* e = fc.Tab + idx * 32;
@@ -204,8 +243,9 @@ public sealed unsafe partial class I386
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void FlowChainResume(I386 cpu, byte* h) { *(ulong*)(h + XGwGen) = cpu._gwGen; if (cpu.SegLimit[SEG_CS] != 0xffffffffu) *(nint*)(h + XChain) = 0; }
 
-        /// <summary>X86_X64LOOPZ=1: LOOPE / LOOPNE native (default: the interpreter's, counted; no test reaches the native form yet).</summary>
-        internal static readonly bool FlowLoopZ = Environment.GetEnvironmentVariable("X86_X64LOOPZ") == "1";
+        /// <summary>LOOPE / LOOPNE native (default since the fix pass: the directed templates reach the form and catch the mutant loopz).
+        /// X86_X64LOOPZ=0: the interpreter's, counted Declined (as before the fix pass).</summary>
+        internal static readonly bool FlowLoopZ = Environment.GetEnvironmentVariable("X86_X64LOOPZ") != "0";
 
         partial void RegisterFlow()
         {
@@ -383,9 +423,10 @@ public sealed unsafe partial class I386
                 c.FlowBranch(FlowMut == "jcxz" ? X64Cc.NE : X64Cc.E, target);
                 return true;
             }
-            // LOOPE / LOOPNE: NOT PROVEN (the arm fuzz writes only LOOP and JECXZ, test386's are in 16-bit code: the planted mutant
-            // "loopz" is caught by neither). The rule: an unproven form is the interpreter's. Native only with X86_X64LOOPZ=1.
+            // LOOPE / LOOPNE: the stock arm fuzz writes only LOOP and JECXZ; the directed templates (X86_ARMFUZZ_FLOW=1) write these
+            // on ECX and CX and catch the planted mutant "loopz". X86_X64LOOPZ=0 / X86_X64DENY=flow-loopz: the interpreter's.
             if (e.Op != 0xe2 && !FlowLoopZ) return c.Interp(X64Why.Declined);
+            if (e.Op != 0xe2 && c.Denied("flow-loopz")) return c.Interp(X64Why.Denied);
             bool zf = e.Op != 0xe2 && FlowMut != "loopz";
             if (zf)
             {
