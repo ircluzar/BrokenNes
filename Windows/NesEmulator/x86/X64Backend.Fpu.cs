@@ -124,6 +124,8 @@ public sealed unsafe partial class I386
         /// <summary>(Every backend's constructor sets X64Rt.Extra to the core's FormSummary: put this lane's lines behind whatever is there.)</summary>
         private static void FpuHookSummary()
         {
+            return;   // TRIAL join: the core's constructor prints FpuSummary (see X64Backend.Core.cs)
+#pragma warning disable CS0162
             var cur = X64Rt.Extra;
             if (cur != null && ReferenceEquals(cur, _fpuExtra)) return;
             _fpuPrev = cur;
