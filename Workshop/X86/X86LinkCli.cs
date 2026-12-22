@@ -25,7 +25,7 @@ namespace BrokenNes.Workshop.X86;
 
 internal static class X86LinkCli
 {
-    private const int LinkGen = 2;
+    private const int LinkGen = 3;
     private const int MemSize = 0x400000;
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x7000, Cnt = 0x7100, Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000,
         Code = 0x100000, FarA = 0x140000, FarB = 0x141000, FarC = 0x142000, FarD = 0x143000, Data = 0x200000, Slot = 0x201000, Lin = 0x300000;
@@ -196,7 +196,7 @@ internal static class X86LinkCli
     private sealed class Prog { public string Name = ""; public byte[] Img = Array.Empty<byte>(); public uint Hlt; }
 
     private static readonly string[] TestNames = { "remap", "remapjmp", "invlpg", "smc-target", "smc-source", "smc-far", "pgoff", "csbase", "dsbase", "retflip", "ptwrite",
-        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage" };
+        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16" };
 
     /// <summary>
     /// One directed program. Every one has the same frame: a loop of <c>rounds</c> rounds; a round runs an inner loop of
@@ -481,6 +481,34 @@ internal static class X86LinkCli
                 x.XorMemImm(Pt + (Lin >> 12) * 4, FarA ^ FarB);
                 if (rng.Next(2) == 0) x.Invlpg(Lin); else x.ReloadCr3();
                 L2(Lin - 10);
+                break;
+            }
+            case "c16":
+            {   // a far transfer (an interpreter step inside a block) into a 16-BIT code segment (GDT 20: base FarA) whose first
+                // instruction is at the physical address of a hot 32-bit block. The bytes there are two programs: as 32-bit code
+                // "mov eax, 02EB1111h; jmp tail" (tail: add [Acc], 1; jmp [Back]); as 16-bit code "mov ax, 1111h; jmp +2;
+                // jmp 0008:ret". A link that takes the 32-bit block for the 16-bit target runs the wrong one.
+                byte[] d16 = { 0xFF, 0xFF, 0x00, 0x00, 0x14, 0x9B, 0x8F, 0x00 };
+                Array.Copy(d16, 0, m, Gdt + 0x20, 8);
+                uint f = FarA + off;
+                var t = new Asm(m, f);
+                t.B(0xB8, 0x11, 0x11, 0xEB, 0x02);
+                t.B(0xEB, 0x0A);
+                uint retAt = t.At + 2;
+                t.B(0x66, 0xEA).D(0).B(0x08, 0x00);
+                t.B(0x90, 0x90);
+                t.AddMemImm(Acc, 1); t.JmpMem(Back);
+                x.MovMemImm(Inner, (uint)inner);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.MovMemImm(Back, x.At + 10 + 5);
+                x.Jmp(f);
+                x.B(0x01, 0x05).D(Acc);                                                    // add [Acc], eax
+                x.DecMem(Inner); x.Jnz(it);
+                if (rng.Next(2) == 0) x.B(0xEA).D(off).B(0x20, 0x00);                      // jmp 0020:off
+                else { x.B(0x6A, 0x20); x.B(0x68).D(off); x.B(0xCB); }                     // push 20h; push off; retf
+                P32(m, retAt, x.At);
+                x.B(0x01, 0x05).D(Acc);
                 break;
             }
             case "foldout":
