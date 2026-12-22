@@ -527,18 +527,22 @@ public sealed unsafe partial class I386
                     host = (cc & 1) == 0 ? X64Cc.NE : X64Cc.E;
                     return true;
                 }
-                if (cc is 0 or 1 or 10 or 11) return false;
+                if (cc is 0 or 1 or 10 or 11) { if (!ReachCondOn) return false; ReachCondCall(this); return true; }   // W3-S3 (X86_X64CONDS: the shared flags routine)
                 {
                     uint need = (cc >> 1) switch { 1 => CF, 3 => CF | ZF, 6 => SF | OF, _ => ZF | SF | OF };
                     int notSub = A.NewLabel(), done = A.NewLabel();
+                    int slow = ReachCondOn ? A.NewLabel() : -1;   // W3-S3 (X86_X64CONDS: what the two guards below sent to the interpreter goes to the shared flags routine)
                     A.MovRM(4, T2, St(HotState.OfsCcMask)); A.AluRI(X64Alu.And, 4, T2, unchecked((int)need)); A.AluRI(X64Alu.Cmp, 4, T2, unchecked((int)need));
+                    if (slow >= 0) A.Jcc(X64Cc.NE, slow, true); else   // W3-S3
                     GuardJcc(X64Cc.NE, X64Why.Flags);
                     A.AluMI(X64Alu.Cmp, 4, St(HotState.OfsCcOp), (int)Cc.SUB); A.Jcc(X64Cc.NE, notSub, true);
                     A.MovRM(4, T2, St(HotState.OfsCcSrc1)); A.AluRM(X64Alu.Cmp, 4, T2, St(HotState.OfsCcSrc2)); A.Jmp(done, true);   // (sign-extended operands: these eight conditions are the sized ones)
                     A.Bind(notSub);
                     A.MovRM(4, T2, St(HotState.OfsCcOp)); A.AluRI(X64Alu.Sub, 4, T2, (int)Cc.AND); A.AluRI(X64Alu.Cmp, 4, T2, 2);
+                    if (slow >= 0) A.Jcc(X64Cc.A, slow, true); else   // W3-S3
                     GuardJcc(X64Cc.A, X64Why.Flags);
                     A.AluMI(X64Alu.Cmp, 4, St(HotState.OfsCcDst), 0);                                                               // (logic: CF = OF = 0, ZF / SF of the result)
+                    if (slow >= 0) { A.Jmp(done, true); A.Bind(slow); ReachCondCall(this); }   // W3-S3
                     A.Bind(done);
                     return true;
                 }
@@ -572,8 +576,11 @@ public sealed unsafe partial class I386
                 A.MovRM(4, T2, St(HotState.OfsCcDst)); A.AluRM(X64Alu.Cmp, 4, T2, St(HotState.OfsCcSrc2)); A.Jmp(have, true);        // ADD: Dst < Src2
                 A.Bind(notAdd);
                 A.MovRM(4, T2, St(HotState.OfsCcOp)); A.AluRI(X64Alu.Sub, 4, T2, (int)Cc.AND); A.AluRI(X64Alu.Cmp, 4, T2, 2);
+                int slowCF = ReachCondOn ? A.NewLabel() : -1;   // W3-S3 (X86_X64CONDS: the shared flags routine gives the carry)
+                if (slowCF >= 0) A.Jcc(X64Cc.A, slowCF, true); else   // W3-S3
                 GuardJcc(X64Cc.A, X64Why.Flags);
                 A.Clc();                                                                                                              // logic: 0
+                if (slowCF >= 0) { A.Jmp(have, true); A.Bind(slowCF); ReachCondCall(this); }   // W3-S3
                 A.Bind(have);
                 A.AluRR(X64Alu.Sbb, 4, dst, dst); A.Grp3R(3, 4, dst);
             }

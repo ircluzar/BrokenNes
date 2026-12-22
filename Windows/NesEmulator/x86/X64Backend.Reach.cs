@@ -11,8 +11,9 @@
 // 6. X86_X64RESUME=1: after an instruction ran in the interpreter (any reason) the block goes on natively at the next instruction
 //    when everything the IL's out-of-line instruction checks holds (JStill, the specialised segments, the budget, the same page).
 // 7. CALL / RET / PUSH Ev on a live stack segment (lane Flow's FlowStack32 hook).
+// 9. X86_X64CONDS=1: a condition the core's run-time flag test cannot answer comes from one shared native routine (PeekFlags).
 // 8. X86_X64MMX=1: the MMX forms natively (SSE2 twins) instead of the helper.
-// Switches (all default off, all read only with X86_BACKEND=x64): X86_X64FWAIT, X86_X64SEL, X86_X64RESUME, X86_X64FORMS, X86_X64MMX;
+// Switches (all default off, all read only with X86_BACKEND=x64): X86_X64FWAIT, X86_X64SEL, X86_X64RESUME, X86_X64FORMS, X86_X64MMX, X86_X64CONDS;
 // X86_X64REACH=1 turns all of them on. X86_X64REACHMUT=<n>: a planted error (test only, loud).
 
 using System.Runtime.CompilerServices;
@@ -79,7 +80,7 @@ public sealed unsafe partial class I386
             if (!CountOn) return "";
             var sb = new System.Text.StringBuilder();
             sb.AppendLine();
-            sb.Append($"x86 x64 reach (S3): switches liveseg={(LiveSegOn ? 1 : 0)} fwait={(ReachFwaitOn ? 1 : 0)} mmx={(ReachMmxOn ? 1 : 0)} sel={(ReachSelOn ? 1 : 0)} resume={(ReachResumeAny ? 2 : ReachResumeOn ? 1 : 0)} forms={(ReachOn ? 1 : 0)}; decoder-only steps by opcode:");
+            sb.Append($"x86 x64 reach (S3): switches liveseg={(LiveSegOn ? 1 : 0)} fwait={(ReachFwaitOn ? 1 : 0)} conds={(ReachCondOn ? 1 : 0)} mmx={(ReachMmxOn ? 1 : 0)} sel={(ReachSelOn ? 1 : 0)} resume={(ReachResumeAny ? 2 : ReachResumeOn ? 1 : 0)} forms={(ReachOn ? 1 : 0)}; decoder-only steps by opcode:");
             var ops = new List<(long N, string T)>();
             for (int i = 0; i < ReachOps.Length; i++) if (ReachOps[i] > 0) ops.Add((ReachOps[i], $" {ReachOpName(i)}={ReachOps[i]}"));
             foreach (var s in ops.OrderByDescending(x => x.N).Take(60)) sb.Append(s.T);
@@ -102,7 +103,7 @@ public sealed unsafe partial class I386
             sb.Append("; of them Jcc by condition (E0+ = LOOPNZ LOOPZ LOOP JCXZ):");
             for (int i = 64; i < 96; i++) if (ReachFlagSteps[i, 0] + ReachFlagSteps[i, 1] > 0) sb.Append($" {(i < 80 ? ((X64Cc)(i - 64)).ToString() : "E" + (i - 80))}={ReachFlagSteps[i, 0]}/{ReachFlagSteps[i, 1]}");
             sb.Append($"; resume after a step (X86_X64RESUME): tried {ReachResumeTried}, resumed {ReachResumes} (of them at a jump's target {ReachResumeJumps}), not: last-or-not-next {ReachResumeNo[0]} other-NextIp {ReachResumeNo[1]} budget {ReachResumeNo[2]} JStill {ReachResumeNo[3]} code-changed {ReachResumeNo[4]} segments {ReachResumeNo[5]}");
-            sb.Append($"; native sites compiled: fwait/cli {Interlocked.Read(ref ReachSites[0])} movsr {Interlocked.Read(ref ReachSites[1])} push-sreg {Interlocked.Read(ref ReachSites[2])}; decoder-only forms native (X86_X64FORMS): mmx (X86_X64MMX) {Interlocked.Read(ref ReachMmxSites)} (left to the helper {Interlocked.Read(ref ReachMmxSitesNo)}); xchg-mem {ReachFormSites[1]} pop-ev {ReachFormSites[2]} bt-reg {ReachFormSites[3]} bt-imm {ReachFormSites[4]} bsf {ReachFormSites[5]} bsr {ReachFormSites[6]} bswap {ReachFormSites[7]}, not known to the lane {Interlocked.Read(ref ReachFormUnknown)}");
+            sb.Append($"; native sites compiled: flag-routine calls (X86_X64CONDS) {Interlocked.Read(ref ReachCondSites)} fwait/cli {Interlocked.Read(ref ReachSites[0])} movsr {Interlocked.Read(ref ReachSites[1])} push-sreg {Interlocked.Read(ref ReachSites[2])}; decoder-only forms native (X86_X64FORMS): mmx (X86_X64MMX) {Interlocked.Read(ref ReachMmxSites)} (left to the helper {Interlocked.Read(ref ReachMmxSitesNo)}); xchg-mem {ReachFormSites[1]} pop-ev {ReachFormSites[2]} bt-reg {ReachFormSites[3]} bt-imm {ReachFormSites[4]} bsf {ReachFormSites[5]} bsr {ReachFormSites[6]} bswap {ReachFormSites[7]}, not known to the lane {Interlocked.Read(ref ReachFormUnknown)}");
             return sb.ToString();
         }
 
@@ -133,7 +134,7 @@ public sealed unsafe partial class I386
         /// segment test, 7 MOV r, Sreg takes the next segment register, 8 resume without the code-changed test, 11 XCHG r, m stores the
         /// memory value back, 12 POP [esp + d] addresses with the old ESP, 13 BT.. imm: the neighbouring bit, 14 BSF / BSR of zero:
         /// ZF not set, 16 BT.. m, r: the address moves in bytes, 15 a decoder-only form with a memory operand costs one clock unit more, 21 MMX: no CR0.TS test, 22 MMX: the tags
-        /// are not made valid, 23 MMX: the register's exponent word is not set, 24 PADDW adds bytes.</summary>
+        /// are not made valid, 23 MMX: the register's exponent word is not set, 24 PADDW adds bytes, 31 the flags routine: OF after DEC from the wrong value.</summary>
         internal static readonly int ReachMut = ReachMutParse();
         private static int ReachMutParse()
         {
@@ -568,6 +569,111 @@ public sealed unsafe partial class I386
             }
             Interlocked.Increment(ref ReachMmxSites);
             return 1;
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------- flags
+        /// <summary>X86_X64CONDS=1: a condition (Jcc / SETcc / CMOVcc, the carry of ADC / SBB / INC ...) the core's run-time test cannot
+        /// answer (the record is not a SUB / logic operation, the flags are not lazy, or O / NO / P / NP) is computed by one shared
+        /// native routine (the interpreter's PeekFlags: lane R-ALU's proven recipe) instead of sending the instruction to the interpreter.</summary>
+        internal static readonly bool ReachCondOn = ReachSw("X86_X64CONDS");
+        internal static long ReachCondSites;
+        private nint _reachPeek; private readonly object _reachPeekLock = new();
+
+        /// <summary>
+        /// The shared routine (one per runtime, made on first use): host CF PF AF ZF SF OF = the guest's, as the interpreter's
+        /// PeekFlags() gives them (every lazy flag folded in, NOTHING of the record changed). Called with `call`; uses three stack
+        /// slots; every register is as it was on return (RAX, T1 and T2 are saved). Lane R-ALU's PeekFlags + PeekCase + FlagsRegToHost
+        /// (tools/x64rt/recipes/AluRecipes.cs on branch x64-R-ALU 5132e7db, 100 M vectors against the interpreter), unchanged but for
+        /// the register names.
+        /// </summary>
+        private nint ReachPeekStub()
+        {
+            if (_reachPeek != 0) return _reachPeek;
+            lock (_reachPeekLock)
+            {
+                if (_reachPeek != 0) return _reachPeek;
+                var a = new X64Asm();
+                X64R ax = X64R.RAX, f = Ctx.T2, t = Ctx.T1;
+                X64M Mask = St(HotState.OfsCcMask), Flags = St(HotState.OfsFlags), Dst = St(HotState.OfsCcDst), Dst2 = St(HotState.OfsCcDst2), Src1 = St(HotState.OfsCcSrc1),
+                    Src2 = St(HotState.OfsCcSrc2), Op = St(HotState.OfsCcOp);
+                const int cf = (int)CF, pf = (int)PF, af = (int)AF, zf = (int)ZF, sf = (int)SF, of = (int)OF;
+                a.Push(ax); a.Push(t); a.Push(f);
+                int lazy = a.NewLabel(), apply = a.NewLabel(), done = a.NewLabel();
+                a.AluMI(X64Alu.Cmp, 4, Mask, 0); a.Jcc(X64Cc.NE, lazy, true);
+                a.MovRM(4, f, Flags); a.Jmp(done);
+                a.Bind(lazy);
+                a.AluMI(X64Alu.Cmp, 4, Dst, 0); a.Lahf(); a.ShiftRI(X64Sh.Shr, 4, ax, 8); a.AluRI(X64Alu.And, 4, ax, sf | zf | pf);   // SF ZF PF of Dst, at their EFLAGS positions
+                a.MovRM(4, t, Op);
+                void Carry() => a.AluRI(X64Alu.Adc, 4, ax, 0);                                            // bit 0 of eax is 0 here
+                void Bit(X64Cc cc, int sh) { a.SetccR(cc, t); a.MovzxRR(4, t, 1, t); a.ShiftRI(X64Sh.Shl, 4, t, sh); a.AluRR(X64Alu.Or, 4, ax, t); }
+                void AfArith() { a.MovRM(4, t, Src1); a.AluRM(X64Alu.Xor, 4, t, Src2); a.AluRM(X64Alu.Xor, 4, t, Dst); a.AluRI(X64Alu.And, 4, t, af); a.AluRR(X64Alu.Or, 4, ax, t); }
+                void Top() { a.ShiftRI(X64Sh.Shr, 4, t, 20); a.AluRI(X64Alu.And, 4, t, of); a.AluRR(X64Alu.Or, 4, ax, t); }
+                void OfAdd() { a.MovRM(4, t, Src1); a.AluRM(X64Alu.Xor, 4, t, Src2); a.NotR(4, t); a.MovRM(4, f, Dst); a.AluRM(X64Alu.Xor, 4, f, Src2); a.AluRR(X64Alu.And, 4, t, f); Top(); }
+                void OfSub() { a.MovRM(4, t, Src1); a.AluRM(X64Alu.Xor, 4, t, Src2); a.MovRM(4, f, Dst); a.AluRM(X64Alu.Xor, 4, f, Src1); a.AluRR(X64Alu.And, 4, t, f); Top(); }
+                void CfOf()
+                {   // t8 = the lazy carry. CF = it. OF = GetCF(), which is the lazy carry only while Mask has CF (R-ALU's note)
+                    int lz = a.NewLabel();
+                    a.MovzxRR(4, t, 1, t); a.AluRR(X64Alu.Or, 4, ax, t);
+                    a.TestMI(4, Mask, cf); a.Jcc(X64Cc.NE, lz, true); a.MovRM(4, t, Flags); a.AluRI(X64Alu.And, 4, t, 1); a.Bind(lz);
+                    a.ShiftRI(X64Sh.Shl, 4, t, 11); a.AluRR(X64Alu.Or, 4, ax, t);
+                }
+                for (int op = 0; op <= (int)Cc.SHRD; op++)
+                {
+                    int next = a.NewLabel();
+                    a.AluRI(X64Alu.Cmp, 4, t, op); a.Jcc(X64Cc.NE, next);
+                    var o = (Cc)op;
+                    int w = o is Cc.NEG8 or Cc.DEC8 or Cc.INC8 ? 0 : o is Cc.NEG16 or Cc.DEC16 or Cc.INC16 ? 1 : 2;
+                    int sign = w == 0 ? unchecked((int)0xffffff80) : w == 1 ? unchecked((int)0xffff8000) : int.MinValue, top = w == 0 ? 0x7f : w == 1 ? 0x7fff : 0x7fffffff;
+                    switch (o)
+                    {
+                        case Cc.ADD: a.MovRM(4, t, Dst); a.AluRM(X64Alu.Cmp, 4, t, Src2); Carry(); AfArith(); OfAdd(); break;
+                        case Cc.ADC: a.MovRM(4, t, Src2); a.AluRM(X64Alu.Cmp, 4, t, Dst); a.Cmc(); Carry(); AfArith(); OfAdd(); break;
+                        case Cc.SUB: a.MovRM(4, t, Src1); a.AluRM(X64Alu.Cmp, 4, t, Src2); Carry(); AfArith(); OfSub(); break;
+                        case Cc.SBB: a.MovRM(4, t, Src2); a.AluRM(X64Alu.Cmp, 4, t, Src1); a.Cmc(); Carry(); AfArith(); OfSub(); break;
+                        case Cc.NEG8: case Cc.NEG16: case Cc.NEG32:
+                            a.AluMI(X64Alu.Cmp, 4, Dst, 1); a.Cmc(); Carry();
+                            a.TestMI(4, Dst, 0xf); Bit(X64Cc.NE, 4); a.AluMI(X64Alu.Cmp, 4, Dst, sign); Bit(X64Cc.E, 11); break;
+                        case Cc.DEC8: case Cc.DEC16: case Cc.DEC32:
+                            a.MovRM(4, t, Dst); a.AluRI(X64Alu.And, 4, t, 0xf); a.AluRI(X64Alu.Cmp, 4, t, 0xf); Bit(X64Cc.E, 4);
+                            a.AluMI(X64Alu.Cmp, 4, Dst, ReachMut == 31 ? top - 1 : top); Bit(X64Cc.E, 11); break;
+                        case Cc.INC8: case Cc.INC16: case Cc.INC32:
+                            a.TestMI(4, Dst, 0xf); Bit(X64Cc.E, 4); a.AluMI(X64Alu.Cmp, 4, Dst, sign); Bit(X64Cc.E, 11); break;
+                        case Cc.IMUL8: a.MovRM(4, t, Dst); a.MovsxRR(4, f, 1, t); a.AluRR(X64Alu.Cmp, 4, f, t); a.SetccR(X64Cc.NE, t); CfOf(); break;
+                        case Cc.IMUL16: a.MovRM(4, t, Dst); a.MovsxRR(4, f, 2, t); a.AluRR(X64Alu.Cmp, 4, f, t); a.SetccR(X64Cc.NE, t); CfOf(); break;
+                        case Cc.IMUL32: a.MovRM(4, t, Dst); a.ShiftRI(X64Sh.Sar, 4, t, 31); a.AluRM(X64Alu.Cmp, 4, t, Dst2); a.SetccR(X64Cc.NE, t); CfOf(); break;
+                        case Cc.MUL8: a.TestMI(4, Dst, unchecked((int)0xffffff00)); a.SetccR(X64Cc.NE, t); CfOf(); break;
+                        case Cc.MUL16: a.TestMI(4, Dst, unchecked((int)0xffff0000)); a.SetccR(X64Cc.NE, t); CfOf(); break;
+                        case Cc.MUL32: a.AluMI(X64Alu.Cmp, 4, Dst2, 0); a.SetccR(X64Cc.NE, t); CfOf(); break;
+                        case Cc.SAR: a.MovRM(4, t, Dst2); a.AluRI(X64Alu.And, 4, t, 1); a.AluRR(X64Alu.Or, 4, ax, t); break;
+                        case Cc.SHL:
+                            a.MovRM(4, t, Dst2); a.AluRI(X64Alu.And, 4, t, 1); a.AluRR(X64Alu.Or, 4, ax, t);
+                            a.MovRM(4, f, Dst); a.ShiftRI(X64Sh.Shr, 4, f, 31); a.AluRR(X64Alu.Xor, 4, t, f); a.ShiftRI(X64Sh.Shl, 4, t, 11); a.AluRR(X64Alu.Or, 4, ax, t); break;
+                        case Cc.SHR: a.MovRM(4, t, Dst2); a.AluRI(X64Alu.And, 4, t, 1); a.AluRR(X64Alu.Or, 4, ax, t); a.MovRM(4, t, Src1); Top(); break;
+                        case Cc.SHLD: a.MovRM(4, t, Dst2); a.ShiftRI(X64Sh.Shr, 4, t, 31); a.AluRR(X64Alu.Or, 4, ax, t); a.MovRM(4, t, Src1); a.AluRM(X64Alu.Xor, 4, t, Dst); Top(); break;
+                        case Cc.SHRD: a.MovRM(4, t, Dst2); a.AluRI(X64Alu.And, 4, t, 1); a.AluRR(X64Alu.Or, 4, ax, t); a.MovRM(4, t, Src1); a.AluRM(X64Alu.Xor, 4, t, Dst); Top(); break;
+                    }
+                    a.Jmp(apply); a.Bind(next);
+                }
+                // (BSF BSR AND OR XOR: CF = AF = OF = 0)
+                a.Bind(apply);
+                a.MovRM(4, t, Mask); a.AluRR(X64Alu.And, 4, ax, t); a.NotR(4, t); a.MovRM(4, f, Flags); a.AluRR(X64Alu.And, 4, f, t); a.AluRR(X64Alu.Or, 4, f, ax);
+                a.Bind(done);
+                // FlagsRegToHost: al = 7Fh + OF overflows exactly when OF
+                a.MovRR(4, ax, f); a.ShiftRI(X64Sh.Shl, 4, ax, 8); a.BtRI(4, 4, f, 11); a.AluRI(X64Alu.Adc, 1, ax, 0x7f); a.Sahf();
+                a.Pop(f); a.Pop(t); a.Pop(ax);
+                a.Ret();
+                nint at = _rt!.Install(a, out string? why);
+                if (at == 0) throw new InvalidOperationException("x64 reach: the flags routine could not be installed: " + why);
+                _reachPeek = at;
+                return at;
+            }
+        }
+
+        /// <summary>For the core's Cond / LoadCF (hook): emit the call. After it the host flags are the guest's.</summary>
+        internal static void ReachCondCall(Ctx c)
+        {
+            c.A.CallTo(c.Be.ReachPeekStub());
+            Interlocked.Increment(ref ReachCondSites);
         }
 
         // ---------------------------------------------------------------------------------------------------------------- resume
