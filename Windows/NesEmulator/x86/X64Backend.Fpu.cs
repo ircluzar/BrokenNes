@@ -106,6 +106,11 @@ public sealed unsafe partial class I386
             long hr = 0; for (int i = 0; i < 128; i++) hr += FpuHelperRun[i];
             sb.Append($"x86 x64 x87 run: helper calls {hr}, MMX helper calls {MmxHelperRun}; helper calls by form:");
             foreach (var (i, v) in Enumerable.Range(0, 128).Select(i => (i, v: FpuHelperRun[i])).Where(x => x.v > 0).OrderByDescending(x => x.v).Take(24)) sb.Append($" {FpuFormName(i)}={v}");
+            if (_fpuLastPin != null && _fpuLastPin.TryGetTarget(out var lp) && lp.Obj.IsAllocated)
+            {
+                nint now = *(nint*)lp.Slot;
+                sb.Append($"; the CPU object of the last pins: {(now == 0 ? "collected" : now == lp.ObjAt0 ? "where it was when they were made" : "MOVED since they were made (native x87 followed it through the handle slot)")}");
+            }
             if (CountOn)
             {
                 long nr = 0; for (int i = 0; i < 128; i++) nr += FpuNativeRun[i];
@@ -131,7 +136,7 @@ public sealed unsafe partial class I386
         private sealed class FpuPin
         {
             public GCHandle Obj, Fm, Fe, Fd, FdM, FdE, Sel;
-            public nint Slot, FmAt, SelAt;
+            public nint Slot, FmAt, SelAt, ObjAt0;   // (ObjAt0: where the object was when the pins were made: the report says if it moved)
             public int DFe, DFd, DFdM, DFdE;
             public string? Why;
             ~FpuPin()
@@ -141,6 +146,7 @@ public sealed unsafe partial class I386
             }
         }
         private static readonly ConditionalWeakTable<I386, FpuPin> _fpuPins = new();
+        private static WeakReference<FpuPin>? _fpuLastPin;
         /// <summary>Field offsets inside an I386 object (from the object's address = what a handle slot holds); 0 = not measured yet.</summary>
         private static int _oEmpty, _oTop, _oTagValid, _oFcw, _oFsw, _oFip, _oFcs, _oFdp, _oFds, _oFop, _oCr0;
         private static string? _fpuOfsWhy;
@@ -191,6 +197,7 @@ public sealed unsafe partial class I386
             p.Slot = GCHandle.ToIntPtr(p.Obj);
             bool slotOk = false;
             for (int t = 0; t < 16 && !slotOk; t++) { nint b = ObjAddr(cpu); slotOk = *(nint*)p.Slot == b && ObjAddr(cpu) == b; }
+            p.ObjAt0 = *(nint*)p.Slot;
             if (!slotOk) { p.Why = "a GC handle's slot does not hold the object's address on this runtime"; return p; }
             p.Fm = GCHandle.Alloc(cpu._fm, GCHandleType.Pinned); p.Fe = GCHandle.Alloc(cpu._fe, GCHandleType.Pinned);
             p.Fd = GCHandle.Alloc(cpu._fd, GCHandleType.Pinned); p.FdM = GCHandle.Alloc(cpu._fdM, GCHandleType.Pinned);
@@ -201,6 +208,7 @@ public sealed unsafe partial class I386
             const long lim = 0x7fff0000;
             if (Math.Abs(dFe) > lim || Math.Abs(dFd) > lim || Math.Abs(dFdM) > lim || Math.Abs(dFdE) > lim) { p.Why = "the x87 arrays are more than 2 GB apart"; return p; }
             p.DFe = (int)dFe; p.DFd = (int)dFd; p.DFdM = (int)dFdM; p.DFdE = (int)dFdE;
+            _fpuLastPin = new WeakReference<FpuPin>(p);
             return p;
         }
 
