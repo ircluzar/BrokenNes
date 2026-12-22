@@ -15,6 +15,12 @@
 //                (the slow tail stays interpreted: on the IL backend a cold compiled run costs about as much as interpreting it,
 //                see reports/L11.md). X86_JA_EPOCHS=0 turns the early rule off (window only).
 //
+// Measured 2026-12-21 (reports/L11.md, EMERALD, IL backend, N=10 interleaved, 2000 frames): the early rule cuts interpreted steps
+// by 54-57% (StarCraft 81.8M -> 37.7M, AoE 138.1M -> 59.6M) but is SLOWER, StarCraft +15%, AoE +23% ms/frame: regions compiled early
+// are built from less-seen code and take the hot paths over from the well-shaped late regions (ns per retired instruction 8.6 -> 10.0
+// and 9.0 -> 12.1), and the block byte checks' slow path runs 4-5x more often. The window rule (512) is neutral (-0.1 / -0.3%).
+// So: default OFF, kept for the coverage milestones (MC1 / M3) to try again on a backend with cheaper block entry.
+//
 // Exactness: only WHEN a region is asked for changes, never what compiled code does (the same class as X86_JITHOT / X86_JITHOTPG /
 // X86_JITBACKP). Off: JitAdapt is a static readonly false, the .NET JIT folds the hook away and JitTry's old expression runs
 // untouched: nothing here is allocated or called. Deterministic with X86_JITSYNC (guest instruction counts only, nothing pending).
