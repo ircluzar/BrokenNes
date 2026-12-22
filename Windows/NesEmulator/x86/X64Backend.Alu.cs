@@ -402,6 +402,7 @@ public sealed unsafe partial class I386
         {
             var e = c.E;
             if (e.Mod == 3) return c.Interp();
+            if (!e.O16 && e.Reg != e.Base && e.Reg != e.Index && !c.Denied("lea-direct")) { c.Ea(Ctx.G(e.Reg)); return true; }   // straight into the register (it is not one of the address's own)
             c.Ea(Ctx.T0);
             c.StoreG(e.O16 ? 16 : 32, e.Reg, Ctx.T0);
             return true;
@@ -409,15 +410,74 @@ public sealed unsafe partial class I386
 
         /// <summary>
         /// ADD / OR / AND / SUB / XOR / CMP / TEST in every operand form (E,G / G,E / eAX,imm / E,imm), 8 / 16 / 32 bits, registers and
-        /// memory. The interpreter's Alu(op, bits, a, b): ADD / SUB / CMP store CcSrc1 = Sext(a), CcSrc2 = Sext(b), CcDst = Sext(result),
-        /// CcOp, CcMask = ALL; the logic operations store CcDst, CcOp and CcMask = LOGIC only. CMP / TEST then fold a taken JZ / JNZ.
-        /// ADC / SBB need the carry (c.LoadCF) and the interpreter's ADC-or-ADD record: not in this example -> interpreted.
+        /// memory; ADC / SBB go to EmitAdcSbb. The interpreter's Alu(op, bits, a, b): ADD / SUB / CMP store CcSrc1 = Sext(a), CcSrc2 =
+        /// Sext(b), CcDst = Sext(result), CcOp, CcMask = ALL; the logic operations store CcDst, CcOp and CcMask = LOGIC only. CMP / TEST
+        /// then fold a taken JZ / JNZ.
+        /// THE DIRECT FORM (default): the host operation, sized, on the guest's own host register (no temporaries for registers and
+        /// immediates), the record's operand fields stored from the operands before it and CcDst from the result after it. A memory
+        /// destination goes through T0 (load, operate, store back after the guards). Forms with AH / CH / DH / BH as a register operand
+        /// take EmitAluGeneral (lane core's worked example: everything through T0 / T1), as does X86_X64DENY=alu-direct.
         /// </summary>
         private static bool EmitAlu(Ctx c)
         {
             var e = c.E; var a = c.A; int bits = e.Bits, sz = bits / 8;
             int op = e.Kind switch { DK_GRP1 => e.Reg, DK_TESTEG or DK_G3TEST => 8, _ => e.Op };   // 8 = TEST (AND without the result)
             if (op is 2 or 3) return EmitAdcSbb(c, op);
+            bool mem = e.Kind != DK_ALUAI && c.Mem;
+            bool imm = e.Kind is DK_ALUAI or DK_GRP1 or DK_G3TEST;
+            bool destE = e.Kind is DK_ALUEG or DK_GRP1 or DK_TESTEG or DK_G3TEST;                   // the first operand is E
+            bool hiA = sz == 1 && (destE ? !mem && e.Rm >= 4 : e.Kind == DK_ALUGE && e.Reg >= 4);
+            bool hiB = sz == 1 && !imm && (destE ? e.Reg >= 4 : !mem && e.Rm >= 4);
+            if (hiA || hiB && !(destE && mem) || c.Denied("alu-direct")) return EmitAluGeneral(c, op);
+            uint ic = bits == 8 ? (uint)(sbyte)e.Imm : bits == 16 ? (uint)(short)e.Imm : e.Imm;     // Sext(bits, imm)
+            bool arith = op is 0 or 5 or 7, keep = op < 7;
+            X64Alu hop = op switch { 0 => X64Alu.Add, 1 => X64Alu.Or, 5 or 7 => X64Alu.Sub, 6 => X64Alu.Xor, _ => X64Alu.And };
+            if (AMut("alu") && op == 0) hop = X64Alu.Sub;
+            Cc cc = op switch { 0 => Cc.ADD, 1 => Cc.OR, 5 or 7 => Cc.SUB, 6 => Cc.XOR, _ => Cc.AND };
+            uint mask = arith ? ALL : LOGIC;
+            if (destE && mem)
+            {   // E is memory: the guards, load, the record's operands, operate, CcDst, store back (CMP / TEST: no store)
+                if (!c.MemOperand(sz, keep, out var m)) return c.Interp(c.MemWhy);
+                X64R s = default;
+                if (!imm) { if (hiB) { c.LoadG(8, Ctx.T1, e.Reg); s = Ctx.T1; } else s = Ctx.G(e.Reg); }
+                if (sz == 4) a.MovRM(4, Ctx.T0, m); else a.MovzxRM(4, Ctx.T0, sz, m);
+                if (arith) { c.FlagSrc1(bits, Ctx.T0); if (imm) c.FlagSrc2(ic); else c.FlagSrc2(bits, s); }
+                if (imm) a.AluRI(hop, 4, Ctx.T0, unchecked((int)e.Imm)); else a.AluRR(hop, 4, Ctx.T0, s);   // (32-bit: only the low `bits` of the result are used)
+                c.FlagDst(bits, Ctx.T0); c.FlagOp(cc, mask, bits);
+                if (keep) a.MovMR(sz, m, Ctx.T0); else c.Fold();
+                return true;
+            }
+            {   // the first operand is a register
+                X64R d = e.Kind == DK_ALUGE ? Ctx.G(e.Reg) : e.Kind == DK_ALUAI ? X64R.RAX : Ctx.G(e.Rm);
+                X64R s = default; X64M ms = default; bool fromMem = false;
+                if (mem)
+                {   // (only ALU G, E here)
+                    if (!c.MemOperand(sz, false, out ms)) return c.Interp(c.MemWhy);
+                    if (arith) { if (sz == 4) a.MovRM(4, Ctx.T0, ms); else a.MovzxRM(4, Ctx.T0, sz, ms); s = Ctx.T0; }   // (its value is the record's CcSrc2)
+                    else fromMem = true;
+                }
+                else if (!imm) s = e.Kind == DK_ALUGE ? Ctx.G(e.Rm) : Ctx.G(e.Reg);
+                if (arith) { c.FlagSrc1(bits, d); if (imm) c.FlagSrc2(ic); else c.FlagSrc2(bits, s); }
+                if (keep)
+                {
+                    if (imm) a.AluRI(hop, sz, d, unchecked((int)e.Imm)); else if (fromMem) a.AluRM(hop, sz, d, ms); else a.AluRR(hop, sz, d, s);
+                    c.FlagDst(bits, d); c.FlagOp(cc, mask, bits);
+                }
+                else
+                {   // CMP / TEST: the result only in T1
+                    a.MovRR(4, Ctx.T1, d);
+                    if (imm) a.AluRI(hop, 4, Ctx.T1, unchecked((int)e.Imm)); else a.AluRR(hop, 4, Ctx.T1, s);
+                    c.FlagDst(bits, Ctx.T1); c.FlagOp(cc, mask, bits);
+                    c.Fold();
+                }
+                return true;
+            }
+        }
+
+        /// <summary>The general form of EmitAlu (lane core's worked example): operands through T0 / T1, any register (AH..BH too).</summary>
+        private static bool EmitAluGeneral(Ctx c, int op)
+        {
+            var e = c.E; var a = c.A; int bits = e.Bits, sz = bits / 8;
             bool mem = e.Kind != DK_ALUAI && c.Mem;
             bool toE = e.Kind is DK_ALUEG or DK_GRP1 && op < 7;                                     // the result goes to E
             X64M m = default;
