@@ -271,7 +271,7 @@ public sealed unsafe partial class I386
             public JitRegion R = null!;
             public SegSpec? Spec;
             public int Slot;
-            public byte[]? S1Rem; public int[]? S1Pre, S1Head;   // W3-S1 (X86_X64RUNS: per entry, the native instructions left in its run / lane Flow's chain entry)
+            public byte[]? S1Rem; public int[]? S1Pre, S1Head; public BlockInfo? S1Twin;   // W3-S1 (X86_X64RUNS: per entry, the native instructions left in its run / lane Flow's chain entry)
             public DEntry Ins(int k) => R.Ins[k];
             public uint Pa(int k) => R.Pas[k];
             /// <summary>After a helper that may have written guest memory: is this block's code unchanged? (as the IL's JCodeSame)</summary>
@@ -803,6 +803,7 @@ public sealed unsafe partial class I386
                 int* tab = (int*)at;
                 for (int k = 0; k < n; k++) bi.Entry[k] = tab[1 + k];
                 int slot = SlotFor(bi);
+                if (S1TwinOn && FlowChain == 0) bi.S1Twin = S1MakeTwin(cpu, r, bi);   // W3-S1
                 code = new JitBlockCode { Backend = JitBackendKind.X64, Native = at, Handle = slot, Size = size - (4 + 4 * n + 15 & ~15), NativeInstrs = c.Native, OutOfLineInstrs = c.OutOfLine };
                 Interlocked.Increment(ref Compiles);
                 return true;
@@ -822,6 +823,7 @@ public sealed unsafe partial class I386
             BlockInfo? bi;
             lock (_slotLock) { bi = (uint)slot < (uint)_blocks.Length ? _blocks[slot] : null; if (bi == null || bi.Native != code.Native) return; _blocks[slot] = null; _freeSlots.Push(slot); }
             _rt.Free(code.Native, bi.Bytes); Released++;
+            if (bi.S1Twin != null) _rt.Free(bi.S1Twin.Native, bi.S1Twin.Bytes);   // W3-S1
         }
 
         // ================================================================================================================ Run
@@ -863,7 +865,7 @@ public sealed unsafe partial class I386
             long cyc0 = cpu.Cycle; int st0 = cpu._steps;
             *(uint*)(h + XIpD) = ipd; *(long*)(h + XCycle) = cyc0; *(int*)(h + XSteps) = st0;
             if (RunsOn && bi.S1Rem != null)   // W3-S1: the head's work for this entry (K = Cycle + steps in the XCycle slot), or the budget tail
-            { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) return S1Tail(cpu, bi, entry, cpu.Ip, cyc0, st0, true); *(long*)(h + XCycle) = cyc0 + st0 - bi.S1Pre![entry]; *(int*)(h + XSteps) = st0 - rem; }
+            { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) { if (bi.S1Twin == null) return S1Tail(cpu, bi, entry, cpu.Ip, cyc0, st0, true); S1TwinRuns++; bi = bi.S1Twin; } else { *(long*)(h + XCycle) = cyc0 + st0 - bi.S1Pre![entry]; *(int*)(h + XSteps) = st0 - rem; } }
             *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
             nint at = bi.Native + bi.Entry[entry];
             var rt = _rt!;
@@ -874,7 +876,7 @@ public sealed unsafe partial class I386
             {
                 int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
                 if (FlowChain != 0) bi = FlowChainExit(cpu, h, bi, ref ipd);   // lane Flow: the block this exit came from (a chain may have changed it)
-                if (RunsOn) *(long*)(h + XCycle) -= *(int*)(h + XSteps);   // W3-S1: K -> Cycle
+                if (RunsOn && (bi.S1Rem != null || S1Mut == 9)) *(long*)(h + XCycle) -= *(int*)(h + XSteps);   // W3-S1: K -> Cycle (a twin keeps the plain clock)
                 switch (rc)
                 {
                     case XC_LEAVE:
@@ -888,7 +890,12 @@ public sealed unsafe partial class I386
                     case XC_STEP:
                     {
                         int k = (int)(rec.Arg1 & 0xffff), w = (int)(rec.Arg1 >> 16) & 0xff;
-                        if (w == (int)X64Why.Budget) return S1Tail(cpu, bi, k, ipd + (uint)rec.Arg0, *(long*)(h + XCycle), *(int*)(h + XSteps), false);   // W3-S1
+                        if (w == (int)X64Why.Budget)   // W3-S1: the budget ends inside the run that starts at k: the twin from k on, or the interpreter
+                        {
+                            if (bi.S1Twin == null) return S1Tail(cpu, bi, k, ipd + (uint)rec.Arg0, *(long*)(h + XCycle), *(int*)(h + XSteps), false);
+                            S1TwinHeads++; bi = bi.S1Twin; at = bi.Native + bi.Entry[k];
+                            continue;
+                        }
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
                         long cyc = *(long*)(h + XCycle); int st = *(int*)(h + XSteps);
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
@@ -909,7 +916,7 @@ public sealed unsafe partial class I386
                             cpu.Ip = ipd + bi.IpRel[k]; cpu.NextIp = ipd + bi.NextRel[k]; cpu.Cycle = cyc; cpu._steps = st + 1;
                             return OK;
                         }
-                        *(long*)(h + XCycle) = RunsOn ? cyc + st : cyc /* W3-S1 */; *(int*)(h + XSteps) = st;
+                        *(long*)(h + XCycle) = RunsOn && bi.S1Rem != null ? cyc + st : cyc /* W3-S1 */; *(int*)(h + XSteps) = st;
                         *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
                         if (FlowChain != 0) FlowChainResume(cpu, h);   // lane Flow: the helper may have written code lines
                         at = (nint)rec.Arg0;

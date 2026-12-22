@@ -45,9 +45,9 @@ public sealed unsafe partial class I386
             if (s is not ("1" or "2")) { Console.Error.WriteLine($"x86 x64 backend: X86_X64RUNS=\"{s}\" not understood (IGNORED: off)"); return 0; }
             return s[0] - '0';
         }
-        /// <summary>X86_X64S1MUT=1..7 (TEST ONLY, default 0): one PLANTED DEFECT in this lane's code: 1 the head enters with exactly N steps
+        /// <summary>X86_X64S1MUT=1..8 (TEST ONLY, default 0): one PLANTED DEFECT in this lane's code: 1 the head enters with exactly N steps
         /// (jl), 2 a taken edge puts back one step too few, 3 a restart stub puts nothing back, 4 the extra clock of a run is dropped at a
-        /// taken edge, 5 the spin skip leaves one step, 6 the dispatcher enters with exactly the steps the rest of the run needs, 7 an entry in the middle of a run keeps the extra clock of the instructions before it.</summary>
+        /// taken edge, 5 the spin skip leaves one step, 6 the dispatcher enters with exactly the steps the rest of the run needs, 7 an entry in the middle of a run keeps the extra clock of the instructions before it, 8 (superruns) a run falls into a join without a head although nothing was taken for it, 9 (twins) the dispatcher reads a twin's clock as K.</summary>
         internal static readonly int S1Mut = S1ParseMut();
         private static int S1ParseMut()
         {
@@ -60,8 +60,46 @@ public sealed unsafe partial class I386
         /// costs; pad = 19 bytes of NOP per instruction instead (what the bytes alone cost). Results stay exact. Only without X86_X64RUNS.</summary>
         internal static readonly int S1Probe = Environment.GetEnvironmentVariable("X86_X64S1PROBE") switch { "dbl" => 1, "pad" => 2, _ => 0 };
 
+        /// <summary>X86_X64RUNX=&lt;bits&gt; (default 0; only with X86_X64RUNS): 1 = SUPERRUNS: a run that falls through into the next one
+        /// (a join) takes that run's instructions at its own head too, so the fall-through path has no budget code at the join (the
+        /// join's head, for the jumps that reach it, is in the cold part); a chain of such runs starts within S1SuperCap instructions.
+        /// 2 = with X86_X64RUNS=2 a taken edge BACKWARDS (a loop) stays in line (the jump over it is the not-taken path's).</summary>
+        internal static readonly int S1X = RunsOn && int.TryParse(Environment.GetEnvironmentVariable("X86_X64RUNX"), out int rx) ? rx & 3 : 0;
+        internal static readonly bool S1Super = (S1X & 1) != 0, S1BackIn = (S1X & 2) != 0;
+        /// <summary>X86_X64TWIN=1 (default 0; only with X86_X64RUNS, and not with lane Flow's X86_X64CHAIN): every region is compiled a
+        /// second time as the core compiles it without this lane (clock and budget per instruction: the TWIN, never hot). Where the budget
+        /// ends inside a run (the dispatcher's entry test, a head's `short` stub) the twin runs to the exact end of the batch; without it
+        /// those instructions go through the interpreter one by one (the budget tails).</summary>
+        internal static readonly bool S1TwinOn = RunsOn && Environment.GetEnvironmentVariable("X86_X64TWIN") == "1";
+        internal static long S1Twins, S1TwinBytes, S1TwinNone, S1TwinRuns, S1TwinHeads;
+        /// <summary>HOOK (Compile, after the block has its slot): the twin of region r, or null (counted; the tails then go to the interpreter).</summary>
+        private BlockInfo? S1MakeTwin(I386 cpu, JitRegion r, BlockInfo main)
+        {
+            try
+            {
+                int n = r.Count;
+                var c = new Ctx(this, cpu, r, _rt!) { Careful = true };
+                c.EmitRegion();
+                nint at = _rt!.Install(c.A, out _);
+                if (at == 0) { Interlocked.Increment(ref S1TwinNone); X64Rt.Count("s1-twin-not-installed"); return null; }
+                var tw = new BlockInfo { R = r, Spec = main.Spec, Entry = new int[n], IpRel = main.IpRel, NextRel = main.NextRel, Cost = c.Cost, Bytes = c.A.Length, Native = at, Slot = main.Slot };
+                int* tab = (int*)at;
+                for (int k = 0; k < n; k++) tw.Entry[k] = tab[1 + k];
+                Interlocked.Increment(ref S1Twins); Interlocked.Add(ref S1TwinBytes, c.A.Length);
+                return tw;
+            }
+            catch (Exception e)
+            {
+                Interlocked.Increment(ref S1TwinNone); X64Rt.Count("s1-twin-compile-error");
+                if (Interlocked.Read(ref S1TwinNone) <= 4) Console.Error.WriteLine($"x86 x64 S1: the twin of region {r.Start:X8} threw {e.GetType().Name}: {e.Message}");
+                return null;
+            }
+        }
         /// <summary>The longest run (the fused edge's immediate must fit 8 bits: N - i - 1 - N').</summary>
-        private const int S1Cap = 100;
+        private const int S1Cap = 100, S1SuperCap = 24;
+        /// <summary>X86_X64COUNT: [0] heads run in line, [1] heads run in the cold part (a jump through B[k]), [2] fused in-region edges,
+        /// [3] falls into a join without a head (superruns), [4] clock adds at a fall-through run end, [5] edges out of the region.</summary>
+        internal static readonly long* S1Dyn = (long*)NativeMemory.AllocZeroed(8 * sizeof(long));
 
         // ---- counters (per process; compile time: Interlocked; run time: the CPU thread)
         internal static long S1Regions, S1Instrs, S1HotBytes, S1ColdBytes, S1RunsMade, S1RunInstrs, S1Heads, S1EdgesCold;
@@ -79,8 +117,10 @@ public sealed unsafe partial class I386
                 long runs = Interlocked.Read(ref S1RunsMade), ri = Interlocked.Read(ref S1RunInstrs);
                 long bud = 0; for (int k = 0; k < 256; k++) bud += RunInterp[k, (int)X64Why.Budget];
                 sb.AppendLine();
-                sb.Append($"x86 x64 runs (X86_X64RUNS={S1Level}): {runs} runs of {ri} native instructions ({(runs == 0 ? 0 : (double)ri / runs):F2} per run), {Interlocked.Read(ref S1Heads)} with a head, {Interlocked.Read(ref S1EdgesCold)} taken edges out of line; budget tails: {S1Tails} entries given to the interpreter by the dispatcher, {bud - S1Tails} by a head inside native code (both are in 'interpreter steps' above as Budget){(S1TailAll ? $"; X86_X64TAIL=1: {S1TailMore} more steps interpreted in those calls (not in 'interpreter steps')" : "")}");
+                sb.Append($"x86 x64 runs (X86_X64RUNS={S1Level}, X86_X64RUNX={S1X}): {runs} runs of {ri} native instructions ({(runs == 0 ? 0 : (double)ri / runs):F2} per run), {Interlocked.Read(ref S1Heads)} with a head, {Interlocked.Read(ref S1EdgesCold)} taken edges out of line; budget tails: {S1Tails} entries given to the interpreter by the dispatcher, {bud - S1Tails} by a head inside native code (both are in 'interpreter steps' above as Budget){(S1TailAll ? $"; X86_X64TAIL=1: {S1TailMore} more steps interpreted in those calls (not in 'interpreter steps')" : "")}");
             }
+            if (S1TwinOn) { sb.AppendLine(); sb.Append($"x86 x64 twins (X86_X64TWIN=1): {Interlocked.Read(ref S1Twins)} compiled, {Interlocked.Read(ref S1TwinBytes)} bytes (not in the hot / cold figures), {Interlocked.Read(ref S1TwinNone)} NOT made (their tails go to the interpreter); entered {S1TwinRuns} times by the dispatcher at a block's entry, {S1TwinHeads} times from a head inside native code"); }
+            if (RunsOn && CountOn) { sb.AppendLine(); sb.Append($"x86 x64 runs at run time (X86_X64COUNT): heads run in line {S1Dyn[0]}, in the cold part {S1Dyn[1]}, fused edges inside the region {S1Dyn[2]}, falls into a join without a head {S1Dyn[3]}, clock adds at a fall-through run end {S1Dyn[4]}, edges out of the region {S1Dyn[5]}"); }
             if (S1Probe != 0) { sb.AppendLine(); sb.Append($"*** x86 x64 X86_X64S1PROBE={(S1Probe == 1 ? "dbl" : "pad")}: a CEILING TEST is active (extra code per instruction): timings are not the product's ***"); }
             return sb.ToString();
         }
@@ -112,8 +152,13 @@ public sealed unsafe partial class I386
         internal sealed partial class Ctx
         {
             // ---- per region
-            private int[] _rOf = null!, _rN = null!, _bodyL = null!, _shortL = null!;
-            private bool[] _rHead = null!;
+            /// <summary>This compile is the region's twin: the core's own code, as if X86_X64RUNS were off.</summary>
+            internal bool Careful;
+            /// <summary>(hides the back end's switch: every hook of this lane in the emitter asks this one)</summary>
+            private bool RunsOn => S1Level >= 1 && !Careful;
+            private int[] _rOf = null!, _rN = null!, _rX = null!, _bodyL = null!, _shortL = null!, _fallExt = null!;
+            private bool[] _rHead = null!, _coldHead = null!;
+            private int _chain0;
             private int _rs = -1, _hotEnd;
             /// <summary>This instruction: a path completes it natively / it called a helper / it fell into the next one through the core's edge.</summary>
             private bool _commitK, _brk, _fellEdge;
@@ -136,6 +181,7 @@ public sealed unsafe partial class I386
             /// <summary>The extra clock of instructions from..to of one run.</summary>
             private long S1Sum(int from, int to) { long e = 0; for (int m = from; m <= to; m++) e += S1Extra(m); return e; }
             private void S1Clock(long e) { if (e != 0) A.AluMI(X64Alu.Add, 8, St(XCycle), checked((int)e)); }
+            private void S1CountDyn(int i) { if (CountOn) { A.MovRI64(T2, (long)(S1Dyn + i)); A.IncM(8, new X64M(T2)); } }
             private void S1Count(int k)
             {
                 if (!CountOn) return;
@@ -167,24 +213,47 @@ public sealed unsafe partial class I386
             {
                 if (k == 0)
                 {
-                    _rOf = new int[N]; _rN = new int[N]; _bodyL = new int[N]; _shortL = new int[N]; _rHead = new bool[N];
-                    for (int i = 0; i < N; i++) { _bodyL[i] = A.NewLabel(); _shortL[i] = A.NewLabel(); }   // (made before any Mark: a Rewind keeps them)
+                    _rOf = new int[N]; _rN = new int[N]; _rX = new int[N]; _bodyL = new int[N]; _shortL = new int[N]; _rHead = new bool[N]; _coldHead = new bool[N]; _fallExt = new int[N];
+                    for (int i = 0; i < N; i++) { _bodyL[i] = A.NewLabel(); _shortL[i] = A.NewLabel(); _fallExt[i] = -1; }   // (made before any Mark: a Rewind keeps them)
                 }
                 bool cont = _rs >= 0 && fell && !Join[k] && k - _rs < S1Cap && !_brk;
                 if (!cont)
                 {
+                    bool viaFall = _rs >= 0 && fell && _fellEdge;   // (the core's fall-through edge: native, nothing in between)
                     if (_rs >= 0)
                     {
                         int prs = _rs;
                         S1Close(k - 1);
-                        if (fell && _fellEdge) S1Clock(S1Sum(prs, k - 1));   // (only the fall-through path comes through here: the run's extra clock)
+                        if (viaFall) { long e = S1Sum(prs, k - 1); if (e != 0) { S1CountDyn(4); S1Clock(e); } }   // (only the fall-through path comes through here: the run's extra clock)
+                        if (S1Super && viaFall && k - _chain0 < S1SuperCap && S1Mut != 8) _fallExt[prs] = k;   // (the run before took this run's steps too)
+                        else if (S1Super && viaFall && k - _chain0 < S1SuperCap) _fallExt[prs] = -2;                // (planted defect 8: no head, and nothing taken)
                     }
-                    A.Bind(B[k]);
-                    if (fell || Join[k])
+                    bool ext = _rs >= 0 && _fallExt[_rs] != -1;
+                    if (!S1Super)
                     {
+                        A.Bind(B[k]);
+                        if (fell || Join[k])
+                        {
+                            S1CountDyn(0);
+                            S1Fix(FxHead, k, 0, -1);
+                            A.Jcc(S1Mut == 1 ? X64Cc.L : X64Cc.LE, _shortL[k]);   // (L: planted defect 1)
+                            _rHead[k] = true; Interlocked.Increment(ref S1Heads);
+                        }
+                    }
+                    else if (fell && !ext)
+                    {   // control falls in with only "one step left" known (after a helper, or the chain is long enough): a head in line
+                        A.Bind(B[k]);
+                        S1CountDyn(0);
                         S1Fix(FxHead, k, 0, -1);
-                        A.Jcc(S1Mut == 1 ? X64Cc.L : X64Cc.LE, _shortL[k]);   // (L: planted defect 1)
+                        A.Jcc(S1Mut == 1 ? X64Cc.L : X64Cc.LE, _shortL[k]);
                         _rHead[k] = true; Interlocked.Increment(ref S1Heads);
+                        _chain0 = k;
+                    }
+                    else
+                    {   // nothing falls in that needs a test: the head (for the jumps to B[k]) goes to the cold part
+                        if (ext) S1CountDyn(3);
+                        if (Join[k]) { _coldHead[k] = true; _rHead[k] = true; Interlocked.Increment(ref S1Heads); } else A.Bind(B[k]);
+                        if (!ext) _chain0 = k;
                     }
                     A.Bind(_bodyL[k]);
                     _rs = k;
@@ -236,11 +305,13 @@ public sealed unsafe partial class I386
                 S1Clock(S1Mut == 4 ? 0 : S1Sum(_rOf[k], k));   // (0: planted defect 4)
                 if (Index.TryGetValue(target, out int j) && (target >> 12) == (R.Pas[k] >> 12) && D[j] == D[k] && Join[j] && (_rHead[j] || j > _cur))
                 {
+                    S1CountDyn(2);
                     S1Fix(FxAddF, k, 1, j);
                     A.Jcc(X64Cc.LE, _shortL[j]);
                     A.Jmp(_bodyL[j]);
                     return;
                 }
+                S1CountDyn(5);
                 S1Fix(FxAdd, k, 1, -1);
                 S1LeaveExit(k, target + D[k]);
             }
@@ -250,7 +321,7 @@ public sealed unsafe partial class I386
             /// <summary>HOOK (Branch), X86_X64RUNS=2: the taken side in the cold part (the not-taken path is one jcc). False: not done.</summary>
             internal bool S1Branch(X64Cc taken, uint targetPa)
             {
-                if (!S1ColdOn) return false;
+                if (!S1ColdOn || S1BackIn && targetPa <= Pa) return false;
                 int stub = A.NewLabel(), k = K;
                 A.Jcc(taken, stub);
                 _commitK = true; Interlocked.Increment(ref S1EdgesCold);
@@ -292,7 +363,10 @@ public sealed unsafe partial class I386
             internal void S1HotEnd()
             {
                 _hotEnd = A.Length;
-                if (RunsOn && _rs >= 0) S1Close(N - 1);
+                if (!RunsOn || _rs < 0) return;
+                S1Close(N - 1);
+                for (int k = N - 1; k >= 0; k--)
+                    if (_rOf[k] == k) _rX[k] = _rN[k] + (_fallExt[k] >= 0 ? _rX[_fallExt[k]] : 0);   // (a superrun's head takes the runs it falls into as well)
             }
             /// <summary>HOOK (EmitRegion, each cold stub of the core after its label): a restart stub of instruction k puts back the
             /// steps of the instructions from k on and adds the run's extra clock before k. (An entry stub is the dispatcher's: nothing.)</summary>
@@ -302,7 +376,7 @@ public sealed unsafe partial class I386
                 if (!_restartLabels.Contains(label)) return;
                 int rs = _rOf[k];
                 S1Clock(S1Sum(rs, k - 1));
-                int v = _rN[rs] - (k - rs);
+                int v = _rX[rs] - (k - rs);
                 if (v < 0) throw new InvalidOperationException("x64 S1: a restart stub after the run's native end");
                 if (v != 0 && S1Mut != 3) A.AluMI(X64Alu.Add, 4, St(XSteps), v);   // (nothing: planted defect 3)
             }
@@ -316,8 +390,15 @@ public sealed unsafe partial class I386
                 for (int k = 0; k < N; k++)
                     if (_rHead[k])
                     {
+                        if (_coldHead[k])
+                        {   // the head for the jumps through B[k] (lane Flow's return sites, after a helper): at least one step is left there
+                            A.Bind(B[k]);
+                            S1CountDyn(1);
+                            if (_rX[k] != 0) { A.AluMI(X64Alu.Sub, 4, St(XSteps), _rX[k]); A.Jcc(S1Mut == 1 ? X64Cc.L : X64Cc.LE, _shortL[k]); }
+                            A.Jmp(_bodyL[k]);
+                        }
                         A.Bind(_shortL[k]);
-                        if (_rN[k] != 0) A.AluMI(X64Alu.Add, 4, St(XSteps), _rN[k]);
+                        if (_rX[k] != 0) A.AluMI(X64Alu.Add, 4, St(XSteps), _rX[k]);
                         S1StepExit(k, X64Why.Budget);
                     }
                 for (int i = 0; i < _def.Count; i++) _def[i]();   // (a stub may not add another)
@@ -343,7 +424,7 @@ public sealed unsafe partial class I386
                 foreach (var f in _fx)
                 {
                     int rs = _rOf[f.K];
-                    int v = f.Kind == FxHead ? _rN[f.K] : _rN[rs] - (f.K - rs) - f.Plus - (f.Tgt >= 0 ? _rN[f.Tgt] : 0);
+                    int v = f.Kind == FxHead ? _rX[f.K] : _rX[rs] - (f.K - rs) - f.Plus - (f.Tgt >= 0 ? _rX[f.Tgt] : 0);
                     if (f.Kind != FxHead && f.Tgt < 0 && v < 0) throw new InvalidOperationException("x64 S1: an exit after the run's native end");
                     if (f.Kind != FxHead && f.Tgt < 0 && v > 0 && S1Mut == 2) v--;   // (planted defect 2)
                     if (v < -128 || v > 127) throw new InvalidOperationException("x64 S1: a budget immediate out of 8 bits");
@@ -353,7 +434,7 @@ public sealed unsafe partial class I386
                 }
             }
             /// <summary>The native instructions of k's run from k on (what the dispatcher takes from the budget for an entry at k).</summary>
-            private int S1RemOf(int k) { if (EntryStub[k]) return 0; int rs = _rOf[k]; return Math.Max(0, _rN[rs] - (k - rs)); }
+            private int S1RemOf(int k) { if (EntryStub[k]) return 0; int rs = _rOf[k]; return Math.Max(0, _rX[rs] - (k - rs)); }
 
             /// <summary>The extra clock of k's run before k: the exits add the run's extra clock from its START, so an entry at k (the
             /// dispatcher's, a chain's) takes this off first.</summary>
@@ -363,6 +444,7 @@ public sealed unsafe partial class I386
             /// work); the statistics of the region.</summary>
             internal void S1Entries()
             {
+                if (Careful) return;
                 Interlocked.Increment(ref S1Regions); Interlocked.Add(ref S1Instrs, N);
                 Interlocked.Add(ref S1HotBytes, _hotEnd - (4 + 4 * N + 15 & ~15)); Interlocked.Add(ref S1ColdBytes, A.Length - _hotEnd);
                 if (!RunsOn) return;
