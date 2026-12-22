@@ -65,17 +65,23 @@ public sealed partial class I386
 
     /// <summary>What X86_BACKEND asked for, as given (null: unset).</summary>
     private static readonly string? BackendEnv = Environment.GetEnvironmentVariable("X86_BACKEND");
+    // (These two come BEFORE BackendX64On: static initialisers run in text order and BackendPick reads them. L2 close review, 2026-12-21:
+    // BackendStat stood after it, so X86_BACKENDSTAT=1 without X86_BACKEND printed nothing.)
+    /// <summary>X86_X64STUB=1: the seam test (see the file header).</summary>
+    private static readonly bool X64Stub = Environment.GetEnvironmentVariable("X86_X64STUB") == "1";
+    /// <summary>X86_BACKENDSTAT=1: print the counters at process end also when X86_BACKEND is unset (any run that sets X86_BACKEND prints them:
+    /// a harness that asked for a backend can confirm which one ran; tools/x86bench reads the `x86 backend: asked` line).</summary>
+    private static readonly bool BackendStat = Environment.GetEnvironmentVariable("X86_BACKENDSTAT") == "1";
     /// <summary>X86_BACKEND=x64: regions go to the native backend first. Anything but il / x64 is said LOUDLY, counted, and runs il.</summary>
     private static readonly bool BackendX64On = BackendPick();
     /// <summary>The backend this process asks for: "il" or "x64".</summary>
     public static string BackendName => BackendX64On ? "x64" : "il";
     /// <summary>X86_BACKEND held something that is neither il nor x64 (1) or not (0).</summary>
     public static int BackendBadEnv;
-    /// <summary>X86_X64STUB=1: the seam test (see the file header).</summary>
-    private static readonly bool X64Stub = Environment.GetEnvironmentVariable("X86_X64STUB") == "1";
-    /// <summary>X86_BACKENDSTAT=1: print the counters at process end also when X86_BACKEND is unset (any run that sets X86_BACKEND prints them:
-    /// a harness that asked for a backend can confirm which one ran; tools/x86bench reads the `x86 backend: asked` line).</summary>
-    private static readonly bool BackendStat = Environment.GetEnvironmentVariable("X86_BACKENDSTAT") == "1";
+    /// <summary>X86_BACKEND=x64 was asked in a process whose block compiler is off (1): nothing can be compiled, said LOUDLY, counted.</summary>
+    public static int BackendNoCompiler;
+    /// <summary>X86_X64STUB=1 was set without X86_BACKEND=x64 (1): ignored, said LOUDLY, counted.</summary>
+    public static int BackendStubIgnored;
 
     private static bool BackendPick()
     {
@@ -86,7 +92,20 @@ public sealed partial class I386
             BackendBadEnv = 1;
             Console.Error.WriteLine($"x86 backend: *** X86_BACKEND=\"{BackendEnv}\" is not il or x64 *** this run uses the il backend (counted: bad-env 1)");
         }
-        if (BackendEnv != null || BackendStat) AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(BackendSummary()); } catch (Exception) { } };
+        // (the same test as JitOn in I386.Jit.cs, which may not be initialised yet when this runs)
+        if (x64 && !(RuntimeFeature.IsDynamicCodeCompiled && Environment.GetEnvironmentVariable("X86_NOJIT") == null))
+        {
+            BackendNoCompiler = 1;
+            Console.Error.WriteLine("x86 backend: *** X86_BACKEND=x64 but the block compiler is OFF in this process (X86_NOJIT is set, or the runtime cannot compile dynamic code) *** nothing is compiled, every instruction is interpreted; this run is NOT an x64 run (counted: no-compiler 1)");
+        }
+        if (X64Stub && !x64)
+        {
+            BackendStubIgnored = 1;
+            Console.Error.WriteLine("x86 backend: *** X86_X64STUB=1 is IGNORED *** it needs X86_BACKEND=x64; this run uses the il backend and is not a seam test (counted: stub-ignored 1)");
+        }
+        if (x64 && Environment.GetEnvironmentVariable("X86_JITCACHE") is { Length: > 0 })
+            Console.Error.WriteLine("x86 backend: *** X86_BACKEND=x64 with X86_JITCACHE *** a cache hit is a stored IL block that is installed WITHOUT passing the seam (I386.Jit.cs JitBuild), a miss is declined (Shape) and compiled by il: no region of this run can be native. The hits are counted at process end.");
+        if (BackendEnv != null || BackendStat || BackendStubIgnored != 0) AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(BackendSummary()); } catch (Exception) { } };
         return x64;
     }
 
@@ -125,6 +144,13 @@ public sealed partial class I386
     // ---- counters (per process; JitBackendStats holds the per-reason / per-form ones) ----
     /// <summary>Guest instructions in the regions each backend compiled, and in the regions x64 declined (which IL compiled).</summary>
     public static long BackendInstrsIl, BackendInstrsX64, BackendInstrsFellBack;
+    /// <summary>Of BackendInstrsX64: instructions the native code really does / instructions whose native code only leaves to the interpreter or
+    /// a helper (JitBlockCode.NativeInstrs / OutOfLineInstrs). The second one is a fallback inside a native region: it is reported, never hidden
+    /// in the x64 share (L2 close review).</summary>
+    public static long BackendInstrsX64Native, BackendInstrsX64OutOfLine;
+    /// <summary>Regions whose IL compile threw (JitBuild's catch then leaves the address to the interpreter, as it did before the seam, where
+    /// only the M8RAM kind was reported): counted here so that "fell back to il" never hides an interpreted region (L2 close review).</summary>
+    public static long BackendIlThrew;
     /// <summary>Native blocks entered (X86_BACKEND=x64), blocks given back to the arena, blocks made by the seam-test stub.</summary>
     public static long X64BlockRuns, X64BlocksReleased, X64StubBlocks;
 
@@ -170,7 +196,9 @@ public sealed partial class I386
         IJitBackend be = BackendIl;
         for (;;)
         {
-            be.Compile(this, r, out var blk, out _, out _, out _);   // (IlBackend never declines; an exception is JitBuild's to catch, as before)
+            JitBlockCode blk;
+            try { be.Compile(this, r, out blk, out _, out _, out _); }   // (IlBackend never declines; an exception is JitBuild's to catch, as before: counted, passed on)
+            catch (Exception) { Interlocked.Increment(ref BackendIlThrew); throw; }
             int n = r.Count, max = be.SizeMax;
             if (max == 0 || blk.Size <= max || n <= 8 || r.ExtraCost != null)
             {
@@ -211,6 +239,7 @@ public sealed partial class I386
             {
                 JitBackendStats.CountCompiled(JitBackendKind.X64, blk.Size);
                 Interlocked.Add(ref BackendInstrsX64, n);
+                Interlocked.Add(ref BackendInstrsX64Native, blk.NativeInstrs); Interlocked.Add(ref BackendInstrsX64OutOfLine, blk.OutOfLineInstrs);
                 code.Native = true;
                 return new NativeBlock(be, in blk).Run;
             }
@@ -266,7 +295,22 @@ public sealed partial class I386
             sb.Append($"; FELL BACK to il: {Interlocked.Read(ref JitBackendStats.Fallbacks[(int)JitFallback.Il])} regions ({fb} instructions), to interp: {Interlocked.Read(ref JitBackendStats.Fallbacks[(int)JitFallback.Interp])}");
             sb.Append($"; native block runs {X64BlockRuns}, released {X64BlocksReleased}{(X64Stub ? $"; X86_X64STUB=1 seam test: {Interlocked.Read(ref X64StubBlocks)} stub blocks, guest code interpreted" : "")}");
         }
+        if (BackendStubIgnored != 0) sb.Append("; X86_X64STUB=1 was IGNORED (needs X86_BACKEND=x64): stub-ignored 1");
         sb.AppendLine();
+        if (BackendX64On)
+        {
+            // (own lines, after the first one: tools/x86bench reads that one and its wording is a contract)
+            long nat = Interlocked.Read(ref BackendInstrsX64Native), ool = Interlocked.Read(ref BackendInstrsX64OutOfLine);
+            sb.AppendLine($"x86 backend x64 instructions: {nat} native, {ool} out of line (their native code only leaves to the interpreter or a helper: {(x64I == 0 ? 0 : 100.0 * ool / x64I):F2}% of the x64 instructions); really native share of all compiled instructions {(ilI + x64I == 0 ? 0 : 100.0 * nat / (ilI + x64I)):F2}%{(nat + ool != x64I ? $" *** COUNT MISMATCH: native + out of line is not {x64I} ***" : "")}");
+            if (BackendNoCompiler != 0) sb.AppendLine("x86 backend: *** NOT an x64 run *** X86_BACKEND=x64 was asked but the block compiler is off in this process: every instruction was interpreted (no-compiler 1)");
+            else if (_x64 is X64Backend b0 && !b0.Available) sb.AppendLine($"x86 backend: *** NOT an x64 run *** the native x64 runtime is not available ({b0.WhyUnavailable}): every region ran on il or the interpreter");
+            else if (x64R == 0) sb.AppendLine($"x86 backend: *** NOT an x64 run *** X86_BACKEND=x64 was asked but no region was compiled by x64 ({(ilR == 0 ? "no region was compiled at all: interpreter only" : $"all {ilR} regions fell back to il")})");
+            else if (nat == 0) sb.AppendLine($"x86 backend: *** NOT an x64 run *** {x64R} regions have native entries but none of their instructions is native{(X64Stub ? " (X86_X64STUB=1 seam test)" : "")}: the interpreter ran the guest code");
+        }
+        long threw = Interlocked.Read(ref BackendIlThrew);
+        if (threw != 0) sb.AppendLine($"x86 backend: *** {threw} region(s) could not be compiled by il (Emit threw) *** their code stays on the INTERPRETER (JitBuild marks the address failed){(BackendX64On ? "; under x64 they are inside the 'FELL BACK to il' count above although il did not compile them" : "")}");
+        if (BackendX64On && JcOn)
+            sb.AppendLine($"x86 backend: *** X86_JITCACHE *** {JcHitsReady + JcHitsCold} cache hits (ready {JcHitsReady}, cold {JcHitsCold}) were installed as stored IL blocks WITHOUT passing the seam: they are il regions that are in no count above");
         sb.AppendLine(JitBackendStats.Summary());
         if (BackendX64On)
         {
