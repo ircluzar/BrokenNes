@@ -172,7 +172,7 @@ public sealed partial class I386
             }
             if (en.Pending && JitHotQ) en.Visits++;   // (X86_JITHOTQ: the queue compiles the most-run waiting region first)
             if (en.Failed || en.Pending) { if (JtWhyOn) _jtWhy = en.Failed ? 2 : 3; return JIT_DECLINE; }
-            if (++en.Visits >= (JitHotPg > 0 && _jitPgCode != null && (paddr >> 12) < (uint)_jitPgCode.Length && _jitPgCode[paddr >> 12] ? Math.Min(JitHotPg, _jitHotNow) : _jitHotNow)) { if (JtWhyOn) _jtWhy = 4; JitCompile(ref en); }
+            if (JitAdapt ? JaHot(ref en, paddr, ji) /* COV-L11 hook (I386.JitAdapt.cs) */ : ++en.Visits >= (JitHotPg > 0 && _jitPgCode != null && (paddr >> 12) < (uint)_jitPgCode.Length && _jitPgCode[paddr >> 12] ? Math.Min(JitHotPg, _jitHotNow) : _jitHotNow)) { if (JtWhyOn) _jtWhy = 4; JitCompile(ref en); }
             else { if (JtWhyOn) _jtWhy = 5; _seqArm = true; }
             return JIT_DECLINE;
         }

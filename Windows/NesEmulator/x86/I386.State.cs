@@ -46,6 +46,7 @@ public sealed partial class I386
         if (!_legacy) LoadModelState(r);
         _h.MemEpoch++; _gwGen++;
         TlbClear();
+        if (JitAdapt) JaStateLoaded();   // COV-L11 hook (I386.JitAdapt.cs)
         _ifLaddr = ulong.MaxValue; _ifPaddr = 0; _ifLim = true;
     }
 }
