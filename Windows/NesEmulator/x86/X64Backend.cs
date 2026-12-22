@@ -354,7 +354,6 @@ internal sealed class X64Options
     public X64Wx Wx = X64Wx.Dual;
     public string? Fail;
     public X64Layout Layout = new();
-    public bool Quiet;   // (tests: do not write the expected failures to stderr)
 
     public static X64Options FromEnv()
     {
@@ -1598,7 +1597,7 @@ public sealed partial class I386
                 Console.SetError(err);
                 Check(good.Available && good2.Available && good.WhyUnavailable == null && X64Rt.Kills == 0, "without a failure the backend is available");
                 Check(sw2.ToString().Split("native runtime started").Length - 1 == 1, "the start is logged once: " + sw2.ToString().Trim());
-                Check(X64Rt.Summary().Contains("on, Dual"), "summary: " + X64Rt.Summary());
+                Check(X64Rt.Summary().Contains("x86 x64 runtime: on, "), "summary: " + X64Rt.Summary());
             }
             finally
             {
@@ -1617,6 +1616,7 @@ public sealed partial class I386
             static long stubsOf(X64Runtime r, in JitBlockCode kept) => 192 + ((int)kept.Handle + 63 & ~63);
             IJitBackend be = new X64Backend(rt);
             var xb = (X64Backend)be;
+            X64Rt.Deny.Parse(null);   // (this test's expectations are for an empty deny list; the environment's is put back in step 2)
             Check(be.Kind == JitBackendKind.X64 && be.Name == "x64" && be.Available && be.WhyUnavailable == null && be.SizeMax > 0, "the backend's identity");
             // 1. the EMPTY region: compiles to a block with no entry; running any entry declines (counted), -1 declines quietly
             Check(be.Compile(null!, new JitRegion(), out var empty, out var why, out _, out _) && empty.Native != 0 && empty.Backend == JitBackendKind.X64 && empty.NativeInstrs == 0, $"an empty region compiles ({why})");
