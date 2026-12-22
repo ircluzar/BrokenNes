@@ -86,10 +86,13 @@ public sealed unsafe partial class I386
 
     /// <summary>Lane S4-link: this CPU's link state (X64Backend.LinkCpu), made at the first use.</summary>
     private object? _linkCpu;
+    /// <summary>Lane S4-link, `exit`: this CPU's own run number (one per Run call; the process-wide RunEntries is shared by every CPU and is not
+    /// incremented under a lock, so two CPUs on two threads could have given a later run an earlier run's number: review REV-S4 2.3).</summary>
+    private long _linkRun;
 
     private sealed unsafe partial class X64Backend
     {
-        internal static long[] LinkStatsNow() => new[] { RunEntries, RunLeaves, RunSteps, RunHelpers, FlowCnt[6], FlowCnt[7], FlowChainPublished, LinkN[LnStepFall], LinkN[LnRunSame] + LinkN[LnRunCross] + LinkN[LnStepRun] };
+        internal static long[] LinkStatsNow() { long nat = 0; if (CountOn) for (int k = 0; k < 512; k++) nat += NativeDone[k]; return new[] { RunEntries, RunLeaves, RunSteps, RunHelpers, FlowCnt[6], FlowCnt[7], FlowChainPublished, LinkN[LnStepFall], LinkN[LnRunSame] + LinkN[LnRunCross] + LinkN[LnStepRun], nat, LinkN[LnStepPage], LinkN[LnRunTagSet], LinkN[LnAnyNew] }; }
 
         internal string LinkStubBenchRun(int n)
         {
@@ -131,6 +134,11 @@ public sealed unsafe partial class I386
             /// <summary>The planted mutants as constants (a string compare per test would cost more than the test).</summary>
             internal static readonly bool MRunBud = Mut == "run-bud", MRunGen = Mut == "run-gen", MRunKey = Mut == "run-key", MRunSpec = Mut == "run-spec", MRunTag = Mut == "run-tag", MStepBud = Mut == "step-bud", MStepCode = Mut == "step-code", MStepMode = Mut == "step-mode", MStepPage = Mut == "step-page", MStepSpec = Mut == "step-spec";
             internal static readonly bool MRunRegen = Mut == "run-regen", MExitStale = Mut == "exit-stale";
+            /// <summary>Planted DEFECTS that are not test removals (from review REV-S4, which found lines no lane tool protected): after a step
+            /// XTlbR / XGwGen / the stack mask / the chain table under a CS limit / the budget are left as they were, the table lookup
+            /// does not set the current block, `exit` ignores the run number.</summary>
+            internal static readonly bool MStepTlbr = Mut == "step-tlbr", MStepGwGen = Mut == "step-gwgen", MStepSpm = Mut == "step-spm", MStepXChain = Mut == "step-xchain", MStepCnt = Mut == "step-cnt", MRunJitCur = Mut == "run-jitcur", MExitRun = Mut == "exit-run";
+            internal static readonly string[] MutNames = { "run-bud", "run-gen", "run-key", "run-spec", "run-tag", "run-regen", "run-jitcur", "step-bud", "step-code", "step-mode", "step-page", "step-spec", "step-tlbr", "step-gwgen", "step-spm", "step-xchain", "step-cnt", "exit-stale", "exit-run", "fall-page", "any-stale", "any-val" };
             internal static readonly bool Step = Has("step");
             internal static readonly bool Run = NeedChain("run");
             internal static readonly bool Tag = Run && Has("tag");
@@ -145,7 +153,8 @@ public sealed unsafe partial class I386
             {
                 if (Env.Length == 0 && Mut.Length == 0) return false;
                 Console.Error.WriteLine($"x86 x64 backend: X86_X64LINK=\"{Env}\": lane S4-link: step {(Step ? "ON" : "off")}, run {(Run ? "ON" : "off")}, regen {(Regen ? "ON" : "off")}, anyspec {(AnySpec ? "ON" : "off")}, fall {(Fall ? "ON" : "off")}, tag {(Tag ? "ON" : "off")}, exit {(Exit ? "ON" : "off")} (X86_X64CHAIN={FlowChain})");
-                if (Mut.Length > 0) Console.Error.WriteLine($"x86 x64 backend: X86_X64LINKMUT=\"{Mut}\": lane S4-link's test \"{Mut}\" is REMOVED ON PURPOSE in this process (a planted mutant)");
+                if (Mut.Length > 0 && Array.IndexOf(MutNames, Mut) < 0) Console.Error.WriteLine($"x86 x64 backend: X86_X64LINKMUT=\"{Mut}\" is NOT a planted mutant of lane S4-link (known: {string.Join(" ", MutNames)}): NOTHING is changed in this process");
+                else if (Mut.Length > 0) Console.Error.WriteLine($"x86 x64 backend: X86_X64LINKMUT=\"{Mut}\": lane S4-link's test \"{Mut}\" is REMOVED ON PURPOSE in this process (a planted mutant)");
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(LinkSummary()); } catch (Exception) { } };
                 return true;
             }
@@ -172,7 +181,7 @@ public sealed unsafe partial class I386
             /// SpMask were these: the IL prologue's memo key (JSegLoad) plus SpMask.</summary>
             public ulong OkMask; public uint SegGen = 0xffffffffu, Mode = 0xffffffffu, Spm;
             public SegSpec? LastSpec; public int LastId;
-            /// <summary>`exit`: the table entry the last exit of run number CurRun (RunEntries) came from, and its block.</summary>
+            /// <summary>`exit`: the table entry the last exit of run number CurRun (the CPU's own _linkRun) came from, and its block.</summary>
             public nint CurP; public long CurRun; public BlockInfo? CurBi;
             /// <summary>`anyspec`: the number (already shifted by 40) of the segment values of now, what it was computed from
             /// (SegGen, PE / VM, the stack mask), and a direct-mapped cache of value sets (26 values each) with their numbers.</summary>
@@ -323,10 +332,10 @@ public sealed unsafe partial class I386
             if (!(fresh && LinkCfg.AnySpec) && !LinkCfg.MRunSpec && !LinkSpecOk(cpu, lc, b2.Spec, id2 < 0 ? id2 = LinkSpecId(lc, b2.Spec) : id2)) { LinkN[afterStep ? LnStepSpec : LnRunSpec]++; return false; }
             if (!fresh && !LinkCfg.MRunGen) { *(ulong*)(e + 8) = stamp; LinkN[LnRunRegen]++; }
             if (CountOn && !afterStep && bi != null && !ReferenceEquals(bi.Spec, b2.Spec) && LinkSpecId(lc, bi.Spec) != LinkSpecId(lc, b2.Spec)) LinkN[LnRunDiffSpec]++;
-            bi = b2; cpu._jitCur = fc.Codes[idx];
+            bi = b2; if (!LinkCfg.MRunJitCur) cpu._jitCur = fc.Codes[idx];
             ipd = nextIp - *(uint*)(e + 24); *(uint*)(h + XIpD) = ipd;
             *(nint*)(h + XBlk) = (nint)e; fc.LastP = (nint)e;                             // (lane Flow's FlowChainExit: "the block the last exit came from")
-            lc.CurP = (nint)e; lc.CurRun = RunEntries; lc.CurBi = b2;                      // (`exit`: the same answer, remembered)
+            lc.CurP = (nint)e; lc.CurRun = cpu._linkRun; lc.CurBi = b2;                      // (`exit`: the same answer, remembered)
             if (cross) { cpu._ifLaddr = la & ~4095ul; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; }   // (as FlowChainExitSlow: what Peek8 does on a TLB hit)
             cpu._seqArm = false;                                                           // (as JitTry before it runs a block)
             at = *(nint*)(e + 16);
@@ -336,7 +345,7 @@ public sealed unsafe partial class I386
 
         /// <summary>DISPATCHER HOOK (Run, right after every Enter returns, X86_X64LINK=exit; in place of lane Flow's FlowChainExit, same
         /// result): the block the exit came from. XBlk = the table entry of the last chain taken in this run (0: none). Table
-        /// entries are rewritten only by FlowChainEnter, at the start of a run, so inside one run (RunEntries) the same entry is
+        /// entries are rewritten only by FlowChainEnter, at the start of a run, so inside one run (the CPU's _linkRun) the same entry is
         /// the same block and the CPU's current block and fetch page were set when it was first seen.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static BlockInfo LinkExit(I386 cpu, byte* h, BlockInfo bi, ref uint ipd)
@@ -345,7 +354,7 @@ public sealed unsafe partial class I386
             if (p == 0) return bi;
             ipd = *(uint*)(h + XIpD);
             var lc = LinkOf(cpu);
-            if ((p == lc.CurP || LinkCfg.MExitStale && lc.CurBi != null) && lc.CurRun == RunEntries) { LinkN[LnExitFast]++; return lc.CurBi!; }
+            if ((p == lc.CurP || LinkCfg.MExitStale && lc.CurBi != null) && (lc.CurRun == cpu._linkRun || LinkCfg.MExitRun && lc.CurBi != null)) { LinkN[LnExitFast]++; return lc.CurBi!; }
             return LinkExitSlow(cpu, h, p, lc, ipd);
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -363,7 +372,7 @@ public sealed unsafe partial class I386
                 ulong lpage = la & ~4095ul;
                 if (cpu._ifLaddr != lpage) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
             }
-            lc.CurP = p; lc.CurRun = RunEntries;
+            lc.CurP = p; lc.CurRun = cpu._linkRun;
             return lc.CurBi = fc.Infos[idx]!;
         }
 
@@ -395,30 +404,30 @@ public sealed unsafe partial class I386
                 bool page = ((ulong)la ^ cpu._ifLaddr) < 4096 - 16 && !cpu.LimNear(next) && !cpu.LimPage(next, la) && (cpu._ifXaddr ^ la) == bi.R.Pas[k + 1];
                 if (!page && !LinkCfg.MStepPage) { LinkN[LnStepPage]++; return false; }
                 if (!LinkCfg.MStepCode && !(cpu._jitCur!.GwGen == cpu._gwGen && GwGenOn) && !cpu.JCodeSame()) { LinkN[LnStepCode]++; return false; }   // (JitSame's first test, inline)
-                cpu._c16 = false; cpu._spm = cpu.SpMask;                                   // (as Step1 at its start, and JStill)
+                cpu._c16 = false; if (!LinkCfg.MStepSpm) cpu._spm = cpu.SpMask;           // (as Step1 at its start, and JStill)
                 if (!LinkCfg.MStepSpec && !LinkSpecOk(cpu, lc, bi.Spec, LinkSpecId(lc, bi.Spec))) { LinkN[LnStepSpec]++; return false; }
                 at = bi.Native + bi.Entry[k + 1];
                 cpu._seqArm = false;
                 LinkN[LnStepFall]++;
                 go = true;
             }
-            else if (LinkCfg.Run && cpu.SegLimit[SEG_CS] == 0xffffffffu)
+            else if (LinkCfg.Run && (cpu.SegLimit[SEG_CS] == 0xffffffffu || LinkCfg.MStepXChain))
             {   // elsewhere: lane Flow's table (the fetch page and the code-write generation are tested there, on the live state)
                 var fc = lc.Fc ?? LinkFc(lc, h);
                 if (fc == null) { LinkN[LnStepElse]++; return false; }
-                cpu._c16 = false; cpu._spm = cpu.SpMask;
+                cpu._c16 = false; if (!LinkCfg.MStepSpm) cpu._spm = cpu.SpMask;
                 if (!LinkFind(cpu, h, lc, fc, ref bi0, ref ipd, next, ref at, true)) { LinkN[LnStepElse]++; return false; }
                 go = true;
             }
             if (!go) { LinkN[LnStepElse]++; return false; }
             // the X-record for the re-entry, as Run writes it before an entry / after a helper
-            *(long*)(h + XCycle) = cpu.Cycle; *(int*)(h + XSteps) = st;
-            *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
+            *(long*)(h + XCycle) = cpu.Cycle; *(int*)(h + XSteps) = LinkCfg.MStepCnt ? st + 1 : st;
+            if (!LinkCfg.MStepTlbr) *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
             if (FlowChain != 0)
             {   // lane Flow's run state: the generation of now; chains only under a 4 GB CS limit (the step may have changed CS)
-                *(ulong*)(h + XGwGen) = LinkStamp(cpu);
+                if (!LinkCfg.MStepGwGen) *(ulong*)(h + XGwGen) = LinkStamp(cpu);
                 var fc = lc.Fc ?? LinkFc(lc, h);
-                *(nint*)(h + XChain) = fc != null && cpu.SegLimit[SEG_CS] == 0xffffffffu ? (nint)fc.Tab : 0;
+                *(nint*)(h + XChain) = fc != null && (cpu.SegLimit[SEG_CS] == 0xffffffffu || LinkCfg.MStepXChain) ? (nint)fc.Tab : 0;
             }
             return true;
         }

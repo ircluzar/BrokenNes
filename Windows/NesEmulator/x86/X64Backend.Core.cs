@@ -850,7 +850,7 @@ public sealed unsafe partial class I386
             nint at = bi.Native + bi.Entry[entry];
             var rt = _rt!;
             X64ExitRec rec = default;
-            RunEntries++;
+            RunEntries++; if (LinkCfg.Exit) cpu._linkRun++;   // W3-S4-link (X86_X64LINK=exit: the CPU's own run number)
             if (FlowChain != 0) FlowChainEnter(cpu, bi, entry, h, at);   // lane Flow (X86_X64CHAIN): publish this entry, start the run's chain state
             for (;;)
             {
