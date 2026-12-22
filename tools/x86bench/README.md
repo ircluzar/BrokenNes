@@ -115,6 +115,96 @@ Exit codes:
 
 Options for every run: `--no-lock` (the caller already holds a slot), `--timeout SECONDS`, `--env NAME=V`, `--arg=X`.
 
+## Fleet A/B: N interleaved rounds with a noise band (x64 megasprint, lane L8)
+
+`fleet-ab` runs several arms on one fleet PC, one process at a time. It generalises the m8g scripts
+(`C:\BrokenNes-work\x86ceiling\m8g\ab.ps1` + `rab.py`, later `r9d\ab.ps1` + `sum.ps1`). The code is `fleetab.py`; the PC side is
+`fleet_ab.ps1`, sent with a `spec.json` at each start.
+
+```
+python -I C:/BrokenNes-work/cog/lease.py claim DIAMOND timed --who me --climb x64sprint --hours 2      # first: the PC's lease
+python -I tools/x86bench/x86bench.py fleet-ab DIAMOND myab --arms "base|r9land" "new|mybin" "x64|mybin||x64" --reps 10 --frames 2000
+python -I tools/x86bench/x86bench.py fleet-poll DIAMOND myab        # exit 0 = all done, 2 = still running, 1 = ended early
+python -I tools/x86bench/x86bench.py fleet-sum DIAMOND myab --expect sc98=bc92d925bf/82ac75aaf4 --expect aoe=25e5088e17/d38c89e60e
+python -I tools/x86bench/x86bench.py stats C:\BrokenNes-work\x86bench\runs\fleet_DIAMOND_myab         # the table again, no fleet needed
+```
+
+- **Arm** = `tag|bin|K=V;K=V|backend`. `bin` is a folder under `C:\brokennes\x86\bin` on the PC, or a full path to a folder or exe.
+  The env list and the back end are optional. The first arm is the reference.
+- **`--arm` (back end)**: `il` sets `X86_BACKEND=il`, `x64` sets `X86_BACKEND=x64`, `interp` sets `X86_NOJIT=1`, `default` sets nothing.
+  The runner removes these variables from the inherited environment first, so a run only has what its arm names.
+  `run` and `ab` take `--arm` too; `ab` also takes `--arm-a` / `--arm-b` (one build, two back ends).
+- **The back end is checked, never trusted.** `X86_BACKEND` arrives with lane L2; a build without it ignores the variable and runs
+  IL, with the same hashes. So every run is made with `--jitstat`, and `fleet-sum` / `stats` / `run` / `ab` read each run's own output
+  (`NAME.txt`, `run.log`):
+
+  | Arm | Confirmed when the output has |
+  |---|---|
+  | `interp` | `jit: compiled 0 reused 0` |
+  | `il` | lane L2's `x86 backend: asked il; regions il N x64 0` with N over 0 (the arm sets `X86_BACKENDSTAT=1` to get that line) |
+  | `x64` | `x86 backend: asked x64` with x64 regions and native block runs over 0, no `KILL SWITCH` line, no `X86_X64STUB` seam test |
+  | `default` | nothing to confirm (the build's own default; its line is shown when there is one) |
+
+  An arm that names a back end and is **not confirmed** (no such line: a build before L2) or **wrong** (the line says something else,
+  e.g. asked x64 and every region fell back to il) is listed under "problems", its timing is left out, its hashes are said to prove
+  nothing about that back end, and the exit code is 3. For a confirmed x64 arm the header gives the x64 share of compiled instructions
+  and the regions that fell back to il / to the interpreter, per run (min..max). An arm whose env list sets `X86_BACKEND` or
+  `X86_NOJIT` itself is checked the same way. On a build before L2 use `default` for the IL arm.
+  Known on 2026-12-21: lane L2's build a83c53b3 prints no line for il even with `X86_BACKENDSTAT=1` (in I386.Backend.cs the
+  `BackendStat` field is initialised after `BackendX64On = BackendPick()` reads it), so an `il` arm stays "not confirmed" until L2
+  moves that line; its x64 arm compiles 0 native regions, which this check reports as wrong.
+- **Games** (`--games sc98,aoe`): the kit layout `C:\brokennes\x86\data`. `sc98` = st_sbingame2.bin and `aoe` = st_a23.bin (the M0 states);
+  `sc98lfb` / `aoelfb` = the sc_lfb_ingame / aoe_lfb_rmpm states of rounds 5-9.
+- **Order**: round r runs every arm once, the arm order rotated by r; each arm runs every game.
+- **Per run** it keeps `NAME.fl` (framelog) and `NAME.txt` (output). The wav is hashed (MD5, 10 digits) and deleted unless `--keep-wav`.
+  `results.tsv` has one line per run: rc, the emulator/build processes seen before the run, CPU load, wav hash, start time, wall
+  seconds, the emulator's CPU seconds, and the CPU seconds the rest of the PC used meanwhile (GetSystemTimes minus the emulator).
+  A restarted job skips the runs that already have a `.done` file.
+- **A timed run must be alone.** `fleet-ab` refuses to start when the PC runs a BrokenNes / dotnet / MSBuild / VBCSCompiler process
+  (a finished build leaves VBCSCompiler for 10 minutes), or has under 6 GB free. A run that saw another such process is listed under
+  "problems" and its timing is left out. So is a **disturbed** run: one where the rest of the PC used more than 0.5 core on average
+  (`--max-other`; an idle DIAMOND shows 0.06-0.20, a Defender scan or a build 1 or more). `--untimed` is for exactness-only runs on a
+  shared PC. Do not poll or fetch while a timed job runs: wait for about 30 s per 2000-frame run, then `fleet-poll` once.
+- The tool does not claim the lease: claim `timed` (or `shared` with `--untimed`) before, release after.
+
+`fleet-sum` fetches the framelogs into `C:\BrokenNes-work\x86bench\runs\fleet_<PC>_<name>` (or `--out`) and prints, per game:
+
+| Column | Meaning |
+|---|---|
+| N | usable rounds of that arm |
+| median ms | the median over the rounds of each run's **warm median** (host ms per guest frame, frames 100+; `--warm`) |
+| RT % | 16.667 / ms (the fleet reports' real-time figure) |
+| min, max | the fastest and slowest round |
+| spread % | (max - min) / median |
+| band +-% | **noise band** = half the spread. A difference smaller than this cannot be told from round-to-round noise by medians alone |
+| MAD % | median absolute deviation of the rounds |
+| mean-ms med | the same median taken over each run's warm mean (this one sees spikes) |
+| pic/wav | MD5 (10 digits) of the run's frame hashes joined / of its wav; all rounds of an arm must agree |
+
+Under the table, each other arm against the first one: the **paired per-round delta** (arm / reference - 1 in the same round), its
+median, range and a 95% bootstrap interval of the median (fixed seed), and whether the median is inside the reference's noise band.
+**INSIDE alone is not the M1 gate.** The band is half the reference's min-max range (+-1.14% for SC on DIAMOND), so a real 1.1%
+slowdown still prints INSIDE. The same line therefore also prints `under 1%: yes|NO` (the median, `--gate-pct`) and
+`M1 gate: PASS | FAIL | NOT RESOLVED`: PASS needs the median inside the band AND under 1% AND the interval's upper end under 1%;
+NOT RESOLVED means the median passes but the interval reaches 1% or more (run more rounds). Quote both numbers in a report.
+Run the reference bin twice (`"base|bin" "aa|bin"`) to measure what an A/A delta looks like on that PC.
+
+With 6000 frames or more it adds a soak view per run: rc, p99, max, frames over 33 and 50 ms, the median of the first and last tenth
+(drift), the same drift for guest instructions per frame (a heavier scene is not a slowdown), and the memory line of the framelog.
+
+DIAMOND baseline on 8c05d286 (2026-12-21, N=10 rounds x 2000 frames, same bin as both arms): SC 11.21 ms (148.7%), noise band
++-1.1%; AoE 11.04 ms (151.0%), +-0.9%; A/A paired delta medians -0.33% and +0.17%, single rounds up to 1.9% apart. Details:
+`C:\BrokenNes-work\x64sprint\reports\L8.md`.
+
+It writes `ab.json` and `ab.md`. Exit code 3 when the job is incomplete or there is a problem (rc, frame count, hashes that differ
+inside an arm or from `--expect`, a busy PC, a disturbed run, a back end that is not confirmed). `stats` on a folder without
+`results.tsv` says so and exits 1.
+
+`ab` (local) prints N, each side's noise band, the paired delta with the same gate line, and each side's back end as read from its
+`run.log`; a side whose back end is not confirmed gets no speed-up and no delta, and `ab` (and `run`) exit 3. The local runner also
+removes `X86_BACKEND`, `X86_BACKENDSTAT`, `X86_NOJIT`, `X86_X64STUB`, `X86_X64DENY` from the inherited environment first.
+A run's warm median is the true median (the mean of the two middle frames for an even count).
+
 ## Counting, not timing: X86_JITCENSUS and the exit bench (cognitive climb X86-JIT, ticket t001)
 
 - `X86_JITCENSUS=1` on any `--x86boot` run prints, for the frame windows 0-A and A-B (`X86_CENSUSWIN=A-B`, default 600-1800), per frame:
