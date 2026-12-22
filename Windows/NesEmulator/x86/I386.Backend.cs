@@ -103,6 +103,8 @@ public sealed partial class I386
             BackendStubIgnored = 1;
             Console.Error.WriteLine("x86 backend: *** X86_X64STUB=1 is IGNORED *** it needs X86_BACKEND=x64; this run uses the il backend and is not a seam test (counted: stub-ignored 1)");
         }
+        if (x64 && Environment.GetEnvironmentVariable("X86_JITCACHE") is { Length: > 0 })
+            Console.Error.WriteLine("x86 backend: *** X86_BACKEND=x64 with X86_JITCACHE *** a cache hit is a stored IL block that is installed WITHOUT passing the seam (I386.Jit.cs JitBuild), a miss is declined (Shape) and compiled by il: no region of this run can be native. The hits are counted at process end.");
         if (BackendEnv != null || BackendStat || BackendStubIgnored != 0) AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(BackendSummary()); } catch (Exception) { } };
         return x64;
     }
@@ -146,6 +148,9 @@ public sealed partial class I386
     /// a helper (JitBlockCode.NativeInstrs / OutOfLineInstrs). The second one is a fallback inside a native region: it is reported, never hidden
     /// in the x64 share (L2 close review).</summary>
     public static long BackendInstrsX64Native, BackendInstrsX64OutOfLine;
+    /// <summary>Regions whose IL compile threw (JitBuild's catch then leaves the address to the interpreter, as it did before the seam, where
+    /// only the M8RAM kind was reported): counted here so that "fell back to il" never hides an interpreted region (L2 close review).</summary>
+    public static long BackendIlThrew;
     /// <summary>Native blocks entered (X86_BACKEND=x64), blocks given back to the arena, blocks made by the seam-test stub.</summary>
     public static long X64BlockRuns, X64BlocksReleased, X64StubBlocks;
 
@@ -191,7 +196,9 @@ public sealed partial class I386
         IJitBackend be = BackendIl;
         for (;;)
         {
-            be.Compile(this, r, out var blk, out _, out _, out _);   // (IlBackend never declines; an exception is JitBuild's to catch, as before)
+            JitBlockCode blk;
+            try { be.Compile(this, r, out blk, out _, out _, out _); }   // (IlBackend never declines; an exception is JitBuild's to catch, as before: counted, passed on)
+            catch (Exception) { Interlocked.Increment(ref BackendIlThrew); throw; }
             int n = r.Count, max = be.SizeMax;
             if (max == 0 || blk.Size <= max || n <= 8 || r.ExtraCost != null)
             {
@@ -300,6 +307,10 @@ public sealed partial class I386
             else if (x64R == 0) sb.AppendLine($"x86 backend: *** NOT an x64 run *** X86_BACKEND=x64 was asked but no region was compiled by x64 ({(ilR == 0 ? "no region was compiled at all: interpreter only" : $"all {ilR} regions fell back to il")})");
             else if (nat == 0) sb.AppendLine($"x86 backend: *** NOT an x64 run *** {x64R} regions have native entries but none of their instructions is native{(X64Stub ? " (X86_X64STUB=1 seam test)" : "")}: the interpreter ran the guest code");
         }
+        long threw = Interlocked.Read(ref BackendIlThrew);
+        if (threw != 0) sb.AppendLine($"x86 backend: *** {threw} region(s) could not be compiled by il (Emit threw) *** their code stays on the INTERPRETER (JitBuild marks the address failed){(BackendX64On ? "; under x64 they are inside the 'FELL BACK to il' count above although il did not compile them" : "")}");
+        if (BackendX64On && JcOn)
+            sb.AppendLine($"x86 backend: *** X86_JITCACHE *** {JcHitsReady + JcHitsCold} cache hits (ready {JcHitsReady}, cold {JcHitsCold}) were installed as stored IL blocks WITHOUT passing the seam: they are il regions that are in no count above");
         sb.AppendLine(JitBackendStats.Summary());
         if (BackendX64On)
         {
