@@ -455,13 +455,13 @@ def cmd_fleet_poll(args):
 def cmd_fleet_sum(args):
     dest = args.out or os.path.join(RUNS, f"fleet_{args.pc}_{args.name}")
     fleetab.fetch(args.pc, args.name, args.pcdir, dest)
-    res = fleetab.stats(dest, warm=args.warm, expect=_expect(args))
+    res = fleetab.stats(dest, warm=args.warm, expect=_expect(args), max_other=args.max_other)
     log(f"x86bench: {os.path.join(dest, 'ab.json')}")
     return 0 if res["complete"] and not res["problems"] else 3
 
 
 def cmd_stats(args):
-    res = fleetab.stats(args.dir, warm=args.warm, expect=_expect(args))
+    res = fleetab.stats(args.dir, warm=args.warm, expect=_expect(args), max_other=args.max_other)
     return 0 if res["complete"] and not res["problems"] else 3
 
 
@@ -599,9 +599,11 @@ def main(argv=None):
     p = sub.add_parser("fleet-sum", help="fetch the framelogs and print the table with N and the noise band"); fl(p)
     p.add_argument("--out"); p.add_argument("--warm", type=int, default=100, help="frames skipped at the start of each run (default 100)")
     p.add_argument("--expect", action="append", metavar="game=pic/wav", help="hashes every arm must give")
+    p.add_argument("--max-other", type=float, default=fleetab.MAX_OTHER, help="cores the rest of the PC may use during a timed run")
     p.set_defaults(fn=cmd_fleet_sum)
     p = sub.add_parser("stats", help="the same table again from a fetched folder"); p.add_argument("dir")
     p.add_argument("--warm", type=int, default=100); p.add_argument("--expect", action="append", metavar="game=pic/wav")
+    p.add_argument("--max-other", type=float, default=fleetab.MAX_OTHER)
     p.set_defaults(fn=cmd_stats)
     a = ap.parse_args(argv)
     return a.fn(a) or 0

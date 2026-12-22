@@ -24,6 +24,7 @@ PC_BINS = r"C:\brokennes\x86\bin"
 PC_DATA = r"C:\brokennes\x86\data"
 FRAME_MS_60 = 1000.0 / 60       # the fleet reports' "real time" convention (CEILING*.md: 16.667 / ms)
 MIN_FREE_GB = 6.0
+MAX_OTHER = 0.15                # a timed run is "disturbed" when the rest of the PC used more than this many cores on average during it
 
 # --arm: which CPU back end a run uses. il = the IL block compiler (today's default); interp = the
 # interpreter (ground truth); x64 = the native emitter (X86_BACKEND comes with lane L2; a build without
@@ -190,6 +191,11 @@ def run_record(path, warm):
     ms, hs, ins, tail = read_fl(path)
     w = sorted(ms[warm:]) if len(ms) > warm else []
     rec = {"frames": len(ms), "pic": hashlib.md5("".join(hs).encode("ascii")).hexdigest()[:10], "instr": ins, "tail": tail}
+    if len(ms) >= 1000:   # work drift: guest instructions per frame, last tenth against the first (a heavier scene is not a slowdown)
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            iv = [int(x.split()[2]) for x in fh if x.strip() and not x.startswith("#")]
+        k = len(iv) // 10; a, b = sum(iv[warm:warm + k]), sum(iv[-k:])
+        rec["instr_drift_pct"] = (b / a - 1) * 100 if a else 0.0
     if w:
         n = len(w); wm = ms[warm:]
         rec.update({"warm_median_ms": w[n // 2], "warm_mean_ms": sum(w) / n, "p99_ms": w[min(n - 1, int(.99 * n))], "max_ms": w[-1],
@@ -217,7 +223,7 @@ def _boot_ci(vals, seed=1, n=4000):
     return (meds[int(.025 * n)], meds[int(.975 * n) - 1])
 
 
-def stats(d, warm=100, expect=None, quiet=False):
+def stats(d, warm=100, expect=None, quiet=False, max_other=MAX_OTHER):
     """Summary of a fetched run folder -> dict (also written to d/ab.json and d/ab.md)."""
     spec = json.load(open(os.path.join(d, "spec.json"), encoding="utf-8")) if os.path.exists(os.path.join(d, "spec.json")) else {}
     rows, alldone = [], False
@@ -226,11 +232,13 @@ def stats(d, warm=100, expect=None, quiet=False):
             alldone = True
         if line.startswith("#") or not line.strip():
             continue
-        name, game, arm, rep, rc, oth, load, wav, st = (line.rstrip("\r\n").split("\t") + [""] * 9)[:9]
+        name, game, arm, rep, rc, oth, load, wav, st, wall, own, ocpu = (line.rstrip("\r\n").split("\t") + [""] * 12)[:12]
         fl = os.path.join(d, name + ".fl")
         rec = run_record(fl, warm) if os.path.exists(fl) else {"frames": 0, "pic": "-"}
         rec.update({"name": name, "game": game, "arm": arm, "rep": int(rep), "rc": int(rc), "others": int(oth or 0),
-                    "load": float((load or "0").replace(",", ".")), "wav": wav, "start_utc": st})
+                    "load": float((load or "0").replace(",", ".")), "wav": wav, "start_utc": st,
+                    "wall_s": float(wall) if wall else None, "own_cpu_s": float(own) if own else None,
+                    "other_cores": (float(ocpu) / float(wall)) if wall and ocpu and float(wall) > 0 else None})
         rows.append(rec)
     games = [g["name"] for g in spec.get("games", [])] or sorted({r["game"] for r in rows})
     arms = [a["tag"] for a in spec.get("arms", [])] or sorted({r["arm"] for r in rows})
@@ -249,6 +257,15 @@ def stats(d, warm=100, expect=None, quiet=False):
         res["problems"].append(f"{r['name']}: rc {r['rc']}, {r['frames']} frames")
     if busy and spec.get("timed", True):
         res["problems"].append("another emulator/build process was running before: " + ", ".join(r["name"] for r in busy) + " (their timings are excluded)")
+    timed = spec.get("timed", True)
+    dist = [r for r in rows if timed and r.get("other_cores") is not None and r["other_cores"] > max_other]
+    if dist:
+        res["problems"].append(f"disturbed (the rest of the PC used over {max_other} core during the run; timings excluded): "
+                               + ", ".join("%s %.2f" % (r["name"], r["other_cores"]) for r in dist))
+    res["max_other_cores"] = max_other
+    oc = [r["other_cores"] for r in rows if r.get("other_cores") is not None]
+    if oc:
+        L.append(f"rest of the PC during the runs: median {statistics.median(oc):.3f} core, max {max(oc):.3f} (limit {max_other})")
     for g in games:
         G = res["games"][g] = {"arms": {}, "delta_vs_" + arms[0]: {}}
         L.append("")
@@ -257,11 +274,12 @@ def stats(d, warm=100, expect=None, quiet=False):
         per = {}
         for a in arms:
             rs = sorted([r for r in rows if r["game"] == g and r["arm"] == a], key=lambda r: r["rep"])
-            ok = [r for r in rs if r["rc"] == 0 and "warm_median_ms" in r and not (r["others"] > 0 and spec.get("timed", True))
+            ok = [r for r in rs if r["rc"] == 0 and "warm_median_ms" in r and not (r["others"] > 0 and timed) and r not in dist
                   and not (frames and r["frames"] != frames)]
             hs = sorted({(r["pic"], r["wav"]) for r in rs if r["frames"]})
             entry = {"runs": [{k: r.get(k) for k in ("name", "rep", "rc", "frames", "warm_median_ms", "warm_mean_ms", "p99_ms", "max_ms", "over_50ms",
-                                                    "over_33ms", "total_ms", "pic", "wav", "others", "load", "deciles_ms", "tail", "instr")} for r in rs],
+                                                    "over_33ms", "total_ms", "pic", "wav", "others", "load", "deciles_ms", "tail", "instr",
+                                                    "wall_s", "own_cpu_s", "other_cores", "instr_drift_pct", "start_utc")} for r in rs],
                      "hashes": ["%s/%s" % h for h in hs]}
             if len(hs) > 1:
                 res["problems"].append(f"{g}.{a}: runs of one arm differ: {entry['hashes']}")
@@ -302,7 +320,7 @@ def stats(d, warm=100, expect=None, quiet=False):
     if frames and frames >= 6000:     # a soak: spikes, drift over the run, memory at the end
         L.append("")
         L.append("== soak view (per run) ==")
-        L.append(f"{'run':<22} {'rc':>3} {'frames':>6} {'median':>8} {'mean':>8} {'p99':>8} {'max':>8} {'>33ms':>6} {'>50ms':>6} {'first 10%':>9} {'last 10%':>9} {'drift %':>8}  memory")
+        L.append(f"{'run':<22} {'rc':>3} {'frames':>6} {'median':>8} {'mean':>8} {'p99':>8} {'max':>8} {'>33ms':>6} {'>50ms':>6} {'first 10%':>9} {'last 10%':>9} {'drift %':>8} {'instr dr %':>10} {'other':>6}  memory")
         for r in rows:
             if "warm_median_ms" not in r:
                 L.append(f"{r['name']:<22} {r['rc']:>3} {r['frames']:>6}  no frames"); continue
@@ -310,11 +328,12 @@ def stats(d, warm=100, expect=None, quiet=False):
             drift = (dc[-1] / dc[0] - 1) * 100 if dc[0] else 0
             t = r.get("tail", {})
             L.append(f"{r['name']:<22} {r['rc']:>3} {r['frames']:>6} {r['warm_median_ms']:>8.3f} {r['warm_mean_ms']:>8.3f} {r['p99_ms']:>8.3f} {r['max_ms']:>8.2f} "
-                     f"{r['over_33ms']:>6} {r['over_50ms']:>6} {dc[0]:>9.3f} {dc[-1]:>9.3f} {drift:>+8.2f}  peak_ws {t.get('peak_ws_mb', '?')} MB private {t.get('private_mb', '?')} gc_heap {t.get('gc_heap_mb', '?')} gc {t.get('gc012', '?')}")
+                     f"{r['over_33ms']:>6} {r['over_50ms']:>6} {dc[0]:>9.3f} {dc[-1]:>9.3f} {drift:>+8.2f} {r.get('instr_drift_pct', 0):>+10.2f} {(r.get('other_cores') if r.get('other_cores') is not None else -1):>6.2f}  peak_ws {t.get('peak_ws_mb', '?')} MB private {t.get('private_mb', '?')} gc_heap {t.get('gc_heap_mb', '?')} gc {t.get('gc012', '?')}")
     L.append("")
     L.append("problems: " + ("none" if not res["problems"] else ""))
     for p in res["problems"]:
         L.append("  - " + p)
+    L.append("drift % = median ms of the last tenth against the first; instr dr % = the same for guest instructions per frame.") if frames and frames >= 6000 else None
     L.append("noise band = half the range of the per-round warm medians of one arm, as % of its median (spread % = the full range).")
     res["text"] = "\n".join(L)
     with open(os.path.join(d, "ab.json"), "w", encoding="utf-8") as fh:
