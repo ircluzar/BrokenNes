@@ -48,6 +48,7 @@ internal static partial class X86ArmFuzzCli
     {
         var m = p.Img;
         void P32(uint a, uint v) { m[a] = (byte)v; m[a + 1] = (byte)(v >> 8); m[a + 2] = (byte)(v >> 16); m[a + 3] = (byte)(v >> 24); }
+        ChainTables(p, rng);   // C1 chain hook (X86_ARMFUZZ_CHAIN: X86ArmFuzzCli.Chain.cs)
         if (FlowLim) { m[Gdt + 0x08] = 0xFF; m[Gdt + 0x09] = 0x01; m[Gdt + 0x0E] = 0xC0; }   // code segment 08: limit 1FF pages = 1FFFFF
         if (FlowFar == 0) return;
         for (uint v = 0; v < 2; v++)
@@ -138,6 +139,7 @@ internal static partial class X86ArmFuzzCli
     /// </summary>
     private static void FlowFarMain(Gen x, Prog p)
     {
+        ChainMain(x, p);   // C1 chain hook
         void Remap() { if (p.Paging) { x.Db(0x81, 0x35).D32(Pt + (Far >> 12) * 4).D32(0x1000); x.Db(0x0F, 0x20, 0xD8, 0x0F, 0x22, 0xD8); } }   // xor dword [pte], 1000h; mov eax, cr3; mov cr3, eax
         if (FlowFar == 1)
         {
