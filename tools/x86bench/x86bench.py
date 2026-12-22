@@ -454,6 +454,8 @@ def cmd_ab(args):
         if k != "A1":
             log(f"frames vs A1: {k}: {'identical' if v['differing_frames'] == 0 else '%d of %d differ, first %s' % (v['differing_frames'], v['of'], v['first'])}"
                 + ("" if v["frames"] == v["frames_a1"] else f" (frame count {v['frames']} vs A1 {v['frames_a1']})"))
+    if badside:
+        log("  (side " + " and ".join(sorted(badside)) + ": back end not confirmed, so 'identical' above is NOT evidence about the back end that side names)")
     bd = ex.get("B1", {}).get("differing_frames")
     if bd:
         log(f"x86bench: B's pictures differ from A's: list them with\n  python -I tools/x86bench/x86bench.py diff {os.path.join(out, 'a1')} {os.path.join(out, 'b1')}")
