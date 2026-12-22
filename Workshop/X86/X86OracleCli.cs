@@ -187,6 +187,7 @@ internal static class X86OracleCli
             return;
         }
         if (!mu.Armed || mu.Said) return;
+        if (!(mu.InBlock ? mu.Blk.Fired : mu.Blk.BlockAddrs.Length != 0)) { a.Cpu.OracleMutArm(mu.Blk); return; }   // (not made yet: the blocks compiled since get their wrapper too)
         if (mu.InBlock && mu.Blk.Fired)
         {
             mu.Said = true; mu.DoneClock = a.Clock; a.Cpu.OracleMutDisarm(mu.Blk, keepTarget: true);
@@ -199,7 +200,7 @@ internal static class X86OracleCli
             byte was = a.Cpu.Mem[mu.Blk.EditAddr];
             MutEdit(mu, a, b); mu.EditClock = mu.DoneClock = a.Clock; mu.Done = true;
             a.Cpu.OracleMutDisarm(mu.Blk, keepTarget: false);
-            Say?.Invoke($"mutant {mu.Kind}: at clock {a.Clock} the immediate of the instruction at RAM {mu.Blk.EditInstr:X8} (opcode {a.Cpu.Mem[mu.Blk.EditInstr]:X2}) in compiled block {mu.Blk.BlockStart:X8} ({mu.Blk.BlockAddrs.Length} instructions, run {mu.Blk.N} times since armed) was rewritten on BOTH machines: RAM {mu.Blk.EditAddr:X8} {was:X2} -> {a.Cpu.Mem[mu.Blk.EditAddr]:X2}; machine A {(mu.Kind == "codemark" ? "WITHOUT the code-write mark (its compiled block is stale)" : "with the code-write mark (control)")}");
+            Say?.Invoke($"mutant {mu.Kind}: at clock {a.Clock} the immediate of the instruction at RAM {mu.Blk.EditInstr:X8} (opcode {a.Cpu.Mem[mu.Blk.EditInstr]:X2}) in compiled block {mu.Blk.BlockStart:X8} ({mu.Blk.BlockAddrs.Length} instructions; picked at its run {mu.Blk.RunAtFire} since armed, a run that entered it at this instruction) was rewritten on BOTH machines: RAM {mu.Blk.EditAddr:X8} {was:X2} -> {a.Cpu.Mem[mu.Blk.EditAddr]:X2}; machine A {(mu.Kind == "codemark" ? "WITHOUT the code-write mark (its compiled block is stale)" : "with the code-write mark (control)")}");
         }
     }
 
@@ -292,6 +293,7 @@ internal static class X86OracleCli
         if (mu != null) mu.Blk.N = int.Parse(Arg(args, "--mutn") ?? "200");
         byte[] ckpt = a.SaveState(); long ckClock = a.Clock; int n = 0; long checks = 0, stateChecks = 0, stateWhole = 0; int batch0 = a.Batch;
         long cy0 = a.Cpu.Cycle, ji0 = a.Cpu.JitInstrsTotal, cyW = cy0, jiW = ji0; double minWin = 101;
+        int survive = int.Parse(Arg(args, "--survive") ?? "0"), survived = 0, devSeen = -1; bool diffSeen = false;
         Say($"env JITSTAT {(I386.JitStats ? 1 : 0)} JITHOT {Environment.GetEnvironmentVariable("X86_JITHOT") ?? "default"} JITSYNC {Environment.GetEnvironmentVariable("X86_JITSYNC") ?? "-"} JITCACHE {Environment.GetEnvironmentVariable("X86_JITCACHE") ?? "-"}");
         while (a.Clock - start < total)
         {
@@ -309,13 +311,22 @@ internal static class X86OracleCli
             if (!eq)
             {
                 var fa = Arch(a); var fb = Arch(b); var names = new List<string>();
-                for (int i = 0; i < Math.Min(fa.Count, fb.Count); i++) if (fa[i].Item2 != fb[i].Item2) names.Add(fa[i].Item1);
+                for (int i = 0; i < Math.Min(fa.Count, fb.Count); i++) if (fa[i].Item2 != fb[i].Item2) names.Add(names.Count < 6 ? $"{fa[i].Item1}({fa[i].Item2:X}/{fb[i].Item2:X})" : fa[i].Item1);
                 bool ramDiff = MemHash(a.Cpu.Mem, a.Cpu.MemSize) != MemHash(b.Cpu.Mem, b.Cpu.MemSize);
                 Say($"DIFFERENCE SEEN at the compare point at clock {a.Clock} ({(full ? "full check" : "field check")}): fields {(names.Count == 0 ? "none" : string.Join(" ", names.Take(24)) + (names.Count > 24 ? $" (+{names.Count - 24})" : ""))}{(full || ramDiff ? $"; RAM {(ramDiff ? "differs" : "equal")}" : "")}{(devOnly ? "; device state differs" : "")}");
                 if (mu != null && mu.InBlock && mu.Blk.Fires > 0) Say($"  the planted error was made at cycle {mu.Blk.ExitCycle}; seen {a.Cpu.Cycle - mu.Blk.ExitCycle} instructions later");
                 if (mu != null && mu.InBlock && mu.Blk.Fires == 0) Say("  NOTE: the planted error had NOT been made yet: this difference is not the mutant's");
+                // --survive N (with --mutant): do not stop at the first compare point that sees the difference; list what differs at the next N
+                // compare points too (does the error grow, stay, or vanish?), then bisect from the last equal checkpoint as usual
+                if (mu != null && survive > 0 && survived < survive) { survived++; if (!devOnly) devSeen = -1; else devSeen = devOfs; diffSeen = true; continue; }
                 ArmVerdict(1);
                 return Bisect(args, ckpt, ckClock, a, b, chunk, memEvery, Say, sw, mu, devOnly ? devOfs : -1, batch0, arms);
+            }
+            if (diffSeen)
+            {
+                Say($"EQUAL AGAIN at the compare point at clock {a.Clock} ({(full ? "full check: every field, RAM, VGA memory, save states" : "field check: RAM not compared here")})");
+                if (++survived > survive) { ArmVerdict(1); return Bisect(args, ckpt, ckClock, a, b, chunk, memEvery, Say, sw, mu, devSeen, batch0, arms); }
+                continue;
             }
             if (full) { ckpt = sa ?? a.SaveState(); ckClock = a.Clock; }
             if (n % 512 == 0)
@@ -325,6 +336,7 @@ internal static class X86OracleCli
             }
             if (a.Stopped != null || b.Stopped != null) { Say($"stopped: A {a.Stopped} B {b.Stopped}"); break; }
         }
+        if (diffSeen) { ArmVerdict(1); return Bisect(args, ckpt, ckClock, a, b, chunk, memEvery, Say, sw, mu, devSeen, batch0, arms); }
         Say($"COVERAGE whole run {Cov(a, cy0, ji0, out _)}; lowest window after the first {(minWin > 100 ? "n/a" : minWin.ToString("F1") + "%")}");
         if (I386.JitStats) Say(a.Cpu.JitPipeStat());
         if (stateCmp) Say($"SAVE STATES compared {stateChecks} times: byte for byte the same {stateWhole}, the same by rule R4 (only lazy-flag bytes differ) {stateChecks - stateWhole}");

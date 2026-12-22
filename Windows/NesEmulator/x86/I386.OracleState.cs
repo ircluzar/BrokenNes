@@ -126,28 +126,39 @@ public sealed unsafe partial class I386
 
     private sealed class OracleWrap
     {
-        public I386 Cpu = null!; public OracleMut Mut = null!; public object Code = null!; public Delegate Real = null!; public nint RealFp; public long Runs; public bool X87, Imm;
+        public I386 Cpu = null!; public OracleMut Mut = null!; public object Code = null!; public Delegate Real = null!; public nint RealFp; public long Runs; public bool X87;
         public JitFn Fn = null!;
-        private readonly uint[] _r = new uint[8]; private readonly ulong[] _f = new ulong[8];
         public int Run(I386 c, int k)
         {
             var real = (JitFn)Real; var mut = Mut;
             if (k < 0 || mut.Fired || (mut.Target != null && !ReferenceEquals(mut.Target, Code)) || !ReferenceEquals(c, Cpu)) return real(c, k);
-            if (mut.Kind == "codemark") { int r0 = real(c, k); Runs++; mut.RunsSeen++; if (mut.Target == null && Imm && Runs >= mut.N) c.OracleMutPick(mut, this); return r0; }
+            if (mut.Kind == "codemark")
+            {   // the block is picked at a run that ENTERS it at a MOV r32, imm32 / PUSH imm32: that instruction runs at every such entry
+                var jc = (JitCode)Code; uint ea = (uint)k < (uint)jc.Addrs.Length ? jc.Addrs[k] : 0xffffffffu;
+                int r0 = real(c, k); Runs++; mut.RunsSeen++;
+                if (mut.Target == null && Runs >= mut.N && r0 == OK && c.OracleImmAt(jc, ea)) { c.OracleMutPick(mut, this); mut.EditInstr = ea; mut.EditAddr = ea + 1; mut.EditXor = 0x10; mut.EditReady = true; mut.RunAtFire = Runs; }
+                return r0;
+            }
             if (mut.Kind == "x87" && !X87) return real(c, k);
             long cy0 = c.Cycle; uint ip0 = c.Ip;
+            // (the snapshot is on the stack: a block's run nests the runs of the blocks it links to, this block's own included)
+            uint* _r = stackalloc uint[8]; ulong* _f = stackalloc ulong[8];
             for (int i = 0; i < 8; i++) _r[i] = c.R[i];
             int ftop = c._ftop, fempty = c._fempty; uint fsw = c._fsw;
             if (mut.Kind == "x87") for (int i = 0; i < 8; i++) _f[i] = c._fm[i] ^ c._fe[i];
             int rc = real(c, k);
             Runs++; mut.RunsSeen++;
-            if (rc != OK || c.Cycle == cy0) return rc;
+            if (mut.Fired || rc != OK || c.Cycle == cy0) return rc;   // (Fired: a block this run linked to has just made the error: once is once)
+            if (mut.Target != null && !ReferenceEquals(mut.Target, Code)) return rc;
             if (mut.MinEntryCycle >= 0 ? cy0 < mut.MinEntryCycle : Runs < mut.N) return rc;
             string? what = null;
             switch (mut.Kind)
             {
                 case "alu":
-                    for (int i = 0; i < 8 && what == null; i++) if (i != 4 && c.R[i] != _r[i]) { c.R[i] ^= 1; what = $"register {i} (changed by this run of the block: {_r[i]:X8} -> {c.R[i] ^ 1:X8}) left with bit 0 flipped: {c.R[i]:X8}"; }
+                {   // a register this run of the block changed AND the next instruction reads (a wrong value nothing reads again is not a difference)
+                    int rr = c.OracleNextReads();
+                    if (rr >= 0 && rr != 4 && c.R[rr] != _r[rr]) { c.R[rr] ^= 1; what = $"register {rr} (changed by this run of the block: {_r[rr]:X8} -> {c.R[rr] ^ 1:X8}; the next instruction, at EIP {c.NextIp:X8}, reads it) left with bit 0 flipped: {c.R[rr]:X8}"; }
+                }
                     break;
                 case "flag": what = c.OracleFlipFlag(); break;
                 case "x87":
@@ -155,7 +166,10 @@ public sealed unsafe partial class I386
                     bool ch = c._ftop != ftop || c._fempty != fempty || c._fsw != fsw;
                     for (int i = 0; i < 8 && !ch; i++) ch = (c._fm[i] ^ c._fe[i]) != _f[i];
                     int p = c._ftop & 7;
-                    if (ch && ((c._fempty >> p) & 1) == 0) { c._fm[p] ^= 1; what = $"x87 ST(0) (physical register {p}, x87 state changed by this run of the block) left with significand bit 0 flipped: {c._fe[p]:X4}:{c._fm[p]:X16}"; }
+                    // (bit 52: a wrong last bit of the 64-bit significand is rounded away by the next store to a float or double; and only where the
+                    // next instruction is an x87 one, so ST(0) is read again)
+                    uint npa = c.OraclePhys(c.SegBase[SEG_CS] + c.NextIp); bool nx87 = npa != 0xffffffffu && c.Mem[npa] >= 0xd8 && c.Mem[npa] <= 0xdf;
+                    if (ch && nx87 && ((c._fempty >> p) & 1) == 0 && (c._fe[p] & 0x7fff) != 0x7fff && c._fm[p] != 0) { c._fm[p] ^= 1UL << 52; what = $"x87 ST(0) (physical register {p}; the x87 state was changed by this run of the block, the next instruction at EIP {c.NextIp:X8} is an x87 one) left with significand bit 52 flipped: {c._fe[p]:X4}:{c._fm[p]:X16}"; }
                     break;
                 }
                 case "store":
@@ -177,6 +191,17 @@ public sealed unsafe partial class I386
         }
     }
 
+    /// <summary>The register the next instruction reads, for the common one-byte and ModRM forms (PUSH r, INC / DEC r, MOV and the two-operand ALU
+    /// forms 01 03 09 0B 21 23 29 2B 31 33 39 3B 85 89 8B); -1 = another form.</summary>
+    private int OracleNextReads()
+    {
+        uint pa = OraclePhys(SegBase[SEG_CS] + NextIp); if (pa == 0xffffffffu || pa + 2 >= MemSize || (pa & 0xfff) > 0xff0 || Code16) return -1;
+        byte b0 = Mem[pa], m = Mem[pa + 1]; int mod = m >> 6, reg = (m >> 3) & 7, rm = m & 7;
+        if (b0 >= 0x40 && b0 <= 0x57) return b0 & 7;
+        if (b0 == 0x8b || b0 == 0x03 || b0 == 0x0b || b0 == 0x23 || b0 == 0x2b || b0 == 0x33 || b0 == 0x3b) return mod == 3 ? rm : rm != 4 && !(mod == 0 && rm == 5) ? rm : -1;   // (the source register, or the base of the address)
+        if (b0 == 0x89 || b0 == 0x01 || b0 == 0x09 || b0 == 0x21 || b0 == 0x29 || b0 == 0x31 || b0 == 0x39 || b0 == 0x85) return reg;
+        return -1;
+    }
     private void OracleMutPick(OracleMut mut, OracleWrap w)
     {
         if (mut.Target != null) return;
@@ -231,13 +256,7 @@ public sealed unsafe partial class I386
         {
             if (code.Fn.Target is OracleWrap) continue;
             var w = new OracleWrap { Cpu = this, Mut = mut, Code = code, Real = code.Fn, RealFp = (nint)code.Fp };
-            foreach (uint a in code.Addrs)
-            {
-                if (a >= MemSize) continue;
-                byte b = Mem[a];
-                if (b >= 0xd8 && b <= 0xdf) w.X87 = true;
-                if (!code.C16 && ((b >= 0xb8 && b <= 0xbf && b != 0xbc) || b == 0x68) && a + 5 <= MemSize && (a & 0xfff) < 0xff8) w.Imm = true;
-            }
+            foreach (uint a in code.Addrs) if (a < MemSize && Mem[a] >= 0xd8 && Mem[a] <= 0xdf) w.X87 = true;
             w.Fn = w.Run;
             code.Fn = w.Fn; code.Fp = null;
             mut.Wraps.Add(w);
@@ -269,18 +288,14 @@ public sealed unsafe partial class I386
     /// <summary>Is the target block still the code installed at its start address?</summary>
     public bool OracleMutTargetLive(OracleMut mut) => mut.Target is JitCode code && _jcd[JitIndex(code.Start)] == code;
 
-    /// <summary>codemark: pick the immediate to rewrite in the target block (MOV r32, imm32 or PUSH imm32): its address and the bit. False = none.</summary>
-    public bool OracleStalePick(OracleMut mut)
+    /// <summary>codemark: is the instruction at RAM address a (one of the block's) a 32-bit MOV r32, imm32 (not ESP) or PUSH imm32, whole on its page?</summary>
+    private bool OracleImmAt(JitCode code, uint a)
     {
-        if (mut.Target is not JitCode code) return false;
-        foreach (uint a in code.Addrs)
-        {
-            if (a + 5 > MemSize || (a & 0xfff) >= 0xff8) continue;
-            byte b = Mem[a];
-            if ((b >= 0xb8 && b <= 0xbf && b != 0xbc) || b == 0x68) { mut.EditInstr = a; mut.EditAddr = a + 1; mut.EditXor = 0x10; mut.EditReady = true; return true; }
-        }
-        return false;
+        if (code.C16 || a == 0xffffffffu || a + 5 > MemSize || (a & 0xfff) >= 0xff8) return false;
+        byte b = Mem[a];
+        return (b >= 0xb8 && b <= 0xbf && b != 0xbc) || b == 0x68;
     }
+    public bool OracleStalePick(OracleMut mut) => mut.EditReady;
 
     /// <summary>codemark: rewrite the picked immediate byte in RAM. marked = false (the planted error): the target byte is written WITHOUT the code-write mark
     /// and the block is stamped as checked (as if a store had skipped its mark), so the compiled block does not see the change.
@@ -303,12 +318,13 @@ public sealed unsafe partial class I386
     }
 
     /// <summary>State errors made between two chunks (they prove the comparator sees a field class, not that compiled code is checked).</summary>
-    public static readonly string[] OracleStateMutants = { "ebx", "eflags", "fpr", "fpexp", "ftop", "ftag", "fcw", "fsw", "fop", "mmx", "xmm", "mxcsr", "cr4", "cr2", "dr", "msr", "segbase", "seglimit", "gdt", "tsc" };
+    public static readonly string[] OracleStateMutants = { "ebx", "foldflags", "eflags", "fpr", "fpexp", "ftop", "ftag", "fcw", "fsw", "fop", "mmx", "xmm", "mxcsr", "cr4", "cr2", "dr", "msr", "segbase", "seglimit", "gdt", "tsc" };
     public bool OracleMutState(string what)
     {
         switch (what)
         {
             case "ebx": R[3] ^= 0x100; return true;
+            case "foldflags": GetFlags(); return true;   // NOT an error: the lazy flags folded into EFLAGS on one machine only (does the machine depend on HOW its flags are kept?)
             case "eflags": { uint f = GetFlags(); if ((f & PF) != 0) SetFlags(0, PF); else SetFlags(PF, 0); return true; }
             case "segbase": SegBase[SEG_GS] ^= 0x1000; SegGen++; return true;
             case "seglimit": SegLimit[SEG_ES] ^= 0x10; SegGen++; return true;
