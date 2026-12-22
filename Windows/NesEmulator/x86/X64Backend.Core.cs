@@ -850,9 +850,11 @@ public sealed unsafe partial class I386
             var rt = _rt!;
             X64ExitRec rec = default;
             RunEntries++;
+            if (FlowChain != 0) FlowChainEnter(cpu, bi, entry, h, at);   // lane Flow (X86_X64CHAIN): publish this entry, start the run's chain state
             for (;;)
             {
                 int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
+                if (FlowChain != 0) bi = FlowChainExit(cpu, h, bi, ref ipd);   // lane Flow: the block this exit came from (a chain may have changed it)
                 switch (rc)
                 {
                     case XC_LEAVE:
@@ -888,6 +890,7 @@ public sealed unsafe partial class I386
                         }
                         *(long*)(h + XCycle) = cyc; *(int*)(h + XSteps) = st;
                         *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
+                        if (FlowChain != 0) FlowChainResume(cpu, h);   // lane Flow: the helper may have written code lines
                         at = (nint)rec.Arg0;
                         continue;
                     }
