@@ -485,6 +485,7 @@ public sealed unsafe partial class I386
             bool mem = e.Mod != 3;
             int op = e.Op;
             FpuHelperRun[(mem ? 0 : 64) | (op & 7) << 3 | e.Reg]++;
+            if (!ReferenceEquals(X64Rt.Extra, _fpuExtra)) FpuHookSummary();   // (a backend made later put the core's summary back)
             if (mem) cyc -= cpu.JFpuNmRefund();
             cpu.JPrep(b.Ip(cpu, k), b.NextIp(cpu, k), b.Pa(k) + e.Len, e.O16, e.A16, mem ? e.Seg : e.SegRaw, e.Mod, e.Reg, e.Rm, mem ? HelperEa(cpu, e) : 0);
             if (!cpu.JFpu(op)) return HFail;
@@ -511,6 +512,7 @@ public sealed unsafe partial class I386
             bool mem = e.Mod != 3;
             int op = e.Op;
             MmxHelperRun++;
+            if (!ReferenceEquals(X64Rt.Extra, _fpuExtra)) FpuHookSummary();
             if (mem) cyc -= cpu.JMmxNmRefund();
             cpu.JPrep(b.Ip(cpu, k), b.NextIp(cpu, k), b.Pa(k) + e.Len, e.O16, e.A16, mem ? e.Seg : e.SegRaw, e.Mod, e.Reg, e.Rm, mem ? HelperEa(cpu, e) : 0);
             if (!cpu.JMmx(op, op is >= 0x71 and <= 0x73 ? (int)e.Imm : -1)) return HFail;
