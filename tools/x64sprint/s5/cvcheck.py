@@ -33,7 +33,7 @@ def main():
     dm = grab(test, r"x86 demote: under (\d+) retired per run over the first (\d+) runs; regions judged (\d+), GIVEN BACK to the interpreter (\d+) \((\d+) guest instructions", "demote", need=False)
     if cs is None and dm is None:
         print("cvcheck: MISSING: the test run prints neither an 'x86 coldsample:' nor an 'x86 demote:' line (switch off?)"); sys.exit(2)
-    check(0.9 * bn <= tn, f"native instructions run: test {tn} >= 90% of base {bn} ({100.0 * tn / max(1, bn):.1f}%)")
+    check(0.97 * bn <= tn, f"native instructions run: test {tn} >= 97% of base {bn} ({100.0 * tn / max(1, bn):.1f}%)")
     if cs is not None:
         n, skips, fulls, miss = cs
         check(miss == 0, f"coldsample: bitmap misses {miss} == 0 (a compiled or failed entry the bitmap did not know)")
