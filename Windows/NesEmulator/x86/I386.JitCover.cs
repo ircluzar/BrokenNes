@@ -18,6 +18,15 @@ namespace NesEmulator.X86;
 // Off: CvOn is a static readonly false, the hook in Step1 folds to the old call and nothing here is allocated or run.
 // Not combined with X86_JITADAPT (its epoch samples need every visit count): with both set this switch stays off, said on stderr.
 // X86_X64COLDSTAT=1: counters at process end (skipped lookups, real lookups, and the bitmap's misses, which must stay 0).
+//
+// X86_X64DEMOTE=T (default off; T = 1..64 retired instructions per run): a region that does not pay is given back to the interpreter.
+// The first X86_X64DEMOTERUNS (default 4096) runs of a region from Exec1 are counted with the guest instructions they retired (the
+// blocks a run chains or links into included); a region whose runs retire fewer than T instructions on average is taken out of the
+// dispatch table and its addresses count toward JITHOT again from a value they never come back from (about 10^9 visits below it).
+// What that is for: every entry of a block from Exec1 costs a fixed amount (the lookup, the byte check, the dispatcher, the entry and
+// exit stubs), and a region that leaves after one or two instructions (Win98's ring-0 thunks full of segment loads) pays it every time.
+// Exact for the same reason as above: the interpreter runs that code instead. Counted and printed at process end (never silent).
+// Works with either back end. The region's code stays in the variant table (a chain or a link into it stays valid).
 public sealed partial class I386
 {
     private static int CvEnvPow2(string name, int lo, int hi)
@@ -42,6 +51,13 @@ public sealed partial class I386
         return n;
     }
 
+    /// <summary>X86_X64COLDSEEN=0 turns this part off (default on with X86_X64COLDSAMPLE): a lookup answered from the bitmap leaves a
+    /// "run here" bit (one per 4 bytes of guest memory), which region discovery takes as "seen" (JitSeen). Without it an address the
+    /// CPU has run fewer than about N times usually has no table entry yet, discovery leaves it out, and the regions come out smaller
+    /// and more numerous (StarCraft, 300 frames, synchronous: 240 regions instead of 177).</summary>
+    private static readonly bool CvSeenOn = CvOn && Environment.GetEnvironmentVariable("X86_X64COLDSEEN") != "0";
+    private byte[]? _cvSeen;
+    private bool CvSeen(uint pa) { var s = _cvSeen; uint i = pa >> 5; return s != null && i < (uint)s.Length && (s[i] >> (int)((pa >> 2) & 7) & 1) != 0; }
     private byte[]? _cvBits;
     private uint _cvTick;
     /// <summary>X86_X64COLDSTAT: lookups answered from the bitmap, real lookups made where the bitmap said "nothing here", and of those
@@ -53,6 +69,7 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void CvInit()
     {
+        if (CvSeenOn) _cvSeen = new byte[(MemSize >> 5) + 2];
         _cvBits = new byte[(MemSize >> (CvShift + 3)) + 1];
         if ((CvStat || BackendEnv != null) && _cvStatCpu == null) { _cvStatCpu = this; AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(_cvStatCpu?.CvReport()); } catch (Exception) { } }; }
     }
@@ -69,6 +86,7 @@ public sealed partial class I386
             if ((_cvTick += 0x9E3779B9u) >= CvThresh)
             {
                 if (CvStat) CvSkips++;
+                if (CvSeenOn) { var sn = _cvSeen!; uint si = paddr >> 5; if (si < (uint)sn.Length) sn[si] |= (byte)(1 << (int)((paddr >> 2) & 7)); }
                 if (JtWhyOn) _jtWhy = 5;
                 _seqArm = true;   // (what JitTry does for an entry still counting, or new)
                 return JIT_DECLINE;
@@ -107,4 +125,51 @@ public sealed partial class I386
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void CvMarkAll(uint[] pas) { foreach (uint pa in pas) CvMark(pa); }
+
+    // ---------------------------------------------------------------------------------------------------------------- X86_X64DEMOTE
+    private static readonly int CvDemoteMin = int.TryParse(Environment.GetEnvironmentVariable("X86_X64DEMOTE"), out int dm) && dm > 0 ? Math.Min(dm, 64) : 0;
+    private static readonly bool CvDemoteOn = CvDemoteMin > 0;
+    private static readonly int CvDemoteRuns = int.TryParse(Environment.GetEnvironmentVariable("X86_X64DEMOTERUNS"), out int dr) && dr > 0 ? dr : 4096;
+    /// <summary>X86_X64DEMOTE: regions judged, regions given back to the interpreter, their guest instructions, table entries cleared.</summary>
+    public long CvJudged, CvDemoted, CvDemotedInstrs, CvDemotedEntries;
+    private static I386? _cvDemCpu;
+    public string CvDemoteReport() => $"x86 demote: under {CvDemoteMin} retired per run over the first {CvDemoteRuns} runs; regions judged {CvJudged}, GIVEN BACK to the interpreter {CvDemoted} ({CvDemotedInstrs} guest instructions, {CvDemotedEntries} table entries), compiles refused later {CvVetoes}";
+
+    /// <summary>JitCompile's hook: the start of a region that was given back is not compiled again while memory still holds the bytes
+    /// it was compiled from (its entry was evicted from the table by another address and has counted up to JITHOT once more; without
+    /// this JitCompile would find the old code in the variant table and install it, judged already). Other bytes there: a new region,
+    /// judged anew.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool CvVeto(ref JitEntry en)
+    {
+        if (CvDemoted == 0) return false;
+        if (JitFindVariant(en.Start | (_c16 ? 1UL << 32 : 0) | ((Cr0 & CR0_PG) != 0 ? 1UL << 33 : 0)) is not JitCode v || v.CvRuns >= 0) return false;
+        en.Visits = int.MinValue / 2; CvVetoes++;
+        return true;
+    }
+    public long CvVetoes;
+
+    /// <summary>JitTry's hook: one of a region's first runs from Exec1 (the run itself is JitTry's own three lines).</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int CvJudge(JitCode code, int k)
+    {
+        long s0 = _steps;
+        int rc = PcMachine.TimeProbe ? JitRunTimed(code, k) : !JitRunSlow ? (Flat ? JitFlatRun(code, k) : JRun(code, k)) : JitStats ? JitRunCounted(code, k) : JitRunCensus(code, k);
+        if (rc == OK) code.CvRet += (int)Math.Min(1 << 20, s0 - _steps + 1);   // (as JitRunCounted counts Retired; a declined entry retired nothing)
+        if (++code.CvRuns < CvDemoteRuns) return rc;
+        code.CvDone = true; CvJudged++;
+        if (_cvDemCpu == null) { _cvDemCpu = this; AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Console.Error.WriteLine(_cvDemCpu?.CvDemoteReport()); } catch (Exception) { } }; }
+        if ((long)code.CvRet >= (long)CvDemoteMin * code.CvRuns) return rc;
+        CvDemoted++; CvDemotedInstrs += code.Count;
+        code.CvRuns = -1;   // (given back: CvVeto reads it)
+        foreach (uint pa in code.Addrs)
+        {
+            int ji = JitIndex(pa);
+            if (_jcd[ji] != code) continue;
+            ref var e = ref _je[ji];
+            _jcd[ji] = null; e.Failed = false; e.Pending = false; e.Visits = int.MinValue / 2; e.K = 0;
+            CvDemotedEntries++;
+        }
+        return rc;
+    }
 }
