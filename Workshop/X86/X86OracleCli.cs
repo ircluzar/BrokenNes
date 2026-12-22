@@ -567,7 +567,9 @@ internal static class X86OracleCli
             void Reload(byte[] s) { if (cold) { a = Build(args, s, false); b = Build(args, s, true); } else { a.LoadState(s); b.LoadState(s); } }
             // (the replay window is the REAL clock distance from the checkpoint to the compare point that saw the difference, with slack; the nominal
             // chunk * memevery is too short when the board's batches make the chunks longer than asked: review REV-ORC2 item 3)
-            int k = chunk; bool ok = true; long limit = Math.Max((long)chunk * (memEvery + 2) * 2, (seenClock - ckClock) * 2 + 4L * chunk); int coarse = 0;
+            int k = chunk; bool ok = true, anyFound = false; long limit = Math.Max((long)chunk * (memEvery + 2) * 2, (seenClock - ckClock) * 2 + 4L * chunk); int coarse = 0;
+            // (every step saves a state and hashes all RAM: the first level takes at most about 512 steps over the window, whatever the chunk)
+            while ((long)k / 8 * 512 < limit && k < (1 << 24)) k *= 8;
             while (ok)
             {
                 int kPrev = k;
@@ -588,11 +590,11 @@ internal static class X86OracleCli
                 {
                     Say($"  step {k}: no divergence when replayed for {a.Clock - from} clock units (window {limit}, batch {a.Batch})");
                     // a finer step that does not show it (the batch length changes what runs compiled): the report is made at the last step that did
-                    if (kPrev < chunk) { coarse = kPrev; Say($"  NARROWED TO {kPrev} clock units after clock {ckClock}, not to one instruction"); break; }
+                    if (anyFound) { coarse = kPrev; Say($"  NARROWED TO {kPrev} clock units after clock {ckClock}, not to one instruction"); break; }
                     ok = false; break;
                 }
                 Say($"  step {k}: diverges after clock {lastClock} (this step really ran {a.Clock - lastClock} clock units)");
-                ckpt = last; ckClock = lastClock;
+                ckpt = last; ckClock = lastClock; anyFound = true;
                 limit = Math.Max((long)k * 4, (a.Clock - lastClock) * 2);   // (the next level looks inside this step only, by its REAL length, with slack)
                 if (k == 1) break;
             }
