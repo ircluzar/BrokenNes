@@ -782,7 +782,7 @@ public sealed unsafe partial class I386
         {
             var blocks = _blocks; int slot = (int)code.Handle;
             BlockInfo? bi = (uint)slot < (uint)blocks.Length ? blocks[slot] : null;
-            if (bi == null || (uint)entry >= (uint)bi.Entry.Length)
+            if (bi == null || bi.Native != code.Native || (uint)entry >= (uint)bi.Entry.Length)   // (Native: the slot was given to another block since)
             {
                 if (entry != -1) { RunsBadEntry++; X64Rt.Count("run-bad-entry"); }   // (-1 = "compile only" for the IL backend: nothing to do here)
                 return JIT_DECLINE;
