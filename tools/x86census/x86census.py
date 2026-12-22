@@ -7,7 +7,7 @@ instructions the x86 core still interprets, by address and by reason.
         top code pages, straight-line runs (neighbouring interpreted addresses), per-frame spread
   python -I x86census.py same PREFIX_A PREFIX_B
         determinism check: the two runs' hashes, frames.csv and address counts must be identical (rc 1 if not)
-  python -I x86census.py split LOG [--probe-ns N]
+  python -I x86census.py split LOG [--summary PREFIX.summary.txt] [--probe-ns N]
         the CEILING9 timing split from an X86_TIMEPROBE=1 log (.txt of the run): interpreted share of Exec1,
         raw and probe-corrected (2 probes per Exec1 step, 2 per block run, 2 per out-of-line instruction)
 
@@ -202,15 +202,19 @@ def split(a):
     probe = a.probe_ns or g(r"probe cost ([\d.]+) ns")
     print(f"timeprobe split of {a.log}")
     print(f"  Exec1 {exec1:.0f} ms raw; blocks {jitms:.0f} ms ({runs:,} runs); out-of-line {oolms:.0f} ms ({ool:,}); Exec1 steps {steps:,}; probe {probe} ns")
-    icen = re.findall(r"interpcensus: timed reason +(\d+) (\S+) +([\d.]+) ms raw", t)
-    interp_ms = g(r"interpcensus: timed: Exec1 \d+ ms, interpreted steps (\d+) ms")
-    interp_n = g(r"interpreted steps (\d+), out-of-line", int)
-    why = re.search(r"timeprobe: interpreted steps[^\n]*", t)
-    if why:
-        print("  " + why.group(0))
-    m = re.search(r"interpreted steps (\d+)[^\n]*?(\d+) ms", why.group(0)) if why else None
-    if m and interp_ms is None:
-        interp_n, interp_ms = int(m.group(1)), float(m.group(2))
+    icen = []; interp_ms = None; interp_n = None
+    if a.summary:   # an X86_INTERPCENSUS=1 X86_TIMEPROBE=1 run: its summary.txt has the interpreted time (the log's own line reads 0 then)
+        ts = open(a.summary).read()
+        m = re.search(r"interpcensus: timed: Exec1 \d+ ms, interpreted steps (\d+) ms", ts); interp_ms = float(m.group(1)) if m else None
+        m = re.search(r"interpreted steps (\d+), out-of-line", ts); interp_n = int(m.group(1)) if m else None
+        icen = re.findall(r"interpcensus: timed reason +(\d+) (\S+) +([\d.]+) ms raw, +([\d.]+) ns/step raw", ts)
+    else:
+        m = re.search(r"timeprobe: steps without a compiled block (\d+), (\d+) ms", t)
+        if m:
+            interp_n, interp_ms = int(m.group(1)), float(m.group(2))
+        w = re.search(r"timeprobe: by decline path[^\n]*", t)
+        if w:
+            print("  " + w.group(0))
     if interp_ms is None or probe is None:
         print("  (no interpreted-step time found: give the census summary.txt of an X86_INTERPCENSUS=1 X86_TIMEPROBE=1 run, or a TIMEPROBE log)")
         return 1
@@ -221,8 +225,8 @@ def split(a):
     print(f"  interpreted steps: {interp_n:,}, {interp_ms:.0f} ms raw = {pct(interp_ms, exec1):.1f}% of raw Exec1")
     if exec1_c:
         print(f"  probe-corrected: Exec1 ~{exec1_c:.0f} ms, interpreted ~{interp_c:.0f} ms = {pct(interp_c, exec1_c):.1f}% of corrected Exec1 (CEILING9: SC ~24%, AoE ~36%)")
-    for i, k, ms in icen:
-        print(f"    reason {k:20s} {float(ms):9.1f} ms raw")
+    for i, k, ms, ns in icen:
+        print(f"    reason {k:20s} {float(ms):9.1f} ms raw  {float(ns):7.1f} ns/step raw  {max(0.0, float(ns) - probe):7.1f} ns/step less one probe  = {pct(max(0.0, float(ms) - probe * float(ms) / max(float(ns), 1e-9)), exec1_c or exec1):5.2f}% of corrected Exec1")
     return 0
 
 
@@ -231,7 +235,7 @@ def main():
     s = p.add_subparsers(dest="cmd", required=True)
     r = s.add_parser("report"); r.add_argument("prefix"); r.add_argument("--top", type=int, default=200); r.add_argument("--md"); r.add_argument("--name"); r.set_defaults(fn=report)
     r = s.add_parser("same"); r.add_argument("a"); r.add_argument("b"); r.set_defaults(fn=same)
-    r = s.add_parser("split"); r.add_argument("log"); r.add_argument("--probe-ns", type=float); r.set_defaults(fn=split)
+    r = s.add_parser("split"); r.add_argument("log"); r.add_argument("--probe-ns", type=float); r.add_argument("--summary"); r.set_defaults(fn=split)
     a = p.parse_args()
     sys.exit(a.fn(a))
 
