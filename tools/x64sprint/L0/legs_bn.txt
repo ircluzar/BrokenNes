@@ -1,0 +1,3 @@
+w98boot_nojit|--x86boot --machine WIN98-P166 --hdd {D}\gate\hd_ipx.img --mac 2 --frames 12500 --framelog {O}\{T}.fl --shot {O}\{T}.png --savestate {O}\{T}.st|X86_NOJIT=1
+fdboot_nojit|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --frames 4500 --framelog {O}\{T}.fl --shot {O}\{T}.png --savestate {O}\{T}.st|X86_NONIC=1;X86_NOJIT=1
+fdboot_b|--x86boot --machine WIN98-P166 --hdd {D}\bench\quakedos.img --frames 4500 --framelog {O}\{T}.fl --shot {O}\{T}.png --savestate {O}\{T}.st|X86_NONIC=1

@@ -1,0 +1,1417 @@
+# SST 80386 gen3 known-failure allow-list (x64 sprint baseline, lane CORPUS-DOCS 2026-12-21)
+# Measured on the pinned reference build refbuild/98f4b93c/workshop (refs/heads/main 98f4b93c, default env: X86_ACCFIX on, X86_ACCFIXMASK default AF = 2F+80, interpreter path as --x86sst runs it)
+# Command: BrokenNes.Workshop.exe --x86sst C:\BrokenNes-tools\x86\tests\sst80386 --detail --out sst_detail.txt (local dev PC, coglock slot)
+# Result: x86sst 80386 gen3: files 529/941 clean, tests 1751887/1758699 pass (99.61%), revoked skipped 1, 36.5s; failures by first difference: flags=2834 mem=1360 esp=849 eax=515 ebx=280 edi=227 ecx=222 ebp=169 esi=165 edx=128 seg-cs=36 seg-fs=9 ip=8 seg-es=6 seg-ds=4
+# Identical per-file PASS/FAIL table to x86ceiling/r4pe/sst_2F.txt (mask 2F, 2026-12-20): mask 2F and the current AF default fail the same cases on SST.
+# NOTE: PLAN.md M0 still says 99.10% (1742814); that is the pre-accuracy-lane number. The current bar is 1751887/1758699 (99.61%).
+# Format A (exact, 412 files): FILE <tab> pass/total <tab> failures by first difference. An x64 run fails the gate if any file not listed fails, or a listed file has a lower pass count.
+# Format B: case lines '  FILE #idx [disasm] ...' = the cases --detail prints (capped per file by the tool, so B is a sample; A is the gate).
+# RE-VERIFIED 2026-12-21 (lane L0) on the pinned bin ref8c05 (8c05d286, OPAL): 1751887/1758699 (99.61%), 412 failing files, per-file table identical to the one below (reports/L0/sst_detail_ref8c05.txt). Check a run with: python -I tools/x64sprint/L0/sstcheck.py <sst_detail.txt>
+[files]
+61	2499/2500	eax=1
+660F80	499/500	ip=1
+660F82	499/500	ip=1
+660F84	499/500	ip=1
+660F86	499/500	ip=1
+660F88	499/500	ip=1
+660F8A	499/500	ip=1
+660F8D	499/500	ip=1
+660F8E	499/500	ip=1
+6660	2492/2500	mem=8
+6661	2498/2500	edi=1 eax=1
+6669	2498/2500	eax=1 esp=1
+666B	2499/2500	eax=1
+6681.0	2499/2500	esp=1
+6681.1	2499/2500	esp=1
+6681.2	2499/2500	esp=1
+6681.3	2499/2500	esp=1
+6681.4	2499/2500	esp=1
+6681.5	2499/2500	esp=1
+6681.6	2499/2500	esp=1
+6681.7	2499/2500	esp=1
+66C1.0	2499/2500	esp=1
+66C1.1	2499/2500	esp=1
+66C1.2	2499/2500	esp=1
+66C1.3	2499/2500	esp=1
+66C1.4	2499/2500	esp=1
+66C1.5	2499/2500	esp=1
+66C1.6	2499/2500	esp=1
+66C1.7	2499/2500	esp=1
+66C7	2499/2500	esp=1
+66C8	2499/2500	esp=1
+66D1.0	2499/2500	esp=1
+66D1.1	2499/2500	esp=1
+66D1.2	2499/2500	esp=1
+66D1.3	2499/2500	esp=1
+66D1.4	2499/2500	esp=1
+66D1.5	2499/2500	esp=1
+66D1.6	2499/2500	esp=1
+66D1.7	2499/2500	esp=1
+66D3.0	2499/2500	esp=1
+66D3.1	2499/2500	esp=1
+66D3.2	2499/2500	esp=1
+66D3.3	2499/2500	esp=1
+66D3.4	2499/2500	esp=1
+66D3.5	2499/2500	esp=1
+66D3.6	2499/2500	esp=1
+66D3.7	2499/2500	esp=1
+66E5	495/500	eax=5
+66EA	2499/2500	esp=1
+66F7.0	2498/2500	esp=2
+66F7.1	2498/2500	esp=2
+66F7.2	2499/2500	esp=1
+66F7.3	2499/2500	esp=1
+66F7.4	2499/2500	eax=1
+66F7.5	2499/2500	eax=1
+6700	2472/2500	flags=26 esp=2
+6701	2473/2500	flags=22 mem=3 esp=2
+6702	2470/2500	ebx=11 ecx=9 eax=6 edx=4
+6703	2471/2500	ebx=7 ebp=6 edi=4 esp=4 eax=3 ecx=3 esi=2
+6708	2472/2500	flags=18 mem=8 esp=2
+6709	2472/2500	flags=15 mem=11 esp=2
+670A	2476/2500	ebx=9 ecx=7 edx=4 eax=4
+670B	2473/2500	ebx=7 ebp=5 edi=4 esp=4 eax=3 esi=2 ecx=2
+670F90	489/500	mem=10 esp=1
+670F91	495/500	mem=4 esp=1
+670F92	496/500	mem=3 esp=1
+670F93	492/500	mem=7 esp=1
+670F94	496/500	mem=3 esp=1
+670F95	491/500	mem=8 esp=1
+670F96	494/500	mem=5 esp=1
+670F97	493/500	mem=6 esp=1
+670F98	494/500	mem=5 esp=1
+670F99	493/500	mem=6 esp=1
+670F9A	493/500	mem=6 esp=1
+670F9B	494/500	mem=5 esp=1
+670F9C	492/500	mem=7 esp=1
+670F9D	496/500	mem=3 esp=1
+670F9E	490/500	mem=9 esp=1
+670F9F	497/500	mem=2 esp=1
+670FA3	2489/2500	flags=9 esp=2
+670FA4	2471/2500	mem=21 flags=7 esp=1
+670FA5	2471/2500	flags=17 mem=11 esp=1
+670FAB	2475/2500	mem=13 flags=11 esp=1
+670FAC	2473/2500	mem=16 flags=10 esp=1
+670FAD	2474/2500	flags=15 mem=10 esp=1
+670FAF	2473/2500	edi=7 eax=4 ecx=4 esi=4 esp=3 edx=3 ebx=1 ebp=1
+670FB2	2463/2500	esi=7 ecx=6 edi=5 esp=5 eax=4 edx=4 ebx=4 ebp=2
+670FB3	2468/2500	flags=15 mem=15 esp=2
+670FB4	2464/2500	esi=6 ecx=6 esp=5 edi=4 eax=4 edx=4 ebx=4 ebp=2 seg-fs=1
+670FB5	2463/2500	esi=7 ecx=6 esp=5 edi=5 eax=4 edx=4 ebx=4 ebp=2
+670FB6	2469/2500	edi=7 eax=6 ecx=4 edx=4 esi=4 esp=3 ebp=2 ebx=1
+670FB7	2469/2500	edi=7 eax=6 ecx=4 edx=4 esi=4 esp=3 ebp=2 ebx=1
+670FBA.4	2484/2500	flags=15 esp=1
+670FBA.5	2477/2500	flags=12 mem=10 esp=1
+670FBA.6	2468/2500	mem=18 flags=13 esp=1
+670FBA.7	2468/2500	mem=19 flags=12 esp=1
+670FBB	2468/2500	flags=15 mem=15 esp=2
+670FBC	2477/2500	edi=4 ecx=4 eax=4 esi=4 edx=3 ebp=2 ebx=1 esp=1
+670FBD	2482/2500	edi=3 ecx=3 edx=3 esi=3 esp=2 ebp=2 ebx=1 eax=1
+670FBE	2469/2500	edi=7 eax=6 ecx=4 edx=4 esi=4 esp=3 ebp=2 ebx=1
+670FBF	2469/2500	edi=7 eax=6 ecx=4 edx=4 esi=4 esp=3 ebp=2 ebx=1
+6710	2472/2500	flags=21 mem=5 esp=2
+6711	2471/2500	flags=20 mem=7 esp=2
+6712	2471/2500	ebx=10 ecx=9 eax=6 edx=4
+6713	2471/2500	ebx=6 ebp=6 edi=4 esp=4 ecx=3 eax=3 esi=2 edx=1
+6718	2472/2500	flags=25 esp=2 mem=1
+6719	2470/2500	flags=26 esp=2 mem=2
+671A	2472/2500	ebx=11 ecx=8 eax=5 edx=4
+671B	2472/2500	ebx=7 ebp=6 edi=4 esp=3 ecx=3 eax=3 esi=2
+6720	2473/2500	flags=15 mem=10 esp=2
+6721	2472/2500	mem=14 flags=12 esp=2
+6722	2477/2500	ebx=8 ecx=7 eax=5 edx=2 esp=1
+6723	2477/2500	ebx=6 ebp=5 esp=4 eax=2 esi=2 ecx=2 edi=2
+6728	2471/2500	flags=26 esp=2 mem=1
+6729	2471/2500	flags=22 mem=5 esp=2
+672A	2470/2500	ebx=11 ecx=9 eax=6 edx=4
+672B	2471/2500	ebx=7 ebp=5 edi=4 esp=4 eax=3 ecx=3 esi=2 edx=1
+6730	2471/2500	flags=24 mem=3 esp=2
+6731	2471/2500	flags=23 mem=4 esp=2
+6732	2471/2500	ebx=10 ecx=9 eax=6 edx=4
+6733	2471/2500	ebx=6 ebp=6 edi=4 esp=4 ecx=3 eax=3 esi=2 edx=1
+6738	2476/2500	flags=22 esp=2
+6739	2473/2500	flags=25 esp=2
+673A	2478/2500	flags=20 esp=2
+673B	2478/2500	flags=20 esp=2
+6762	2486/2500	esp=10 seg-cs=4
+676601	2471/2500	flags=26 esp=3
+676603	2471/2500	ebx=7 ebp=6 edi=4 esp=4 eax=3 ecx=3 esi=2
+676609	2473/2500	flags=15 mem=10 esp=2
+67660B	2475/2500	ebx=7 ebp=5 esp=4 edi=3 esi=2 eax=2 ecx=2
+67660FA3	2485/2500	flags=13 esp=2
+67660FA4	2471/2500	flags=21 mem=7 esp=1
+67660FA5	2472/2500	flags=22 mem=5 esp=1
+67660FAB	2477/2500	flags=18 mem=4 esp=1
+67660FAC	2473/2500	flags=21 mem=5 esp=1
+67660FAD	2474/2500	flags=20 mem=5 esp=1
+67660FAF	2472/2500	edi=7 eax=4 ecx=4 esi=4 esp=3 edx=3 ebp=2 ebx=1
+67660FB2	2463/2500	esi=7 ecx=6 edi=5 esp=5 eax=4 edx=4 ebx=4 ebp=2
+67660FB3	2469/2500	flags=15 mem=14 esp=2
+67660FB4	2464/2500	esi=6 ecx=6 edi=5 esp=5 eax=4 edx=4 ebx=4 ebp=2
+67660FB5	2463/2500	esi=7 ecx=6 esp=5 edi=5 eax=4 edx=4 ebx=4 ebp=2
+67660FB6	2469/2500	edi=7 eax=6 ecx=4 edx=4 esi=4 esp=3 ebp=2 ebx=1
+67660FB7	2469/2500	edi=7 eax=6 ecx=4 edx=4 esi=4 esp=3 ebp=2 ebx=1
+67660FBA.4	2489/2500	flags=10 esp=1
+67660FBA.5	2475/2500	flags=15 mem=9 esp=1
+67660FBA.6	2468/2500	mem=16 flags=15 esp=1
+67660FBA.7	2468/2500	mem=18 flags=13 esp=1
+67660FBB	2468/2500	flags=16 mem=14 esp=2
+67660FBC	2477/2500	eax=5 edi=4 ecx=4 edx=4 esi=3 ebx=1 esp=1 ebp=1
+67660FBD	2483/2500	edi=4 edx=4 eax=3 ecx=2 esp=2 ebp=1 esi=1
+67660FBE	2469/2500	edi=7 eax=6 ecx=4 edx=4 esi=4 esp=3 ebp=2 ebx=1
+67660FBF	2469/2500	edi=7 eax=6 ecx=4 edx=4 esi=4 esp=3 ebp=2 ebx=1
+676611	2471/2500	flags=24 esp=3 mem=2
+676613	2471/2500	ebx=6 ebp=6 edi=4 esp=4 ecx=3 eax=3 esi=2 edx=1
+676619	2470/2500	flags=23 mem=4 esp=3
+67661B	2472/2500	ebx=7 ebp=6 edi=4 esp=3 ecx=3 eax=3 esi=2
+676621	2471/2500	flags=17 mem=9 esp=3
+676623	2475/2500	ebx=7 ebp=5 esp=4 edi=3 eax=2 esi=2 ecx=2
+676629	2471/2500	flags=26 esp=3
+67662B	2471/2500	ebx=7 esp=5 ebp=5 edi=4 eax=3 esi=2 ecx=2 edx=1
+676631	2471/2500	flags=22 mem=4 esp=3
+676633	2471/2500	ebx=6 ebp=6 edi=4 esp=4 ecx=3 eax=3 esi=2 edx=1
+676639	2472/2500	flags=25 esp=3
+67663B	2476/2500	flags=21 esp=3
+676662	2475/2500	esp=20 seg-cs=5
+676669	2473/2500	ebx=6 esp=4 esi=4 eax=3 ecx=3 ebp=3 edi=2 edx=2
+67666B	2475/2500	ebx=6 esp=4 esi=3 eax=3 ecx=3 ebp=3 edi=2 edx=1
+676681.0	2474/2500	flags=19 mem=4 esp=3
+676681.1	2474/2500	flags=14 mem=9 esp=3
+676681.2	2474/2500	flags=20 mem=3 esp=3
+676681.3	2474/2500	flags=19 mem=4 esp=3
+676681.4	2474/2500	flags=13 mem=10 esp=3
+676681.5	2474/2500	flags=23 esp=3
+676681.6	2474/2500	flags=19 mem=4 esp=3
+676681.7	2474/2500	flags=23 esp=3
+676683.0	2475/2500	flags=18 mem=4 esp=3
+676683.1	2475/2500	mem=12 flags=10 esp=3
+676683.2	2475/2500	flags=20 esp=3 mem=2
+676683.3	2475/2500	flags=19 mem=3 esp=3
+676683.4	2475/2500	flags=15 mem=7 esp=3
+676683.5	2475/2500	flags=22 esp=3
+676683.6	2475/2500	flags=15 mem=7 esp=3
+676683.7	2476/2500	flags=21 esp=3
+676685	2486/2500	flags=11 esp=3
+676687	989/1000	ebp=4 edi=2 ebx=2 ecx=1 eax=1 esp=1
+676689	989/1000	mem=11
+67668B	988/1000	ebp=4 edi=2 ebx=2 eax=1 ecx=1 esp=1 esi=1
+67668C	993/1000	mem=7
+67668D	2474/2500	ebx=6 ebp=5 edi=4 esi=4 ecx=2 eax=2 esp=2 edx=1
+67668E	979/1000	seg-cs=12 seg-fs=4 seg-es=3 seg-ds=2
+67668F	995/1000	mem=5
+6766C1.0	2477/2500	mem=13 flags=7 esp=3
+6766C1.1	2477/2500	mem=12 flags=8 esp=3
+6766C1.2	2477/2500	mem=12 flags=8 esp=3
+6766C1.3	2478/2500	mem=13 flags=6 esp=3
+6766C1.4	2477/2500	mem=11 flags=9 esp=3
+6766C1.5	2477/2500	mem=11 flags=9 esp=3
+6766C1.6	2477/2500	flags=12 mem=8 esp=3
+6766C1.7	2477/2500	flags=20 esp=3
+6766C4	2459/2500	edi=9 ebx=7 esp=6 eax=6 esi=6 ebp=4 ecx=2 edx=1
+6766C5	2459/2500	edi=9 ebx=7 esp=6 eax=6 esi=6 ebp=4 ecx=2 edx=1
+6766C7	2473/2500	mem=20 esp=7
+6766D1.0	2477/2500	flags=15 mem=5 esp=3
+6766D1.1	2478/2500	flags=15 mem=4 esp=3
+6766D1.2	2476/2500	flags=17 mem=4 esp=3
+6766D1.3	2476/2500	flags=18 esp=3 mem=3
+6766D1.4	2476/2500	flags=20 esp=3 mem=1
+6766D1.5	2476/2500	flags=21 esp=3
+6766D1.6	2476/2500	mem=21 esp=3
+6766D1.7	2477/2500	flags=20 esp=3
+6766D3.0	2478/2500	flags=16 esp=3 mem=3
+6766D3.1	2478/2500	flags=17 esp=3 mem=2
+6766D3.2	2479/2500	flags=12 mem=6 esp=3
+6766D3.3	2480/2500	flags=13 mem=4 esp=3
+6766D3.4	2478/2500	flags=15 mem=4 esp=3
+6766D3.5	2479/2500	flags=14 mem=4 esp=3
+6766D3.6	2478/2500	mem=19 esp=3
+6766D3.7	2478/2500	flags=19 esp=3
+6766F7.0	2480/2500	flags=17 esp=3
+6766F7.1	2482/2500	flags=15 esp=3
+6766F7.2	2478/2500	mem=19 esp=3
+6766F7.3	2478/2500	flags=15 mem=4 esp=3
+6766F7.4	2479/2500	eax=19 edx=2
+6766F7.5	2479/2500	eax=19 edx=2
+6766F7.6	2474/2500	eax=26
+6766F7.7	2467/2500	eax=32 seg-cs=1
+6769	2474/2500	ebx=6 esp=4 esi=3 eax=3 ecx=3 ebp=3 edi=2 edx=2
+676B	2476/2500	ebx=6 esp=4 eax=3 ecx=3 ebp=3 esi=2 edi=2 edx=1
+6780.0	2475/2500	flags=18 mem=4 esp=3
+6780.1	2475/2500	flags=15 mem=7 esp=3
+6780.2	2475/2500	flags=18 mem=4 esp=3
+6780.3	2475/2500	flags=21 esp=3 mem=1
+6780.4	2475/2500	flags=16 mem=6 esp=3
+6780.5	2475/2500	flags=22 esp=3
+6780.6	2475/2500	flags=17 mem=5 esp=3
+6780.7	2475/2500	flags=22 esp=3
+6781.0	2475/2500	flags=21 esp=3 mem=1
+6781.1	2477/2500	flags=17 mem=3 esp=3
+6781.2	2475/2500	flags=19 mem=3 esp=3
+6781.3	2475/2500	flags=20 esp=3 mem=2
+6781.4	2475/2500	flags=13 mem=9 esp=3
+6781.5	2475/2500	flags=22 esp=3
+6781.6	2475/2500	flags=16 mem=6 esp=3
+6781.7	2476/2500	flags=21 esp=3
+6782.0	2475/2500	flags=21 esp=3 mem=1
+6782.1	2475/2500	flags=13 mem=9 esp=3
+6782.2	2475/2500	flags=21 esp=3 mem=1
+6782.3	2475/2500	flags=21 esp=3 mem=1
+6782.4	2475/2500	flags=15 mem=7 esp=3
+6782.5	2475/2500	flags=22 esp=3
+6782.6	2475/2500	flags=17 mem=5 esp=3
+6782.7	2475/2500	flags=22 esp=3
+6783.0	2475/2500	flags=21 esp=3 mem=1
+6783.1	2476/2500	mem=14 flags=7 esp=3
+6783.2	2475/2500	flags=18 mem=4 esp=3
+6783.3	2475/2500	flags=20 esp=3 mem=2
+6783.4	2476/2500	flags=16 mem=5 esp=3
+6783.5	2475/2500	flags=22 esp=3
+6783.6	2475/2500	flags=16 mem=6 esp=3
+6783.7	2477/2500	flags=20 esp=3
+6784	2484/2500	flags=13 esp=3
+6785	2486/2500	flags=11 esp=3
+6786	988/1000	ecx=5 ebx=4 eax=2 edx=1
+6787	989/1000	ebp=4 edi=2 ebx=2 ecx=1 eax=1 esp=1
+6788	988/1000	mem=12
+6789	989/1000	mem=11
+678A	988/1000	ecx=5 ebx=4 eax=2 edx=1
+678B	988/1000	ebp=4 edi=2 ebx=2 eax=1 ecx=1 esp=1 esi=1
+678C	993/1000	mem=7
+678D	2474/2500	ebx=6 ebp=5 edi=4 esi=4 ecx=2 eax=2 esp=2 edx=1
+678E	979/1000	seg-cs=12 seg-fs=4 seg-es=3 seg-ds=2
+678F	996/1000	mem=4
+67C0.0	2479/2500	mem=10 flags=8 esp=3
+67C0.1	2479/2500	mem=11 flags=7 esp=3
+67C0.2	2481/2500	mem=9 flags=7 esp=3
+67C0.3	2482/2500	flags=12 esp=3 mem=3
+67C0.4	2478/2500	mem=16 esp=3 flags=3
+67C0.5	2478/2500	mem=16 esp=3 flags=3
+67C0.6	2477/2500	mem=18 esp=3 flags=2
+67C0.7	2478/2500	flags=11 mem=8 esp=3
+67C1.0	2480/2500	mem=12 flags=5 esp=3
+67C1.1	2479/2500	flags=11 mem=7 esp=3
+67C1.2	2477/2500	mem=11 flags=9 esp=3
+67C1.3	2478/2500	mem=15 flags=4 esp=3
+67C1.4	2477/2500	mem=10 flags=10 esp=3
+67C1.5	2477/2500	mem=11 flags=9 esp=3
+67C1.6	2477/2500	mem=10 flags=10 esp=3
+67C1.7	2479/2500	mem=9 flags=9 esp=3
+67C4	2459/2500	edi=9 ebx=7 esp=6 eax=6 esi=6 ebp=4 ecx=2 edx=1
+67C5	2459/2500	edi=9 ebx=7 esp=6 eax=6 esi=6 ebp=4 ecx=2 edx=1
+67C6	2474/2500	mem=21 esp=5
+67C7	2474/2500	mem=21 esp=5
+67D0.0	2476/2500	flags=14 mem=7 esp=3
+67D0.1	2477/2500	flags=13 mem=7 esp=3
+67D0.2	2476/2500	flags=18 esp=3 mem=3
+67D0.3	2477/2500	flags=15 mem=5 esp=3
+67D0.4	2476/2500	flags=21 esp=3
+67D0.5	2476/2500	flags=21 esp=3
+67D0.6	2477/2500	mem=20 esp=3
+67D0.7	2476/2500	flags=20 esp=3 mem=1
+67D1.0	2477/2500	flags=17 esp=3 mem=3
+67D1.1	2478/2500	flags=13 mem=6 esp=3
+67D1.2	2476/2500	flags=16 mem=5 esp=3
+67D1.3	2478/2500	flags=15 mem=4 esp=3
+67D1.4	2476/2500	flags=21 esp=3
+67D1.5	2476/2500	flags=21 esp=3
+67D1.6	2476/2500	mem=21 esp=3
+67D1.7	2477/2500	flags=18 esp=3 mem=2
+67D2.0	2478/2500	flags=15 mem=4 esp=3
+67D2.1	2479/2500	flags=15 esp=3 mem=3
+67D2.2	2479/2500	flags=11 mem=7 esp=3
+67D2.3	2478/2500	flags=11 mem=8 esp=3
+67D2.4	2480/2500	mem=10 flags=7 esp=3
+67D2.5	2478/2500	mem=13 flags=6 esp=3
+67D2.6	2481/2500	mem=16 esp=3
+67D2.7	2479/2500	flags=14 mem=4 esp=3
+67D3.0	2478/2500	flags=17 esp=3 mem=2
+67D3.1	2478/2500	flags=14 mem=5 esp=3
+67D3.2	2479/2500	flags=14 mem=4 esp=3
+67D3.3	2481/2500	flags=13 esp=3 mem=3
+67D3.4	2478/2500	flags=11 mem=8 esp=3
+67D3.5	2479/2500	mem=9 flags=9 esp=3
+67D3.6	2478/2500	mem=19 esp=3
+67D3.7	2478/2500	flags=12 mem=7 esp=3
+67F6.0	2480/2500	flags=17 esp=3
+67F6.1	2481/2500	flags=16 esp=3
+67F6.2	2476/2500	mem=21 esp=3
+67F6.3	2476/2500	flags=14 mem=7 esp=3
+67F6.4	2480/2500	eax=19 esp=1
+67F6.5	2480/2500	eax=19 esp=1
+67F6.6	2472/2500	eax=26 seg-cs=1 esp=1
+67F6.7	2474/2500	eax=23 esp=3
+67F7.0	2482/2500	flags=15 esp=3
+67F7.1	2482/2500	flags=15 esp=3
+67F7.2	2478/2500	mem=19 esp=3
+67F7.3	2478/2500	flags=11 mem=8 esp=3
+67F7.4	2480/2500	eax=19 esp=1
+67F7.5	2480/2500	eax=19 esp=1
+67F7.6	2470/2500	eax=28 edx=1 seg-cs=1
+67F7.7	2470/2500	eax=28 esp=1 edx=1
+69	2499/2500	eax=1
+6B	2499/2500	eax=1
+C0.0	2499/2500	esp=1
+C0.1	2499/2500	esp=1
+C0.2	2499/2500	esp=1
+C0.3	2499/2500	esp=1
+C0.4	2499/2500	esp=1
+C0.5	2499/2500	esp=1
+C0.6	2499/2500	esp=1
+C0.7	2499/2500	esp=1
+C1.0	2499/2500	esp=1
+C1.1	2499/2500	esp=1
+C1.2	2499/2500	esp=1
+C1.3	2499/2500	esp=1
+C1.4	2499/2500	esp=1
+C1.5	2499/2500	esp=1
+C1.6	2499/2500	esp=1
+C1.7	2499/2500	esp=1
+C2	2499/2500	esp=1
+D0.0	2499/2500	esp=1
+D0.1	2499/2500	esp=1
+D0.2	2499/2500	esp=1
+D0.3	2499/2500	esp=1
+D0.4	2499/2500	esp=1
+D0.5	2499/2500	esp=1
+D0.6	2499/2500	esp=1
+D0.7	2499/2500	esp=1
+D1.0	2499/2500	esp=1
+D1.1	2499/2500	esp=1
+D1.2	2499/2500	esp=1
+D1.3	2499/2500	esp=1
+D1.4	2499/2500	esp=1
+D1.5	2499/2500	esp=1
+D1.6	2499/2500	esp=1
+D1.7	2499/2500	esp=1
+D2.0	2499/2500	esp=1
+D2.1	2499/2500	esp=1
+D2.2	2499/2500	esp=1
+D2.3	2499/2500	esp=1
+D2.4	2499/2500	esp=1
+D2.5	2499/2500	esp=1
+D2.6	2499/2500	esp=1
+D2.7	2499/2500	esp=1
+D3.0	2499/2500	esp=1
+D3.1	2499/2500	esp=1
+D3.2	2499/2500	esp=1
+D3.3	2499/2500	esp=1
+D3.4	2499/2500	esp=1
+D3.5	2499/2500	esp=1
+D3.6	2499/2500	esp=1
+D3.7	2499/2500	esp=1
+D4	2490/2500	flags=10
+E5	499/500	eax=1
+EA	2499/2500	esp=1
+F6.0	2499/2500	esp=1
+F6.1	2499/2500	esp=1
+F6.2	2499/2500	esp=1
+F6.3	2499/2500	esp=1
+F6.4	2499/2500	esp=1
+F6.5	2499/2500	esp=1
+F6.6	2499/2500	esp=1
+F6.7	2493/2500	eax=6 esp=1
+F7.0	2499/2500	esp=1
+F7.1	2499/2500	esp=1
+F7.2	2499/2500	esp=1
+F7.3	2499/2500	esp=1
+F7.4	2499/2500	esp=1
+F7.5	2499/2500	esp=1
+FE.0	2499/2500	esp=1
+FE.1	2499/2500	esp=1
+FF.0	2499/2500	esp=1
+FF.1	2499/2500	esp=1
+[cases]
+    61 #681 [popa] bytes 61F4 exc 12: eax AB080000 expected AB08D757
+    660F80 #113 [jo near dword 00001CF1h] bytes 660F80FAFFFFFFF4: ip 1CF2 expected 1CF0
+    660F82 #97 [jb near dword 00001CF1h] bytes 660F82FAFFFFFFF4: ip 1CF2 expected 1CF0
+    660F84 #81 [je near dword 00001CF1h] bytes 660F84FAFFFFFFF4: ip 1CF2 expected 1CF0
+    660F86 #65 [jbe near dword 00001CF1h] bytes 660F86FAFFFFFFF4: ip 1CF2 expected 1CF0
+    660F88 #49 [js near dword 00001CF1h] bytes 660F88FAFFFFFFF4: ip 1CF2 expected 1CF0
+    660F8A #33 [jp near dword 00001CF1h] bytes 660F8AFAFFFFFFF4: ip 1CF2 expected 1CF0
+    660F8D #25 [jge near dword 00001CF1h] bytes 660F8DFAFFFFFFF4: ip 1CF2 expected 1CF0
+    660F8E #1 [jle near dword 00001CF1h] bytes 660F8EFAFFFFFFF4: ip 1CF2 expected 1CF0
+    6660 #302 [pushad] bytes 6660F4 exc 12: mem [6B480] 00 expected F1
+    6660 #704 [pushad] bytes 6660F4 exc 12: mem [10115C] 00 expected 3E
+    6660 #875 [pushad] bytes 6660F4 exc 12: mem [FFF8] 00 expected C6
+    6661 #681 [popad] bytes 6661F4 exc 12: edi FFF48C9B expected A5CD2DC
+    6661 #1181 [popad] bytes 6661F4 exc 12: eax 0 expected 11B671C3
+    6669 #1234 [imul eax,[ds:bp-3305h],6DCFB538h] bytes 6465643E666986FBCC38B5CF6DF4 exc 13: eax 0 expected 80000000
+    6669 #1245 [imul edi,[ds:bx+di-3D9Fh],1422A277h] bytes 6669B961C277A22214F4 exc 13: esp FFF2 expected FFEC
+    666B #1218 [imul eax,[ds:bp-3305h],38h] bytes 6465643E666B86FBCC38F4 exc 13: eax 0 expected 80000000
+    6681.0 #1145 [add dword [ds:209Bh],F876E99Ah] bytes 6681069B209AE976F8F4 exc 13: esp 8 expected 2
+    6681.1 #1144 [or dword [ds:209Bh],F876E99Ah] bytes 66810E9B209AE976F8F4 exc 13: esp 8 expected 2
+    6681.2 #1147 [adc dword [ds:209Bh],F876E99Ah] bytes 6681169B209AE976F8F4 exc 13: esp 8 expected 2
+    6681.3 #1146 [sbb dword [ds:209Bh],F876E99Ah] bytes 66811E9B209AE976F8F4 exc 13: esp 8 expected 2
+    6681.4 #1149 [and dword [ds:209Bh],F876E99Ah] bytes 6681269B209AE976F8F4 exc 13: esp 8 expected 2
+    6681.5 #1148 [sub dword [ds:209Bh],F876E99Ah] bytes 66812E9B209AE976F8F4 exc 13: esp 8 expected 2
+    6681.6 #1151 [xor dword [ds:209Bh],F876E99Ah] bytes 6681369B209AE976F8F4 exc 13: esp 8 expected 2
+    6681.7 #1150 [cmp dword [ds:209Bh],F876E99Ah] bytes 66813E9B209AE976F8F4 exc 13: esp 8 expected 2
+    66C1.0 #402 [rol dword [ds:bp-3305h],38h] bytes 6465643E66C186FBCC38F4 exc 13: esp 78EE expected 78E8
+    66C1.1 #403 [ror dword [ds:bp-3305h],38h] bytes 6465643E66C18EFBCC38F4 exc 13: esp 78EE expected 78E8
+    66C1.2 #400 [rcl dword [ds:bp-3305h],38h] bytes 6465643E66C196FBCC38F4 exc 13: esp 78EE expected 78E8
+    66C1.3 #401 [rcr dword [ds:bp-3305h],38h] bytes 6465643E66C19EFBCC38F4 exc 13: esp 78EE expected 78E8
+    66C1.4 #406 [shl dword [ds:bp-3305h],38h] bytes 6465643E66C1A6FBCC38F4 exc 13: esp 78EE expected 78E8
+    66C1.5 #407 [shr dword [ds:bp-3305h],38h] bytes 6465643E66C1AEFBCC38F4 exc 13: esp 78EE expected 78E8
+    66C1.6 #404 [sal dword [ds:bp-3305h],38h] bytes 6465643E66C1B6FBCC38F4 exc 13: esp 78EE expected 78E8
+    66C1.7 #405 [sar dword [ds:bp-3305h],38h] bytes 6465643E66C1BEFBCC38F4 exc 13: esp 78EE expected 78E8
+    66C7 #429 [mov dword [ss:bp+si+77h],B21422A2h] bytes 66C74277A22214B2F4 exc 13: esp FFF2 expected FFEC
+    66C8 #474 [o32 enter FB86h,CCh] bytes 6465643E66C886FBCCF4 exc 13: esp 7D34 expected 78E8
+    66D1.0 #274 [rol dword [ds:bp-3305h],1] bytes 6465643E66D186FBCCF4 exc 13: esp 78EE expected 78E8
+    66D1.1 #275 [ror dword [ds:bp-3305h],1] bytes 6465643E66D18EFBCCF4 exc 13: esp 78EE expected 78E8
+    66D1.2 #272 [rcl dword [ds:bp-3305h],1] bytes 6465643E66D196FBCCF4 exc 13: esp 78EE expected 78E8
+    66D1.3 #273 [rcr dword [ds:bp-3305h],1] bytes 6465643E66D19EFBCCF4 exc 13: esp 78EE expected 78E8
+    66D1.4 #278 [shl dword [ds:bp-3305h],1] bytes 6465643E66D1A6FBCCF4 exc 13: esp 78EE expected 78E8
+    66D1.5 #279 [shr dword [ds:bp-3305h],1] bytes 6465643E66D1AEFBCCF4 exc 13: esp 78EE expected 78E8
+    66D1.6 #276 [sal dword [ds:bp-3305h],1] bytes 6465643E66D1B6FBCCF4 exc 13: esp 78EE expected 78E8
+    66D1.7 #277 [sar dword [ds:bp-3305h],1] bytes 6465643E66D1BEFBCCF4 exc 13: esp 78EE expected 78E8
+    66D3.0 #258 [rol dword [ds:bp-3305h],cl] bytes 6465643E66D386FBCCF4 exc 13: esp 78EE expected 78E8
+    66D3.1 #259 [ror dword [ds:bp-3305h],cl] bytes 6465643E66D38EFBCCF4 exc 13: esp 78EE expected 78E8
+    66D3.2 #256 [rcl dword [ds:bp-3305h],cl] bytes 6465643E66D396FBCCF4 exc 13: esp 78EE expected 78E8
+    66D3.3 #257 [rcr dword [ds:bp-3305h],cl] bytes 6465643E66D39EFBCCF4 exc 13: esp 78EE expected 78E8
+    66D3.4 #262 [shl dword [ds:bp-3305h],cl] bytes 6465643E66D3A6FBCCF4 exc 13: esp 78EE expected 78E8
+    66D3.5 #263 [shr dword [ds:bp-3305h],cl] bytes 6465643E66D3AEFBCCF4 exc 13: esp 78EE expected 78E8
+    66D3.6 #260 [sal dword [ds:bp-3305h],cl] bytes 6465643E66D3B6FBCCF4 exc 13: esp 78EE expected 78E8
+    66D3.7 #261 [sar dword [ds:bp-3305h],cl] bytes 6465643E66D3BEFBCCF4 exc 13: esp 78EE expected 78E8
+    66E5 #190 [in eax,1Fh] bytes 66E51FF4: eax FFFFFFFF expected 7FFFFFFF
+    66E5 #254 [in eax,1Fh] bytes 66E51FF4: eax FFFFFFFF expected 7FFFFFFF
+    66E5 #340 [in eax,1Fh] bytes 66E51FF4: eax FFFFFFFF expected 7FFFFFFF
+    66EA #202 [jmp dword CFB5h:0000FB86h] bytes 3E66EA86FB0000B5CFF4 exc 13: esp 78EE expected 78E8
+    66F7.0 #34 [test dword [ds:bp-3305h],6DCFB538h] bytes 6465643E66F786FBCC38B5CF6DF4 exc 13: esp 78EE expected 78E8
+    66F7.0 #45 [test dword [ds:bx+di-3D9Fh],1422A277h] bytes 66F78161C277A22214F4 exc 13: esp FFF2 expected FFEC
+    66F7.1 #35 [test dword [ds:bp-3305h],6DCFB538h] bytes 6465643E66F78EFBCC38B5CF6DF4 exc 13: esp 78EE expected 78E8
+    66F7.1 #44 [test dword [ds:bx+di-3D9Fh],1422A277h] bytes 66F78961C277A22214F4 exc 13: esp FFF2 expected FFEC
+    66F7.2 #32 [not dword [ds:bp-3305h]] bytes 6465643E66F796FBCCF4 exc 13: esp 78EE expected 78E8
+    66F7.3 #33 [neg dword [ds:bp-3305h]] bytes 6465643E66F79EFBCCF4 exc 13: esp 78EE expected 78E8
+    66F7.4 #38 [mul dword [ds:bp-3305h]] bytes 6465643E66F7A6FBCCF4 exc 13: eax 0 expected 80000000
+    66F7.5 #39 [imul dword [ds:bp-3305h]] bytes 6465643E66F7AEFBCCF4 exc 13: eax 0 expected 80000000
+    6700 #20 [add [ds:eax-183Bh],bl] bytes 67009CE0C5E7FFFFF4: esp 53B6 expected 53BC
+    6700 #29 [add [ss:ebp+78h],bl] bytes 67005CA578F4: flags 94 expected 14 (diff 80)
+    6700 #171 [add [ds:ebx+Ch],bh] bytes 3E3E67007C630CF4: flags 44 expected 84 (diff C0)
+    6701 #21 [add [ss:ebp+78h],bx] bytes 67015CA578F4: flags 85 expected 5 (diff 80)
+    6701 #28 [add [ds:eax-183Bh],bx] bytes 67019CE0C5E7FFFFF4: esp 53B6 expected 53BC
+    6701 #163 [add [ds:ebx+Ch],di] bytes 3E3E67017C630CF4: flags 84 expected 90 (diff 14)
+    6702 #4 [add bl,[ds:eax-183Bh]] bytes 67029CE0C5E7FFFFF4: ebx 2D7325 expected 2D73A2
+    6702 #13 [add bl,[ss:ebp+78h]] bytes 67025CA578F4: ebx B7BFE517 expected B7BFE5BB
+    6702 #187 [add bh,[ds:ebx+Ch]] bytes 3E3E67027C630CF4: ebx 8B01 expected 501
+    6703 #5 [add bx,[ss:ebp+78h]] bytes 67035CA578F4: ebx B7BFC717 expected B7BF1222
+    6703 #12 [add bx,[ds:eax-183Bh]] bytes 67039CE0C5E7FFFFF4: ebx 2D7325 expected 2D2854
+    6703 #179 [add di,[ds:ebx+Ch]] bytes 3E3E67037C630CF4: edi B6949516 expected B694B981
+    6708 #84 [or [ds:eax-183Bh],bl] bytes 67089CE0C5E7FFFFF4: esp 53B6 expected 53BC
+    6708 #93 [or [ss:ebp+78h],bl] bytes 67085CA578F4: flags 80 expected 84 (diff 4)
+    6708 #236 [or [ss:esp+1F22h],dh] bytes 6708B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    6709 #85 [or [ss:ebp+78h],bx] bytes 67095CA578F4: flags 80 expected 84 (diff 4)
+    6709 #92 [or [ds:eax-183Bh],bx] bytes 67099CE0C5E7FFFFF4: esp 53B6 expected 53BC
+    6709 #227 [or [ds:ebx+Ch],di] bytes 3E3E67097C630CF4: mem [5A5AE] DF expected DB
+    670A #68 [or bl,[ds:eax-183Bh]] bytes 670A9CE0C5E7FFFFF4: ebx 2D7325 expected 2D73B7
+    670A #77 [or bl,[ss:ebp+78h]] bytes 670A5CA578F4: ebx B7BFE5EF expected B7BFE5EB
+    670A #251 [or bh,[ds:ebx+Ch]] bytes 3E3E670A7C630CF4: ebx 8B01 expected 7E01
+    670B #69 [or bx,[ss:ebp+78h]] bytes 670B5CA578F4: ebx B7BFE5EF expected B7BFFFBD
+    670B #76 [or bx,[ds:eax-183Bh]] bytes 670B9CE0C5E7FFFFF4: ebx 2D7325 expected 2D77FF
+    670B #243 [or di,[ds:ebx+Ch]] bytes 3E3E670B7C630CF4: edi B694BE8B expected B694FFBB
+    670F90 #98 [seto [ds:edi+10h]] bytes 670F904CA710F4: mem [C5A98] 66 expected 00
+    670F90 #107 [seto [gs:esp-95Ch]] bytes 65670F9084A4A4F6FFFFF4: mem [6FECC] 58 expected 00
+    670F90 #160 [seto [fs:ebp+6Ah]] bytes 6564670F906C656AF4: mem [9913A] 00 expected 01
+    670F91 #99 [setno [gs:esp-95Ch]] bytes 65670F9184A4A4F6FFFFF4: mem [6FECC] 00 expected 01
+    670F91 #106 [setno [ds:edi+10h]] bytes 670F914CA710F4: mem [C5A98] 00 expected 01
+    670F91 #244 [setno [ds:edi-2032h]] bytes 670F9184A7CEDFFFFFF4: esp 2 expected 8
+    670F92 #172 [setb [ds:edi+186Dh]] bytes 670F9284E76D180000F4: mem [5E835] 00 expected 01
+    670F92 #201 [setb [ds:edx+1CE1h]] bytes 670F9284E2E11C0000F4: mem [54A29] 00 expected 01
+    670F92 #236 [setb [ds:edi-2032h]] bytes 670F9284A7CEDFFFFFF4: esp 2 expected 8
+    670F93 #115 [setae [gs:esp-95Ch]] bytes 65670F9384A4A4F6FFFFF4: mem [6FECC] 00 expected 01
+    670F93 #122 [setae [ds:edi+10h]] bytes 670F934CA710F4: mem [C5A98] 00 expected 01
+    670F93 #184 [setae [fs:ebp+6Ah]] bytes 6564670F936C656AF4: mem [9913A] 00 expected 01
+    670F94 #75 [sete [gs:esp-95Ch]] bytes 65670F9484A4A4F6FFFFF4: mem [6FECC] 00 expected 01
+    670F94 #220 [sete [ds:edi-2032h]] bytes 670F9484A7CEDFFFFFF4: esp 2 expected 8
+    670F94 #249 [sete [ds:edx+1CE1h]] bytes 670F9484E2E11C0000F4: mem [54A29] 00 expected 01
+    670F95 #74 [setne [ds:edi+10h]] bytes 670F954CA710F4: mem [C5A98] 00 expected 01
+    670F95 #136 [setne [fs:ebp+6Ah]] bytes 6564670F956C656AF4: mem [9913A] 00 expected 01
+    670F95 #148 [setne [ds:edi+186Dh]] bytes 670F9584E76D180000F4: mem [5E835] 00 expected 01
+    670F96 #91 [setbe [gs:esp-95Ch]] bytes 65670F9684A4A4F6FFFFF4: mem [6FECC] 00 expected 01
+    670F96 #140 [setbe [ds:edi+186Dh]] bytes 670F9684E76D180000F4: mem [5E835] 00 expected 01
+    670F96 #204 [setbe [ds:edi-2032h]] bytes 670F9684A7CEDFFFFFF4: esp 2 expected 8
+    670F97 #90 [seta [ds:edi+10h]] bytes 670F974CA710F4: mem [C5A98] 00 expected 01
+    670F97 #152 [seta [fs:ebp+6Ah]] bytes 6564670F976C656AF4: mem [9913A] 00 expected 01
+    670F97 #196 [seta [ds:edi-2032h]] bytes 670F9784A7CEDFFFFFF4: esp 2 expected 8
+    670F98 #34 [sets [ds:edi+10h]] bytes 670F984CA710F4: mem [C5A98] 00 expected 01
+    670F98 #43 [sets [gs:esp-95Ch]] bytes 65670F9884A4A4F6FFFFF4: mem [6FECC] 00 expected 01
+    670F98 #153 [sets [ds:edx+1CE1h]] bytes 670F9884E2E11C0000F4: mem [54A29] 00 expected 01
+    670F99 #142 [setns [ds:ecx-27h]] bytes 670F9954A1D9F4: mem [FAA19] 00 expected 01
+    670F99 #171 [setns [ds:esi+4Ch]] bytes 670F994C664CF4: mem [14E40] 00 expected 01
+    670F99 #180 [setns [ds:edi-2032h]] bytes 670F9984A7CEDFFFFFF4: esp 2 expected 8
+    670F9A #50 [setp [ds:edi+10h]] bytes 670F9A4CA710F4: mem [C5A98] 00 expected 01
+    670F9A #59 [setp [gs:esp-95Ch]] bytes 65670F9A84A4A4F6FFFFF4: mem [6FECC] 00 expected 01
+    670F9A #137 [setp [ds:edx+1CE1h]] bytes 670F9A84E2E11C0000F4: mem [54A29] 00 expected 01
+    670F9B #164 [setnp [ds:edi-2032h]] bytes 670F9B84A7CEDFFFFFF4: esp 2 expected 8
+    670F9B #187 [setnp [ds:esi+4Ch]] bytes 670F9B4C664CF4: mem [14E40] 00 expected 01
+    670F9B #228 [setnp [ds:edi+186Dh]] bytes 670F9B84E76D180000F4: mem [5E835] 00 expected 01
+    670F9C #2 [setl [ds:edi+10h]] bytes 670F9C4CA710F4: mem [C5A98] 00 expected 01
+    670F9C #11 [setl [gs:esp-95Ch]] bytes 65670F9C84A4A4F6FFFFF4: mem [6FECC] 00 expected 01
+    670F9C #131 [setl [ds:esi+4Ch]] bytes 670F9C4C664CF4: mem [14E40] 00 expected 01
+    670F9D #148 [setge [ds:edi-2032h]] bytes 670F9D84A7CEDFFFFFF4: esp 2 expected 8
+    670F9D #177 [setge [ds:edx+1CE1h]] bytes 670F9D84E2E11C0000F4: mem [54A29] 00 expected 01
+    670F9D #358 [setge [ds:esi]] bytes 670F9D3CE6F4: mem [BE568] 00 expected 01
+    670F9E #18 [setle [ds:edi+10h]] bytes 670F9E4CA710F4: mem [C5A98] 00 expected 01
+    670F9E #27 [setle [gs:esp-95Ch]] bytes 65670F9E84A4A4F6FFFFF4: mem [6FECC] 00 expected 01
+    670F9E #140 [setle [ds:edi-2032h]] bytes 670F9E84A7CEDFFFFFF4: esp 2 expected 8
+    670F9F #132 [setg [ds:edi-2032h]] bytes 670F9F84A7CEDFFFFFF4: esp 2 expected 8
+    670F9F #374 [setg [ds:esi]] bytes 670F9F3CE6F4: mem [BE568] 00 expected 01
+    670F9F #405 [setg [ss:esp+C50h]] bytes 670F9F84E4500C0000F4: mem [C0E30] 00 expected 01
+    670FA3 #117 [bt [ss:esp+C50h],di] bytes 670FA3BCE4500C0000F4: flags 0 expected 1 (diff 1)
+    670FA3 #150 [bt [ds:esi],di] bytes 670FA33CE6F4: flags 0 expected 1 (diff 1)
+    670FA3 #321 [bt [ds:edx+1CE1h],ax] bytes 670FA384E2E11C0000F4: flags 0 expected 1 (diff 1)
+    670FA4 #54 [shld [ds:edx],sp,DDh] bytes 670FA424A2DDF4: mem [F3CE4] 48 expected 7D
+    670FA4 #74 [shld [ss:ebp+1DFDh],ax,F2h] bytes 670FA48465FD1D0000F2F4: mem [60DA9] E7 expected 34
+    670FA4 #77 [shld [ss:esp+C50h],di,14h] bytes 670FA4BCE4500C000014F4: mem [C0E30] 67 expected 3F
+    670FA5 #62 [shld [ds:edx],sp,cl] bytes 670FA524A2F4: flags 0 expected 80 (diff 80)
+    670FA5 #66 [shld [ss:ebp+1DFDh],ax,cl] bytes 670FA58465FD1D0000F4: flags 485 expected 480 (diff 5)
+    670FA5 #69 [shld [ss:esp+C50h],di,cl] bytes 670FA5BCE4500C0000F4: flags 5 expected 85 (diff 80)
+    670FAB #53 [bts [ss:esp+C50h],di] bytes 670FABBCE4500C0000F4: flags 0 expected 1 (diff 1)
+    670FAB #78 [bts [ds:edx],sp] bytes 670FAB24A2F4: mem [F4B61] 6C expected 7C
+    670FAB #214 [bts [ds:esi],di] bytes 670FAB3CE6F4: flags 0 expected 1 (diff 1)
+    670FAC #10 [shrd [ss:ebp+1DFDh],ax,F2h] bytes 670FAC8465FD1D0000F2F4: mem [60DA9] 9C expected B3
+    670FAC #13 [shrd [ss:esp+C50h],di,14h] bytes 670FACBCE4500C000014F4: mem [C0E30] 25 expected 3D
+    670FAC #118 [shrd [ds:edx],sp,DDh] bytes 670FAC24A2DDF4: mem [F3CE4] BA expected 63
+    670FAD #2 [shrd [ss:ebp+1DFDh],ax,cl] bytes 670FAD8465FD1D0000F4: flags 480 expected 485 (diff 5)
+    670FAD #5 [shrd [ss:esp+C50h],di,cl] bytes 670FADBCE4500C0000F4: flags 5 expected 4 (diff 1)
+    670FAD #126 [shrd [ds:edx],sp,cl] bytes 670FAD24A2F4: flags 84 expected 80 (diff 4)
+    670FAF #18 [imul ax,[ss:ebp+1DFDh]] bytes 670FAF8465FD1D0000F4: eax B3F0EE81 expected B3F0E58E
+    670FAF #21 [imul di,[ss:esp+C50h]] bytes 670FAFBCE4500C0000F4: edi DD1EA7B4 expected DD1EF54E
+    670FAF #110 [imul sp,[ds:edx]] bytes 670FAF24A2F4: esp 8F94 expected F6CC
+    670FB2 #35 [lss di,[ds:eax+14h]] bytes 670FB27C6014F4: edi FE7317A3 expected FE73C537
+    670FB2 #44 [lss sp,[ds:edi]] bytes 670FB224A7F4: esp 9DB5 expected 0
+    670FB2 #61 [lss bp,[ds:esi]] bytes 670FB22CA6F4: ebp FA15A7BC expected FA1591A3
+    670FB3 #22 [btr [ds:esi],di] bytes 670FB33CE6F4: flags 1 expected 0 (diff 1)
+    670FB3 #142 [btr [ds:edx],sp] bytes 670FB324A2F4: mem [F4B61] 14 expected 04
+    670FB3 #242 [btr [ss:ebp+1DFDh],ax] bytes 670FB38465FD1D0000F4: mem [60F02] FF expected DF
+    670FB4 #13 [lfs bp,[ds:esi]] bytes 670FB42CA6F4: ebp FA15A7BC expected FA154F8D
+    670FB4 #19 [lfs di,[ds:eax+14h]] bytes 670FB47C6014F4: edi FE7317A3 expected FE731619
+    670FB4 #28 [lfs sp,[ds:edi]] bytes 670FB424A7F4: esp 9DB5 expected A072
+    670FB5 #5 [lgs bp,[ds:esi]] bytes 670FB52CA6F4: ebp FA15A7BC expected FA153E8D
+    670FB5 #20 [lgs sp,[ds:edi]] bytes 670FB524A7F4: esp 9DB5 expected D50C
+    670FB5 #27 [lgs di,[ds:eax+14h]] bytes 670FB57C6014F4: edi FE7317A3 expected FE7352B0
+    670FB6 #62 [movzx di,byte [ds:esi]] bytes 670FB63CE6F4: edi C0B70088 expected C0B70063
+    670FB6 #166 [movzx sp,byte [ds:edx]] bytes 670FB624A2F4: esp 9F expected 2E
+    670FB6 #218 [movzx ax,byte [ss:ebp+1DFDh]] bytes 670FB68465FD1D0000F4: eax B3F00085 expected B3F00077
+    670FB7 #54 [movzx di,word [ds:esi]] bytes 670FB73CE6F4: edi C0B7ED88 expected C0B72D13
+    670FB7 #174 [movzx sp,word [ds:edx]] bytes 670FB724A2F4: esp EC9F expected 599F
+    670FB7 #210 [movzx ax,word [ss:ebp+1DFDh]] bytes 670FB78465FD1D0000F4: eax B3F09A85 expected B3F07D5D
+    670FBA.4 #90 [bt word [ds:esi],FFh] bytes 670FBA24E6FFF4: flags 1 expected 0 (diff 1)
+    670FBA.4 #194 [bt word [ds:edx],FFh] bytes 670FBA24A2FFF4: flags 1 expected 0 (diff 1)
+    670FBA.4 #319 [bt word [gs:esp-95Ch],8Ch] bytes 65670FBAA4A4A4F6FFFF8CF4: flags 400 expected 401 (diff 1)
+    670FBA.5 #91 [bts word [ds:esi],FFh] bytes 670FBA2CE6FFF4: flags 1 expected 0 (diff 1)
+    670FBA.5 #311 [bts word [ds:edi+10h],BEh] bytes 670FBA6CA710BEF4: mem [C5A99] 34 expected 74
+    670FBA.5 #318 [bts word [gs:esp-95Ch],8Ch] bytes 65670FBAACA4A4F6FFFF8CF4: mem [6FECD] A0 expected B0
+    670FBA.6 #88 [btr word [ds:esi],FFh] bytes 670FBA34E6FFF4: mem [BE569] B5 expected 35
+    670FBA.6 #187 [btr word [ss:esp+C50h],14h] bytes 670FBAB4E4500C000014F4: flags 1 expected 0 (diff 1)
+    670FBA.6 #188 [btr word [ss:ebp+1DFDh],F2h] bytes 670FBAB465FD1D0000F2F4: mem [60DA9] 9D expected 99
+    670FBA.7 #89 [btc word [ds:esi],FFh] bytes 670FBA3CE6FFF4: flags 0 expected 1 (diff 1)
+    670FBA.7 #186 [btc word [ss:esp+C50h],14h] bytes 670FBABCE4500C000014F4: mem [C0E30] 00 expected 10
+    670FBA.7 #189 [btc word [ss:ebp+1DFDh],F2h] bytes 670FBABC65FD1D0000F2F4: flags 400 expected 401 (diff 1)
+    670FBB #86 [btc [ds:esi],di] bytes 670FBB3CE6F4: flags 0 expected 1 (diff 1)
+    670FBB #178 [btc [ss:ebp+1DFDh],ax] bytes 670FBB8465FD1D0000F4: flags 400 expected 401 (diff 1)
+    670FBB #181 [btc [ss:esp+C50h],di] bytes 670FBBBCE4500C0000F4: flags 0 expected 1 (diff 1)
+    670FBC #110 [bsf di,[ds:esi]] bytes 670FBC3CE6F4: edi C0B70003 expected C0B70001
+    670FBC #141 [bsf di,[ss:esp+C50h]] bytes 670FBCBCE4500C0000F4: edi DD1E0002 expected DD1E0001
+    670FBC #258 [bsf cx,[ds:edi+10h]] bytes 670FBC4CA710F4: ecx 76BA0001 expected 76BA0000
+    670FBD #102 [bsr di,[ds:esi]] bytes 670FBD3CE6F4: edi C0B7000F expected C0B7000E
+    670FBD #133 [bsr di,[ss:esp+C50h]] bytes 670FBDBCE4500C0000F4: edi DD1E000E expected DD1E000F
+    670FBD #259 [bsr bx,[gs:esp-95Ch]] bytes 65670FBD9CA4A4F6FFFFF4: ebx CCEE000F expected CCEE000C
+    670FBE #126 [movsx di,byte [ds:esi]] bytes 670FBE3CE6F4: edi C0B7FF88 expected C0B70002
+    670FBE #154 [movsx ax,byte [ss:ebp+1DFDh]] bytes 670FBE8465FD1D0000F4: eax B3F0FF85 expected B3F0FF88
+    670FBE #157 [movsx di,byte [ss:esp+C50h]] bytes 670FBEBCE4500C0000F4: edi DD1EFFFC expected DD1EFFA1
+    670FBF #118 [movsx di,word [ds:esi]] bytes 670FBF3CE6F4: edi C0B7ED88 expected C0B7EAEF
+    670FBF #146 [movsx ax,word [ss:ebp+1DFDh]] bytes 670FBF8465FD1D0000F4: eax B3F09A85 expected B3F0AA6F
+    670FBF #149 [movsx di,word [ss:esp+C50h]] bytes 670FBFBCE4500C0000F4: edi DD1E4CFC expected DD1E5D7E
+    6710 #43 [adc [ds:ebx+Ch],bh] bytes 3E3E67107C630CF4: mem [5A5AE] 82 expected 83
+    6710 #44 [adc [ss:esp+1F22h],dh] bytes 6710B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    6710 #148 [adc [ds:eax-183Bh],bl] bytes 67109CE0C5E7FFFFF4: esp 53B6 expected 53BC
+    6711 #35 [adc [ds:ebx+Ch],di] bytes 3E3E67117C630CF4: flags 95 expected 801 (diff 894)
+    6711 #36 [adc [ss:esp+1F22h],si] bytes 6711B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    6711 #149 [adc [ss:ebp+78h],bx] bytes 67115CA578F4: mem [486C] CD expected F6
+    6712 #59 [adc bh,[ds:ebx+Ch]] bytes 3E3E67127C630CF4: ebx 1901 expected 101
+    6712 #60 [adc dh,[ss:esp+1F22h]] bytes 6712B4E4221F0000F4 exc 12: edx E800 expected 0
+    6712 #132 [adc bl,[ds:eax-183Bh]] bytes 67129CE0C5E7FFFFF4: ebx 2D7325 expected 2D739B
+    6713 #51 [adc di,[ds:ebx+Ch]] bytes 3E3E67137C630CF4: edi B69430A4 expected B694521E
+    6713 #52 [adc si,[ss:esp+1F22h]] bytes 6713B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    6713 #133 [adc bx,[ss:ebp+78h]] bytes 67135CA578F4: ebx B7BFAF6A expected B7BF2A08
+    6718 #107 [sbb [ds:ebx+Ch],bh] bytes 3E3E67187C630CF4: flags 4 expected 80 (diff 84)
+    6718 #108 [sbb [ss:esp+1F22h],dh] bytes 6718B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    6718 #212 [sbb [ds:eax-183Bh],bl] bytes 67189CE0C5E7FFFFF4: esp 53B6 expected 53BC
+    6719 #99 [sbb [ds:ebx+Ch],di] bytes 3E3E67197C630CF4: flags 95 expected 81 (diff 14)
+    6719 #100 [sbb [ss:esp+1F22h],si] bytes 6719B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    6719 #213 [sbb [ss:ebp+78h],bx] bytes 67195CA578F4: flags 91 expected 95 (diff 4)
+    671A #123 [sbb bh,[ds:ebx+Ch]] bytes 3E3E671A7C630CF4: ebx 7401 expected 4A01
+    671A #124 [sbb dh,[ss:esp+1F22h]] bytes 671AB4E4221F0000F4 exc 12: edx 6900 expected 0
+    671A #196 [sbb bl,[ds:eax-183Bh]] bytes 671A9CE0C5E7FFFFF4: ebx 2D7325 expected 2D734A
+    671B #115 [sbb di,[ds:ebx+Ch]] bytes 3E3E671B7C630CF4: edi B6949EFF expected B6949E8B
+    671B #116 [sbb si,[ss:esp+1F22h]] bytes 671BB4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    671B #197 [sbb bx,[ss:ebp+78h]] bytes 671B5CA578F4: ebx B7BF003A expected B7BF5189
+    6720 #25 [and [ds:edx-1A1Eh],al] bytes 672084A2E2E5FFFFF4: mem [C80A] 8F expected 07
+    6720 #126 [and [ds:eax-2A48h],dh] bytes 6720B4A0B8D5FFFFF4: flags 444 expected 404 (diff 40)
+    6720 #132 [and [ss:ebp-4Fh],cl] bytes 67204CE5B1F4: flags 480 expected 404 (diff 84)
+    6721 #17 [and [ds:edx-1A1Eh],ax] bytes 672184A2E2E5FFFFF4: flags 80 expected 84 (diff 4)
+    6721 #118 [and [ds:eax-2A48h],si] bytes 6721B4A0B8D5FFFFF4: flags 444 expected 400 (diff 44)
+    6721 #140 [and [ss:ebp-4Fh],cx] bytes 67214CE5B1F4: flags 480 expected 404 (diff 84)
+    6722 #9 [and al,[ds:edx-1A1Eh]] bytes 672284A2E2E5FFFFF4: eax 2EDAFD67 expected 2EDAFD00
+    6722 #110 [and dh,[ds:eax-2A48h]] bytes 6722B4A0B8D5FFFFF4: edx FC6200A1 expected FC6202A1
+    6722 #148 [and cl,[ss:ebp-4Fh]] bytes 67224CE5B1F4: ecx E983D6F1 expected E983D6D0
+    6723 #1 [and ax,[ds:edx-1A1Eh]] bytes 672384A2E2E5FFFFF4: eax 2EDAFC67 expected 2EDAD525
+    6723 #102 [and si,[ds:eax-2A48h]] bytes 6723B4A0B8D5FFFFF4: esi 2C5A0000 expected 2C5A2100
+    6723 #156 [and cx,[ss:ebp-4Fh]] bytes 67234CE5B1F4: ecx E983D6F1 expected E9830000
+    6728 #62 [sub [ds:eax-2A48h],dh] bytes 6728B4A0B8D5FFFFF4: flags 495 expected 480 (diff 15)
+    6728 #89 [sub [ds:edx-1A1Eh],al] bytes 672884A2E2E5FFFFF4: flags 44 expected 814 (diff 850)
+    6728 #196 [sub [ss:ebp-4Fh],cl] bytes 67284CE5B1F4: flags 444 expected 481 (diff C5)
+    6729 #54 [sub [ds:eax-2A48h],si] bytes 6729B4A0B8D5FFFFF4: flags 481 expected C00 (diff 881)
+    6729 #81 [sub [ds:edx-1A1Eh],ax] bytes 672984A2E2E5FFFFF4: mem [C80A] E5 expected 7E
+    6729 #204 [sub [ss:ebp-4Fh],cx] bytes 67294CE5B1F4: flags 495 expected 400 (diff 95)
+    672A #46 [sub dh,[ds:eax-2A48h]] bytes 672AB4A0B8D5FFFFF4: edx FC620EA1 expected FC6208A1
+    672A #73 [sub al,[ds:edx-1A1Eh]] bytes 672A84A2E2E5FFFFF4: eax 2EDAFDCE expected 2EDAFDDD
+    672A #212 [sub cl,[ss:ebp-4Fh]] bytes 672A4CE5B1F4: ecx E983D6E2 expected E983D6F1
+    672B #38 [sub si,[ds:eax-2A48h]] bytes 672BB4A0B8D5FFFFF4: esi 2C5A46B3 expected 2C5A6C99
+    672B #65 [sub ax,[ds:edx-1A1Eh]] bytes 672B84A2E2E5FFFFF4: eax 2EDAFECE expected 2EDAA57C
+    672B #220 [sub cx,[ss:ebp-4Fh]] bytes 672B4CE5B1F4: ecx E983D7E2 expected E98352C9
+    6730 #4 [xor [ss:ebp-4Fh],cl] bytes 67304CE5B1F4: flags 480 expected 484 (diff 4)
+    6730 #153 [xor [ds:edx-1A1Eh],al] bytes 673084A2E2E5FFFFF4: flags 80 expected 0 (diff 80)
+    6730 #254 [xor [ds:eax-2A48h],dh] bytes 6730B4A0B8D5FFFFF4: mem [CC464] 45 expected 66
+    6731 #12 [xor [ss:ebp-4Fh],cx] bytes 67314CE5B1F4: flags 404 expected 400 (diff 4)
+    6731 #145 [xor [ds:edx-1A1Eh],ax] bytes 673184A2E2E5FFFFF4: flags 4 expected 0 (diff 4)
+    6731 #246 [xor [ds:eax-2A48h],si] bytes 6731B4A0B8D5FFFFF4: flags 480 expected 404 (diff 84)
+    6732 #20 [xor cl,[ss:ebp-4Fh]] bytes 67324CE5B1F4: ecx E983D6FE expected E983D6F1
+    6732 #137 [xor al,[ds:edx-1A1Eh]] bytes 673284A2E2E5FFFFF4: eax 2EDAFDFE expected 2EDAFD09
+    6732 #238 [xor dh,[ds:eax-2A48h]] bytes 6732B4A0B8D5FFFFF4: edx FC62DDA1 expected FC62CDA1
+    6733 #28 [xor cx,[ss:ebp-4Fh]] bytes 67334CE5B1F4: ecx E983FFFE expected E98344A2
+    6733 #129 [xor ax,[ds:edx-1A1Eh]] bytes 673384A2E2E5FFFFF4: eax 2EDAFEFE expected 2EDAFD67
+    6733 #230 [xor si,[ds:eax-2A48h]] bytes 6733B4A0B8D5FFFFF4: esi 2C5ADD36 expected 2C5A2B47
+    6738 #68 [cmp [ss:ebp-4Fh],cl] bytes 67384CE5B1F4: flags 405 expected 481 (diff 84)
+    6738 #363 [cmp [ds:ebx+Ch],bh] bytes 3E3E67387C630CF4: flags 80 expected 0 (diff 80)
+    6738 #364 [cmp [ss:esp+1F22h],dh] bytes 6738B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    6739 #76 [cmp [ss:ebp-4Fh],cx] bytes 67394CE5B1F4: flags 405 expected 404 (diff 1)
+    6739 #182 [cmp [ds:eax-2A48h],si] bytes 6739B4A0B8D5FFFFF4: flags 484 expected 491 (diff 15)
+    6739 #209 [cmp [ds:edx-1A1Eh],ax] bytes 673984A2E2E5FFFFF4: flags 1 expected 81 (diff 80)
+    673A #84 [cmp cl,[ss:ebp-4Fh]] bytes 673A4CE5B1F4: flags 494 expected 480 (diff 14)
+    673A #201 [cmp al,[ds:edx-1A1Eh]] bytes 673A84A2E2E5FFFFF4: flags 891 expected 881 (diff 10)
+    673A #380 [cmp dh,[ss:esp+1F22h]] bytes 673AB4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    673B #92 [cmp cx,[ss:ebp-4Fh]] bytes 673B4CE5B1F4: flags 494 expected 400 (diff 94)
+    673B #166 [cmp si,[ds:eax-2A48h]] bytes 673BB4A0B8D5FFFFF4: flags 415 expected 405 (diff 10)
+    673B #193 [cmp ax,[ds:edx-1A1Eh]] bytes 673B84A2E2E5FFFFF4: flags 90 expected 94 (diff 4)
+    6762 #178 [bound bx,[ds:ebx-2A3h]] bytes 67629CE35DFDFFFFF4: esp 2 expected 8
+    6762 #313 [bound di,[ds:eax+3Eh]] bytes 67627CE03EF4 exc 13: seg-cs 6121 expected B6EE
+    6762 #600 [bound cx,[ds:ecx+16h]] bytes 67624CA116F4: esp B59C expected B5A2
+    676601 #21 [add [ss:ebp+78h],ebx] bytes 6766015CA578F4: flags 94 expected 805 (diff 891)
+    676601 #28 [add [ds:eax-183Bh],ebx] bytes 6667019CE0C5E7FFFFF4: esp 53B6 expected 53BC
+    676601 #163 [add [ds:ebx+Ch],edi] bytes 3E3E6766017C630CF4: flags 11 expected 90 (diff 81)
+    676603 #5 [add ebx,[ss:ebp+78h]] bytes 6766035CA578F4: ebx 90BCE629 expected A7731222
+    676603 #12 [add ebx,[ds:eax-183Bh]] bytes 6667039CE0C5E7FFFFF4: ebx 2D7325 expected B32C2854
+    676603 #179 [add edi,[ds:ebx+Ch]] bytes 3E3E6766037C630CF4: edi 8AF9514 expected 37E6B981
+    676609 #85 [or [ss:ebp+78h],ebx] bytes 6766095CA578F4: flags 80 expected 84 (diff 4)
+    676609 #92 [or [ds:eax-183Bh],ebx] bytes 6667099CE0C5E7FFFFF4: esp 53B6 expected 53BC
+    676609 #227 [or [ds:ebx+Ch],edi] bytes 3E3E6766097C630CF4: mem [5A5B1] D9 expected FF
+    67660B #69 [or ebx,[ss:ebp+78h]] bytes 67660B5CA578F4: ebx FFFFE529 expected F7BFFFBD
+    67660B #76 [or ebx,[ds:eax-183Bh]] bytes 66670B9CE0C5E7FFFFF4: ebx 2D7325 expected 27BD77FF
+    67660B #243 [or edi,[ds:ebx+Ch]] bytes 3E3E67660B7C630CF4: edi B6FDBE8B expected F694FFBB
+    67660FA3 #14 [bt [ds:edx],esp] bytes 67660FA324A2F4: flags 1 expected 0 (diff 1)
+    67660FA3 #117 [bt [ss:esp+C50h],edi] bytes 66670FA3BCE4500C0000F4: flags 0 expected 1 (diff 1)
+    67660FA3 #350 [bt [ds:ecx-27h],edx] bytes 67660FA354A1D9F4: flags 400 expected 401 (diff 1)
+    67660FA4 #54 [shld [ds:edx],esp,DDh] bytes 67660FA424A2DDF4: flags 85 expected 5 (diff 80)
+    67660FA4 #74 [shld [ss:ebp+1DFDh],eax,F2h] bytes 66670FA48465FD1D0000F2F4: mem [60DAC] AF expected 13
+    67660FA4 #77 [shld [ss:esp+C50h],edi,14h] bytes 66670FA4BCE4500C000014F4: flags 80 expected 1 (diff 81)
+    67660FA5 #62 [shld [ds:edx],esp,cl] bytes 67660FA524A2F4: mem [F3CE4] 8B expected 00
+    67660FA5 #66 [shld [ss:ebp+1DFDh],eax,cl] bytes 66670FA58465FD1D0000F4: flags 405 expected 480 (diff 85)
+    67660FA5 #69 [shld [ss:esp+C50h],edi,cl] bytes 66670FA5BCE4500C0000F4: mem [C0E30] FF expected F7
+    67660FAB #53 [bts [ss:esp+C50h],edi] bytes 66670FABBCE4500C0000F4: flags 0 expected 1 (diff 1)
+    67660FAB #78 [bts [ds:edx],esp] bytes 67660FAB24A2F4: flags 1 expected 0 (diff 1)
+    67660FAB #214 [bts [ds:esi],edi] bytes 67660FAB3CE6F4: flags 0 expected 1 (diff 1)
+    67660FAC #10 [shrd [ss:ebp+1DFDh],eax,F2h] bytes 66670FAC8465FD1D0000F2F4: mem [60DAC] 82 expected 02
+    67660FAC #13 [shrd [ss:esp+C50h],edi,14h] bytes 66670FACBCE4500C000014F4: mem [C0E30] 25 expected 85
+    67660FAC #118 [shrd [ds:edx],esp,DDh] bytes 67660FAC24A2DDF4: flags 4 expected 5 (diff 1)
+    67660FAD #2 [shrd [ss:ebp+1DFDh],eax,cl] bytes 66670FAD8465FD1D0000F4: flags 481 expected 485 (diff 4)
+    67660FAD #5 [shrd [ss:esp+C50h],edi,cl] bytes 66670FADBCE4500C0000F4: flags 5 expected 4 (diff 1)
+    67660FAD #126 [shrd [ds:edx],esp,cl] bytes 67660FAD24A2F4: flags 84 expected 80 (diff 4)
+    67660FAF #18 [imul eax,[ss:ebp+1DFDh]] bytes 66670FAF8465FD1D0000F4: eax A8044A81 expected 5969E58E
+    67660FAF #21 [imul edi,[ss:esp+C50h]] bytes 66670FAFBCE4500C0000F4: edi 56D11FB4 expected 20E7F54E
+    67660FAF #110 [imul esp,[ds:edx]] bytes 67660FAF24A2F4: esp 91A3C394 expected EB39F6CC
+    67660FB2 #35 [lss edi,[ds:eax+14h]] bytes 67660FB27C6014F4: edi 429E17A3 expected 89E0C537
+    67660FB2 #44 [lss esp,[ds:edi]] bytes 67660FB224A7F4: esp BA739DB5 expected 0
+    67660FB2 #61 [lss ebp,[ds:esi]] bytes 67660FB22CA6F4: ebp F4F2A7BC expected 4F6991A3
+    67660FB3 #22 [btr [ds:esi],edi] bytes 67660FB33CE6F4: flags 1 expected 0 (diff 1)
+    67660FB3 #142 [btr [ds:edx],esp] bytes 67660FB324A2F4: mem [F4B61] 14 expected 04
+    67660FB3 #242 [btr [ss:ebp+1DFDh],eax] bytes 66670FB38465FD1D0000F4: mem [60F02] FF expected DF
+    67660FB4 #13 [lfs ebp,[ds:esi]] bytes 67660FB42CA6F4: ebp F4F2A7BC expected 663F4F8D
+    67660FB4 #19 [lfs edi,[ds:eax+14h]] bytes 67660FB47C6014F4: edi 429E17A3 expected 550C1619
+    67660FB4 #28 [lfs esp,[ds:edi]] bytes 67660FB424A7F4: esp BA739DB5 expected 3081A072
+    67660FB5 #5 [lgs ebp,[ds:esi]] bytes 67660FB52CA6F4: ebp F4F2A7BC expected 7253E8D
+    67660FB5 #20 [lgs esp,[ds:edi]] bytes 67660FB524A7F4: esp BA739DB5 expected 66DDD50C
+    67660FB5 #27 [lgs edi,[ds:eax+14h]] bytes 67660FB57C6014F4: edi 429E17A3 expected 9F252B0
+    67660FB6 #62 [movzx edi,byte [ds:esi]] bytes 67660FB63CE6F4: edi 16 expected 63
+    67660FB6 #166 [movzx esp,byte [ds:edx]] bytes 67660FB624A2F4: esp 9F expected 2E
+    67660FB6 #218 [movzx eax,byte [ss:ebp+1DFDh]] bytes 66670FB68465FD1D0000F4: eax 85 expected 77
+    67660FB7 #54 [movzx edi,word [ds:esi]] bytes 67660FB73CE6F4: edi EC16 expected 2D13
+    67660FB7 #174 [movzx esp,word [ds:edx]] bytes 67660FB724A2F4: esp 39F expected 599F
+    67660FB7 #210 [movzx eax,word [ss:ebp+1DFDh]] bytes 66670FB78465FD1D0000F4: eax 6685 expected 7D5D
+    67660FBA.4 #185 [bt dword [ss:esp+C50h],14h] bytes 66670FBAA4E4500C000014F4: flags 1 expected 0 (diff 1)
+    67660FBA.4 #194 [bt dword [ds:edx],FFh] bytes 66670FBA24A2FFF4: flags 1 expected 0 (diff 1)
+    67660FBA.4 #319 [bt dword [gs:esp-95Ch],8Ch] bytes 6566670FBAA4A4A4F6FFFF8CF4: flags 400 expected 401 (diff 1)
+    67660FBA.5 #91 [bts dword [ds:esi],FFh] bytes 66670FBA2CE6FFF4: flags 0 expected 1 (diff 1)
+    67660FBA.5 #184 [bts dword [ss:esp+C50h],14h] bytes 66670FBAACE4500C000014F4: flags 1 expected 0 (diff 1)
+    67660FBA.5 #311 [bts dword [ds:edi+10h],BEh] bytes 67660FBA6CA710BEF4: mem [C5A9B] 17 expected 57
+    67660FBA.6 #88 [btr dword [ds:esi],FFh] bytes 66670FBA34E6FFF4: mem [BE56B] C6 expected 46
+    67660FBA.6 #187 [btr dword [ss:esp+C50h],14h] bytes 66670FBAB4E4500C000014F4: flags 1 expected 0 (diff 1)
+    67660FBA.6 #188 [btr dword [ss:ebp+1DFDh],F2h] bytes 66670FBAB465FD1D0000F2F4: flags 401 expected 400 (diff 1)
+    67660FBA.7 #89 [btc dword [ds:esi],FFh] bytes 66670FBA3CE6FFF4: flags 0 expected 1 (diff 1)
+    67660FBA.7 #186 [btc dword [ss:esp+C50h],14h] bytes 66670FBABCE4500C000014F4: mem [C0E32] 00 expected 10
+    67660FBA.7 #189 [btc dword [ss:ebp+1DFDh],F2h] bytes 66670FBABC65FD1D0000F2F4: mem [60DAB] 3B expected 3F
+    67660FBB #86 [btc [ds:esi],edi] bytes 67660FBB3CE6F4: mem [BFDF6] 9B expected DB
+    67660FBB #178 [btc [ss:ebp+1DFDh],eax] bytes 66670FBB8465FD1D0000F4: flags 400 expected 401 (diff 1)
+    67660FBB #181 [btc [ss:esp+C50h],edi] bytes 66670FBBBCE4500C0000F4: mem [C2CAA] F0 expected F8
+    67660FBC #141 [bsf edi,[ss:esp+C50h]] bytes 66670FBCBCE4500C0000F4: edi 2 expected 1
+    67660FBC #258 [bsf ecx,[ds:edi+10h]] bytes 67660FBC4CA710F4: ecx 1 expected 0
+    67660FBC #267 [bsf ebx,[gs:esp-95Ch]] bytes 6566670FBC9CA4A4F6FFFFF4: ebx 2 expected 0
+    67660FBD #130 [bsr eax,[ss:ebp+1DFDh]] bytes 66670FBD8465FD1D0000F4: eax 1F expected 1D
+    67660FBD #133 [bsr edi,[ss:esp+C50h]] bytes 66670FBDBCE4500C0000F4: edi 1E expected 1F
+    67660FBD #266 [bsr ecx,[ds:edi+10h]] bytes 67660FBD4CA710F4: ecx 1F expected 1D
+    67660FBE #126 [movsx edi,byte [ds:esi]] bytes 67660FBE3CE6F4: edi 16 expected 2
+    67660FBE #154 [movsx eax,byte [ss:ebp+1DFDh]] bytes 66670FBE8465FD1D0000F4: eax FFFFFF85 expected FFFFFF88
+    67660FBE #157 [movsx edi,byte [ss:esp+C50h]] bytes 66670FBEBCE4500C0000F4: edi FFFFFFFC expected FFFFFFA1
+    67660FBF #118 [movsx edi,word [ds:esi]] bytes 67660FBF3CE6F4: edi FFFFEC16 expected FFFFEAEF
+    67660FBF #146 [movsx eax,word [ss:ebp+1DFDh]] bytes 66670FBF8465FD1D0000F4: eax 6685 expected FFFFAA6F
+    67660FBF #149 [movsx edi,word [ss:esp+C50h]] bytes 66670FBFBCE4500C0000F4: edi FFFFF4FC expected 5D7E
+    676611 #35 [adc [ds:ebx+Ch],edi] bytes 3E3E6766117C630CF4: flags 95 expected 81 (diff 14)
+    676611 #36 [adc [ss:esp+1F22h],esi] bytes 666711B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    676611 #149 [adc [ss:ebp+78h],ebx] bytes 6766115CA578F4: flags 91 expected 95 (diff 4)
+    676613 #51 [adc edi,[ds:ebx+Ch]] bytes 3E3E6766137C630CF4: edi 544830A3 expected 7732521E
+    676613 #52 [adc esi,[ss:esp+1F22h]] bytes 666713B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    676613 #133 [adc ebx,[ss:ebp+78h]] bytes 6766135CA578F4: ebx 6F7FAF7B expected 78502A08
+    676619 #99 [sbb [ds:ebx+Ch],edi] bytes 3E3E6766197C630CF4: flags 895 expected 0 (diff 895)
+    676619 #100 [sbb [ss:esp+1F22h],esi] bytes 666719B4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    676619 #213 [sbb [ss:ebp+78h],ebx] bytes 6766195CA578F4: flags 91 expected 14 (diff 85)
+    67661B #115 [sbb edi,[ds:ebx+Ch]] bytes 3E3E67661B7C630CF4: edi B6949EFF expected B6949E8B
+    67661B #116 [sbb esi,[ss:esp+1F22h]] bytes 66671BB4E4221F0000F4 exc 12: esp 1DBC expected 1DB6
+    67661B #197 [sbb ebx,[ss:ebp+78h]] bytes 67661B5CA578F4: ebx B7C00000 expected F2D5189
+    676621 #17 [and [ds:edx-1A1Eh],eax] bytes 66672184A2E2E5FFFFF4: flags 0 expected 4 (diff 4)
+    676621 #118 [and [ds:eax-2A48h],esi] bytes 666721B4A0B8D5FFFFF4: mem [CC464] 45 expected 40
+    676621 #140 [and [ss:ebp-4Fh],ecx] bytes 6766214CE5B1F4: flags 480 expected 404 (diff 84)
+    676623 #1 [and eax,[ds:edx-1A1Eh]] bytes 66672384A2E2E5FFFFF4: eax 2EDAFD67 expected 2400D525
+    676623 #102 [and esi,[ds:eax-2A48h]] bytes 666723B4A0B8D5FFFFF4: esi 4480308 expected 2100
+    676623 #156 [and ecx,[ss:ebp-4Fh]] bytes 6766234CE5B1F4: ecx E983D6F1 expected 0
+    676629 #54 [sub [ds:eax-2A48h],esi] bytes 666729B4A0B8D5FFFFF4: flags 481 expected 480 (diff 1)
+    676629 #81 [sub [ds:edx-1A1Eh],eax] bytes 66672984A2E2E5FFFFF4: flags 44 expected 814 (diff 850)
+    676629 #204 [sub [ss:ebp-4Fh],ecx] bytes 6766294CE5B1F4: flags 444 expected 400 (diff 44)
+    67662B #38 [sub esi,[ds:eax-2A48h]] bytes 66672BB4A0B8D5FFFFF4: esi 546C4488 expected F6616C99
+    67662B #65 [sub eax,[ds:edx-1A1Eh]] bytes 66672B84A2E2E5FFFFF4: eax 2EDAFD67 expected 1E2CA57C
+    67662B #220 [sub ecx,[ss:ebp-4Fh]] bytes 67662B4CE5B1F4: ecx E983D6F1 expected DA0852C9
+    676631 #12 [xor [ss:ebp-4Fh],ecx] bytes 6766314CE5B1F4: flags 480 expected 400 (diff 80)
+    676631 #145 [xor [ds:edx-1A1Eh],eax] bytes 66673184A2E2E5FFFFF4: mem [C80C] 0D expected D7
+    676631 #246 [xor [ds:eax-2A48h],esi] bytes 666731B4A0B8D5FFFFF4: flags 484 expected 404 (diff 80)
+    676633 #28 [xor ecx,[ss:ebp-4Fh]] bytes 6766334CE5B1F4: ecx 0 expected A96044A2
+    676633 #129 [xor eax,[ds:edx-1A1Eh]] bytes 66673384A2E2E5FFFFF4: eax 0 expected 2EDAFD67
+    676633 #230 [xor esi,[ds:eax-2A48h]] bytes 666733B4A0B8D5FFFFF4: esi D7EDDF40 expected CCEF2B47
+    676639 #76 [cmp [ss:ebp-4Fh],ecx] bytes 6766394CE5B1F4: flags 444 expected 405 (diff 41)
+    676639 #182 [cmp [ds:eax-2A48h],esi] bytes 666739B4A0B8D5FFFFF4: flags 484 expected 490 (diff 14)
+    676639 #209 [cmp [ds:edx-1A1Eh],eax] bytes 66673984A2E2E5FFFFF4: flags 44 expected 81 (diff C5)
+    67663B #92 [cmp ecx,[ss:ebp-4Fh]] bytes 67663B4CE5B1F4: flags 444 expected 480 (diff C4)
+    67663B #166 [cmp esi,[ds:eax-2A48h]] bytes 66673BB4A0B8D5FFFFF4: flags 401 expected 485 (diff 84)
+    67663B #193 [cmp eax,[ds:edx-1A1Eh]] bytes 66673B84A2E2E5FFFFF4: flags 44 expected 895 (diff 8D1)
+    676662 #96 [bound ebx,[cs:esp]] bytes 362E2E6766621C64F4: esp 5ADC expected 5AE2
+    676662 #143 [bound eax,[ds:edi-34h]] bytes 67666244A7CCF4: esp 32F6 expected 32FC
+    676662 #313 [bound edi,[ds:eax+3Eh]] bytes 6766627CE03EF4 exc 13: seg-cs D3C9 expected B6EE
+    676669 #159 [imul esp,[ss:ebp+58h],A9E3B8A9h] bytes 676669646558A9B8E3A9F4: esp 0 expected 631CF5A1
+    676669 #492 [imul ebx,[cs:eax-15h],E389B685h] bytes 3E2E6766695C60EB85B689E3F4: ebx 0 expected CD5F0C49
+    676669 #566 [imul esi,[ds:eax-2A48h],411DC028h] bytes 666769B4A0B8D5FFFF28C01D41F4: esi 0 expected B614B130
+    67666B #143 [imul esp,[ss:ebp+58h],FFFFFFA9h] bytes 67666B646558A9F4: esp 0 expected 3613B641
+    67666B #508 [imul ebx,[cs:eax-15h],FFFFFF85h] bytes 3E2E67666B5C60EB85F4: ebx 0 expected 3CEA4EAA
+    67666B #550 [imul esi,[ds:eax-2A48h],28h] bytes 66676BB4A0B8D5FFFF28F4: esi 0 expected AC4C0968
+    676681.0 #19 [add dword [ds:esi+4Dh],7D9E082Ah] bytes 67668144E64D2A089E7DF4: flags C90 expected 405 (diff 895)
+    676681.0 #36 [add dword [ss:ebp-1Eh],FED8DB49h] bytes 67668144A5E249DBD8FEF4: mem [A8C38] D4 expected AD
+    676681.0 #62 [add dword [ss:esp-2],F9D0228Dh] bytes 67668144A4FE8D22D0F9F4: flags 84 expected 11 (diff 95)
+    676681.1 #18 [or dword [ds:esi+4Dh],7D9E082Ah] bytes 6766814CE64D2A089E7DF4: flags 484 expected 400 (diff 84)
+    676681.1 #37 [or dword [ss:ebp-1Eh],FED8DB49h] bytes 6766814CA5E249DBD8FEF4: mem [A8C38] 44 expected DC
+    676681.1 #63 [or dword [ss:esp-2],F9D0228Dh] bytes 6766814CA4FE8D22D0F9F4: flags 84 expected 80 (diff 4)
+    676681.2 #17 [adc dword [ds:esi+4Dh],7D9E082Ah] bytes 67668154E64D2A089E7DF4: flags 415 expected C80 (diff 895)
+    676681.2 #38 [adc dword [ss:ebp-1Eh],FED8DB49h] bytes 67668154A5E249DBD8FEF4: flags 91 expected 95 (diff 4)
+    676681.2 #60 [adc dword [ss:esp-2],F9D0228Dh] bytes 67668154A4FE8D22D0F9F4: flags 95 expected 11 (diff 84)
+    676681.3 #16 [sbb dword [ds:esi+4Dh],7D9E082Ah] bytes 6766815CE64D2A089E7DF4: flags 495 expected 491 (diff 4)
+    676681.3 #39 [sbb dword [ss:ebp-1Eh],FED8DB49h] bytes 6766815CA5E249DBD8FEF4: flags 91 expected 85 (diff 14)
+    676681.3 #61 [sbb dword [ss:esp-2],F9D0228Dh] bytes 6766815CA4FE8D22D0F9F4: mem [FF710] 5D expected 8D
+    676681.4 #23 [and dword [ds:esi+4Dh],7D9E082Ah] bytes 67668164E64D2A089E7DF4: mem [69C88] EC expected 6C
+    676681.4 #32 [and dword [ss:ebp-1Eh],FED8DB49h] bytes 67668164A5E249DBD8FEF4: mem [A8C38] FF expected D8
+    676681.4 #58 [and dword [ss:esp-2],F9D0228Dh] bytes 67668164A4FE8D22D0F9F4: flags 84 expected 0 (diff 84)
+    676681.5 #22 [sub dword [ds:esi+4Dh],7D9E082Ah] bytes 6766816CE64D2A089E7DF4: flags 444 expected 485 (diff C1)
+    676681.5 #33 [sub dword [ss:ebp-1Eh],FED8DB49h] bytes 6766816CA5E249DBD8FEF4: flags 44 expected 1 (diff 45)
+    676681.5 #59 [sub dword [ss:esp-2],F9D0228Dh] bytes 6766816CA4FE8D22D0F9F4: flags 44 expected 91 (diff D5)
+    676681.6 #21 [xor dword [ds:esi+4Dh],7D9E082Ah] bytes 67668174E64D2A089E7DF4: flags 400 expected 484 (diff 84)
+    676681.6 #34 [xor dword [ss:ebp-1Eh],FED8DB49h] bytes 67668174A5E249DBD8FEF4: flags 80 expected 4 (diff 84)
+    676681.6 #56 [xor dword [ss:esp-2],F9D0228Dh] bytes 67668174A4FE8D22D0F9F4: flags 84 expected 4 (diff 80)
+    676681.7 #20 [cmp dword [ds:esi+4Dh],7D9E082Ah] bytes 6766817CE64D2A089E7DF4: flags 444 expected 491 (diff D5)
+    676681.7 #35 [cmp dword [ss:ebp-1Eh],FED8DB49h] bytes 6766817CA5E249DBD8FEF4: flags 44 expected 11 (diff 55)
+    676681.7 #57 [cmp dword [ss:esp-2],F9D0228Dh] bytes 6766817CA4FE8D22D0F9F4: flags 44 expected 95 (diff D1)
+    676683.0 #3 [add dword [ds:esi+4Dh],2Ah] bytes 67668344E64D2AF4: flags 410 expected 414 (diff 4)
+    676683.0 #46 [add dword [ss:esp-2],FFFFFF8Dh] bytes 67668344A4FE8DF4: flags 91 expected 84 (diff 15)
+    676683.0 #52 [add dword [ss:ebp-1Eh],49h] bytes 67668344A5E249F4: flags 90 expected 4 (diff 94)
+    676683.1 #2 [or dword [ds:esi+4Dh],2Ah] bytes 6766834CE64D2AF4: flags 404 expected 484 (diff 80)
+    676683.1 #47 [or dword [ss:esp-2],FFFFFF8Dh] bytes 6766834CA4FE8DF4: mem [FF710] 7C expected FF
+    676683.1 #53 [or dword [ss:ebp-1Eh],49h] bytes 6766834CA5E249F4: flags 84 expected 0 (diff 84)
+    676683.2 #1 [adc dword [ds:esi+4Dh],2Ah] bytes 67668354E64D2AF4: flags 410 expected 484 (diff 94)
+    676683.2 #44 [adc dword [ss:esp-2],FFFFFF8Dh] bytes 67668354A4FE8DF4: flags 95 expected 5 (diff 90)
+    676683.2 #54 [adc dword [ss:ebp-1Eh],49h] bytes 67668354A5E249F4: flags 94 expected 80 (diff 14)
+    676683.3 #0 [sbb dword [ds:esi+4Dh],2Ah] bytes 6766835CE64D2AF4: flags 414 expected 491 (diff 85)
+    676683.3 #45 [sbb dword [ss:esp-2],FFFFFF8Dh] bytes 6766835CA4FE8DF4: flags 95 expected 5 (diff 90)
+    676683.3 #55 [sbb dword [ss:ebp-1Eh],49h] bytes 6766835CA5E249F4: flags 94 expected 80 (diff 14)
+    676683.4 #7 [and dword [ds:esi+4Dh],2Ah] bytes 67668364E64D2AF4: mem [69C88] F2 expected 00
+    676683.4 #42 [and dword [ss:esp-2],FFFFFF8Dh] bytes 67668364A4FE8DF4: mem [FF70E] 67 expected 05
+    676683.4 #48 [and dword [ss:ebp-1Eh],49h] bytes 67668364A5E249F4: flags 0 expected 4 (diff 4)
+    676683.5 #6 [sub dword [ds:esi+4Dh],2Ah] bytes 6766836CE64D2AF4: flags 444 expected 404 (diff 40)
+    676683.5 #43 [sub dword [ss:esp-2],FFFFFF8Dh] bytes 6766836CA4FE8DF4: flags 91 expected 95 (diff 4)
+    676683.5 #49 [sub dword [ss:ebp-1Eh],49h] bytes 6766836CA5E249F4: flags 44 expected 80 (diff C4)
+    676683.6 #5 [xor dword [ds:esi+4Dh],2Ah] bytes 67668374E64D2AF4: mem [69C85] 8B expected A1
+    676683.6 #40 [xor dword [ss:esp-2],FFFFFF8Dh] bytes 67668374A4FE8DF4: flags 0 expected 80 (diff 80)
+    676683.6 #50 [xor dword [ss:ebp-1Eh],49h] bytes 67668374A5E249F4: mem [A8C36] 84 expected CD
+    676683.7 #4 [cmp dword [ds:esi+4Dh],2Ah] bytes 6766837CE64D2AF4: flags 494 expected 410 (diff 84)
+    676683.7 #51 [cmp dword [ss:ebp-1Eh],49h] bytes 6766837CA5E249F4: flags 44 expected 80 (diff C4)
+    676683.7 #319 [cmp dword [ss:esp+6981h],FFFFFFC9h] bytes 666783BC6481690000C9F4: flags 444 expected 411 (diff 55)
+    676685 #4 [test [ss:ebp-1Eh],ecx] bytes 6766854CA5E2F4: flags 44 expected 4 (diff 40)
+    676685 #51 [test [ds:esi+4Dh],eax] bytes 67668544E64DF4: flags 480 expected 400 (diff 80)
+    676685 #264 [test [ss:esp+6981h],ebp] bytes 666785AC6481690000F4: flags 484 expected 400 (diff 84)
+    676687 #14 [xchg ebp,[ss:esp-2]] bytes 6766876CA4FEF4: ebp 640B027A expected B78037A2
+    676687 #20 [xchg ecx,[ss:ebp-1Eh]] bytes 6766874CA5E2F4: ecx 49 expected 4D4A6B6D
+    676687 #35 [xchg eax,[ds:esi+4Dh]] bytes 67668744E64DF4: eax F4B7F445 expected ABE6ED37
+    676689 #83 [mov [ds:esi+4Dh],eax] bytes 67668944E64DF4: mem [69C88] 00 expected FF
+    676689 #100 [mov [ss:ebp-1Eh],ecx] bytes 6766894CA5E2F4: mem [A8C38] 00 expected 9B
+    676689 #360 [mov [ss:esp+6981h],ebp] bytes 666789AC6481690000F4: mem [7984] 00 expected FF
+    67668B #67 [mov eax,[ds:esi+4Dh]] bytes 67668B44E64DF4: eax FFFFF7FF expected 19BB6309
+    67668B #110 [mov ebp,[ss:esp-2]] bytes 67668B6CA4FEF4: ebp 0 expected 330E6DE0
+    67668B #116 [mov ecx,[ss:ebp-1Eh]] bytes 67668B4CA5E2F4: ecx 7D9B3EA6 expected 7D4D9C13
+    67668C #57 [o32 mov [ds:eax-2Ch],fs] bytes 67668C64A0D4F4: mem [106F38] 00 expected 61
+    67668C #79 [o32 mov [ds:edi-5Ch],fs] bytes 67668C64E7A4F4: mem [108B6C] 00 expected 65
+    67668C #113 [o32 mov [ss:esp],es] bytes 67668C0464F4: mem [BB45C] 39 expected AE
+    67668D #68 [lea ecx,[ss:ebp-1Eh]] bytes 67668D4CA5E2F4: ecx 76FB0C63 expected DBEC31E6
+    67668D #94 [lea ebp,[ss:esp-2]] bytes 67668D6CA4FEF4: ebp 6 expected 1E
+    67668D #115 [lea eax,[ds:esi+4Dh]] bytes 67668D44E64DF4: eax F951A14E expected CA8D0855
+    67668E #41 [o32 mov fs,[ds:eax-2Ch]] bytes 67668E64A0D4F4: seg-fs 0061 expected 15F9
+    67668E #57 [(bad) mov invalid,[ds:edx+707FA6C3h]] bytes 67668EB2C3A67F70F4 exc 6: seg-cs 28D7 expected 5AAD
+    67668E #65 [o32 mov ds,[ss:esp]] bytes 67668E1CA4F4: seg-ds 0000 expected 2CFA
+    67668F #87 [pop dword [ds:edi-5Ch]] bytes 67668F44E7A4F4: mem [100B6C] F4 expected E2
+    67668F #357 [pop dword [ds:ebx]] bytes 67668F04E3F4: mem [4EC40] 25 expected 00
+    67668F #562 [pop dword [ds:eax-2CBh]] bytes 66678F84A035FDFFFFF4: mem [DCD28] 00 expected 3A
+    6766C1.0 #111 [rol dword [ss:esp+C22h],92h] bytes 6667C184A4220C000092F4: mem [F881C] C4 expected A0
+    6766C1.0 #128 [rol dword [ds:esi+DBAh],BFh] bytes 3E6667C184A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    6766C1.0 #302 [rol dword [ds:eax-7Ch],B7h] bytes 6766C1446084B7F4: mem [BC86C] 5B expected FA
+    6766C1.1 #110 [ror dword [ss:esp+C22h],92h] bytes 6667C18CA4220C000092F4: mem [F881C] BA expected D3
+    6766C1.1 #129 [ror dword [ds:esi+DBAh],BFh] bytes 3E6667C18CA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    6766C1.1 #303 [ror dword [ds:eax-7Ch],B7h] bytes 6766C14C6084B7F4: mem [BC86C] F7 expected 4D
+    6766C1.2 #109 [rcl dword [ss:esp+C22h],92h] bytes 6667C194A4220C000092F4: mem [F881C] 7E expected DE
+    6766C1.2 #130 [rcl dword [ds:esi+DBAh],BFh] bytes 3E6667C194A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    6766C1.2 #300 [rcl dword [ds:eax-7Ch],B7h] bytes 6766C1546084B7F4: mem [BC86C] 08 expected C6
+    6766C1.3 #108 [rcr dword [ss:esp+C22h],92h] bytes 6667C19CA4220C000092F4: flags 4D1 expected 4D0 (diff 1)
+    6766C1.3 #131 [rcr dword [ds:esi+DBAh],BFh] bytes 3E6667C19CA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    6766C1.3 #301 [rcr dword [ds:eax-7Ch],B7h] bytes 6766C15C6084B7F4: mem [BC86C] 86 expected F1
+    6766C1.4 #107 [shl dword [ss:esp+C22h],92h] bytes 6667C1A4A4220C000092F4: mem [F881C] 80 expected 24
+    6766C1.4 #132 [shl dword [ds:esi+DBAh],BFh] bytes 3E6667C1A4A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    6766C1.4 #298 [shl dword [ds:eax-7Ch],B7h] bytes 6766C1646084B7F4: mem [BC86C] FF expected 00
+    6766C1.5 #106 [shr dword [ss:esp+C22h],92h] bytes 6667C1ACA4220C000092F4: mem [F881C] 22 expected 00
+    6766C1.5 #133 [shr dword [ds:esi+DBAh],BFh] bytes 3E6667C1ACA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    6766C1.5 #299 [shr dword [ds:eax-7Ch],B7h] bytes 6766C16C6084B7F4: mem [BC86C] E2 expected 41
+    6766C1.6 #105 [sal dword [ss:esp+C22h],92h] bytes 6667C1B4A4220C000092F4: mem [F881C] FF expected FC
+    6766C1.6 #134 [sal dword [ds:esi+DBAh],BFh] bytes 3E6667C1B4A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    6766C1.6 #296 [sal dword [ds:eax-7Ch],B7h] bytes 6766C1746084B7F4: mem [BC86C] 30 expected 00
+    6766C1.7 #104 [sar dword [ss:esp+C22h],92h] bytes 6667C1BCA4220C000092F4: flags 480 expected 485 (diff 5)
+    6766C1.7 #135 [sar dword [ds:esi+DBAh],BFh] bytes 3E6667C1BCA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    6766C1.7 #297 [sar dword [ds:eax-7Ch],B7h] bytes 6766C17C6084B7F4: flags 484 expected 481 (diff 5)
+    6766C4 #87 [les edi,[ds:edx+5Dh]] bytes 6766C47CA25DF4: edi 0 expected D28BA72E
+    6766C4 #106 [les edi,[cs:eax-2CBh]] bytes 2E6667C4BCA035FDFFFFF4: edi 67000000 expected D8AEFF82
+    6766C4 #188 [les ebx,[ds:eax+6Dh]] bytes 6766C45C606DF4: ebx CCD9BDFC expected BDA54C16
+    6766C5 #95 [lds edi,[ds:edx+5Dh]] bytes 6766C57CA25DF4: edi 0 expected CED1660D
+    6766C5 #98 [lds edi,[cs:eax-2CBh]] bytes 2E6667C5BCA035FDFFFFF4: edi 66000000 expected 3FF2A22B
+    6766C5 #180 [lds ebx,[ds:eax+6Dh]] bytes 6766C55C606DF4: ebx CCD9BDFC expected C2863533
+    6766C7 #114 [mov dword [cs:eax-2CBh],F79C571Eh] bytes 2E6667C784A035FDFFFF1E579CF7F4: mem [28818] 3F expected F7
+    6766C7 #302 [mov dword [ds:edi+8],1BFFF5Dh] bytes 6766C744A7085DFFBF01F4: mem [A85F8] 87 expected 5D
+    6766C7 #384 [mov dword [ds:esi-484Ch],8000h] bytes 6667C78466B4B7FFFF00800000F4: esp FBA0 expected FBA6
+    6766D1.0 #0 [rol dword [ds:esi+DBAh],1] bytes 3E6667D184A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D1.0 #239 [rol dword [ss:esp+C22h],1] bytes 6667D184A4220C0000F4: flags CD1 expected 4D0 (diff 801)
+    6766D1.0 #265 [rol dword [ds:edx],1] bytes 6766D104A2F4: flags D0 expected 8D1 (diff 801)
+    6766D1.1 #1 [ror dword [ds:esi+DBAh],1] bytes 3E6667D18CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D1.1 #238 [ror dword [ss:esp+C22h],1] bytes 6667D18CA4220C0000F4: flags CD1 expected CD0 (diff 1)
+    6766D1.1 #264 [ror dword [ds:edx],1] bytes 6766D10CA2F4: mem [3F9F8] 54 expected 2A
+    6766D1.2 #2 [rcl dword [ds:esi+DBAh],1] bytes 3E6667D194A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D1.2 #237 [rcl dword [ss:esp+C22h],1] bytes 6667D194A4220C0000F4: flags CD1 expected CD0 (diff 1)
+    6766D1.2 #267 [rcl dword [ds:edx],1] bytes 6766D114A2F4: flags D0 expected 8D0 (diff 800)
+    6766D1.3 #3 [rcr dword [ds:esi+DBAh],1] bytes 3E6667D19CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D1.3 #236 [rcr dword [ss:esp+C22h],1] bytes 6667D19CA4220C0000F4: mem [F881C] 3C expected 1E
+    6766D1.3 #266 [rcr dword [ds:edx],1] bytes 6766D11CA2F4: flags 8D1 expected 8D0 (diff 1)
+    6766D1.4 #4 [shl dword [ds:esi+DBAh],1] bytes 3E6667D1A4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D1.4 #235 [shl dword [ss:esp+C22h],1] bytes 6667D1A4A4220C0000F4: flags C05 expected C01 (diff 4)
+    6766D1.4 #269 [shl dword [ds:edx],1] bytes 6766D124A2F4: flags 0 expected 81 (diff 81)
+    6766D1.5 #5 [shr dword [ds:esi+DBAh],1] bytes 3E6667D1ACA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D1.5 #234 [shr dword [ss:esp+C22h],1] bytes 6667D1ACA4220C0000F4: flags 400 expected 405 (diff 5)
+    6766D1.5 #268 [shr dword [ds:edx],1] bytes 6766D12CA2F4: flags 0 expected 801 (diff 801)
+    6766D1.6 #6 [sal dword [ds:esi+DBAh],1] bytes 3E6667D1B4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D1.6 #233 [sal dword [ss:esp+C22h],1] bytes 6667D1B4A4220C0000F4: mem [F881C] FA expected F4
+    6766D1.6 #271 [sal dword [ds:edx],1] bytes 6766D134A2F4: mem [3F9F8] 64 expected C8
+    6766D1.7 #7 [sar dword [ds:esi+DBAh],1] bytes 3E6667D1BCA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D1.7 #232 [sar dword [ss:esp+C22h],1] bytes 6667D1BCA4220C0000F4: flags 400 expected 485 (diff 85)
+    6766D1.7 #270 [sar dword [ds:edx],1] bytes 6766D13CA2F4: flags 84 expected 0 (diff 84)
+    6766D3.0 #16 [rol dword [ds:esi+DBAh],cl] bytes 3E6667D384A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D3.0 #255 [rol dword [ss:esp+C22h],cl] bytes 6667D384A4220C0000F4: flags CD0 expected 4D1 (diff 801)
+    6766D3.0 #269 [rol dword [ds:edx+eax*8+277h],cl] bytes 6667D384C277020000F4 exc 13: esp FFF2 expected FFEC
+    6766D3.1 #17 [ror dword [ds:esi+DBAh],cl] bytes 3E6667D38CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D3.1 #254 [ror dword [ss:esp+C22h],cl] bytes 6667D38CA4220C0000F4: flags 4D0 expected CD1 (diff 801)
+    6766D3.1 #268 [ror dword [ds:edx+eax*8+277h],cl] bytes 6667D38CC277020000F4 exc 13: esp FFF2 expected FFEC
+    6766D3.2 #18 [rcl dword [ds:esi+DBAh],cl] bytes 3E6667D394A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D3.2 #253 [rcl dword [ss:esp+C22h],cl] bytes 6667D394A4220C0000F4: flags CD0 expected 4D0 (diff 800)
+    6766D3.2 #271 [rcl dword [ds:edx+eax*8+277h],cl] bytes 6667D394C277020000F4 exc 13: esp FFF2 expected FFEC
+    6766D3.3 #19 [rcr dword [ds:esi+DBAh],cl] bytes 3E6667D39CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D3.3 #252 [rcr dword [ss:esp+C22h],cl] bytes 6667D39CA4220C0000F4: flags 4D1 expected CD0 (diff 801)
+    6766D3.3 #270 [rcr dword [ds:edx+eax*8+277h],cl] bytes 6667D39CC277020000F4 exc 13: esp FFF2 expected FFEC
+    6766D3.4 #20 [shl dword [ds:esi+DBAh],cl] bytes 3E6667D3A4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D3.4 #251 [shl dword [ss:esp+C22h],cl] bytes 6667D3A4A4220C0000F4: flags 481 expected C01 (diff 880)
+    6766D3.4 #265 [shl dword [ds:edx+eax*8+277h],cl] bytes 6667D3A4C277020000F4 exc 13: esp FFF2 expected FFEC
+    6766D3.5 #21 [shr dword [ds:esi+DBAh],cl] bytes 3E6667D3ACA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D3.5 #250 [shr dword [ss:esp+C22h],cl] bytes 6667D3ACA4220C0000F4: mem [F881C] B5 expected 1B
+    6766D3.5 #264 [shr dword [ds:edx+eax*8+277h],cl] bytes 6667D3ACC277020000F4 exc 13: esp FFF2 expected FFEC
+    6766D3.6 #22 [sal dword [ds:esi+DBAh],cl] bytes 3E6667D3B4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D3.6 #249 [sal dword [ss:esp+C22h],cl] bytes 6667D3B4A4220C0000F4: mem [F881C] 28 expected 88
+    6766D3.6 #267 [sal dword [ds:edx+eax*8+277h],cl] bytes 6667D3B4C277020000F4 exc 13: esp FFF2 expected FFEC
+    6766D3.7 #23 [sar dword [ds:esi+DBAh],cl] bytes 3E6667D3BCA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    6766D3.7 #248 [sar dword [ss:esp+C22h],cl] bytes 6667D3BCA4220C0000F4: flags 480 expected 485 (diff 5)
+    6766D3.7 #266 [sar dword [ds:edx+eax*8+277h],cl] bytes 6667D3BCC277020000F4 exc 13: esp FFF2 expected FFEC
+    6766F7.0 #45 [test dword [ds:edx+eax*8+277h],85EC72B2h] bytes 6667F784C277020000B272EC85F4 exc 13: esp FFF2 expected FFEC
+    6766F7.0 #57 [test dword [ds:edx],CDEFFA02h] bytes 6766F704A202FAEFCDF4: flags 44 expected 84 (diff C0)
+    6766F7.0 #105 [test dword [ds:esi+344Ch],8C753C3Ah] bytes 6667F784A64C3400003A3C758CF4: flags 484 expected 404 (diff 80)
+    6766F7.1 #44 [test dword [ds:edx+eax*8+277h],85EC72B2h] bytes 6667F78CC277020000B272EC85F4 exc 13: esp FFF2 expected FFEC
+    6766F7.1 #56 [test dword [ds:edx],CDEFFA02h] bytes 6766F70CA202FAEFCDF4: flags 4 expected 84 (diff 80)
+    6766F7.1 #95 [test dword [ds:eax+Ch],DDE7116h] bytes 6766F74CE00C1671DE0DF4: flags 0 expected 4 (diff 4)
+    6766F7.2 #47 [not dword [ds:edx+eax*8+277h]] bytes 6667F794C277020000F4 exc 13: esp FFF2 expected FFEC
+    6766F7.2 #59 [not dword [ds:edx]] bytes 6766F714A2F4: mem [3F9F8] F1 expected 0E
+    6766F7.2 #107 [not dword [ds:esi+344Ch]] bytes 6667F794A64C340000F4: mem [CF84C] 9C expected 63
+    6766F7.3 #46 [neg dword [ds:edx+eax*8+277h]] bytes 6667F79CC277020000F4 exc 13: esp FFF2 expected FFEC
+    6766F7.3 #58 [neg dword [ds:edx]] bytes 6766F71CA2F4: flags 91 expected 95 (diff 4)
+    6766F7.3 #106 [neg dword [ds:esi+344Ch]] bytes 6667F79CA64C340000F4: flags 444 expected 495 (diff D1)
+    6766F7.4 #41 [mul dword [ds:edx+eax*8+277h]] bytes 6667F7A4C277020000F4 exc 13: edx 0 expected FFF
+    6766F7.4 #61 [mul dword [ds:edx]] bytes 6766F724A2F4: eax 93380B59 expected A37EFA7E
+    6766F7.4 #109 [mul dword [ds:esi+344Ch]] bytes 6667F7A4A64C340000F4: eax 0 expected B65D358C
+    6766F7.5 #40 [imul dword [ds:edx+eax*8+277h]] bytes 6667F7ACC277020000F4 exc 13: edx 0 expected FFF
+    6766F7.5 #60 [imul dword [ds:edx]] bytes 6766F72CA2F4: eax B6FFC559 expected 9758DFF9
+    6766F7.5 #108 [imul dword [ds:esi+344Ch]] bytes 6667F7ACA64C340000F4: eax 0 expected EAFDD048
+    6766F7.6 #63 [div dword [ds:edx]] bytes 6766F734A2F4: eax 2B6 expected 32A
+    6766F7.6 #89 [div dword [ds:edx]] bytes 6766F73462F4: eax D expected F
+    6766F7.6 #147 [div dword [ds:ebx-18h]] bytes 6766F774A3E8F4: eax E5B574E6 expected F58281BE
+    6766F7.7 #42 [idiv dword [ds:edx+eax*8+277h]] bytes 6667F7BCC277020000F4 exc 13: seg-cs E2E6 expected 8F44
+    6766F7.7 #215 [idiv dword [ss:esp-A70h]] bytes 6667F7BCE490F5FFFFF4: eax 5A98F6 expected AE49FFB8
+    6766F7.7 #238 [idiv dword [ds:ecx-144Bh]] bytes 6667F7BCE1B5EBFFFFF4: eax EEE762AD expected EBE5DC6E
+    6769 #159 [imul sp,[ss:ebp+58h],B8A9h] bytes 6769646558A9B8F4: esp 6D28 expected F5A1
+    6769 #492 [imul bx,[cs:eax-15h],B685h] bytes 3E2E67695C60EB85B6F4: ebx 9813B685 expected 98130C49
+    6769 #566 [imul si,[ds:eax-2A48h],C028h] bytes 6769B4A0B8D5FFFF28C0F4: esi ACC028 expected ACB130
+    676B #143 [imul sp,[ss:ebp+58h],FFA9h] bytes 676B646558A9F4: esp C528 expected B641
+    676B #508 [imul bx,[cs:eax-15h],FF85h] bytes 3E2E676B5C60EB85F4: ebx 9813FF85 expected 98134EAA
+    676B #550 [imul si,[ds:eax-2A48h],28h] bytes 676BB4A0B8D5FFFF28F4: esi AC0028 expected AC0968
+    6780.0 #27 [add byte [ds:esi+4Dh],2Ah] bytes 678044E64D2AF4: flags 400 expected 494 (diff 94)
+    6780.0 #44 [add byte [ss:ebp-1Eh],49h] bytes 678044A5E249F4: mem [A8C36] F5 expected 3E
+    6780.0 #54 [add byte [ss:esp-2],8Dh] bytes 678044A4FE8DF4: flags 84 expected 815 (diff 891)
+    6780.1 #26 [or byte [ds:esi+4Dh],2Ah] bytes 67804CE64D2AF4: flags 400 expected 404 (diff 4)
+    6780.1 #45 [or byte [ss:ebp-1Eh],49h] bytes 67804CA5E249F4: flags 4 expected 84 (diff 80)
+    6780.1 #55 [or byte [ss:esp-2],8Dh] bytes 67804CA4FE8DF4: flags 84 expected 80 (diff 4)
+    6780.2 #25 [adc byte [ds:esi+4Dh],2Ah] bytes 678054E64D2AF4: flags 410 expected 480 (diff 90)
+    6780.2 #46 [adc byte [ss:ebp-1Eh],49h] bytes 678054A5E249F4: flags 894 expected 0 (diff 894)
+    6780.2 #52 [adc byte [ss:esp-2],8Dh] bytes 678054A4FE8DF4: mem [FF70E] 9F expected 2D
+    6780.3 #24 [sbb byte [ds:esi+4Dh],2Ah] bytes 67805CE64D2AF4: flags 410 expected 490 (diff 80)
+    6780.3 #47 [sbb byte [ss:ebp-1Eh],49h] bytes 67805CA5E249F4: flags 814 expected 91 (diff 885)
+    6780.3 #53 [sbb byte [ss:esp-2],8Dh] bytes 67805CA4FE8DF4: flags 895 expected 10 (diff 885)
+    6780.4 #31 [and byte [ds:esi+4Dh],2Ah] bytes 678064E64D2AF4: flags 400 expected 404 (diff 4)
+    6780.4 #40 [and byte [ss:ebp-1Eh],49h] bytes 678064A5E249F4: flags 0 expected 4 (diff 4)
+    6780.4 #50 [and byte [ss:esp-2],8Dh] bytes 678064A4FE8DF4: flags 84 expected 0 (diff 84)
+    6780.5 #30 [sub byte [ds:esi+4Dh],2Ah] bytes 67806CE64D2AF4: flags 444 expected 484 (diff C0)
+    6780.5 #41 [sub byte [ss:ebp-1Eh],49h] bytes 67806CA5E249F4: flags 44 expected 85 (diff C1)
+    6780.5 #51 [sub byte [ss:esp-2],8Dh] bytes 67806CA4FE8DF4: flags 44 expected 4 (diff 40)
+    6780.6 #29 [xor byte [ds:esi+4Dh],2Ah] bytes 678074E64D2AF4: mem [69C85] 7B expected 51
+    6780.6 #42 [xor byte [ss:ebp-1Eh],49h] bytes 678074A5E249F4: flags 0 expected 4 (diff 4)
+    6780.6 #48 [xor byte [ss:esp-2],8Dh] bytes 678074A4FE8DF4: mem [FF70E] 0C expected 81
+    6780.7 #28 [cmp byte [ds:esi+4Dh],2Ah] bytes 67807CE64D2AF4: flags 444 expected 495 (diff D1)
+    6780.7 #43 [cmp byte [ss:ebp-1Eh],49h] bytes 67807CA5E249F4: flags 44 expected 80 (diff C4)
+    6780.7 #49 [cmp byte [ss:esp-2],8Dh] bytes 67807CA4FE8DF4: flags 44 expected 0 (diff 44)
+    6781.0 #19 [add word [ds:esi+4Dh],82Ah] bytes 678144E64D2A08F4: flags 410 expected 484 (diff 94)
+    6781.0 #36 [add word [ss:ebp-1Eh],DB49h] bytes 678144A5E249DBF4: flags 90 expected 1 (diff 91)
+    6781.0 #62 [add word [ss:esp-2],228Dh] bytes 678144A4FE8D22F4: flags 10 expected 90 (diff 80)
+    6781.1 #18 [or word [ds:esi+4Dh],82Ah] bytes 67814CE64D2A08F4: flags 404 expected 400 (diff 4)
+    6781.1 #37 [or word [ss:ebp-1Eh],DB49h] bytes 67814CA5E249DBF4: flags 84 expected 80 (diff 4)
+    6781.1 #63 [or word [ss:esp-2],228Dh] bytes 67814CA4FE8D22F4: flags 4 expected 0 (diff 4)
+    6781.2 #17 [adc word [ds:esi+4Dh],82Ah] bytes 678154E64D2A08F4: flags 410 expected 401 (diff 11)
+    6781.2 #38 [adc word [ss:ebp-1Eh],DB49h] bytes 678154A5E249DBF4: mem [A8C36] AA expected F3
+    6781.2 #60 [adc word [ss:esp-2],228Dh] bytes 678154A4FE8D22F4: flags 14 expected 10 (diff 4)
+    6781.3 #16 [sbb word [ds:esi+4Dh],82Ah] bytes 67815CE64D2A08F4: flags 414 expected 410 (diff 4)
+    6781.3 #39 [sbb word [ss:ebp-1Eh],DB49h] bytes 67815CA5E249DBF4: flags 95 expected 85 (diff 10)
+    6781.3 #61 [sbb word [ss:esp-2],228Dh] bytes 67815CA4FE8D22F4: flags 14 expected 94 (diff 80)
+    6781.4 #23 [and word [ds:esi+4Dh],82Ah] bytes 678164E64D2A08F4: mem [69C85] 70 expected 20
+    6781.4 #32 [and word [ss:ebp-1Eh],DB49h] bytes 678164A5E249DBF4: mem [A8C36] FF expected 49
+    6781.4 #58 [and word [ss:esp-2],228Dh] bytes 678164A4FE8D22F4: flags 4 expected 0 (diff 4)
+    6781.5 #22 [sub word [ds:esi+4Dh],82Ah] bytes 67816CE64D2A08F4: flags 444 expected 404 (diff 40)
+    6781.5 #33 [sub word [ss:ebp-1Eh],DB49h] bytes 67816CA5E249DBF4: flags 44 expected 81 (diff C5)
+    6781.5 #59 [sub word [ss:esp-2],228Dh] bytes 67816CA4FE8D22F4: flags 44 expected 810 (diff 854)
+    6781.6 #21 [xor word [ds:esi+4Dh],82Ah] bytes 678174E64D2A08F4: flags 400 expected 484 (diff 84)
+    6781.6 #34 [xor word [ss:ebp-1Eh],DB49h] bytes 678174A5E249DBF4: flags 80 expected 84 (diff 4)
+    6781.6 #56 [xor word [ss:esp-2],228Dh] bytes 678174A4FE8D22F4: flags 4 expected 84 (diff 80)
+    6781.7 #20 [cmp word [ds:esi+4Dh],82Ah] bytes 67817CE64D2A08F4: flags 444 expected 491 (diff D5)
+    6781.7 #35 [cmp word [ss:ebp-1Eh],DB49h] bytes 67817CA5E249DBF4: flags 44 expected 891 (diff 8D5)
+    6781.7 #57 [cmp word [ss:esp-2],228Dh] bytes 67817CA4FE8D22F4: flags 44 expected 94 (diff D0)
+    6782.0 #11 [add byte [ds:esi+4Dh],2Ah] bytes 678244E64D2AF4: flags 410 expected 480 (diff 90)
+    6782.0 #38 [add byte [ss:esp-2],8Dh] bytes 678244A4FE8DF4: flags 811 expected 94 (diff 885)
+    6782.0 #60 [add byte [ss:ebp-1Eh],49h] bytes 678244A5E249F4: flags 890 expected 15 (diff 885)
+    6782.1 #10 [or byte [ds:esi+4Dh],2Ah] bytes 67824CE64D2AF4: flags 404 expected 400 (diff 4)
+    6782.1 #39 [or byte [ss:esp-2],8Dh] bytes 67824CA4FE8DF4: mem [FF70E] 5D expected DD
+    6782.1 #61 [or byte [ss:ebp-1Eh],49h] bytes 67824CA5E249F4: flags 84 expected 0 (diff 84)
+    6782.2 #9 [adc byte [ds:esi+4Dh],2Ah] bytes 678254E64D2AF4: flags C90 expected 401 (diff 891)
+    6782.2 #36 [adc byte [ss:esp-2],8Dh] bytes 678254A4FE8DF4: flags 815 expected 811 (diff 4)
+    6782.2 #62 [adc byte [ss:ebp-1Eh],49h] bytes 678254A5E249F4: flags 15 expected 84 (diff 91)
+    6782.3 #8 [sbb byte [ds:esi+4Dh],2Ah] bytes 67825CE64D2AF4: flags C14 expected 490 (diff 884)
+    6782.3 #37 [sbb byte [ss:esp-2],8Dh] bytes 67825CA4FE8DF4: flags 895 expected 891 (diff 4)
+    6782.3 #63 [sbb byte [ss:ebp-1Eh],49h] bytes 67825CA5E249F4: flags 95 expected 80 (diff 15)
+    6782.4 #15 [and byte [ds:esi+4Dh],2Ah] bytes 678264E64D2AF4: flags 400 expected 404 (diff 4)
+    6782.4 #34 [and byte [ss:esp-2],8Dh] bytes 678264A4FE8DF4: mem [FF70E] DA expected 88
+    6782.4 #56 [and byte [ss:ebp-1Eh],49h] bytes 678264A5E249F4: flags 0 expected 4 (diff 4)
+    6782.5 #14 [sub byte [ds:esi+4Dh],2Ah] bytes 67826CE64D2AF4: flags 444 expected 495 (diff D1)
+    6782.5 #35 [sub byte [ss:esp-2],8Dh] bytes 67826CA4FE8DF4: flags 44 expected 885 (diff 8C1)
+    6782.5 #57 [sub byte [ss:ebp-1Eh],49h] bytes 67826CA5E249F4: flags 44 expected 91 (diff D5)
+    6782.6 #13 [xor byte [ds:esi+4Dh],2Ah] bytes 678274E64D2AF4: flags 400 expected 484 (diff 84)
+    6782.6 #32 [xor byte [ss:esp-2],8Dh] bytes 678274A4FE8DF4: flags 84 expected 0 (diff 84)
+    6782.6 #58 [xor byte [ss:ebp-1Eh],49h] bytes 678274A5E249F4: flags 0 expected 84 (diff 84)
+    6782.7 #12 [cmp byte [ds:esi+4Dh],2Ah] bytes 67827CE64D2AF4: flags 444 expected 491 (diff D5)
+    6782.7 #33 [cmp byte [ss:esp-2],8Dh] bytes 67827CA4FE8DF4: flags 44 expected 891 (diff 8D5)
+    6782.7 #59 [cmp byte [ss:ebp-1Eh],49h] bytes 67827CA5E249F4: flags 44 expected 10 (diff 54)
+    6783.0 #3 [add word [ds:esi+4Dh],2Ah] bytes 678344E64D2AF4: flags 410 expected 494 (diff 84)
+    6783.0 #46 [add word [ss:esp-2],FF8Dh] bytes 678344A4FE8DF4: flags 11 expected 84 (diff 95)
+    6783.0 #52 [add word [ss:ebp-1Eh],49h] bytes 678344A5E249F4: flags 90 expected 84 (diff 14)
+    6783.1 #47 [or word [ss:esp-2],FF8Dh] bytes 67834CA4FE8DF4: mem [FF70E] 92 expected 9F
+    6783.1 #53 [or word [ss:ebp-1Eh],49h] bytes 67834CA5E249F4: flags 84 expected 80 (diff 4)
+    6783.1 #313 [or word [ss:esp+6981h],FFC9h] bytes 67838C6481690000C9F4: mem [7981] 63 expected EB
+    6783.2 #1 [adc word [ds:esi+4Dh],2Ah] bytes 678354E64D2AF4: flags 410 expected 484 (diff 94)
+    6783.2 #44 [adc word [ss:esp-2],FF8Dh] bytes 678354A4FE8DF4: flags 95 expected 85 (diff 10)
+    6783.2 #54 [adc word [ss:ebp-1Eh],49h] bytes 678354A5E249F4: flags 94 expected 0 (diff 94)
+    6783.3 #0 [sbb word [ds:esi+4Dh],2Ah] bytes 67835CE64D2AF4: flags 414 expected 491 (diff 85)
+    6783.3 #45 [sbb word [ss:esp-2],FF8Dh] bytes 67835CA4FE8DF4: flags 95 expected 5 (diff 90)
+    6783.3 #55 [sbb word [ss:ebp-1Eh],49h] bytes 67835CA5E249F4: flags 94 expected 80 (diff 14)
+    6783.4 #7 [and word [ds:esi+4Dh],2Ah] bytes 678364E64D2AF4: mem [69C85] DD expected 08
+    6783.4 #42 [and word [ss:esp-2],FF8Dh] bytes 678364A4FE8DF4: flags 84 expected 4 (diff 80)
+    6783.4 #48 [and word [ss:ebp-1Eh],49h] bytes 678364A5E249F4: flags 0 expected 4 (diff 4)
+    6783.5 #6 [sub word [ds:esi+4Dh],2Ah] bytes 67836CE64D2AF4: flags 444 expected 404 (diff 40)
+    6783.5 #43 [sub word [ss:esp-2],FF8Dh] bytes 67836CA4FE8DF4: flags 91 expected 15 (diff 84)
+    6783.5 #49 [sub word [ss:ebp-1Eh],49h] bytes 67836CA5E249F4: flags 44 expected 80 (diff C4)
+    6783.6 #5 [xor word [ds:esi+4Dh],2Ah] bytes 678374E64D2AF4: flags 400 expected 480 (diff 80)
+    6783.6 #40 [xor word [ss:esp-2],FF8Dh] bytes 678374A4FE8DF4: mem [FF70E] 73 expected FE
+    6783.6 #50 [xor word [ss:ebp-1Eh],49h] bytes 678374A5E249F4: flags 0 expected 80 (diff 80)
+    6783.7 #4 [cmp word [ds:esi+4Dh],2Ah] bytes 67837CE64D2AF4: flags 494 expected 410 (diff 84)
+    6783.7 #51 [cmp word [ss:ebp-1Eh],49h] bytes 67837CA5E249F4: flags 44 expected 80 (diff C4)
+    6783.7 #319 [cmp word [ss:esp+6981h],FFC9h] bytes 6783BC6481690000C9F4: flags 444 expected 491 (diff D5)
+    6784 #12 [test [ss:ebp-1Eh],cl] bytes 67844CA5E2F4: flags 44 expected 0 (diff 44)
+    6784 #22 [test [ss:esp-2],ch] bytes 67846CA4FEF4: flags 4 expected 44 (diff 40)
+    6784 #59 [test [ds:esi+4Dh],al] bytes 678444E64DF4: flags 400 expected 480 (diff 80)
+    6785 #4 [test [ss:ebp-1Eh],cx] bytes 67854CA5E2F4: flags 44 expected 4 (diff 40)
+    6785 #264 [test [ss:esp+6981h],bp] bytes 6785AC6481690000F4: flags 484 expected 400 (diff 84)
+    6785 #446 [test [ds:esi-134Ch],di] bytes 6785BCA6B4ECFFFFF4: flags 44 expected 4 (diff 40)
+    6786 #6 [xchg ch,[ss:esp-2]] bytes 67866CA4FEF4: ecx AADD7A73 expected AADD3C73
+    6786 #28 [xchg cl,[ss:ebp-1Eh]] bytes 67864CA5E2F4: ecx 7D9B3E49 expected 7D9B3EFB
+    6786 #43 [xchg al,[ds:esi+4Dh]] bytes 678644E64DF4: eax FFFFF745 expected FFFFF770
+    6787 #14 [xchg bp,[ss:esp-2]] bytes 67876CA4FEF4: ebp 226 expected 37A2
+    6787 #20 [xchg cx,[ss:ebp-1Eh]] bytes 67874CA5E2F4: ecx 7D9B00A6 expected 7D9B6B6D
+    6787 #35 [xchg ax,[ds:esi+4Dh]] bytes 678744E64DF4: eax FFFFF4FF expected FFFFED37
+    6788 #91 [mov [ds:esi+4Dh],al] bytes 678844E64DF4: mem [69C85] 00 expected FF
+    6788 #108 [mov [ss:ebp-1Eh],cl] bytes 67884CA5E2F4: mem [A8C36] 00 expected A6
+    6788 #118 [mov [ss:esp-2],ch] bytes 67886CA4FEF4: mem [FF70E] 00 expected 26
+    6789 #83 [mov [ds:esi+4Dh],ax] bytes 678944E64DF4: mem [69C85] 00 expected FF
+    6789 #100 [mov [ss:ebp-1Eh],cx] bytes 67894CA5E2F4: mem [A8C36] 00 expected A6
+    6789 #360 [mov [ss:esp+6981h],bp] bytes 6789AC6481690000F4: mem [7981] 00 expected FF
+    678A #75 [mov al,[ds:esi+4Dh]] bytes 678A44E64DF4: eax FFFFF7FF expected FFFFF7FD
+    678A #102 [mov ch,[ss:esp-2]] bytes 678A6CA4FEF4: ecx AADD0073 expected AADD8773
+    678A #124 [mov cl,[ss:ebp-1Eh]] bytes 678A4CA5E2F4: ecx 7D9B3EA6 expected 7D9B3EC8
+    678B #67 [mov ax,[ds:esi+4Dh]] bytes 678B44E64DF4: eax FFFFF7FF expected FFFF6309
+    678B #110 [mov bp,[ss:esp-2]] bytes 678B6CA4FEF4: ebp 0 expected 6DE0
+    678B #116 [mov cx,[ss:ebp-1Eh]] bytes 678B4CA5E2F4: ecx 7D9B3EA6 expected 7D9B9C13
+    678C #57 [mov [ds:eax-2Ch],fs] bytes 678C64A0D4F4: mem [106F38] C6 expected 61
+    678C #79 [mov [ds:edi-5Ch],fs] bytes 678C64E7A4F4: mem [108B6C] 00 expected 65
+    678C #113 [mov [ss:esp],es] bytes 678C0464F4: mem [BB45C] F4 expected AE
+    678D #68 [lea cx,[ss:ebp-1Eh]] bytes 678D4CA5E2F4: ecx 7D9B0C63 expected 7D9B31E6
+    678D #94 [lea bp,[ss:esp-2]] bytes 678D6CA4FEF4: ebp 6 expected 1E
+    678D #115 [lea ax,[ds:esi+4Dh]] bytes 678D44E64DF4: eax FFFFA14E expected FFFF0855
+    678E #41 [mov fs,[ds:eax-2Ch]] bytes 678E64A0D4F4: seg-fs 0061 expected 15F9
+    678E #57 [(bad) mov invalid,[ds:edx+707FA6C3h]] bytes 678EB2C3A67F70F4 exc 6: seg-cs 28D7 expected 5AAD
+    678E #65 [mov ds,[ss:esp]] bytes 678E1CA4F4: seg-ds F464 expected 2CFA
+    678F #87 [pop word [ds:edi-5Ch]] bytes 678F44E7A4F4: mem [100B6C] 0A expected E2
+    678F #562 [pop word [ds:eax-2CBh]] bytes 678F84A035FDFFFFF4: mem [DCD25] A8 expected 10
+    678F #633 [pop word [ds:esi]] bytes 678F04E6F4: mem [E5268] 00 expected 91
+    67C0.0 #103 [rol byte [ss:esp+C22h],92h] bytes 67C084A4220C000092F4: flags 4D1 expected 4D0 (diff 1)
+    67C0.0 #136 [rol byte [ds:esi+DBAh],BFh] bytes 3E67C084A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C0.0 #294 [rol byte [ds:eax-7Ch],B7h] bytes 67C0446084B7F4: mem [BC86C] CF expected E7
+    67C0.1 #102 [ror byte [ss:esp+C22h],92h] bytes 67C08CA4220C000092F4: mem [F881A] 6E expected 9B
+    67C0.1 #137 [ror byte [ds:esi+DBAh],BFh] bytes 3E67C08CA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C0.1 #295 [ror byte [ds:eax-7Ch],B7h] bytes 67C04C6084B7F4: mem [BC86C] EF expected DF
+    67C0.2 #138 [rcl byte [ds:esi+DBAh],BFh] bytes 3E67C094A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C0.2 #292 [rcl byte [ds:eax-7Ch],B7h] bytes 67C0546084B7F4: mem [BC86C] 49 expected 24
+    67C0.2 #362 [rcl byte [ss:esp-A70h],DAh] bytes 67C094E490F5FFFFDAF4: mem [DD9F0] 8F expected 47
+    67C0.3 #139 [rcr byte [ds:esi+DBAh],BFh] bytes 3E67C09CA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C0.3 #293 [rcr byte [ds:eax-7Ch],B7h] bytes 67C05C6084B7F4: flags 4C4 expected 4C5 (diff 1)
+    67C0.3 #363 [rcr byte [ss:esp-A70h],DAh] bytes 67C09CE490F5FFFFDAF4: mem [DD9F0] 35 expected 6A
+    67C0.4 #99 [shl byte [ss:esp+C22h],92h] bytes 67C0A4A4220C000092F4: mem [F881A] C4 expected 00
+    67C0.4 #140 [shl byte [ds:esi+DBAh],BFh] bytes 3E67C0A4A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C0.4 #364 [shl byte [ss:esp-A70h],DAh] bytes 67C0A4E490F5FFFFDAF4: mem [DD9F0] 8C expected 00
+    67C0.5 #98 [shr byte [ss:esp+C22h],92h] bytes 67C0ACA4220C000092F4: mem [F881A] CC expected 00
+    67C0.5 #141 [shr byte [ds:esi+DBAh],BFh] bytes 3E67C0ACA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C0.5 #291 [shr byte [ds:eax-7Ch],B7h] bytes 67C06C6084B7F4: mem [BC86C] 86 expected 00
+    67C0.6 #97 [sal byte [ss:esp+C22h],92h] bytes 67C0B4A4220C000092F4: mem [F881A] 07 expected 00
+    67C0.6 #142 [sal byte [ds:esi+DBAh],BFh] bytes 3E67C0B4A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C0.6 #288 [sal byte [ds:eax-7Ch],B7h] bytes 67C0746084B7F4: mem [BC86C] C5 expected 00
+    67C0.7 #143 [sar byte [ds:esi+DBAh],BFh] bytes 3E67C0BCA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C0.7 #289 [sar byte [ds:eax-7Ch],B7h] bytes 67C07C6084B7F4: flags 444 expected 485 (diff C1)
+    67C0.7 #367 [sar byte [ss:esp-A70h],DAh] bytes 67C0BCE490F5FFFFDAF4: mem [DD9F0] 20 expected 00
+    67C1.0 #111 [rol word [ss:esp+C22h],92h] bytes 67C184A4220C000092F4: flags 4D1 expected 4D0 (diff 1)
+    67C1.0 #128 [rol word [ds:esi+DBAh],BFh] bytes 3E67C184A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C1.0 #302 [rol word [ds:eax-7Ch],B7h] bytes 67C1446084B7F4: mem [BC86C] 5B expected FA
+    67C1.1 #110 [ror word [ss:esp+C22h],92h] bytes 67C18CA4220C000092F4: mem [F881A] 4D expected D3
+    67C1.1 #129 [ror word [ds:esi+DBAh],BFh] bytes 3E67C18CA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C1.1 #303 [ror word [ds:eax-7Ch],B7h] bytes 67C14C6084B7F4: flags 4C4 expected 4C5 (diff 1)
+    67C1.2 #109 [rcl word [ss:esp+C22h],92h] bytes 67C194A4220C000092F4: mem [F881A] 37 expected 6F
+    67C1.2 #130 [rcl word [ds:esi+DBAh],BFh] bytes 3E67C194A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C1.2 #300 [rcl word [ds:eax-7Ch],B7h] bytes 67C1546084B7F4: mem [BC86C] 08 expected 03
+    67C1.3 #108 [rcr word [ss:esp+C22h],92h] bytes 67C19CA4220C000092F4: flags 4D1 expected 4D0 (diff 1)
+    67C1.3 #131 [rcr word [ds:esi+DBAh],BFh] bytes 3E67C19CA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C1.3 #301 [rcr word [ds:eax-7Ch],B7h] bytes 67C15C6084B7F4: mem [BC86C] 86 expected 8E
+    67C1.4 #107 [shl word [ss:esp+C22h],92h] bytes 67C1A4A4220C000092F4: mem [F881A] C9 expected 00
+    67C1.4 #132 [shl word [ds:esi+DBAh],BFh] bytes 3E67C1A4A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C1.4 #298 [shl word [ds:eax-7Ch],B7h] bytes 67C1646084B7F4: mem [BC86C] FF expected 00
+    67C1.5 #106 [shr word [ss:esp+C22h],92h] bytes 67C1ACA4220C000092F4: mem [F881A] 55 expected 00
+    67C1.5 #133 [shr word [ds:esi+DBAh],BFh] bytes 3E67C1ACA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C1.5 #299 [shr word [ds:eax-7Ch],B7h] bytes 67C16C6084B7F4: mem [BC86C] E2 expected 00
+    67C1.6 #105 [sal word [ss:esp+C22h],92h] bytes 67C1B4A4220C000092F4: mem [F881A] FF expected 00
+    67C1.6 #134 [sal word [ds:esi+DBAh],BFh] bytes 3E67C1B4A6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C1.6 #296 [sal word [ds:eax-7Ch],B7h] bytes 67C1746084B7F4: mem [BC86C] 30 expected 00
+    67C1.7 #104 [sar word [ss:esp+C22h],92h] bytes 67C1BCA4220C000092F4: mem [F881A] 64 expected 00
+    67C1.7 #135 [sar word [ds:esi+DBAh],BFh] bytes 3E67C1BCA6BA0D0000BFF4 exc 13: esp 5584 expected 557E
+    67C1.7 #297 [sar word [ds:eax-7Ch],B7h] bytes 67C17C6084B7F4: mem [BC86C] 66 expected 00
+    67C4 #87 [les di,[ds:edx+5Dh]] bytes 67C47CA25DF4: edi 8A7D9EF4 expected 8A7DA72E
+    67C4 #106 [les di,[cs:eax-2CBh]] bytes 2E67C4BCA035FDFFFFF4: edi CF77571E expected CF77FF82
+    67C4 #188 [les bx,[ds:eax+6Dh]] bytes 67C45C606DF4: ebx 2000BDFC expected 20004C16
+    67C5 #95 [lds di,[ds:edx+5Dh]] bytes 67C57CA25DF4: edi 8A7D9EF4 expected 8A7D660D
+    67C5 #98 [lds di,[cs:eax-2CBh]] bytes 2E67C5BCA035FDFFFFF4: edi CF77571E expected CF77A22B
+    67C5 #180 [lds bx,[ds:eax+6Dh]] bytes 67C55C606DF4: ebx 2000BDFC expected 20003533
+    67C6 #122 [mov byte [cs:eax-2CBh],1Eh] bytes 2E67C684A035FDFFFF1EF4: mem [28815] 2B expected 1E
+    67C6 #294 [mov byte [ds:edi+8],5Dh] bytes 67C644A7085DF4: mem [A85F8] 87 expected 5D
+    67C6 #392 [mov byte [ds:esi-484Ch],0] bytes 67C68466B4B7FFFF00F4: esp FBA0 expected FBA6
+    67C7 #114 [mov word [cs:eax-2CBh],571Eh] bytes 2E67C784A035FDFFFF1E57F4: mem [28815] 00 expected 1E
+    67C7 #302 [mov word [ds:edi+8],FF5Dh] bytes 67C744A7085DFFF4: mem [A85F8] 00 expected 5D
+    67C7 #384 [mov word [ds:esi-484Ch],8000h] bytes 67C78466B4B7FFFF0080F4: esp FBA0 expected FBA6
+    67D0.0 #8 [rol byte [ds:esi+DBAh],1] bytes 3E67D084A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D0.0 #231 [rol byte [ss:esp+C22h],1] bytes 67D084A4220C0000F4: flags 4D1 expected 4D0 (diff 1)
+    67D0.0 #257 [rol byte [ds:edx],1] bytes 67D004A2F4: flags 8D0 expected D0 (diff 800)
+    67D0.1 #9 [ror byte [ds:esi+DBAh],1] bytes 3E67D08CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D0.1 #230 [ror byte [ss:esp+C22h],1] bytes 67D08CA4220C0000F4: mem [F881A] 91 expected C8
+    67D0.1 #256 [ror byte [ds:edx],1] bytes 67D00CA2F4: flags 8D0 expected D1 (diff 801)
+    67D0.2 #10 [rcl byte [ds:esi+DBAh],1] bytes 3E67D094A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D0.2 #229 [rcl byte [ss:esp+C22h],1] bytes 67D094A4220C0000F4: flags 4D1 expected 4D0 (diff 1)
+    67D0.2 #259 [rcl byte [ds:edx],1] bytes 67D014A2F4: flags 8D0 expected D0 (diff 800)
+    67D0.3 #11 [rcr byte [ds:esi+DBAh],1] bytes 3E67D09CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D0.3 #228 [rcr byte [ss:esp+C22h],1] bytes 67D09CA4220C0000F4: flags 4D1 expected CD0 (diff 801)
+    67D0.3 #258 [rcr byte [ds:edx],1] bytes 67D01CA2F4: flags D1 expected 8D0 (diff 801)
+    67D0.4 #12 [shl byte [ds:esi+DBAh],1] bytes 3E67D0A4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D0.4 #227 [shl byte [ss:esp+C22h],1] bytes 67D0A4A4220C0000F4: flags 485 expected C01 (diff 884)
+    67D0.4 #261 [shl byte [ds:edx],1] bytes 67D024A2F4: flags 85 expected 4 (diff 81)
+    67D0.5 #13 [shr byte [ds:esi+DBAh],1] bytes 3E67D0ACA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D0.5 #226 [shr byte [ss:esp+C22h],1] bytes 67D0ACA4220C0000F4: flags C04 expected 404 (diff 800)
+    67D0.5 #260 [shr byte [ds:edx],1] bytes 67D02CA2F4: flags 804 expected 4 (diff 800)
+    67D0.6 #14 [sal byte [ds:esi+DBAh],1] bytes 3E67D0B4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D0.6 #225 [sal byte [ss:esp+C22h],1] bytes 67D0B4A4220C0000F4: mem [F881A] 66 expected CC
+    67D0.6 #263 [sal byte [ds:edx],1] bytes 67D034A2F4: mem [3F9F8] 35 expected 6A
+    67D0.7 #15 [sar byte [ds:esi+DBAh],1] bytes 3E67D0BCA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D0.7 #224 [sar byte [ss:esp+C22h],1] bytes 67D0BCA4220C0000F4: mem [F881A] 84 expected C2
+    67D0.7 #262 [sar byte [ds:edx],1] bytes 67D03CA2F4: flags 80 expected 84 (diff 4)
+    67D1.0 #0 [rol word [ds:esi+DBAh],1] bytes 3E67D184A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D1.0 #239 [rol word [ss:esp+C22h],1] bytes 67D184A4220C0000F4: flags CD0 expected 4D1 (diff 801)
+    67D1.0 #265 [rol word [ds:edx],1] bytes 67D104A2F4: flags D0 expected 8D0 (diff 800)
+    67D1.1 #1 [ror word [ds:esi+DBAh],1] bytes 3E67D18CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D1.1 #238 [ror word [ss:esp+C22h],1] bytes 67D18CA4220C0000F4: mem [F881A] BA expected 5D
+    67D1.1 #264 [ror word [ds:edx],1] bytes 67D10CA2F4: mem [3F9F8] 54 expected 2A
+    67D1.2 #2 [rcl word [ds:esi+DBAh],1] bytes 3E67D194A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D1.2 #237 [rcl word [ss:esp+C22h],1] bytes 67D194A4220C0000F4: flags CD0 expected CD1 (diff 1)
+    67D1.2 #267 [rcl word [ds:edx],1] bytes 67D114A2F4: flags D0 expected D1 (diff 1)
+    67D1.3 #3 [rcr word [ds:esi+DBAh],1] bytes 3E67D19CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D1.3 #236 [rcr word [ss:esp+C22h],1] bytes 67D19CA4220C0000F4: flags 4D1 expected CD1 (diff 800)
+    67D1.3 #266 [rcr word [ds:edx],1] bytes 67D11CA2F4: flags 8D1 expected 8D0 (diff 1)
+    67D1.4 #4 [shl word [ds:esi+DBAh],1] bytes 3E67D1A4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D1.4 #235 [shl word [ss:esp+C22h],1] bytes 67D1A4A4220C0000F4: flags 485 expected 481 (diff 4)
+    67D1.4 #269 [shl word [ds:edx],1] bytes 67D124A2F4: flags 4 expected 880 (diff 884)
+    67D1.5 #5 [shr word [ds:esi+DBAh],1] bytes 3E67D1ACA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D1.5 #234 [shr word [ss:esp+C22h],1] bytes 67D1ACA4220C0000F4: flags C00 expected C05 (diff 5)
+    67D1.5 #268 [shr word [ds:edx],1] bytes 67D12CA2F4: flags 4 expected 1 (diff 5)
+    67D1.6 #6 [sal word [ds:esi+DBAh],1] bytes 3E67D1B4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D1.6 #233 [sal word [ss:esp+C22h],1] bytes 67D1B4A4220C0000F4: mem [F881A] BE expected 7C
+    67D1.6 #271 [sal word [ds:edx],1] bytes 67D134A2F4: mem [3F9F8] 64 expected C8
+    67D1.7 #7 [sar word [ds:esi+DBAh],1] bytes 3E67D1BCA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D1.7 #232 [sar word [ss:esp+C22h],1] bytes 67D1BCA4220C0000F4: flags 480 expected 485 (diff 5)
+    67D1.7 #270 [sar word [ds:edx],1] bytes 67D13CA2F4: mem [3F9F8] 56 expected AB
+    67D2.0 #24 [rol byte [ds:esi+DBAh],cl] bytes 3E67D284A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D2.0 #247 [rol byte [ss:esp+C22h],cl] bytes 67D284A4220C0000F4: mem [F881A] 56 expected 65
+    67D2.0 #261 [rol byte [ds:edx+eax*8+277h],cl] bytes 67D284C277020000F4 exc 13: esp FFF2 expected FFEC
+    67D2.1 #25 [ror byte [ds:esi+DBAh],cl] bytes 3E67D28CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D2.1 #246 [ror byte [ss:esp+C22h],cl] bytes 67D28CA4220C0000F4: flags 4D1 expected CD0 (diff 801)
+    67D2.1 #260 [ror byte [ds:edx+eax*8+277h],cl] bytes 67D28CC277020000F4 exc 13: esp FFF2 expected FFEC
+    67D2.2 #26 [rcl byte [ds:esi+DBAh],cl] bytes 3E67D294A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D2.2 #245 [rcl byte [ss:esp+C22h],cl] bytes 67D294A4220C0000F4: mem [F881A] D3 expected 3E
+    67D2.2 #263 [rcl byte [ds:edx+eax*8+277h],cl] bytes 67D294C277020000F4 exc 13: esp FFF2 expected FFEC
+    67D2.3 #27 [rcr byte [ds:esi+DBAh],cl] bytes 3E67D29CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D2.3 #244 [rcr byte [ss:esp+C22h],cl] bytes 67D29CA4220C0000F4: flags 4D1 expected 4D0 (diff 1)
+    67D2.3 #262 [rcr byte [ds:edx+eax*8+277h],cl] bytes 67D29CC277020000F4 exc 13: esp FFF2 expected FFEC
+    67D2.4 #28 [shl byte [ds:esi+DBAh],cl] bytes 3E67D2A4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D2.4 #243 [shl byte [ss:esp+C22h],cl] bytes 67D2A4A4220C0000F4: flags C01 expected 404 (diff 805)
+    67D2.4 #257 [shl byte [ds:edx+eax*8+277h],cl] bytes 67D2A4C277020000F4 exc 13: esp FFF2 expected FFEC
+    67D2.5 #29 [shr byte [ds:esi+DBAh],cl] bytes 3E67D2ACA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D2.5 #242 [shr byte [ss:esp+C22h],cl] bytes 67D2ACA4220C0000F4: flags 400 expected 404 (diff 4)
+    67D2.5 #256 [shr byte [ds:edx+eax*8+277h],cl] bytes 67D2ACC277020000F4 exc 13: esp FFF2 expected FFEC
+    67D2.6 #30 [sal byte [ds:esi+DBAh],cl] bytes 3E67D2B4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D2.6 #241 [sal byte [ss:esp+C22h],cl] bytes 67D2B4A4220C0000F4: mem [F881A] E4 expected 40
+    67D2.6 #259 [sal byte [ds:edx+eax*8+277h],cl] bytes 67D2B4C277020000F4 exc 13: esp FFF2 expected FFEC
+    67D2.7 #31 [sar byte [ds:esi+DBAh],cl] bytes 3E67D2BCA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D2.7 #240 [sar byte [ss:esp+C22h],cl] bytes 67D2BCA4220C0000F4: flags 400 expected 484 (diff 84)
+    67D2.7 #258 [sar byte [ds:edx+eax*8+277h],cl] bytes 67D2BCC277020000F4 exc 13: esp FFF2 expected FFEC
+    67D3.0 #16 [rol word [ds:esi+DBAh],cl] bytes 3E67D384A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D3.0 #255 [rol word [ss:esp+C22h],cl] bytes 67D384A4220C0000F4: mem [F881A] A0 expected 05
+    67D3.0 #269 [rol word [ds:edx+eax*8+277h],cl] bytes 67D384C277020000F4 exc 13: esp FFF2 expected FFEC
+    67D3.1 #17 [ror word [ds:esi+DBAh],cl] bytes 3E67D38CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D3.1 #254 [ror word [ss:esp+C22h],cl] bytes 67D38CA4220C0000F4: flags 4D1 expected CD1 (diff 800)
+    67D3.1 #268 [ror word [ds:edx+eax*8+277h],cl] bytes 67D38CC277020000F4 exc 13: esp FFF2 expected FFEC
+    67D3.2 #18 [rcl word [ds:esi+DBAh],cl] bytes 3E67D394A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D3.2 #253 [rcl word [ss:esp+C22h],cl] bytes 67D394A4220C0000F4: flags 4D1 expected CD1 (diff 800)
+    67D3.2 #271 [rcl word [ds:edx+eax*8+277h],cl] bytes 67D394C277020000F4 exc 13: esp FFF2 expected FFEC
+    67D3.3 #19 [rcr word [ds:esi+DBAh],cl] bytes 3E67D39CA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D3.3 #252 [rcr word [ss:esp+C22h],cl] bytes 67D39CA4220C0000F4: flags 4D1 expected CD0 (diff 801)
+    67D3.3 #270 [rcr word [ds:edx+eax*8+277h],cl] bytes 67D39CC277020000F4 exc 13: esp FFF2 expected FFEC
+    67D3.4 #20 [shl word [ds:esi+DBAh],cl] bytes 3E67D3A4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D3.4 #251 [shl word [ss:esp+C22h],cl] bytes 67D3A4A4220C0000F4: flags 481 expected C01 (diff 880)
+    67D3.4 #265 [shl word [ds:edx+eax*8+277h],cl] bytes 67D3A4C277020000F4 exc 13: esp FFF2 expected FFEC
+    67D3.5 #21 [shr word [ds:esi+DBAh],cl] bytes 3E67D3ACA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D3.5 #250 [shr word [ss:esp+C22h],cl] bytes 67D3ACA4220C0000F4: mem [F881A] 02 expected D0
+    67D3.5 #264 [shr word [ds:edx+eax*8+277h],cl] bytes 67D3ACC277020000F4 exc 13: esp FFF2 expected FFEC
+    67D3.6 #22 [sal word [ds:esi+DBAh],cl] bytes 3E67D3B4A6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D3.6 #249 [sal word [ss:esp+C22h],cl] bytes 67D3B4A4220C0000F4: mem [F881A] C3 expected 30
+    67D3.6 #267 [sal word [ds:edx+eax*8+277h],cl] bytes 67D3B4C277020000F4 exc 13: esp FFF2 expected FFEC
+    67D3.7 #23 [sar word [ds:esi+DBAh],cl] bytes 3E67D3BCA6BA0D0000F4 exc 13: esp 5584 expected 557E
+    67D3.7 #248 [sar word [ss:esp+C22h],cl] bytes 67D3BCA4220C0000F4: flags 480 expected 485 (diff 5)
+    67D3.7 #266 [sar word [ds:edx+eax*8+277h],cl] bytes 67D3BCC277020000F4 exc 13: esp FFF2 expected FFEC
+    67F6.0 #37 [test byte [ds:edx+eax*8+277h],B2h] bytes 67F684C277020000B2F4 exc 13: esp FFF2 expected FFEC
+    67F6.0 #97 [test byte [ds:esi+344Ch],3Ah] bytes 67F684A64C3400003AF4: flags 444 expected 404 (diff 40)
+    67F6.0 #150 [test byte [ds:eax-7Ch],B7h] bytes 67F6446084B7F4: flags 444 expected 484 (diff C0)
+    67F6.1 #36 [test byte [ds:edx+eax*8+277h],B2h] bytes 67F68CC277020000B2F4 exc 13: esp FFF2 expected FFEC
+    67F6.1 #96 [test byte [ds:esi+344Ch],3Ah] bytes 67F68CA64C3400003AF4: flags 444 expected 404 (diff 40)
+    67F6.1 #151 [test byte [ds:eax-7Ch],B7h] bytes 67F64C6084B7F4: flags 444 expected 480 (diff C4)
+    67F6.2 #39 [not byte [ds:edx+eax*8+277h]] bytes 67F694C277020000F4 exc 13: esp FFF2 expected FFEC
+    67F6.2 #51 [not byte [ds:edx]] bytes 67F614A2F4: mem [3F9F8] 3F expected C0
+    67F6.2 #99 [not byte [ds:esi+344Ch]] bytes 67F694A64C340000F4: mem [CF84C] 9D expected 62
+    67F6.3 #38 [neg byte [ds:edx+eax*8+277h]] bytes 67F69CC277020000F4 exc 13: esp FFF2 expected FFEC
+    67F6.3 #50 [neg byte [ds:edx]] bytes 67F61CA2F4: flags 11 expected 95 (diff 84)
+    67F6.3 #98 [neg byte [ds:esi+344Ch]] bytes 67F69CA64C340000F4: mem [CF84C] A8 expected 58
+    67F6.4 #33 [mul byte [ds:edx+eax*8+277h]] bytes 67F6A4C277020000F4 exc 13: esp FFF2 expected FFEC
+    67F6.4 #53 [mul byte [ds:edx]] bytes 67F624A2F4: eax 93380059 expected 933838AB
+    67F6.4 #101 [mul byte [ds:esi+344Ch]] bytes 67F6A4A64C340000F4: eax A8AB00C1 expected A8AB1A63
+    67F6.5 #32 [imul byte [ds:edx+eax*8+277h]] bytes 67F6ACC277020000F4 exc 13: esp FFF2 expected FFEC
+    67F6.5 #52 [imul byte [ds:edx]] bytes 67F62CA2F4: eax 93380059 expected 9338F2CA
+    67F6.5 #100 [imul byte [ds:esi+344Ch]] bytes 67F6ACA64C340000F4: eax A8ABFFC1 expected A8ABE374
+    67F6.6 #55 [div byte [ds:edx]] bytes 67F634A2F4: eax 93380B59 expected 93380F55
+    67F6.6 #103 [div byte [ds:esi+344Ch]] bytes 67F6B4A64C340000F4: eax A8AB03C1 expected A8AB4908
+    67F6.6 #145 [div byte [ss:esp+2F05h]] bytes 67F6B4A4052F0000F4: eax B8CC2E94 expected B8CC68E7
+    67F6.7 #34 [idiv byte [ds:edx+eax*8+277h]] bytes 67F6BCC277020000F4 exc 13: esp FFF2 expected FFEC
+    67F6.7 #54 [idiv byte [ds:edx]] bytes 67F63CA2F4: eax 93380B59 expected 933819D3
+    67F6.7 #144 [idiv byte [ss:ebp-80h]] bytes 67F67CE580F4: eax 72C2EF31 expected 72C2CE42
+    67F7.0 #45 [test word [ds:edx+eax*8+277h],72B2h] bytes 67F784C277020000B272F4 exc 13: esp FFF2 expected FFEC
+    67F7.0 #105 [test word [ds:esi+344Ch],3C3Ah] bytes 67F784A64C3400003A3CF4: flags 444 expected 404 (diff 40)
+    67F7.0 #158 [test word [ds:eax-7Ch],B3B7h] bytes 67F7446084B7B3F4: flags 400 expected 484 (diff 84)
+    67F7.1 #44 [test word [ds:edx+eax*8+277h],72B2h] bytes 67F78CC277020000B272F4 exc 13: esp FFF2 expected FFEC
+    67F7.1 #56 [test word [ds:edx],FA02h] bytes 67F70CA202FAF4: flags 4 expected 84 (diff 80)
+    67F7.1 #104 [test word [ds:esi+344Ch],3C3Ah] bytes 67F78CA64C3400003A3CF4: flags 444 expected 404 (diff 40)
+    67F7.2 #47 [not word [ds:edx+eax*8+277h]] bytes 67F794C277020000F4 exc 13: esp FFF2 expected FFEC
+    67F7.2 #59 [not word [ds:edx]] bytes 67F714A2F4: mem [3F9F8] F1 expected 0E
+    67F7.2 #107 [not word [ds:esi+344Ch]] bytes 67F794A64C340000F4: mem [CF84C] 9C expected 63
+    67F7.3 #46 [neg word [ds:edx+eax*8+277h]] bytes 67F79CC277020000F4 exc 13: esp FFF2 expected FFEC
+    67F7.3 #58 [neg word [ds:edx]] bytes 67F71CA2F4: flags 91 expected 15 (diff 84)
+    67F7.3 #106 [neg word [ds:esi+344Ch]] bytes 67F79CA64C340000F4: flags 411 expected 495 (diff 84)
+    67F7.4 #41 [mul word [ds:edx+eax*8+277h]] bytes 67F7A4C277020000F4 exc 13: esp FFF2 expected FFEC
+    67F7.4 #61 [mul word [ds:edx]] bytes 67F724A2F4: eax 933816B2 expected 9338FA7E
+    67F7.4 #109 [mul word [ds:esi+344Ch]] bytes 67F7A4A64C340000F4: eax A8AB0782 expected A8AB358C
+    67F7.5 #40 [imul word [ds:edx+eax*8+277h]] bytes 67F7ACC277020000F4 exc 13: esp FFF2 expected FFEC
+    67F7.5 #60 [imul word [ds:edx]] bytes 67F72CA2F4: eax 9338D0B2 expected 9338DFF9
+    67F7.5 #108 [imul word [ds:esi+344Ch]] bytes 67F7ACA64C340000F4: eax A8AB0782 expected A8ABD048
+    67F7.6 #63 [div word [ds:edx]] bytes 67F734A2F4: eax 93382015 expected 933828F5
+    67F7.6 #89 [div word [ds:edx]] bytes 67F73462F4: eax FE9A000D expected FE9A0015
+    67F7.6 #214 [div word [ss:esp-A70h]] bytes 67F7B4E490F5FFFFF4: eax 5A98F6 expected 5A7B76
+    67F7.7 #42 [idiv word [ds:edx+eax*8+277h]] bytes 67F7BCC277020000F4 exc 13: esp FFF2 expected FFEC
+    67F7.7 #110 [idiv word [ds:esi+344Ch]] bytes 67F7BCA64C340000F4: eax A8AB03C1 expected A8AB2384
+    67F7.7 #215 [idiv word [ss:esp-A70h]] bytes 67F7BCE490F5FFFFF4: eax 5A98F6 expected 5A8052
+    69 #1234 [imul ax,[ds:bp-3305h],B538h] bytes 6465643E6986FBCC38B5F4 exc 13: eax 80000960 expected 80000000
+    6B #1218 [imul ax,[ds:bp-3305h],38h] bytes 6465643E6B86FBCC38F4 exc 13: eax 80008560 expected 80000000
+    C0.0 #410 [rol byte [ds:bp-3305h],38h] bytes 6465643EC086FBCC38F4 exc 13: esp 78EE expected 78E8
+    C0.1 #411 [ror byte [ds:bp-3305h],38h] bytes 6465643EC08EFBCC38F4 exc 13: esp 78EE expected 78E8
+    C0.2 #408 [rcl byte [ds:bp-3305h],38h] bytes 6465643EC096FBCC38F4 exc 13: esp 78EE expected 78E8
+    C0.3 #409 [rcr byte [ds:bp-3305h],38h] bytes 6465643EC09EFBCC38F4 exc 13: esp 78EE expected 78E8
+    C0.4 #414 [shl byte [ds:bp-3305h],38h] bytes 6465643EC0A6FBCC38F4 exc 13: esp 78EE expected 78E8
+    C0.5 #415 [shr byte [ds:bp-3305h],38h] bytes 6465643EC0AEFBCC38F4 exc 13: esp 78EE expected 78E8
+    C0.6 #412 [sal byte [ds:bp-3305h],38h] bytes 6465643EC0B6FBCC38F4 exc 13: esp 78EE expected 78E8
+    C0.7 #413 [sar byte [ds:bp-3305h],38h] bytes 6465643EC0BEFBCC38F4 exc 13: esp 78EE expected 78E8
+    C1.0 #402 [rol word [ds:bp-3305h],38h] bytes 6465643EC186FBCC38F4 exc 13: esp 78EE expected 78E8
+    C1.1 #403 [ror word [ds:bp-3305h],38h] bytes 6465643EC18EFBCC38F4 exc 13: esp 78EE expected 78E8
+    C1.2 #400 [rcl word [ds:bp-3305h],38h] bytes 6465643EC196FBCC38F4 exc 13: esp 78EE expected 78E8
+    C1.3 #401 [rcr word [ds:bp-3305h],38h] bytes 6465643EC19EFBCC38F4 exc 13: esp 78EE expected 78E8
+    C1.4 #406 [shl word [ds:bp-3305h],38h] bytes 6465643EC1A6FBCC38F4 exc 13: esp 78EE expected 78E8
+    C1.5 #407 [shr word [ds:bp-3305h],38h] bytes 6465643EC1AEFBCC38F4 exc 13: esp 78EE expected 78E8
+    C1.6 #404 [sal word [ds:bp-3305h],38h] bytes 6465643EC1B6FBCC38F4 exc 13: esp 78EE expected 78E8
+    C1.7 #405 [sar word [ds:bp-3305h],38h] bytes 6465643EC1BEFBCC38F4 exc 13: esp 78EE expected 78E8
+    C2 #1489 [ret BC90h] bytes C290BCF4: esp 18D8 expected D56A
+    D0.0 #282 [rol byte [ds:bp-3305h],1] bytes 6465643ED086FBCCF4 exc 13: esp 78EE expected 78E8
+    D0.1 #283 [ror byte [ds:bp-3305h],1] bytes 6465643ED08EFBCCF4 exc 13: esp 78EE expected 78E8
+    D0.2 #280 [rcl byte [ds:bp-3305h],1] bytes 6465643ED096FBCCF4 exc 13: esp 78EE expected 78E8
+    D0.3 #281 [rcr byte [ds:bp-3305h],1] bytes 6465643ED09EFBCCF4 exc 13: esp 78EE expected 78E8
+    D0.4 #286 [shl byte [ds:bp-3305h],1] bytes 6465643ED0A6FBCCF4 exc 13: esp 78EE expected 78E8
+    D0.5 #287 [shr byte [ds:bp-3305h],1] bytes 6465643ED0AEFBCCF4 exc 13: esp 78EE expected 78E8
+    D0.6 #284 [sal byte [ds:bp-3305h],1] bytes 6465643ED0B6FBCCF4 exc 13: esp 78EE expected 78E8
+    D0.7 #285 [sar byte [ds:bp-3305h],1] bytes 6465643ED0BEFBCCF4 exc 13: esp 78EE expected 78E8
+    D1.0 #274 [rol word [ds:bp-3305h],1] bytes 6465643ED186FBCCF4 exc 13: esp 78EE expected 78E8
+    D1.1 #275 [ror word [ds:bp-3305h],1] bytes 6465643ED18EFBCCF4 exc 13: esp 78EE expected 78E8
+    D1.2 #272 [rcl word [ds:bp-3305h],1] bytes 6465643ED196FBCCF4 exc 13: esp 78EE expected 78E8
+    D1.3 #273 [rcr word [ds:bp-3305h],1] bytes 6465643ED19EFBCCF4 exc 13: esp 78EE expected 78E8
+    D1.4 #278 [shl word [ds:bp-3305h],1] bytes 6465643ED1A6FBCCF4 exc 13: esp 78EE expected 78E8
+    D1.5 #279 [shr word [ds:bp-3305h],1] bytes 6465643ED1AEFBCCF4 exc 13: esp 78EE expected 78E8
+    D1.6 #276 [sal word [ds:bp-3305h],1] bytes 6465643ED1B6FBCCF4 exc 13: esp 78EE expected 78E8
+    D1.7 #277 [sar word [ds:bp-3305h],1] bytes 6465643ED1BEFBCCF4 exc 13: esp 78EE expected 78E8
+    D2.0 #266 [rol byte [ds:bp-3305h],cl] bytes 6465643ED286FBCCF4 exc 13: esp 78EE expected 78E8
+    D2.1 #267 [ror byte [ds:bp-3305h],cl] bytes 6465643ED28EFBCCF4 exc 13: esp 78EE expected 78E8
+    D2.2 #264 [rcl byte [ds:bp-3305h],cl] bytes 6465643ED296FBCCF4 exc 13: esp 78EE expected 78E8
+    D2.3 #265 [rcr byte [ds:bp-3305h],cl] bytes 6465643ED29EFBCCF4 exc 13: esp 78EE expected 78E8
+    D2.4 #270 [shl byte [ds:bp-3305h],cl] bytes 6465643ED2A6FBCCF4 exc 13: esp 78EE expected 78E8
+    D2.5 #271 [shr byte [ds:bp-3305h],cl] bytes 6465643ED2AEFBCCF4 exc 13: esp 78EE expected 78E8
+    D2.6 #268 [sal byte [ds:bp-3305h],cl] bytes 6465643ED2B6FBCCF4 exc 13: esp 78EE expected 78E8
+    D2.7 #269 [sar byte [ds:bp-3305h],cl] bytes 6465643ED2BEFBCCF4 exc 13: esp 78EE expected 78E8
+    D3.0 #258 [rol word [ds:bp-3305h],cl] bytes 6465643ED386FBCCF4 exc 13: esp 78EE expected 78E8
+    D3.1 #259 [ror word [ds:bp-3305h],cl] bytes 6465643ED38EFBCCF4 exc 13: esp 78EE expected 78E8
+    D3.2 #256 [rcl word [ds:bp-3305h],cl] bytes 6465643ED396FBCCF4 exc 13: esp 78EE expected 78E8
+    D3.3 #257 [rcr word [ds:bp-3305h],cl] bytes 6465643ED39EFBCCF4 exc 13: esp 78EE expected 78E8
+    D3.4 #262 [shl word [ds:bp-3305h],cl] bytes 6465643ED3A6FBCCF4 exc 13: esp 78EE expected 78E8
+    D3.5 #263 [shr word [ds:bp-3305h],cl] bytes 6465643ED3AEFBCCF4 exc 13: esp 78EE expected 78E8
+    D3.6 #260 [sal word [ds:bp-3305h],cl] bytes 6465643ED3B6FBCCF4 exc 13: esp 78EE expected 78E8
+    D3.7 #261 [sar word [ds:bp-3305h],cl] bytes 6465643ED3BEFBCCF4 exc 13: esp 78EE expected 78E8
+    D4 #56 [aam 0] bytes D400F4 exc 0: flags 40 expected 4 (diff 44)
+    D4 #722 [aam 0] bytes D400F4 exc 0: flags 40 expected 4 (diff 44)
+    D4 #787 [aam 0] bytes D400F4 exc 0: flags 44 expected 4 (diff 40)
+    E5 #422 [in ax,21h] bytes E521F4: eax 6F41FFFF expected 6F417FFF
+    EA #202 [jmp 38CCh:FB86h] bytes 6465643EEA86FBCC38F4 exc 13: esp 78EE expected 78E8
+    F6.0 #42 [test byte [ds:bp-3305h],38h] bytes 6465643EF686FBCC38F4 exc 13: esp 78EE expected 78E8
+    F6.1 #43 [test byte [ds:bp-3305h],38h] bytes 6465643EF68EFBCC38F4 exc 13: esp 78EE expected 78E8
+    F6.2 #40 [not byte [ds:bp-3305h]] bytes 6465643EF696FBCCF4 exc 13: esp 78EE expected 78E8
+    F6.3 #41 [neg byte [ds:bp-3305h]] bytes 6465643EF69EFBCCF4 exc 13: esp 78EE expected 78E8
+    F6.4 #46 [mul byte [ds:bp-3305h]] bytes 6465643EF6A6FBCCF4 exc 13: esp 78EE expected 78E8
+    F6.5 #47 [imul byte [ds:bp-3305h]] bytes 6465643EF6AEFBCCF4 exc 13: esp 78EE expected 78E8
+    F6.6 #44 [div byte [ds:bp-3305h]] bytes 6465643EF6B6FBCCF4 exc 13: esp 78EE expected 78E8
+    F6.7 #45 [idiv byte [ds:bp-3305h]] bytes 6465643EF6BEFBCCF4 exc 13: esp 78EE expected 78E8
+    F6.7 #469 [idiv byte [ds:di-1F4h]] bytes F6BD0CFEF4: eax 587F648C expected 587F0C80
+    F6.7 #516 [idiv cl] bytes F6F9F4: eax A1719C71 expected A171F180
+    F7.0 #34 [test word [ds:bp-3305h],B538h] bytes 6465643EF786FBCC38B5F4 exc 13: esp 78EE expected 78E8
+    F7.1 #35 [test word [ds:bp-3305h],B538h] bytes 6465643EF78EFBCC38B5F4 exc 13: esp 78EE expected 78E8
+    F7.2 #32 [not word [ds:bp-3305h]] bytes 6465643EF796FBCCF4 exc 13: esp 78EE expected 78E8
+    F7.3 #33 [neg word [ds:bp-3305h]] bytes 6465643EF79EFBCCF4 exc 13: esp 78EE expected 78E8
+    F7.4 #38 [mul word [ds:bp-3305h]] bytes 6465643EF7A6FBCCF4 exc 13: esp 78EE expected 78E8
+    F7.5 #39 [imul word [ds:bp-3305h]] bytes 6465643EF7AEFBCCF4 exc 13: esp 78EE expected 78E8
+    FE.0 #106 [inc byte [ds:bp-3305h]] bytes 6465643EFE86FBCCF4 exc 13: esp 78EE expected 78E8
+    FE.1 #107 [dec byte [ds:bp-3305h]] bytes 6465643EFE8EFBCCF4 exc 13: esp 78EE expected 78E8
+    FF.0 #98 [inc word [ds:bp-3305h]] bytes 6465643EFF86FBCCF4 exc 13: esp 78EE expected 78E8
+    FF.1 #99 [dec word [ds:bp-3305h]] bytes 6465643EFF8EFBCCF4 exc 13: esp 78EE expected 78E8
