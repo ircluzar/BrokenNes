@@ -735,18 +735,19 @@ namespace X64Rt.Recipes
         }
 
         /// <summary>Instructions and bytes of a recipe alone (variant 0's registers, out-of-line parts included).</summary>
-        private static (int Instr, int Bytes) Measure(Action<Env> body)
+        private static (int Inline, int Instr, int Bytes) Measure(Action<Env> body)
         {
             var v = Variants[0];
             var a = new X64Asm();
             var e = new Env { A = a, L = v.L, R = v.R, Slow = a.NewLabel() };
             e.F = new X64FpuRecipes(a, v.L, v.R);
             body(e);
+            int n0 = a.Length;                 // the straight-line part: what runs when nothing is unusual (plus its not-taken branches)
             e.F.Flush();
             int n = a.Length;
             a.Bind(e.Slow);
             a.Relocate(0);
-            return (CountInstr(a.Span.Slice(0, n)), n);
+            return (CountInstr(a.Span.Slice(0, n0)), CountInstr(a.Span.Slice(0, n)), n);
         }
 
         /// <summary>A length decoder for exactly the instructions X64Asm emits here (throws on anything else).</summary>
@@ -1265,7 +1266,7 @@ namespace X64Rt.Recipes
             public bool NoGuard, NoWait, ReadsSt0, Pushes; public int StI = -1;
             public Func<Ref, Io, bool>? PlainExtra; public bool NeverPlain;
             public nint[] Fn = new nint[Variants.Length]; public nint FnMx;
-            public int Instr, Bytes, Index;
+            public int Inline, Instr, Bytes, Index;
         }
         private static readonly List<Form> Forms = new();
 
@@ -1770,7 +1771,7 @@ namespace X64Rt.Recipes
             DefineForms();
             foreach (var f in Forms)
             {
-                (f.Instr, f.Bytes) = Measure(f.Emit);
+                (f.Inline, f.Instr, f.Bytes) = Measure(f.Emit);
                 for (int v = 0; v < Variants.Length; v++) f.Fn[v] = Build(Variants[v], f.Emit);
                 f.FnMx = Build(Variants[0], f.Emit, true);
             }
@@ -1822,14 +1823,14 @@ namespace X64Rt.Recipes
             // the table, by row
             var rows = Forms.GroupBy(f => (f.Family, f.Row)).Select(gr => new
             {
-                gr.Key.Family, gr.Key.Row, Forms = gr.Count(), InstrMin = gr.Min(f => f.Instr), InstrMax = gr.Max(f => f.Instr), BytesMin = gr.Min(f => f.Bytes), BytesMax = gr.Max(f => f.Bytes),
+                gr.Key.Family, gr.Key.Row, Forms = gr.Count(), InlMin = gr.Min(f => f.Inline), InlMax = gr.Max(f => f.Inline), InstrMin = gr.Min(f => f.Instr), InstrMax = gr.Max(f => f.Instr), BytesMin = gr.Min(f => f.Bytes), BytesMax = gr.Max(f => f.Bytes),
                 Vec = gr.Sum(f => total[f.Index].Vec), Fast = gr.Sum(f => total[f.Index].Fast), Plain = gr.Sum(f => total[f.Index].Plain), PlainSlow = gr.Sum(f => total[f.Index].PlainSlow), Diff = gr.Sum(f => total[f.Index].Diff),
             }).ToArray();
             var sbm = new System.Text.StringBuilder();
-            sbm.AppendLine("| family | recipe | forms | instructions | bytes | vectors | native % | plain vectors (slow) | differences |");
-            sbm.AppendLine("|---|---|---|---|---|---|---|---|---|");
+            sbm.AppendLine("| family | recipe | forms | straight-line instr | all instr | bytes | vectors | native % | plain vectors (slow) | differences |");
+            sbm.AppendLine("|---|---|---|---|---|---|---|---|---|---|");
             foreach (var r in rows)
-                sbm.AppendLine($"| {r.Family} | {r.Row} | {r.Forms} | {(r.InstrMin == r.InstrMax ? r.InstrMin.ToString() : r.InstrMin + "-" + r.InstrMax)} | {(r.BytesMin == r.BytesMax ? r.BytesMin.ToString() : r.BytesMin + "-" + r.BytesMax)} | {r.Vec} | {100.0 * r.Fast / Math.Max(1, r.Vec):F1} | {r.Plain} ({r.PlainSlow}) | {r.Diff} |");
+                sbm.AppendLine($"| {r.Family} | {r.Row} | {r.Forms} | {(r.InlMin == r.InlMax ? r.InlMin.ToString() : r.InlMin + "-" + r.InlMax)} | {(r.InstrMin == r.InstrMax ? r.InstrMin.ToString() : r.InstrMin + "-" + r.InstrMax)} | {(r.BytesMin == r.BytesMax ? r.BytesMin.ToString() : r.BytesMin + "-" + r.BytesMax)} | {r.Vec} | {100.0 * r.Fast / Math.Max(1, r.Vec):F1} | {r.Plain} ({r.PlainSlow}) | {r.Diff} |");
             Console.WriteLine(sbm.ToString());
             if (md != null) File.WriteAllText(md, sbm.ToString());
             Console.WriteLine($"x64rt fpu: TOTAL vectors {total.Sum(s => s.Vec)}, differences {diffs}, {sw.Elapsed.TotalSeconds:F0} s: {(diffs == 0 ? "PASS" : "FAIL")}");
