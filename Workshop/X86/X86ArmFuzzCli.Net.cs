@@ -258,7 +258,8 @@ internal static partial class X86ArmFuzzCli
                 if (full) setups.Add(("fresh", Array.Empty<(string, string?)>(), true));
                 if (a == "x64sw" && swLink) setups.Add(("every", new[] { ("X86_X64LINK", (string?)"every") }, false));
                 if (a == "x64sw" && swChain && !swArena) setups.Add(("flush", NetParseEnv(NetFlush, "flush"), false));
-                if (a == "x64sw" && swLink && full) { setups.Add(("deny", new[] { ("X86_X64DENY", (string?)"flow-chain,flow-chain-dyn") }, false)); setups.Add(("chain1", new[] { ("X86_X64CHAIN", (string?)"1") }, false)); }
+                if (a == "x64sw" && swLink) setups.Add(("chain1", new[] { ("X86_X64CHAIN", (string?)"1") }, false));   // (NET200: at quick too: with CHAIN=2 the cross-page JMP never reaches the core's edge, so X86_X64LINK=all's "fall" page guard runs only here: planted error fall-page)
+                if (a == "x64sw" && swLink && full) setups.Add(("deny", new[] { ("X86_X64DENY", (string?)"flow-chain,flow-chain-dyn") }, false));
                 foreach (var (tag, more, fresh) in setups)
                 {
                     var leg = new NetLeg { Id = $"link/{a}-{tag}", Gen = "link", Arm = a, Kind = "link", Fresh = fresh, Programs = seeds };

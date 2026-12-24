@@ -33,7 +33,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
 {
     private const int MemSize = 0x400000;
     /// <summary>Bumped whenever the generator changes what a seed means (a report names it with its seeds).</summary>
-    private const int GenVersion = 5;   // (5, NET200: the join x64-w3 + the net; review-S1 hook before review-S3 as in the join; T1 templates 9, 10 changed, 11 - 13 new)
+    private const int GenVersion = 6;   // (5, NET200: the join x64-w3 + the net; review-S1 hook before review-S3 as in the join; T1 templates 9, 10 changed, 11 - 13 new)
     // was 4:   // (4: T1 templates 8, 9, 10 exist behind X86_ARMFUZZ_T1; bins t6 / t7 still print 3)
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Low16 = 0x6400, XdLimit = 0x63FF, Sys = 0x7000, Cnt = 0x7100, Vars = 0x7200, Zero = 0x7300,
         Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000, Code = 0x100000, Data = 0x200000, Table = Data + 0xF000, Unmapped = 0x3FE000, Far = 0x300000;

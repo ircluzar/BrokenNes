@@ -245,8 +245,25 @@ internal static partial class X86ArmFuzzCli
                 bool keep = g.One(2);
                 if (sup) g.Db(0x83, 0x25).D32(Pt + pg * 4).Db(0xFB).Db(0x0F, 0x01, 0x3D).D32(aSup).Db(0x8B, 0x05 | r << 3).D32(aSup);   // and dword [pte], ~4 (supervisor only); invlpg; a ring-0 load (the supervisor side knows the page)
                 if (keep) g.Db(0xB8 | r).D32(0x63).Db(0x8E, 0xD8 | r, 0x8E, 0xC0 | r, 0x8E, 0xE0 | r, 0x8E, 0xE8 | r);   // mov r, 63h; mov ds / es / fs / gs, r
+                // NET200: "back" (a quarter): the IRETD's target is an EARLIER instruction of the same straight line, which ring 0 has just run: the block that
+                // holds the IRETD holds its target too, so the back end's resume at a jump's target goes on natively in ring 3 in the SAME block entry
+                // (what error 126 needs: the privilege level changes between a block's entry and its resume). The line reads a page through SS in both
+                // rings; in the last round it is the supervisor page: fine in ring 0 (and now in the supervisor side of the TLB), #PF in ring 3.
+                bool back = keep && !p.Xd && sup && g.One(2);
+                if (back)
+                {
+                    uint ub = g.Here;
+                    g.Db(0xB8 | r).D32(aUser).Db(0x36, 0x83, 0x3D).D32(Vars).Db(0x01, 0x75, 0x05).Db(0xB8 | r).D32(aSup);   // mov r, user address; cmp dword ss:[rounds], 1; jne +5; mov r, the supervisor page
+                    g.Db(0x36, 0x8B, r << 3 | r).Db(0x36, 0x31, 0x05 | r << 3).D32(v + 4);       // mov r, ss:[r]; xor ss:[v + 4], r
+                    g.Db(0x8C, 0xC8 | r).Db(0xF7, 0xC0 | r).D32(3).Db(0x75, 20);                 // mov r, cs; test r, 3; jnz ring3 (over the 20 bytes of the frame and the IRETD)
+                    g.Db(0x6A, 0x63).Db(0x68).D32(T1Stk3).Db(0x68).D32(iopl3 ? 0x3002u : 0x002u).Db(0x6A, 0x5B).Db(0x68).D32(ub).Db(0xCF);
+                    sup = false;                                                               // (the read is done: not again below)
+                }
+                else
+                {
                 g.Db(0x6A, 0x63).Db(0x68).D32(T1Stk3).Db(0x68).D32(iopl3 ? 0x3002u : 0x002u).Db(0x6A, 0x5B).Db(0x68); int uAt = g.B.Count; g.D32(0); g.Db(0xCF);   // push ss3, esp3, eflags (IF off), cs3, eip3; iretd
                 uint u = g.Here; for (int i = 0; i < 4; i++) g.B[uAt + i] = (byte)(u >> (8 * i));
+                }
                 // ---- ring 3 (SS is the only data segment that is valid at first)
                 g.Db(0x8C, 0xC8 | r).Db(0x36, 0x01, 0x05 | r << 3).D32(v);                     // mov r, cs; add ss:[v], r
                 g.Db(0x8C, 0xD8 | r).Db(0x36, 0x01, 0x05 | r << 3).D32(v + 4);                 // mov r, ds (null); add ss:[v + 4], r
