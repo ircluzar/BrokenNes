@@ -54,7 +54,8 @@
 //                   operand does not add the memory cost, 9 the slow MOV helper loads into the next register, 10 POPF without
 //                   the pending-interrupt test, 11 POPF at CPL > 0 takes the popped IOPL, 12 POPF with IOPL < CPL takes the
 //                   popped IF, 13 POPF leaves the lazy-flag mask, 14 POPF without the VM test, 15 POPF keeps the old VM bit out
-//                   (takes the popped one), 16 the entry copy is compiled as if a logic operation had made the record.
+//                   (takes the popped one), 16 the entry copy is compiled as if a logic operation had made the record,
+//                   17 the entry copy of a decoder-only form with a memory operand counts the memory cost twice.
 //
 // X86_X64COUNT=1 prints the lane's line: compile-time sites and run-time helper calls ("x86 x64 forms (B2):").
 
@@ -302,20 +303,33 @@ public sealed unsafe partial class I386
                 if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind] || Be._emit[kind] == null || X64Rt.Deny.Name("forms-ecopy")) return false;
                 K = k; E = e; Pa = R.Pas[k]; Pe = Pa + e.Len;
                 A.Bind(entryStub[k]);
-                Known = FormsMut == 16 ? Kn.Logic : Kn.None; if (FormsMut == 16) KnownBits = 32;
-                Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape; _usedKnown = false; _stubExit = false;
-                var mk = A.Mark(); int coldMk = Cold.Count;
-                bool ok = Be._emit[kind]!(this) && !_stubExit;
+                // A handler may add to Cost[k] while it emits (a decoder-only form's memory operand: lane S3's and this lane's), and
+                // the hot code has done that once already: the copy must count the SAME clock, so when the table moved, the copy is
+                // emitted again from the value that ends at the hot one. Anything else: the interpreter step stays.
+                int hot = Cost[k];
+                bool ok = false;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    Known = FormsMut == 16 ? Kn.Logic : Kn.None; if (FormsMut == 16) KnownBits = 32;
+                    Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape; _usedKnown = false; _stubExit = false;
+                    var mk = A.Mark(); int coldMk = Cold.Count;
+                    ok = Be._emit[kind]!(this) && !_stubExit;
+                    if (ok && !Ended) Edge(Pe, true);
+                    int moved = Cost[k] - hot;
+                    if (ok && (moved == 0 || FormsMut == 17)) break;                // (17: planted defect, the copy counts the memory cost twice)
+                    A.Rewind(mk); Cold.RemoveRange(coldMk, Cold.Count - coldMk);
+                    foreach (var key in _restart.Keys.Where(q => q.Item1 == k).ToArray()) _restart.Remove(key);
+                    if (!ok || pass == 1) { ok = false; break; }
+                    Cost[k] = hot - moved;
+                }
+                Cost[k] = hot;
                 if (ok)
                 {
-                    if (!Ended) Edge(Pe, true);
                     if (Fell) A.Jmp(EntryStub[k + 1] ? entryStub[k + 1] : B[k + 1]);
                     Interlocked.Increment(ref FormsSites[8]);
                 }
                 else
                 {   // the handler said no without the knowledge: the interpreter step, as the core's stub
-                    A.Rewind(mk); Cold.RemoveRange(coldMk, Cold.Count - coldMk);
-                    foreach (var key in _restart.Keys.Where(q => q.Item1 == k).ToArray()) _restart.Remove(key);
                     A.MovRI(4, X64Map.ExitArg0, R.Pas[k] + D[k]); A.MovRI(4, X64Map.ExitArg1, k | (int)X64Why.Flags << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); A.JmpTo(Rt.ExitStub);
                     Interlocked.Increment(ref FormsSites[9]);
                 }
