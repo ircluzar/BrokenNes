@@ -360,6 +360,22 @@ public sealed partial class I386
     /// <summary>X86_PEND: pending clock / step counts in compiled blocks (see Emit). Opt-in: A/B 2026-11-20 in StarCraft MEASURED SLOWER
     /// (+38% ns per retired instruction in the hot blocks: the per-exit constants grow the code more than the per-instruction adds cost).</summary>
     private static readonly bool UsePend = Environment.GetEnvironmentVariable("X86_PEND") != null;
+    /// <summary>X86_CLKFIX=1 (lane CLK, default off: the compiled code is the same IL without it): a memory-mapped device access made from
+    /// compiled code sees the exact instruction clock. The interpreter has Cycle current when the bus is called (Step1's Cycle++, the opcode
+    /// cost, DecodeModrm's memory cost: all before the access); compiled code keeps the clock in a local and wrote the field only at exits, so a
+    /// device that reads the machine clock (PcMachine.Clock = Cycle + idle: the VGA status the NV / S3 register mirrors read, CGA snow) saw the
+    /// clock of the block's entry. With the switch the local is stored to Cycle before every call that can reach the bus: the slow-memory
+    /// helpers (never taken for plain RAM) and the out-of-line bodies of the interpreter (ClkCalls). Plain RAM accesses are unchanged.</summary>
+    internal static readonly bool ClkFix = Environment.GetEnvironmentVariable("X86_CLKFIX") == "1";
+    /// <summary>X86_CLKMUT=n (TEST ONLY, with X86_CLKFIX=1): a PLANTED DEFECT of the clock fix, to show the clock device of --x86armfuzz catches it.
+    /// 1 no clock before the slow loads (JRdSlow / JRdLin), 2 none before the slow stores, 3 none before the interpreter's bodies (stack, groups, x87, MMX),
+    /// 4 the clock of the instruction's start (one too early), 5 MUL / DIV with a memory operand keep the clock with their own cost in it.</summary>
+    internal static readonly int ClkMut = ClkFix && int.TryParse(Environment.GetEnvironmentVariable("X86_CLKMUT"), out int cm) ? ClkMutSay(cm) : 0;
+    private static int ClkMutSay(int n) { if (n != 0) Console.Error.WriteLine($"*** x86: X86_CLKMUT={n}: a PLANTED DEFECT is active in the clock fix (test only): results are WRONG by design ***"); return n; }
+    private static readonly HashSet<string> ClkCalls = new() { "JRdSlow", "JRdLin", "JWrSlow", "JWrLin", "JGrp2", "JGrp3", "JGrp5", "JLeave", "JStk", "JCall", "JRet", "JFpu", "JMmx", "JMovSeg" };
+    private static bool ClkCall(string name) => ClkCalls.Contains(name) && !(ClkMut == 1 && name is "JRdSlow" or "JRdLin") && !(ClkMut == 2 && name is "JWrSlow" or "JWrLin") && !(ClkMut == 3 && name[1] is not ('R' or 'W'));
+    /// <summary>JITSTAT / the fuzz: how many compiled call sites store the clock first (compile time).</summary>
+    public static long ClkSites;
     /// <summary>X86_M6CEIL (ticket M6, round 3): MEASUREMENT ONLY, NOT EXACT. Bits drop one part of every compiled body to price it:
     /// 1 segment limit checks, 2 the after-store code check (SmcCheck), 4 the per-instruction clock add, 8 the code-line test of inline stores.</summary>
     internal static readonly int M6Ceil = int.TryParse(Environment.GetEnvironmentVariable("X86_M6CEIL"), out int m6c) ? m6c : 0;
@@ -437,7 +453,11 @@ public sealed partial class I386
         if (bits == 32) DGrp2_32(op, count); else if (bits == 16) DGrp2_16(op, count); else DGrp2_8(op, count);
         return true;
     }
-    [MethodImpl(MethodImplOptions.NoInlining)] private bool JGrp3(int bits) { if (Census) CenH(CH_GRP3); return Grp3Body(bits); }
+    [MethodImpl(MethodImplOptions.NoInlining)] private bool JGrp3(int bits)
+    { if (Census) CenH(CH_GRP3);
+        if (ClkFix && _mulCost != null && _reg >= 4 && ClkMut != 5) Cycle -= _reg < 6 ? _mulCost[SizeIdx(bits)] : _divCost![SizeIdx(bits)];   // (X86_CLKFIX: Grp3Body adds the MUL / DIV cost itself before the operand's load; the compiled clock has it already)
+        return Grp3Body(bits);
+    }
     /// <summary>FE / FF: INC / DEC Eb / Ev, CALL / JMP / PUSH Ev (after JPrep; the far forms are never compiled). False = a fault.</summary>
     private static readonly bool CmOne = Environment.GetEnvironmentVariable("X86_CMONE") != null;
     private static readonly bool NoGrp5Inl = Environment.GetEnvironmentVariable("X86_NOGRP5INL") != null;
@@ -781,7 +801,7 @@ public sealed partial class I386
     private static readonly FieldInfo FHot = Fld("_h"), FMem = Fld("Mem"), FSpm = Fld("_spm"),
         FTlbL = Fld("_tlbLpgno"), FTlbX = Fld("_tlbXaddr"), FTlbT = Fld("_tlbTag"), FCpl = Fld("Cpl"), FCodeMark = Fld("_codeMark"), FDeclWhy = Fld("_declWhy"), FJitCur = Fld("_jitCur"),
         FSegKey = typeof(JitCode).GetField("SegKey")!,
-        FIfL = Fld("_ifLaddr"), FIfX = Fld("_ifXaddr"), FSegGen = Fld("SegGen"), FJsGen = Fld("_jsGen"), FJsMode = Fld("_jsMode"), FCr0 = Fld("Cr0");
+        FIfL = Fld("_ifLaddr"), FIfX = Fld("_ifXaddr"), FSegGen = Fld("SegGen"), FJsGen = Fld("_jsGen"), FJsMode = Fld("_jsMode"), FCr0 = Fld("Cr0"), FCycle = Fld("Cycle");
 
     private static MethodInfo M(string name) => typeof(I386).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
         ?? throw new MissingMethodException(nameof(I386), name);
@@ -1229,7 +1249,7 @@ public sealed partial class I386
         }
 
         var coldTail = ColdTail ? new List<Action>() : null;   // X86_COLDTAIL: deferred slow paths (each ends with its own Br back)
-        void Call(string name) => il.Emit(OpCodes.Call, mm[name]);
+        void Call(string name) { if (ClkFix && ClkCall(name)) ClkSync(); il.Emit(OpCodes.Call, mm[name]); }   // (X86_CLKFIX: Cycle = the instruction's clock before a call that can reach the bus; stack-neutral, so it may sit between the call's arguments)
         void Ld0() => il.Emit(OpCodes.Ldarg_0);
         void I4(int v) => il.Emit(OpCodes.Ldc_I4, v);
         void U4(uint v) => il.Emit(OpCodes.Ldc_I4, unchecked((int)v));
@@ -1241,6 +1261,7 @@ public sealed partial class I386
         long pc = 0; int ps = 0;
         void StDec() { if (UsePend) ps++; else { il.Emit(OpCodes.Ldloc, st); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Sub); il.Emit(OpCodes.Stloc, st); } }
         void LdCyc() { il.Emit(OpCodes.Ldloc, cyc); if (pc != 0) { il.Emit(OpCodes.Ldc_I8, pc); il.Emit(OpCodes.Add); } }
+        void ClkSync() { System.Threading.Interlocked.Increment(ref ClkSites); Ld0(); LdCyc(); if (ClkMut == 4) { il.Emit(OpCodes.Ldc_I8, 1L); il.Emit(OpCodes.Sub); } il.Emit(OpCodes.Stfld, FCycle); }
         void LdSt() { il.Emit(OpCodes.Ldloc, st); if (ps != 0) { il.Emit(OpCodes.Ldc_I4, ps); il.Emit(OpCodes.Sub); } }
         void Adj(long tc, int ts)
         {   // the locals as instruction code expecting pending (tc, ts) wants them (runtime only: pc / ps stay)
@@ -1307,7 +1328,7 @@ public sealed partial class I386
             if (coldTail != null)
             {
                 var a0 = addr; bool p0 = pg;
-                coldTail.Add(() => { il.MarkLabel(slow); Ld0(); I4(bits); Ld(a0); Call(p0 ? "JRdLin" : "JRdSlow"); Stl(V); il.Emit(OpCodes.Br, done); });
+                long c0 = pc; coldTail.Add(() => { long c1 = pc; pc = c0; il.MarkLabel(slow); Ld0(); I4(bits); Ld(a0); Call(p0 ? "JRdLin" : "JRdSlow"); Stl(V); il.Emit(OpCodes.Br, done); pc = c1; });   // (pc: X86_PEND's pending clock of this instruction, for X86_CLKFIX)
                 il.MarkLabel(done); return;
             }
             il.MarkLabel(slow);
@@ -1349,7 +1370,7 @@ public sealed partial class I386
             if (coldTail != null)
             {
                 var a0 = addr; var v0 = val; var s0 = smc; bool p0 = pg, n0 = sup == null;
-                coldTail.Add(() => { il.MarkLabel(slow); Ld0(); I4(bits); Ld(a0); Ld(v0); Call(p0 ? "JWrLin" : "JWrSlow"); if (s0 != null && n0) { I4(1); Stl(s0); } il.Emit(OpCodes.Br, done); });
+                long c0 = pc; coldTail.Add(() => { long c1 = pc; pc = c0; il.MarkLabel(slow); Ld0(); I4(bits); Ld(a0); Ld(v0); Call(p0 ? "JWrLin" : "JWrSlow"); if (s0 != null && n0) { I4(1); Stl(s0); } il.Emit(OpCodes.Br, done); pc = c1; });
                 il.MarkLabel(done); return;
             }
             il.MarkLabel(slow);
