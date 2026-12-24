@@ -9,6 +9,7 @@
 //   5 FIADD / FISUB / FIMUL / FIDIV m32int with an integer of more than 24 bits                 -> X86_X64FPUMUT=7
 //   6 FILD m64 / FLD m80 of a mantissa that is an exact tie for a double, FSTP m64              -> X86_X64FPUMUT=2
 //   7 FLD of n + 0.5, FISTP m16 / m32 / m64 or FRNDINT (a tie: to even)                         -> X86_X64FPUMUT=3
+//   8 NEG of a value whose low nibble is 8 (AF from bit 3 alone), a Jcc / SETcc / ADC, then PUSHFD / LAHF / DAS / AAS -> the review of S3's X86_X64REVMUT=116
 using System;
 
 namespace BrokenNes.Workshop.X86;
@@ -18,7 +19,7 @@ internal static partial class X86ArmFuzzCli
     private static readonly bool T1On = Environment.GetEnvironmentVariable("X86_ARMFUZZ_T1") is string t1v && t1v.Length > 0 && t1v != "0";
     private static readonly int T1Pct = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_T1PCT"), out int t1p) ? t1p : 12;
     private static readonly int T1Only = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_T1ONLY"), out int t1o) ? t1o : -1;
-    private const int T1Count = 8;
+    private const int T1Count = 9;
 
     private static bool T1Item(Gen g, Prog p)
     {
@@ -119,6 +120,27 @@ internal static partial class X86ArmFuzzCli
                 }
                 if (g.One(3)) g.Db(0xD9, 0xE0);                                                // fchs
                 g.Db(0xDD, 0x1D).D32(v);                                                       // fstp qword [v]
+                return true;
+            }
+            case 8:
+            {
+                int sz = g.Rnd(3); uint x = ((uint)g.R.NextInt64(0x100000000) & ~0xFu) | (g.One(4) ? (uint)g.Rnd(16) : 8u);
+                g.Db(0xB8 | r).D32(x);                                                         // mov r, x (low nibble 8: NEG leaves 8, AF comes from bit 3 alone)
+                if (sz == 0) g.Db(0xF6, 0xD8 | r); else if (sz == 1) g.Db(0x66, 0xF7, 0xD8 | r); else g.Db(0xF7, 0xD8 | r);   // neg r8 / r16 / r32
+                switch (g.Rnd(4))
+                {   // a reader of the other flags first (it asks for the flags of the NEG)
+                    case 0: g.Db(0x70 | g.Rnd(16), 0x00); break;                               // jcc +0
+                    case 1: g.Db(0x0F, 0x90 | g.Rnd(16), 0x05).D32(v + 4); break;              // setcc [v + 4]
+                    case 2: g.Db(0x83, 0x15).D32(v + 4).Db(0x00); break;                       // adc dword [v + 4], 0
+                    default: break;
+                }
+                switch (g.Rnd((g.Avoid & 1) == 0 ? 4 : 1))
+                {
+                    case 0: g.Db(0x9C, 0x8F, 0x05).D32(v); break;                              // pushfd; pop dword [v]
+                    case 1: g.Db(0x9F, 0xA3).D32(v); break;                                    // lahf; mov [v], eax
+                    case 2: g.Db(0x2F, 0xA3).D32(v); break;                                    // das; mov [v], eax
+                    default: g.Db(0x3F, 0xA3).D32(v); break;                                   // aas; mov [v], eax
+                }
                 return true;
             }
             default:
