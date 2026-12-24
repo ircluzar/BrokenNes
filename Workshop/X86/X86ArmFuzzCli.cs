@@ -936,6 +936,8 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                 // (native code that loops) writes nothing more: after c.Cap + 20 s without a new line the parent kills it.
                 var r = X86Arms.RunChild(arm, a, c.Hot, c.Stat, extraEnv, 0, c.Cap > 0 ? file : null, c.Cap > 0 ? c.Cap + 20 : 0);
                 int capped = -1;
+                // NET200: lane S6's "must be 0" counter, read here: a child that says an arena flush ran on a compiler thread has failed, whatever it computed
+                if (r.Out.Contains("AN ARENA FLUSH RUNS ON A COMPILER THREAD")) lock (res) res.Err += $"[{arm} shard {sh.f}: an arena flush ran on a COMPILER THREAD (lane S6-hard: must be 0)] ";
                 lock (res)
                 {
                     if (File.Exists(file))

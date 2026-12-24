@@ -41,6 +41,7 @@
 //   pinned legs   pinw3a / pinw3b: the reviewers' templates (REVS1=31 + the review of S3's own programs) on the seed bases that bite under the
 //                 join's planted errors (8710001, 8500001); their seeds do not move with --first.
 //   il legs       template 2 of the generator t1 is LEFT OUT (X86_ARMFUZZ_T1SKIP=2) and said so in the output: see NetIlSkipWhy.
+//   bgflush       stock/x64sw-bgflush: the switch list + the flush list with the BACKGROUND compiler (the one leg that does not compile on the CPU's thread).
 //   overdue child the parent kills a child whose result file stops growing (cap + 20 s) and counts that program as capped on the arm alone = FAIL.
 //
 // On a tree without REFFIX 2affd3e0 the il legs (and x64 legs whose regions fall back to il) show the known byte SHL / SAL / SHR by
@@ -74,7 +75,7 @@ internal static partial class X86ArmFuzzCli
     private static readonly string[] NetTemplateKeys =
     {
         "X86_ARMFUZZ_FLOW", "X86_ARMFUZZ_FLOWPCT", "X86_ARMFUZZ_FLOWONLY", "X86_ARMFUZZ_FLOWLIM", "X86_ARMFUZZ_FLOWFAR", "X86_ARMFUZZ_REACH", "X86_ARMFUZZ_REACHPCT", "X86_ARMFUZZ_REACHONLY",
-        "X86_ARMFUZZ_REVS3", "X86_ARMFUZZ_REVS3PCT", "X86_ARMFUZZ_REVS3ONLY", "X86_ARMFUZZ_FLAGS", "X86_ARMFUZZ_FLAGSPCT", "X86_ARMFUZZ_REVS1", "REVS1", "X86_ARMFUZZ_REVS2", "X86_REVGEN", "X86_ARMFUZZ_T1", "X86_ARMFUZZ_T1PCT", "X86_ARMFUZZ_T1ONLY", "X86_ARMFUZZ_T1SKIP",
+        "X86_ARMFUZZ_REVS3", "X86_ARMFUZZ_REVS3PCT", "X86_ARMFUZZ_REVS3ONLY", "X86_ARMFUZZ_FLAGS", "X86_ARMFUZZ_FLAGSPCT", "X86_ARMFUZZ_REVS1", "REVS1", "X86_ARMFUZZ_REVS2", "X86_REVGEN", "X86_ARMFUZZ_T1", "X86_ARMFUZZ_T1PCT", "X86_ARMFUZZ_T1ONLY", "X86_ARMFUZZ_T1SKIP", "X86_ARMFUZZ_BG",
         "X86_ARMFUZZ_TAPSEED", "X86_ARMFUZZ_TAPAT", "X86_ARMFUZZ_TAPFINE", "X86_ARMFUZZ_TAPMEM", "X86_ARMFUZZ_TAPFINEAT",
     };
 
@@ -189,7 +190,7 @@ internal static partial class X86ArmFuzzCli
                             try { File.Move(tmp, cf, false); } catch { try { File.Delete(tmp); } catch { } }
                         }
                     }
-                    lock (ar) { foreach (var kv in r.Lines) ar.Lines[kv.Key] = kv.Value; ar.Stats.AddRange(r.Stats); ar.Capped.AddRange(r.Capped); ar.Err += r.Err; }
+                    lock (ar) { foreach (var kv in r.Lines) ar.Lines[kv.Key] = kv.Value; ar.Stats.AddRange(r.Stats); ar.Capped.AddRange(r.Capped); ar.Killed.AddRange(r.Killed); ar.Notes.AddRange(r.Notes); ar.Err += r.Err; }
                 }));
             }
         }
@@ -217,6 +218,18 @@ internal static partial class X86ArmFuzzCli
             }
             if (any) AddRun(g, "interp", "interp", false, Array.Empty<(string, string?)>(), armSet.Any(a => a != "il") ? nX : nIl);
             if (anyIlOwn) AddRun(g, "interp-il", "interp", false, ilOwn, nIl);
+        }
+
+        // NET200: one leg with the BACKGROUND compiler (X86_JITSYNC unset: every other leg compiles on the CPU's thread) under the flush list. It is
+        // the only place where an arena flush can come due on a compiler thread (lane S6's "must be 0" counter; planted error X86_X64HARDMUT=6):
+        // RunArm fails a child that prints the lane's line for it. Results are compared as everywhere: compiled code must equal the interpreter
+        // whenever it arrives.
+        if (armSet.Contains("x64sw") && sw.Any(e => e.k == "X86_X64CHAIN") && !arenaGiven && genCount.TryGetValue("stock", out int nStock))
+        {
+            int n = Math.Min(nStock, full ? 1024 : 256);
+            var extra = sw.Concat(NetParseEnv(NetFlush, "flush")).Append(("X86_JITSYNC", (string?)null)).Append(("X86_ARMFUZZ_BG", (string?)"1")).Concat(kill).ToArray();
+            AddRun(NetGens[0], "x64sw-bgflush", "x64", false, extra, n);
+            legs.Add(new NetLeg { Id = "stock/x64sw-bgflush", Gen = "stock", Arm = "x64sw-bgflush", Programs = n, First = first });
         }
 
         // ---------------- the link leg(s) and the 16-bit floppies: other tools of this exe, one process (or one pair) each
@@ -252,7 +265,7 @@ internal static partial class X86ArmFuzzCli
                     legs.Add(leg);
                     tasks.Add((1, () =>
                     {
-                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", seeds.ToString(), "--first", first.ToString(), "--stall", "60" }; if (fresh) la.Add("--fresh");
+                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", seeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh");
                         var (rc, o, secs) = Self(la, (a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(more).Concat(kill), full ? 3600 : 600);
                         var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                         leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x86link: ARMS")) ?? lines.LastOrDefault(l => l.StartsWith("x86link")) ?? lines.LastOrDefault() ?? "";

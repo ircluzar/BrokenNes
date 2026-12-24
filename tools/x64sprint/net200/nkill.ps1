@@ -28,7 +28,19 @@ foreach($line in Get-Content "$X\$List"){ if(!$line -or $line.StartsWith('#')){c
     $m=[regex]::Match($v,'fuzz legs \[([^\]]*)\].*other legs failing \d+ \[([^\]]*)\]')
     if($m.Success){ $legs=@(($m.Groups[1].Value+' '+$m.Groups[2].Value).Split(' ') | ?{ $_ }); $hit=@($legs | ?{ $l=$_; @($exp.Split(',') | ?{ $l.StartsWith($_) }).Count -gt 0 })
       $e = if($hit.Count){ " EXPECTED yes [$($hit -join ' ')]" } else { " EXPECTED NO (wanted $exp)" } }
-    else { $m2=[regex]::Match($v,'CAUGHT at level \w+ by ([^ :;]+)'); if($m2.Success){ $l=$m2.Groups[1].Value; $e = if(@($exp.Split(',') | ?{ $l.StartsWith($_) }).Count){ " EXPECTED yes [$l]" } else { " EXPECTED ? (first catcher $l, wanted $exp; rerun with -All)" } } } }
+    else { $m2=[regex]::Match($v,'CAUGHT at level \w+ by ([^ :;]+)'); $l= if($m2.Success){ $m2.Groups[1].Value } else { '' }
+      if($l -and @($exp.Split(',') | ?{ $l.StartsWith($_) }).Count){ $e=" EXPECTED yes [$l]" }
+      else {
+        # the first catcher is another leg (or nothing caught it): run the expected generators ALONE (--only), so that the test written for the error is judged by itself
+        $only=(@($exp.Split(',') | %{ ($_ -split '/')[0] } | select -Unique) -join ',')
+        $a2=@($a | ?{ $_ -ne '--killall' }) + @('--only',$only); if($only -notmatch 'pc16'){ $a2+=@('--nopc16') }
+        $psi2=New-Object Diagnostics.ProcessStartInfo $exe; $psi2.UseShellExecute=$false; $psi2.RedirectStandardOutput=$true; $psi2.RedirectStandardError=$true; $psi2.WorkingDirectory=$O
+        $psi2.Arguments=(($a2 | %{ if($_ -match '[ ;]'){ '"'+$_+'"' } else { $_ } }) -join ' ')
+        $p2=[Diagnostics.Process]::Start($psi2); $so2=$p2.StandardOutput.ReadToEndAsync(); $se2=$p2.StandardError.ReadToEndAsync()
+        if($p2.WaitForExit($Limit*1000)){ [void]$so2.Wait(20000); $o2=$so2.Result } else { $all=Get-CimInstance Win32_Process; function Kids2($id){ $all | ?{ $_.ParentProcessId -eq $id } | %{ Kids2 $_.ProcessId; $_.ProcessId } }; @(Kids2 $p2.Id) + $p2.Id | %{ Stop-Process -Id $_ -Force -EA 0 }; $o2='x86net: TIME LIMIT' }
+        $v2=($o2 -split "`n" | ?{ $_ -match '^x86net: (KILL|TIME)' } | select -Last 1); if(!$v2){ $v2='(no verdict)' }
+        $v2=($v2.Trim() -replace '^x86net: KILL [^:]*: ',''); if($v2.Length -gt 200){ $v2=$v2.Substring(0,200) }
+        $e = if($v2 -match '^CAUGHT'){ " EXPECTED yes, alone (--only $only): $v2" } else { " EXPECTED NO, alone (--only $only): $v2" } } } }
   if($v.Length -gt 1500){ $v=$v.Substring(0,1500) }
   Add-Content "$O\kill_$Tag.txt" "$fam|$kv|$sw$(if($arms){'|'+$arms})|$Bin|$Level|$([int]$t.Elapsed.TotalSeconds)s|$v$e"
 }

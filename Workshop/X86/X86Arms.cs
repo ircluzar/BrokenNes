@@ -78,7 +78,7 @@ internal static class X86Arms
         else
         {
             Set("X86_BACKEND", arm);
-            if (hot > 0) { Set("X86_JITHOT", hot.ToString()); Set("X86_JITSYNC", "1"); }
+            if (hot > 0) { Set("X86_JITHOT", hot.ToString()); if (Environment.GetEnvironmentVariable("X86_ARMFUZZ_BG") != "1") Set("X86_JITSYNC", "1"); }   // (NET200: X86_ARMFUZZ_BG=1 in a child's environment = the BACKGROUND compiler: X86_JITSYNC stays unset; only the net's bgflush leg sets it)
             if (stat) Set("X86_JITSTAT", "1");
         }
         return e;

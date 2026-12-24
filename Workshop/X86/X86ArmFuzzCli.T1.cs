@@ -239,7 +239,12 @@ internal static partial class X86ArmFuzzCli
                 g.Db(0xC7, 0x05).D32(T1Cont); int contAt = g.B.Count; g.D32(0);                // mov dword [Cont], cont
                 g.Db(0x65, 0xC6, 0x05).D32(Gdt + 0x6D).Db(0x89);                               // mov byte gs:[the TSS descriptor's type], 89h (not busy; GS is flat, DS may be expand-down)
                 g.Db(0xB8 | r).D32(0x68).Db(0x0F, 0x00, 0xD8 | r);                             // mov r, 68h; ltr r16
+                // NET200: half of the programs enter ring 3 with DS / ES / FS / GS = 63h already (DPL 3: the IRETD does not make them null), so the segments a
+                // block assumes are the same before and after the IRETD and the block can RESUME natively in ring 3 (the review of S3's planted error 126:
+                // the resume keeps ring 0's TLB record, and the supervisor page below is then read from ring 3 without a fault)
+                bool keep = g.One(2);
                 if (sup) g.Db(0x83, 0x25).D32(Pt + pg * 4).Db(0xFB).Db(0x0F, 0x01, 0x3D).D32(aSup).Db(0x8B, 0x05 | r << 3).D32(aSup);   // and dword [pte], ~4 (supervisor only); invlpg; a ring-0 load (the supervisor side knows the page)
+                if (keep) g.Db(0xB8 | r).D32(0x63).Db(0x8E, 0xD8 | r, 0x8E, 0xC0 | r, 0x8E, 0xE0 | r, 0x8E, 0xE8 | r);   // mov r, 63h; mov ds / es / fs / gs, r
                 g.Db(0x6A, 0x63).Db(0x68).D32(T1Stk3).Db(0x68).D32(iopl3 ? 0x3002u : 0x002u).Db(0x6A, 0x5B).Db(0x68); int uAt = g.B.Count; g.D32(0); g.Db(0xCF);   // push ss3, esp3, eflags (IF off), cs3, eip3; iretd
                 uint u = g.Here; for (int i = 0; i < 4; i++) g.B[uAt + i] = (byte)(u >> (8 * i));
                 // ---- ring 3 (SS is the only data segment that is valid at first)
