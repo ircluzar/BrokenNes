@@ -307,12 +307,12 @@ internal static partial class X86ArmFuzzCli
                     {
                         string tag = $"{img}_{arm}", disk = Path.Combine(dir, tag + ".img"), st = Path.Combine(dir, tag + ".bin");
                         var b = File.ReadAllBytes(Path.Combine(pc16, img + ".bin")); var padded = new byte[Math.Max(1474560, b.Length)]; b.CopyTo(padded, 0); File.WriteAllBytes(disk, padded);
-                        var (rc, o, secs) = Self(new[] { "--x86boot", "--floppy", disk, "--frames", "900", "--savestate", st }, baseEnv.Concat(env).Append(("X86_BACKENDSTAT", "1")), 900);
+                        var (rc, o, secs) = Self(new[] { "--x86boot", "--floppy", disk, "--frames", "900", "--savestate", st }, baseEnv.Concat(env).Append(("X86_BACKENDSTAT", "1")), 300);   // (NET200: 300 s, was 900: the slowest of these legs takes 60 s on a busy 4-core PC, and a planted error that hangs the floppy must give its verdict inside the kill table's own limit)
                         leg.Secs = secs;
                         string sha = File.Exists(st) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(st)))[..16] : "(no state)";
                         try { File.Delete(disk); File.Delete(st); } catch { }
                         pcState[tag] = sha; leg.Note = "state " + sha;
-                        if (rc == -9) leg.Fail = $"time limit of 900 s: killed by the parent";
+                        if (rc == -9) { leg.Fail = $"time limit of 300 s: killed by the parent"; leg.Killed = 1; }
                         else if (rc != 0) leg.Fail = $"rc {rc}";
                         else if (sha != gold) leg.Fail = $"end state {sha}, recorded {gold}";
                         if (leg.Fail.Length > 0) { leg.Different = 1; if (killMode && !killAll) cts.Cancel(); } else leg.Equal = 1;
@@ -360,6 +360,10 @@ internal static partial class X86ArmFuzzCli
             }
             if (cts.IsCancellationRequested) { leg.Missing = 0; }   // (a stopped run: what was not run is not "missing")
             string? invalidWhy = null; string note = ra.Stats.Count > 0 ? ArmNote(arm, ra, out invalidWhy) : "(no counters)";
+            // NET200: the bgflush leg compiles in the BACKGROUND, so whether a region is ready while its program still runs is the host's timing: on a busy
+            // PC none may ever be entered. That leg's own test (no flush on a compiler thread, results equal whenever code arrives) needs the COMPILES, not
+            // the entries: "compiled but never entered" is said in the leg's line and is not a failure there. No region compiled at all still is.
+            if (leg.Arm == "x64sw-bgflush" && invalidWhy != null && invalidWhy.StartsWith("x64 regions were compiled but none was ever entered")) { note += "  NOTE (background compiler): " + invalidWhy + ": not a failure of this leg"; invalidWhy = null; }
             var ends = new Dictionary<string, long>();
             foreach (var l in ra.Stats) { var tk = l.Split(' '); int i = Array.IndexOf(tk, "ends"); if (i >= 0 && i + 1 < tk.Length) foreach (var e in tk[i + 1].Split(',')) { var kv = e.Split(':'); if (kv.Length == 2) ends[kv[0]] = ends.GetValueOrDefault(kv[0]) + long.Parse(kv[1]); } }
             long endsAll = Math.Max(1, ends.Values.Sum());

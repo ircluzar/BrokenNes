@@ -6,6 +6,10 @@ param([string]$Bin, [string]$List, [string]$Level = 'quick', [string]$Tag = '', 
 #   counted) the result line ends with "EXPECTED yes [legs]" or "EXPECTED NO" (caught, but not by the test written for it = a catch by luck).
 # Each line runs "--x86net <Level> --arms .. [--sw ..] --kill K=V" on bin <Bin>; one result line each -> out\kill_<Tag>.txt
 # A run past -Limit seconds is stopped with its children and written as "TIME LIMIT" (= no verdict; the net's own parent-side kill should make this impossible).
+# Stops a net this script started (by id) with everything under it: its descendants, and any Workshop process whose command line names that net's own
+# work folder x86net_<id> (a grandchild whose parent has already gone is not found through the parent ids: one such floppy child stayed behind for 51 minutes).
+function Stop-NetTree([int]$id){ $all=Get-CimInstance Win32_Process; function Kids($i){ $all | ?{ $_.ParentProcessId -eq $i } | %{ Kids $_.ProcessId; $_.ProcessId } }
+  @(Kids $id) + $id + @($all | ?{ $_.Name -eq 'BrokenNes.Workshop.exe' -and $_.CommandLine -match "x86net_$id\\" } | %{ $_.ProcessId }) | select -Unique | %{ Stop-Process -Id $_ -Force -EA 0 } }
 $O="$X\out"; $exe="$X\bin\$Bin\BrokenNes.Workshop.exe"; if(!$Tag){$Tag="$Bin`_$Level"}
 New-Item -ItemType Directory $O -Force | Out-Null
 foreach($k in @(gci env: | ?{ $_.Name -like 'X86_*' })){ Remove-Item "env:$($k.Name)" }
@@ -22,8 +26,7 @@ foreach($line in Get-Content "$X\$List"){ if(!$line -or $line.StartsWith('#')){c
   $psi.Arguments=(($a | %{ if($_ -match '[ ;]'){ '"'+$_+'"' } else { $_ } }) -join ' ')
   $p=[Diagnostics.Process]::Start($psi); $so=$p.StandardOutput.ReadToEndAsync(); $se=$p.StandardError.ReadToEndAsync()
   if($p.WaitForExit($Limit*1000)){ [void]$so.Wait(20000); $outp=$so.Result } else {
-    $all=Get-CimInstance Win32_Process; function Kids($id){ $all | ?{ $_.ParentProcessId -eq $id } | %{ Kids $_.ProcessId; $_.ProcessId } }
-    @(Kids $p.Id) + $p.Id | %{ Stop-Process -Id $_ -Force -EA 0 }; $outp="x86net: TIME LIMIT $Limit s (no verdict)" }
+    Stop-NetTree $p.Id; $outp="x86net: TIME LIMIT $Limit s (no verdict)" }
   $v = ($outp -split "`n" | ?{ $_ -match '^x86net: (KILL|KILLALL|VERDICT|TIME)' } | select -Last 1); if(!$v){ $v = '(no verdict) ' + (($outp -split "`n" | ?{ $_.Trim() } | select -Last 2) -join ' / ') }
   $v = $v.Trim(); $e=''
   if($exp -and $kv){
@@ -39,11 +42,12 @@ foreach($line in Get-Content "$X\$List"){ if(!$line -or $line.StartsWith('#')){c
         $psi2=New-Object Diagnostics.ProcessStartInfo $exe; $psi2.UseShellExecute=$false; $psi2.RedirectStandardOutput=$true; $psi2.RedirectStandardError=$true; $psi2.WorkingDirectory=$O
         $psi2.Arguments=(($a2 | %{ if($_ -match '[ ;]'){ '"'+$_+'"' } else { $_ } }) -join ' ')
         $p2=[Diagnostics.Process]::Start($psi2); $so2=$p2.StandardOutput.ReadToEndAsync(); $se2=$p2.StandardError.ReadToEndAsync()
-        if($p2.WaitForExit($Limit*1000)){ [void]$so2.Wait(20000); $o2=$so2.Result } else { $all=Get-CimInstance Win32_Process; function Kids2($id){ $all | ?{ $_.ParentProcessId -eq $id } | %{ Kids2 $_.ProcessId; $_.ProcessId } }; @(Kids2 $p2.Id) + $p2.Id | %{ Stop-Process -Id $_ -Force -EA 0 }; $o2='x86net: TIME LIMIT' }
+        if($p2.WaitForExit($Limit*1000)){ [void]$so2.Wait(20000); $o2=$so2.Result } else { Stop-NetTree $p2.Id; $o2='x86net: TIME LIMIT' }
         $v2=($o2 -split "`n" | ?{ $_ -match '^x86net: (KILL|TIME)' } | select -Last 1); if(!$v2){ $v2='(no verdict)' }
         $v2=($v2.Trim() -replace '^x86net: KILL [^:]*: ',''); if($v2.Length -gt 200){ $v2=$v2.Substring(0,200) }
         $e = if($v2 -match '^CAUGHT'){ " EXPECTED yes, alone (--only $only): $v2" } else { " EXPECTED NO, alone (--only $only): $v2" } } } }
   if($v.Length -gt 1500){ $v=$v.Substring(0,1500) }
+  if($v -match 'VERDICT FAIL'){ $fl=@($outp -split "`n" | ?{ $_ -match '^x86net:\s+FAIL ' } | %{ $x=$_.Trim(); $x.Substring(0,[Math]::Min(60,$x.Length)) + ' ... ' + $x.Substring([Math]::Max(0,$x.Length-330)) }); if($fl.Count){ $e += ' ## FAILED LEGS: ' + ($fl -join ' ## ') } }   # (a failing run: why each leg failed)
   Add-Content "$O\kill_$Tag.txt" "$fam|$kv|$sw$(if($arms){'|'+$arms})|$Bin|$Level|$([int]$t.Elapsed.TotalSeconds)s|$v$e"
 }
 Add-Content "$O\kill_$Tag.txt" "DONE $List $Bin $Level"
