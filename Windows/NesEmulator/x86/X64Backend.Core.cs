@@ -152,6 +152,9 @@ internal enum X64Why : byte
 
 public sealed unsafe partial class I386
 {
+    /// <summary>Tests only (lane C1-core, --x86armfuzz chain routine K): the chain table's slot of a physical address, from the REAL hash (lane Flow's FlowHash), so that a test never keeps a copy of it.</summary>
+    public static int X64ChainSlot(uint pa) => X64Backend.FlowHash(pa);
+
     /// <summary>Offset of XTlbR in the pinned block (X64Layout.Hot needs it outside the backend class).</summary>
     internal const int X64XTlbR = 136;
 

@@ -27,8 +27,9 @@
 //      FA (same page as the loop): add dword [acc], 1; ret.   FB (4 pages on, at FA xor 4001h): add dword [acc], 10000h; ret.
 //      FA and FB have the SAME slot in the chain table (FlowHash: (pa xor pa >> 14) and 3FFFh), so each call finds the other
 //      function's entry there: a key miss, the dispatcher enters the right block and publishes it over the other. A chain that does
-//      not test the key runs the other function: the sum in [acc] differs. (Checked at start-up: ChainSay refuses loudly when the two
-//      addresses no longer share a slot, for example after a change of FlowHash.)
+//      not test the key runs the other function: the sum in [acc] differs. (Checked for every program against the REAL hash,
+//      I386.X64ChainSlot = lane Flow's X64Backend.FlowHash: ChainTables throws when FA and FB no longer share a slot, for example
+//      after a change of FlowHash or of the table's size. No copy of the hash is kept here.)
 
 namespace BrokenNes.Workshop.X86;
 
@@ -39,7 +40,7 @@ internal static partial class X86ArmFuzzCli
     // after which the block's Jcc has no flag knowledge and is interpreted too: no chain. Measured: seeds 2 and 18 of the first version.)
     private const uint ChainCnt = Data + 0xA0, ChainAcc = Data + 0x80, ChainSlotA = Table + 0x7C0, ChainSlotB = Table + 0x7C4, ChainSlotBack = Table + 0x7C8;
     private static uint ChainBase(Prog p) => Far + (p.Xd ? 0x20000u : 0x10000u);
-    private static int ChainHash(uint pa) => (int)((pa ^ (pa >> 14)) & 0x3FFF);   // (= X64Backend.FlowHash, private to the core: the routine K needs two addresses with one slot)
+    private static int ChainHash(uint pa) => NesEmulator.X86.I386.X64ChainSlot(pa);   // (the real X64Backend.FlowHash: the routine K needs two addresses with one slot)
     private static bool ChainSay()
     {
         bool flow = Environment.GetEnvironmentVariable("X86_ARMFUZZ_FLOW") is string f && f.Length > 0 && Environment.GetEnvironmentVariable("X86_ARMFUZZ_FLOWFAR") == "2" && Environment.GetEnvironmentVariable("X86_ARMFUZZ_FLOWLIM") != "1";
@@ -55,7 +56,7 @@ internal static partial class X86ArmFuzzCli
         var m = p.Img;
         void P32(uint a, uint v) { m[a] = (byte)v; m[a + 1] = (byte)(v >> 8); m[a + 2] = (byte)(v >> 16); m[a + 3] = (byte)(v >> 24); }
         uint b = ChainBase(p), xAt = b + 0x800, fAt = b + 0x600, faAt = b + 0x1800, fbAt = faAt ^ 0x4001;
-        if (ChainHash(faAt) != ChainHash(fbAt) || (fbAt >> 12) == (faAt >> 12)) throw new InvalidOperationException("x86armfuzz chain routine K: FA and FB do not share a chain-table slot");
+        if (ChainHash(faAt) != ChainHash(fbAt) || (fbAt >> 12) == (faAt >> 12)) throw new InvalidOperationException($"x86armfuzz chain routine K: FA {faAt:X8} (slot {ChainHash(faAt)}) and FB {fbAt:X8} (slot {ChainHash(fbAt)}) do not share a chain-table slot, or are on one page: X64Backend.FlowHash changed; pick FB anew in X86ArmFuzzCli.Chain.cs");
 
         // X: mov eax, [esp]; add [acc], eax; ret
         var x = new Gen(rng, xAt, p);
