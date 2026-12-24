@@ -164,15 +164,23 @@ public sealed unsafe partial class I386
         if ((la & 0xfff) > 0x1000 - size && TierMut != 3) return false;
         pa = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_tlbXaddr), e) ^ la;
         if (!IsRam(pa)) return false;
+        // check mode: the guard again, from its definition (a write goes ahead only on an entry a WRITE translation has passed at this privilege)
+        if (TierChk && _tlbTag[cplOff + (uint)TlbSize + (uint)e] != lp)
+            throw new I386AbortException($"tier check: write through an entry with no write tag (seg {seg} addr {addr:X8} size {size}) at {SegSel[SEG_CS]:x4}:{Ip:x8}");
         return true;
     }
     /// <summary>What TranslateLpgno does on a write that passed: the PTE's dirty bit (every time, or once per entry with X86_PTEDCACHE).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void TDirty(int e, int rwm, int seg, uint addr, int size, uint pa)
     {
-        if (TierChk) { TierChkX(rwm, seg, addr, size, pa); return; }   // (Translate has just written it)
-        if (TierMut == 4) return;
-        if (!PteDCache || !_tlbD[e]) { int pp = _tlbPpte[e]; Mem[pp] |= 1 << 6; CodeWr1((uint)pp); if (PteDCache) _tlbD[e] = true; }
+        bool due = !PteDCache || !_tlbD[e];
+        if (TierMut != 4 && due) { int pp = _tlbPpte[e]; Mem[pp] |= 1 << 6; CodeWr1((uint)pp); if (PteDCache) _tlbD[e] = true; }
+        if (TierChk)
+        {   // check mode: the dirty bit must be there BEFORE the interpreter's own translation runs (which would set it), then the address compare
+            if (due && (Cr0 & 0x80000000) != 0 && (Mem[_tlbPpte[e]] & 0x40) == 0)
+                throw new I386AbortException($"tier check: write with the PTE dirty bit not set (seg {seg} addr {addr:X8}) at {SegSel[SEG_CS]:x4}:{Ip:x8}");
+            TierChkX(rwm, seg, addr, size, pa);
+        }
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint TEa(ref TRec r, ref uint R)
