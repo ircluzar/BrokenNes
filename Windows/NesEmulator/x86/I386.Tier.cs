@@ -22,7 +22,7 @@
 // (3) physical bytes / two pages: a run lies in ONE physical page and nothing in a record depends on the paging mode or the address;
 // (4) the code page's accessed bit: set by Peek8 when the page became the fetch page, before any run can start on it.
 //
-// Switches: X86_TIER=1 on; X86_TIERHOT=n (default 8) visits of a head before it is decoded; X86_TIERBITS=n (default 17) table size;
+// Switches: X86_TIER=1 on; X86_TIERHOT=n (default 8) visits of a head before it is decoded; X86_TIERBITS=n (default 18) table size (ints, indexed by the low address bits);
 // X86_TIERSTAT=1 counters at exit (stderr); X86_TIERCHK=1 every fast memory operand is also translated by the interpreter's own
 // Translate and compared (abort on a difference); X86_TIERMUT=n planted errors (tests only): 1 no byte compare, 2 no limit test,
 // 3 no page-split test, 4 no dirty-bit write, 5 no CMP / TEST + Jcc fold, 6 clock one unit short on a memory operand, 7 a write
@@ -37,7 +37,8 @@ public sealed unsafe partial class I386
 {
     internal static readonly bool TierEnv = Environment.GetEnvironmentVariable("X86_TIER") == "1";
     private static readonly int TierHot = int.TryParse(Environment.GetEnvironmentVariable("X86_TIERHOT"), out var th) && th >= 1 ? th : 8;
-    private static readonly int TierBits = int.TryParse(Environment.GetEnvironmentVariable("X86_TIERBITS"), out var tb2) && tb2 is >= 10 and <= 22 ? tb2 : 17;
+    private static readonly int TierBits = int.TryParse(Environment.GetEnvironmentVariable("X86_TIERBITS"), out var tb2) && tb2 is >= 12 and <= 24 ? tb2 : 18;
+    private static readonly uint TierMask = (1u << TierBits) - 1;
     private static readonly bool TierStat = Environment.GetEnvironmentVariable("X86_TIERSTAT") == "1";
     private static readonly bool TierChk = Environment.GetEnvironmentVariable("X86_TIERCHK") == "1";
     private static readonly int TierMut = int.TryParse(Environment.GetEnvironmentVariable("X86_TIERMUT"), out var tmu) ? tmu : 0;
@@ -45,12 +46,15 @@ public sealed unsafe partial class I386
 
     [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 24)]
     private struct TRec { public ulong Code; public uint Disp, Imm; public byte H, Len, Cost, R, B, X, Sc, Seg; }
-    private struct TEnt { public uint Pa; public int V; }   // V > 0: record index; 0 or negative: -(visits); TIER_NOTIER: the head is not in the list
+    // The table: one int per slot, slot = the low X86_TIERBITS bits of the RAM address, NO address tag. > 0: the index of a record decoded from an
+    // address with these low bits (a head, or an instruction inside a stretch: stretches share their tails); 0 or negative: -(visits) of a head;
+    // TIER_NOTIER: a head outside the list. Two addresses with the same low bits share a slot: harmless, because a record is trusted only after
+    // its bytes compared equal at the address it is about to run at, and a record is a pure function of its bytes.
     private struct TSeg { public uint Base, Lo; public long SpanR, SpanW; }   // span -1: not plain for that access (bail)
 
     private int _tierState;   // 0 not decided, 1 on, 2 off (logged)
     private TRec[] _tr = null!;
-    private TEnt[] _tt = null!;
+    private int[] _tt = null!;
     private int _trN;
     private readonly TSeg[] _ts = new TSeg[6];
     private uint _tsGen = 0xffffffff, _tsPe = 0xffffffff;
@@ -86,7 +90,7 @@ public sealed unsafe partial class I386
         string? off = _interp ? "a CPU model that is always interpreted (pre-386 or 386SX)" : _pq != null ? "a prefetch-queue model" : IdleProf ? "X86_IDLEPROF" : Census ? "X86_JITCENSUS"
             : InterpCensus ? "X86_INTERPCENSUS" : PcMachine.TimeProbe ? "X86_TIMEPROBE" : null;
         if (off != null) { _tierState = 2; Console.Error.WriteLine($"tier: X86_TIER=1 but the tier is OFF for this CPU: {off}"); return; }
-        _tr = new TRec[TIER_ARENA]; _tt = new TEnt[1 << TierBits];
+        _tr = new TRec[TIER_ARENA]; _tt = new int[1 << TierBits];
         TierReset(false);
         _tierState = 1;
         Console.Error.WriteLine($"tier: on (stage A trial; hot {TierHot}, table 2^{TierBits}, arena {TIER_ARENA} records{(TierChk ? ", CHECK MODE" : "")}{(TierMut != 0 ? $", PLANTED ERROR {TierMut}" : "")})");
@@ -102,7 +106,7 @@ public sealed unsafe partial class I386
     private void TierReset(bool count)
     {
         _trN = 1;
-        Array.Fill(_tt, new TEnt { Pa = 0xffffffff, V = 0 });
+        Array.Clear(_tt);
         if (count && TierStat) TierN[TN_RESET]++;
     }
 
@@ -187,16 +191,14 @@ public sealed unsafe partial class I386
     {
         if (_tierState != 1) { if (_tierState == 0) TierInit(); if (_tierState != 1) return TIER_NONE; }
         if (_c16 || _spm != 0xffffffff || _dbData) { if (TierStat) TierN[TN_MODE]++; return TIER_NONE; }
-        ref TEnt te = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_tt), (nint)((paddr * 0x9E3779B1u) >> (32 - TierBits)));
-        if (te.Pa != paddr) { if (TierStat && te.Pa != 0xffffffff) TierN[TN_EVICT]++; te.Pa = paddr; te.V = 0; }
-        int ix = te.V;
+        ref int te = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_tt), (nint)(paddr & TierMask));
+        int ix = te;
         if (ix <= 0)
         {
             if (ix == TIER_NOTIER) { if (TierStat) { TierN[TN_NOTIER]++; TierNoOp[Mem[paddr] << 8 | Mem[paddr + 1]]++; } return TIER_NONE; }
-            if (1 - ix < TierHot) { te.V = ix - 1; if (TierStat) TierN[TN_COUNT]++; return TIER_NONE; }
+            if (1 - ix < TierHot) { te = ix - 1; if (TierStat) TierN[TN_COUNT]++; return TIER_NONE; }
             ix = TierBuild(paddr);
-            te = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_tt), (nint)((paddr * 0x9E3779B1u) >> (32 - TierBits)));
-            te.Pa = paddr; te.V = ix;
+            te = ix;   // (the table itself never moves: a reset only clears it)
             if (ix == TIER_NOTIER) { if (TierStat) TierN[TN_NOTIER]++; return TIER_NONE; }
         }
         if (_tsGen != SegGen || _tsPe != (Cr0 & 1)) TierSegs();
@@ -217,7 +219,7 @@ public sealed unsafe partial class I386
                 var nr = new TRec();
                 if (NoTierRedo || TierDecode(pa, ref nr) == 0 || nr.Len != r.Len || (pa & 0xfff) + 16 > 4096)
                 {
-                    if (first) te.V = 0;   // decoded again once counted again
+                    if (first) te = 0;   // decoded again once counted again
                     goto bail;
                 }
                 r = nr;
@@ -336,7 +338,7 @@ public sealed unsafe partial class I386
                 r = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_tr), (nint)r.Imm);
                 if (TierStat) TierN[TN_LINK]++;
             }
-            if (LimNear(ip)) { if (TierStat) TierN[TN_LIM]++; break; }
+            if (LimNear(ip) || (pa & 0xfff) >= 4096 - 16) { if (TierStat) TierN[TN_LIM]++; break; }   // (Step1's fast-fetch tests; the page test never fires: no stretch holds such an instruction)
             _steps--; Ip = ip; first = false;   // (Exec1's loop step and Step1's first lines for the next instruction)
         }
         _ifPaddr = pa;
@@ -556,14 +558,12 @@ public sealed unsafe partial class I386
         uint pa = paddr;
         while (n < TIER_MAXRUN && (pa & 0xfff) < 4096 - 16 && pa + 16 < MemSize)
         {
-            if (n > 0)
-            {   // the stretch runs into one that exists: continue there
-                ref TEnt q = ref _tt[(int)((pa * 0x9E3779B1u) >> (32 - TierBits))];
-                if (q.Pa == pa && q.V > 0) { _tr[_trN++] = new TRec { H = H_LINK, Imm = (uint)q.V }; goto done; }
-            }
+            ref int q = ref _tt[pa & TierMask];
+            if (n > 0 && q > 0) { _tr[_trN++] = new TRec { H = H_LINK, Imm = (uint)q }; goto done; }   // the stretch runs into records that exist: continue there
             var r = new TRec();
             int k = TierDecode(pa, ref r);
             if (k == 0) break;
+            if (n > 0) q = _trN;   // (an instruction inside the stretch: whoever arrives here later starts from this record)
             _tr[_trN++] = r; n++; pa += r.Len;
             if (k == 2) break;
         }
