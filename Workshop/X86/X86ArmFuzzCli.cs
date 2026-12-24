@@ -481,7 +481,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         {
             uint stub = Stubs + n * 8, gate = Idt + n * 8;
             Put(gate, (int)(stub & 0xff), (int)(stub >> 8), 0x08, 0, 0, 0x8E, 0, 0);
-            if (n is 3 or 4 or (>= 0x20 and <= 0x27) or (>= 0x30 and <= 0x33)) { Put(stub, 0xFF, 0x05); P32(stub + 2, Cnt + (n & 0x1f) * 4); m[stub + 6] = 0xCF; }   // inc dword [Cnt + ..]; iretd
+            if (n is 3 or 4 or (>= 0x20 and <= 0x27) or (>= 0x30 and <= 0x33)) { Put(stub, 0xFF, 0x05); P32(stub + 2, (RevS1 & 1) != 0 && n is >= 0x20 and <= 0x27 ? SpinCnt : Cnt + (n & 0x1f) * 4); m[stub + 6] = 0xCF; }   // inc dword [Cnt + ..]; iretd
             else Put(stub, 0xF4, 0xEB, 0xFD);                                                                                                                        // hlt; jmp to it
         }
         P32(Sys, 0x27 | Gdt << 16); P32(Sys + 4, Gdt >> 16); P32(Sys + 8, 0x7ff | Idt << 16); P32(Sys + 12, Idt >> 16);
@@ -542,7 +542,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         while (sum < 40000)
         {
             int k = rng.Next(10), n = k == 0 ? 1 : k == 1 ? 2 + rng.Next(4) : k < 4 ? 6 + rng.Next(35) : k < 7 ? 41 + rng.Next(260) : 301 + rng.Next(1700);
-            bl.Add(n); il.Add(rng.Next(8) == 0); sum += n;
+            bl.Add(n); il.Add(rng.Next(RevS1 != 0 ? 2 : 8) == 0); sum += n;
         }
         p.Batch = bl.ToArray(); p.Irq = il.ToArray();
         return p;
@@ -579,6 +579,8 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
     {
         if (FlowOn && g.Rnd(100) < FlowPct && FlowItem(g, p, f, nf, fAt, fRet8)) return;   // L6 flow hook
         if (ReachOn && g.Rnd(100) < ReachPct && ReachItem(g, p)) return;   // S3 reach hook
+        if (RevS1 != 0 && g.B.Count < 0x500 && g.Rnd(4) == 0 && RevItem(g)) return;   // REV-S1 directed templates (env REVS1, default off: the generator is unchanged)
+        if (RevOn && g.Rnd(100) < RevPct && RevItem(g, p)) return;   // REVIEW S3 hook
         int k = g.Rnd(100);
         if (k < 68) { g.Simple(); return; }
         if (k < 76)
@@ -625,6 +627,75 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         }
         if (k < 97) { int n = 1 + g.Rnd(6); g.Db(0xEB, n); for (int i = 0; i < n; i++) g.Db(g.Rnd(256)); return; }   // JMP short over bytes that are never run
         g.Simple();
+    }
+
+
+    // ---------------- REV-S1 (adversarial review of lane S1-clock): directed templates, env REVS1 = bits (taken into x64-w3 in its fix pass, review REV-W3 issue 1) ----------------
+    // 1 spin loops (CMP + JZ / JNZ to itself, ended by an IRQ handler), 2 long straight-line stretches (over the run cap),
+    // 4 self-modifying code inside a stretch, 8 segment / paging changes inside a stretch, 16 CLI / STI / PUSHF / POPF / HLT.
+    internal static readonly int RevS1 = int.TryParse(Environment.GetEnvironmentVariable("REVS1"), out int rv) ? rv : 0;
+    private const uint SpinCnt = Cnt + 0x60;
+    private static bool RevItem(Gen g)
+    {
+        var bits = new List<int>(); for (int b = 0; b < 5; b++) if ((RevS1 >> b & 1) != 0) bits.Add(b);
+        if (bits.Count == 0) return false;
+        bool ro = g.RegOnly; int n;
+        switch (bits[g.Rnd(bits.Count)])
+        {
+            case 0:
+                n = g.Rnd(3); g.RegOnly = true; for (int i = 0; i < n; i++) g.Simple(); g.RegOnly = ro;   // (the run before the spin: extra clock to carry)
+                switch (g.Rnd(6))
+                {
+                    case 0: g.Db(0xA1).D32(SpinCnt).Db(0x39, 0x05).D32(SpinCnt).Db(0x74, 0xF8); break;                    // mov eax,[c]; L: cmp [c],eax; jz L
+                    case 1: g.Db(0xA1).D32(SpinCnt).Db(0x3B, 0x05).D32(SpinCnt).Db(0x74, 0xF8); break;                    // L: cmp eax,[c]; jz L
+                    case 2: g.Db(0xA1).D32(SpinCnt).Db(0x40).Db(0x39, 0x05).D32(SpinCnt).Db(0x75, 0xF8); break;           // inc eax; L: cmp [c],eax; jnz L
+                    case 3: g.Db(0xA0).D32(SpinCnt).Db(0x38, 0x05).D32(SpinCnt).Db(0x74, 0xF8); break;                    // mov al,[c]; L: cmp [c],al; jz L
+                    case 4: g.Db(0xC7, 0x05).D32(SpinCnt).D32(5).Db(0x83, 0x3D).D32(SpinCnt).Db(0x05, 0x74, 0xF7); break; // mov [c],5; L: cmp dword [c],5; jz L
+                    default: g.Db(0xA1).D32(SpinCnt).Db(0x8B, 0xD8).Db(0x33, 0x1D).D32(SpinCnt).Db(0xA1).D32(SpinCnt).Db(0x3B, 0x05).D32(SpinCnt).Db(0x74, 0xF8); break;   // (other work first) then L: cmp eax,[c]; jz L
+                }
+                if (g.One(2)) g.Simple();
+                return true;
+            case 1:
+                n = 104 + g.Rnd(140); g.RegOnly = true; for (int i = 0; i < n && g.B.Count < 0x680; i++) g.Simple(); g.RegOnly = ro;
+                return true;
+            case 2:
+            {
+                if (g.One(2))
+                {   // forward: the store changes the immediate of an instruction that comes a little later in the same stretch
+                    g.Db(0xC6, 0x05); int at = g.B.Count; g.D32(0).Db(g.Rnd(256));
+                    n = g.Rnd(3); g.RegOnly = true; for (int i = 0; i < n; i++) g.Simple(); g.RegOnly = ro;
+                    g.Db(0xB0 | g.Reg8(), g.Rnd(256)); uint imm = g.Here - 1; for (int i = 0; i < 4; i++) g.B[at + i] = (byte)(imm >> (8 * i));
+                }
+                else
+                {   // backward: an instruction already run in this stretch gets a new immediate for the next call (add [imm], cl: it keeps changing)
+                    g.Db(0xB0 | g.Reg8(), g.Rnd(256)); uint imm = g.Here - 1;
+                    n = g.Rnd(3); g.RegOnly = true; for (int i = 0; i < n; i++) g.Simple(); g.RegOnly = ro;
+                    if (g.One(2)) g.Db(0xC6, 0x05).D32(imm).Db(g.Rnd(256)); else g.Db(0x00, 0x0D).D32(imm);
+                }
+                return true;
+            }
+            case 3:
+                switch (g.Rnd(5))
+                {
+                    case 0: g.Db(0x0F, 0x20, 0xD8, 0x0F, 0x22, 0xD8); break;                                             // mov eax,cr3; mov cr3,eax
+                    case 1: g.Db(0x8C, 0xD8, 0x8E, 0xC0); break;                                                         // mov eax,ds; mov es,eax
+                    case 2: g.Db(0x8C, 0xE0, 0x8E, 0xE0); break;                                                         // mov eax,fs; mov fs,eax
+                    case 3: g.Db(0xB8).D32(0x10).Db(0x8E, 0xE0).Db(0x64, 0xA1).D32(Data + g.DataOff()).Db(0xB8).D32(0x18).Db(0x8E, 0xE0); break;   // fs = flat, a read through it, fs back
+                    default: g.Db(0x0F, 0x01, 0x3D).D32(Data + g.DataOff()); break;                                      // invlpg
+                }
+                if (g.One(2)) g.Simple();
+                return true;
+            default:
+                switch (g.Rnd(4))
+                {
+                    case 0: g.Db(0xFA); n = 1 + g.Rnd(4); for (int i = 0; i < n; i++) g.Simple(); g.Db(0xFB); break;     // cli ... sti
+                    case 1: g.Db(0x9C); g.RegOnly = true; n = g.Rnd(3); for (int i = 0; i < n; i++) g.Simple(); g.RegOnly = ro; g.Db(0x9D); break;   // pushfd ... popfd
+                    case 2: g.Db(0x9C, 0xFA); n = 1 + g.Rnd(3); g.RegOnly = true; for (int i = 0; i < n; i++) g.Simple(); g.RegOnly = ro; g.Db(0x9D); break;   // pushfd; cli ... popfd (IF back)
+                    default: g.Db(0xFB, 0xF4); break;                                                                    // sti; hlt (an IRQ ends it)
+                }
+                g.Simple();
+                return true;
+        }
     }
 
     private static void Patch(Gen g, int q, bool near)
@@ -692,6 +763,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
                             uint ip = cpu.NextIp;
                             uint cl0 = cpu.R[1] & 0xff; cpu.Step(1);
                             tap!.W!.WriteLine($"fine {i} eip {ip:X8} cl {cl0:X2} cycle {cpu.Cycle} arch {cpu.ArmDigest():X16} win {Win(cpu):X16} bus {bus.H:X16}");
+                            if (int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPFINEAT"), out int tfa) && (i == tfa || i == tfa - 1)) foreach (var (name, v) in cpu.ArmFields()) tap.W.WriteLine($"ffield {i} {name} {v:X}");   // REVIEW S3
                         }
                     }
                     else
@@ -767,6 +839,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         using var w = new StreamWriter(outPath);
         if (Arg(args, "--dump") is string ds)
         {
+            w.AutoFlush = true;   // REVIEW S3: a run that never ends still leaves its trace
             var p = Generate(int.Parse(ds)); var rig = rigs[0]; rig.Fresh(p.Dev);
             var tap = new Tap { W = w, At = int.Parse(Arg(args, "--at") ?? "-1"), Fine = int.Parse(Arg(args, "--fine") ?? "-1"), MemOut = Arg(args, "--memout") };
             // the same history as the campaign run is NOT replayed (a fresh CPU): a difference that needs blocks left by earlier seeds shows as "no difference when replayed alone"
@@ -781,7 +854,11 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
             var rig = rigs[p.Dev ? 1 : 0];
             if (rig.Cpu == null || rig.Uses >= 256 || fresh) rig.Fresh(p.Dev);
             rig.Uses++;
-            var (h, pts, ins, end, applied) = RunCase(rig, p, passes, mut, null);
+            Tap? rtap = null;   // REVIEW S3: X86_ARMFUZZ_TAPSEED=n: the trace of seed n INSIDE its shard (with the blocks earlier seeds left)
+            if (int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPSEED"), out int tsd) && tsd == s)
+                rtap = new Tap { W = new StreamWriter(outPath + ".tap") { AutoFlush = true }, At = int.Parse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPAT") ?? "-1"), Fine = int.Parse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPFINE") ?? "-1"), MemOut = Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPMEM") is string tm ? outPath + tm : null };
+            var (h, pts, ins, end, applied) = RunCase(rig, p, passes, mut, rtap);
+            rtap?.W?.Dispose();
             points += pts; instr += ins; if (mut != null && !applied) na++;
             string ek = end.StartsWith("abort") ? "abort" : end.StartsWith("hlt@") ? "hlt-elsewhere" : end; ends[ek] = ends.GetValueOrDefault(ek) + 1;
             w.WriteLine($"{s} {pts} {ins} {h:X16}{(mut != null && !applied ? " na" : "")}");

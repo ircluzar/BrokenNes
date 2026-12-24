@@ -25,7 +25,7 @@ namespace BrokenNes.Workshop.X86;
 
 internal static class X86LinkCli
 {
-    private const int LinkGen = 5;
+    private const int LinkGen = 6;
     private const int MemSize = 0x400000;
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x7000, Cnt = 0x7100, Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000,
         Code = 0x100000, FarA = 0x140000, FarB = 0x141000, FarC = 0x142000, FarD = 0x143000, Data = 0x200000, Slot = 0x201000, Lin = 0x300000;
@@ -202,7 +202,10 @@ internal static class X86LinkCli
     private static readonly string[] TestNames = { "remap", "remapjmp", "invlpg", "smc-target", "smc-source", "smc-far", "pgoff", "csbase", "dsbase", "retflip", "ptwrite",
         "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16", "pgmix",
         "rv-collide", "rv-ss16", "rv-intn", "rv-pfmid", "rv-lds", "rv-cslim", "rv-ring3", "rv-invself", "rv-cr3self", "rv-cslim2",   // REV-S4 (the review's programs, taken in the fix pass)
-        "ssflip" };
+        "ssflip",
+        "tab-cs", "tab-ring", "tab-seg", "tab-fp" };   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+    /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
+    private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
     /// <summary>
     /// One directed program. Every one has the same frame: a loop of <c>rounds</c> rounds; a round runs an inner loop of
@@ -822,6 +825,113 @@ internal static class X86LinkCli
                 x.B(0x80, 0x35).D(PS + 4).B(0x28);                                         // xor byte [PS + 4], 28h: selector 10h <-> 38h
                 break;
             }
+            case "tab-seg": case "tab-cs": case "tab-fp": case "tab-ring":
+            {   // W3 fix pass (review REV-W3: its planted defect 5, no S3 record sync after S4's resume through the TABLE, was caught
+                // by no program here). A hot loop in which an instruction the interpreter runs (a step of the block) changes
+                // something lane S3's record holds (segment bases and selectors, the CPL, the "x87 cannot fault" bits), and the
+                // code that runs next reads the record natively at once.
+                //   tab-cs:   TABLE. A far JMP / RETF / far CALL / IRETD goes to another page under another CS (60h: flat as 08h;
+                //             28h: base 1000h), and a far JMP comes back: MOV r, CS, PUSH CS and a read through CS on both sides.
+                //   tab-ring: TABLE. IRETD to ring 3 (CS, SS, the CPL change; DS / ES / FS / GS become null), there MOV r, Sreg and
+                //             CLI (#GP at CPL 3 with IOPL 0: the handler counts and skips it; or IOPL 3 and STI), INT 31h back to ring 0, MOV r, CS.
+                //   tab-seg:  the same block. ES / FS / GS get selector 10h (base 0) and 18h (base Data) in turn, by POP Sreg,
+                //             Lxx r, [m] or MOV Sreg, r (a helper: the seam after a helper); then MOV r, Sreg, a read and a write
+                //             through the segment, PUSH Sreg.
+                //   tab-fp:   the same block. FLDENV loads a status word with a pending unmasked exception in every other
+                //             iteration (CR0.NE on); then FWAIT and / or MOVQ must raise #MF (the handler counts, FNCLEX, IRETD).
+                // (Only a step that changes the record AND leaves its block can show a missing sync on the table path: after a step
+                // that returns to Exec1 the next entry syncs anyway. Instructions in a page's last 16 bytes are in no block.)
+                const uint SelW = Data + 0x94, Sw = Data + 0x98, Sw2 = Data + 0xA0, LowA = 0x480, Env = Data + 0xB0, SaveEsp = Data + 0x78, Tss = 0x6000, UStack = 0x7C000;
+                int form = rng.Next(name == "tab-cs" ? 4 : 3), sr = new[] { 0, 4, 5 }[rng.Next(3)];   // ES / FS / GS
+                int ovr = sr == 0 ? 0x26 : sr == 4 ? 0x64 : 0x65;
+                uint alt = rng.Next(2) == 0 ? 0x60u : 0x28u, altBase = alt == 0x28 ? 0x1000u : 0;
+                Put8(m, Gdt + 0x40, 0xFF, 0xFF, 0, 0, 0, 0xFA, 0xCF, 0); Put8(m, Gdt + 0x48, 0xFF, 0xFF, 0, 0, 0, 0xF2, 0xCF, 0);   // ring 3: flat code, flat data
+                Put8(m, Gdt + 0x50, 0x67, 0x00, Tss & 0xff, Tss >> 8 & 0xff, Tss >> 16 & 0xff, 0x89, 0x00, 0x00);
+                Put8(m, Gdt + 0x60, 0xFF, 0xFF, 0, 0, 0, 0x9B, 0xCF, 0);                   // 60h: flat code, as 08h
+                P32(m, Sys, 0x67 | Gdt << 16);
+                P32(m, Tss + 4, 0x7E800); P32(m, Tss + 8, 0x10);
+                P32(m, SelW, 0x10);
+                P32(m, LowA, 0x1111 + (uint)rng.Next(0x100)); P32(m, Data + LowA, 0x220000 + (uint)rng.Next(0x100)); P32(m, 0x1000 + LowA, 0x330000 + (uint)rng.Next(0x100));
+                P32(m, Env, 0x037F); P32(m, Env + 4, 0); P32(m, Env + 8, 0xFFFF);          // control word (all masked), status word, tags (all empty)
+                uint h16 = Code + 0x7000 + (uint)rng.Next(0x400), h31 = Code + 0x9000 + (uint)rng.Next(0x400), h13 = Code + 0xA000 + (uint)rng.Next(0x400);
+                new Asm(m, h16).IncMem(Cnt + 0x54).B(0xDB, 0xE2, 0xCF);                    // #MF: count; fnclex; iretd
+                new Asm(m, h13).IncMem(Cnt + 0x58).B(0x83, 0xC4, 0x04, 0xFF, 0x04, 0x24, 0xCF);   // #GP: count; add esp, 4; inc dword [esp] (skip the CLI); iretd
+                uint lp = FarC + 0x40 + (uint)rng.Next(0x700), tp = FarD + 0x40 + (uint)rng.Next(0x700);
+                var l = new Asm(m, lp); var t = new Asm(m, tp);
+                uint it = lp;
+                l.B(0x8B, 0x35).D(Acc + 4).B(0x01, 0xC6, 0x31, 0xF7, 0x40);                // mov esi, [Acc + 4]; add esi, eax; xor edi, esi; inc eax
+                for (int i = rng.Next(3); i > 0; i--) l.B(0x47);                           // inc edi
+                if (name == "tab-seg")
+                {
+                    if (form == 0) { l.B(0xFF, 0x35).D(SelW); if (sr == 0) l.B(0x07); else l.B(0x0F, sr == 4 ? 0xA1 : 0xA9); }                 // push dword [SelW]; pop Sreg
+                    else if (form == 1) { if (sr == 0) l.B(0xC4, 0x1D); else l.B(0x0F, sr == 4 ? 0xB4 : 0xB5, 0x1D); l.D(SelW - 4); }          // les / lfs / lgs ebx, [SelW - 4]
+                    else l.B(0x8B, 0x0D).D(SelW).B(0x8E, 0xC1 | sr << 3);                                                                       // mov ecx, [SelW]; mov Sreg, ecx
+                    l.B(0x8C, 0xC2 | sr << 3).B(0x01, 0x15).D(Acc + 4);                     // mov edx, Sreg; add [Acc + 4], edx
+                    l.B(ovr, 0x8B, 0x0D).D(LowA).B(0x01, 0x0D).D(Acc + 8);                 // mov ecx, Sreg:[LowA]; add [Acc + 8], ecx
+                    l.B(ovr, 0x01, 0x05).D(LowA + 4);                                      // add Sreg:[LowA + 4], eax
+                    if (sr == 0) l.B(0x06); else l.B(0x0F, sr == 4 ? 0xA0 : 0xA8);         // push Sreg
+                    l.B(0x5E).B(0x01, 0x35).D(Acc + 12);                                   // pop esi; add [Acc + 12], esi
+                    l.B(0x80, 0x35).D(SelW).B(0x08);                                       // xor byte [SelW], 8: 10h <-> 18h
+                }
+                else if (name == "tab-fp")
+                {
+                    SetGate(m, 16, h16, 0x8E);
+                    x.B(0x0F, 0x20, 0xC0, 0x83, 0xC8, 0x20, 0x0F, 0x22, 0xC0, 0x31, 0xC0);  // mov eax, cr0; or eax, 20h (NE); mov cr0, eax; xor eax, eax
+                    l.B(0xD9, 0x25).D(Env);                                                // fldenv [Env]
+                    if (form != 2) l.B(0x9B);                                              // fwait
+                    l.B(0x42);                                                             // inc edx
+                    if (form != 0) l.B(0x0F, 0x6F, 0xC1);                                  // movq mm0, mm1
+                    l.B(0x01, 0x15).D(Acc + 4);                                            // add [Acc + 4], edx
+                    l.B(0x80, 0x35).D(Env + 4).B(0x84).B(0x80, 0x35).D(Env).B(0x04);       // xor byte [Env + 4], 84h (ES + ZE); xor byte [Env], 4 (ZM unmasked with it)
+                }
+                else if (name == "tab-cs")
+                {
+                    P32(m, Sw, tp - altBase); P32(m, Sw + 4, alt);
+                    if (form == 0) l.B(0xFF, 0x2D).D(Sw);                                                                                       // jmp far [Sw]
+                    else if (form == 1) l.B(0xFF, 0x35).D(Sw + 4).B(0xFF, 0x35).D(Sw).B(0xCB);                                                  // push dword [Sw + 4]; push dword [Sw]; retf
+                    else if (form == 2) l.B(0xFF, 0x1D).D(Sw);                                                                                  // call far [Sw]
+                    else l.B(0x9C).B(0xFF, 0x35).D(Sw + 4).B(0xFF, 0x35).D(Sw).B(0xCF);                                                         // pushfd; push dword [Sw + 4]; push dword [Sw]; iretd
+                    P32(m, Sw2, l.At); P32(m, Sw2 + 4, 0x08);
+                    if (form == 2) t.B(0x83, 0xC4, 0x08);                                  // (the far CALL's return address) add esp, 8
+                    t.B(0x8C, 0xCA).B(0x01, 0x15).D(Acc + 4);                              // mov edx, cs; add [Acc + 4], edx
+                    t.B(0x0E, 0x59).B(0x01, 0x0D).D(Acc + 8);                              // push cs; pop ecx; add [Acc + 8], ecx
+                    t.B(0x2E, 0x8B, 0x35).D(LowA).B(0x01, 0x35).D(Acc + 12);               // mov esi, cs:[LowA]; add [Acc + 12], esi
+                    t.B(0x43);                                                             // inc ebx
+                    t.B(0xFF, 0x2D).D(Sw2);                                                // jmp far [Sw2]: back under CS 08h
+                    l.B(0x8C, 0xCA).B(0x01, 0x15).D(Data + 0xC0);                             // mov edx, cs; add [Data + C0h], edx
+                    l.B(0x2E, 0x8B, 0x35).D(LowA).B(0x01, 0x35).D(Data + 0xC4);               // mov esi, cs:[LowA]; add [Data + C4h], esi
+                }
+                else
+                {
+                    SetGate(m, 0x31, h31, 0xEE); SetGate(m, 13, h13, 0x8E);
+                    x.B(0xC6, 0x05).D(Gdt + 0x55).B(0x89);                                 // (the TSS: not busy)
+                    x.MovEaxImm(0x50).B(0x0F, 0x00, 0xD8);                                 // ltr ax
+                    l.B(0x89, 0x25).D(SaveEsp);                                            // mov [SaveEsp], esp
+                    l.B(0x6A, 0x4B).B(0x68).D(UStack).B(0x68).D(form == 2 ? 0x3002u : 0x002u).B(0x6A, 0x43).B(0x68).D(tp).B(0xCF);   // push ss3, esp3, eflags, cs3, eip3; iretd
+                    // (IF off on the way in: DS is null in ring 3 until it is loaded, and the interrupt stubs use DS. form 2: IOPL 3, so ring 3 may STI after that)
+                    uint cont = l.At;
+                    t.B(0x8C, 0xC2, 0x8C, 0xD9, 0x8C, 0xCE, 0x8C, 0xD7);                    // mov edx, es; mov ecx, ds; mov esi, cs; mov edi, ss
+                    if (form == 1) t.B(0x0F, 0xA8, 0x5B);                                  // push gs; pop ebx
+                    t.MovEaxImm(0x4B).B(0x8E, 0xD8, 0x8E, 0xC0);                           // ds = es = the ring 3 data segment
+                    if (form == 2) t.B(0xFB);                                              // sti (interrupts in ring 3: a stack switch)
+                    t.B(0x01, 0x15).D(Acc + 4).B(0x01, 0x0D).D(Acc + 8).B(0x01, 0x35).D(Acc + 12).B(0x01, 0x3D).D(Data + 0xC0);
+                    if (form != 2) t.B(0xFA);                                              // cli: #GP at CPL 3 (IOPL 0)
+                    t.B(0x43);                                                             // inc ebx
+                    t.B(0xCD, 0x31);                                                       // int 31h
+                    var hh = new Asm(m, h31);
+                    hh.B(0x8C, 0xCA).B(0x01, 0x15).D(Data + 0xC4);                            // mov edx, cs; add [Data + C4h], edx
+                    hh.B(0x8B, 0x25).D(SaveEsp).MovEaxImm(0x10).B(0x8E, 0xD8, 0x8E, 0xC0).Jmp(cont);
+                    l.B(0x68).D(0x202).B(0x9D);                                            // cont: IF on again
+                }
+                l.B(0x40);                                                                 // inc eax
+                l.DecMem(Inner); l.Jnz(it);
+                l.JmpMem(Back);
+                x.MovMemImm(Inner, (uint)inner * 8);
+                x.MovMemImm(Back, x.At + 10 + 5);
+                x.Jmp(it);
+                x.B(0x01, 0x05).D(Acc);                                                    // add [Acc], eax
+                break;
+            }
             default: throw new ArgumentException("test: no program " + name);
         }
         x.DecMem(Rounds); x.Jnz(top);
@@ -867,11 +977,11 @@ internal static class X86LinkCli
         bool fresh = args.Contains("--fresh");
         using var w = new StreamWriter(outPath);
         var bus = new Bus(); I386? cpu = null; int uses = 0; long total = 0; int notDone = 0;
-        bool x64 = arms[0] == "x64"; var never = new List<string>();
+        bool x64 = arms[0] == "x64"; var never = new List<string>(); var noTab = new List<string>();
         foreach (string name in TestNames)
         {
             if (only != null && !only.Split(',').Contains(name)) continue;
-            var s0 = x64 ? I386.LinkStats() : new long[13]; long pins = 0;
+            var s0 = x64 ? I386.LinkStats() : new long[15]; long pins = 0;
             for (int s = first; s < first + seeds; s++)
             {
                 if (cpu == null || fresh || uses >= 64) { cpu = NewCpu(arms[0], bus); uses = 0; }
@@ -886,9 +996,15 @@ internal static class X86LinkCli
                 w.WriteLine($"#prog {name}: instr {pins}, x64 entries {D(0)}, leaves {D(1)}, interpreter steps from blocks {D(2)}, entries published {D(6)}, steps resumed in the block {D(7)}, re-dispatched {D(8)}, 'fetch page or address' stops {D(10)}"
                     + (Environment.GetEnvironmentVariable("X86_X64COUNT") == "1" ? $", native instructions {D(9)} = {(pins == 0 ? 0 : 100.0 * D(9) / pins):F1}% of all" : ""));
                 if (D(0) == 0) never.Add(name);
+                if (Array.IndexOf(TabNames, name) >= 0)
+                {   // W3 fix pass: these programs test the seam only when a step was re-dispatched to another block
+                    w.WriteLine($"#prog {name}: steps re-dispatched to ANOTHER block {D(13)}");
+                    if (s1[14] != 0 && D(13) == 0) noTab.Add(name);
+                }
             }
         }
         if (never.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: NO native block ran in program(s) {string.Join(", ", never)}: those lines compare the interpreter with itself");
+        if (noTab.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: X86_X64LINK has step and run, and NO step was re-dispatched to another block in program(s) {string.Join(", ", noTab)}: the table resume after a step is not tested");
         var st = arms[0] == "x64" ? I386.LinkStats() : new long[8];
         w.WriteLine($"#stat arm {arms[0]} gen {LinkGen} instr {total} programs not ended by main's HLT {notDone}; x64 entries {st[0]} leaves {st[1]} steps {st[2]} helpers {st[3]} published {st[6]}");
         return 0;

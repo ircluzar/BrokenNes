@@ -857,9 +857,19 @@ public sealed unsafe partial class I386
         // W3 join: the sync on S4's two leave paths (default on = safe), and counters of the two resume-after-step paths (S4, S3 after S4 declined)
         internal static readonly bool W3LeaveSync = Environment.GetEnvironmentVariable("X86_X64W3LEAVESYNC") != "0";
         internal static readonly long[] W3N = new long[2];
-        /// <summary>X86_X64W3MUT=1 (TEST ONLY): PLANTED DEFECT of the join: no record sync after S4's resume after a step.</summary>
-        internal static readonly bool W3Mut1 = W3MutSay();
-        private static bool W3MutSay() { if (Environment.GetEnvironmentVariable("X86_X64W3MUT") != "1") return false; Console.Error.WriteLine("*** x86 x64 backend: X86_X64W3MUT=1: a PLANTED DEFECT is active in the W3 join seam (test only): results are WRONG by design ***"); return true; }
+        /// <summary>X86_X64W3MUT=n (TEST ONLY): one PLANTED DEFECT of the join's seam S3 x S4. 1: no S3 record sync after S4's resume after a step.
+        /// W3 fix pass (the review's defects, numbered as its X86_X64REVW3MUT): 3 no S3 record sync after a helper while S4's step resume is on,
+        /// 5 as 1 but only when S4 resumed through the TABLE (in another block), 6 as 1 but only when it resumed in the SAME block. Another value: refused loudly, nothing changes.</summary>
+        internal static readonly int W3Mut = W3MutSay();
+        private static int W3MutSay()
+        {
+            string? s = Environment.GetEnvironmentVariable("X86_X64W3MUT");
+            if (string.IsNullOrEmpty(s) || s == "0") return 0;
+            if (s is not ("1" or "3" or "5" or "6")) { Console.Error.WriteLine($"x86 x64 backend: X86_X64W3MUT=\"{s}\" is NOT a planted defect of the W3 join (known: 1 3 5 6): NOTHING is changed in this process"); return 0; }
+            Console.Error.WriteLine($"*** x86 x64 backend: X86_X64W3MUT={s}: a PLANTED DEFECT is active in the W3 join seam (test only): results are WRONG by design ***"); return int.Parse(s);
+        }
+        /// <summary>(X86_X64W3MUT only) the sync after S4's resume after a step is left out: <paramref name="fall0"/> = LinkN[LnStepFall] before LinkAfterStep (it moves when the resume was in the same block).</summary>
+        private static bool W3MutSkip(long fall0) => W3Mut == 1 || W3Mut == 5 && LinkN[LnStepFall] == fall0 || W3Mut == 6 && LinkN[LnStepFall] != fall0;
 
         /// <summary>
         /// The dispatcher: the entry prologue (what the IL block's prologue checks: the specialised segments still hold), the X-record,
@@ -930,8 +940,11 @@ public sealed unsafe partial class I386
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
                         int r = HardDevMut != 0 ? HardDevStep(cpu, ipd + (uint)rec.Arg0, cyc, st) /* W3-S6 */ : cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
-                        // W3 join (S3 x S4): both lanes go on natively after an interpreter step. S4's first (it also finds another block; when it says no it changed nothing), then S3's.
-                        if (LinkCfg.Step && r == OK && LinkAfterStep(cpu, h, ref bi, k, ref ipd, ref at)) { if ((LiveSegOn || ReachRec) && !W3Mut1) ReachSync(cpu, h); W3N[0]++; continue; }   // W3-S4-link: X86_X64LINK=step; W3 join: + S3's record sync on S4's resume path
+                        // W3 join (S3 x S4): both lanes go on natively after an interpreter step. S4's first (it also finds another block), then S3's. When S4 says no, the
+                        // X-record, bi, ipd and at are as before; on two of its "no" exits it has already set cpu._c16 = false and cpu._spm = cpu.SpMask (what Step1 does at its
+                        // start): harmless, S3's ReachResume (JStill) and the interpreter's Step1 set both again before they are read (review REV-W3, section 1).
+                        long w3f = W3Mut != 0 ? LinkN[LnStepFall] : 0;   // (test only: X86_X64W3MUT 5 / 6)
+                        if (LinkCfg.Step && r == OK && LinkAfterStep(cpu, h, ref bi, k, ref ipd, ref at)) { if ((LiveSegOn || ReachRec) && !(W3Mut != 0 && W3MutSkip(w3f))) ReachSync(cpu, h); W3N[0]++; continue; }   // W3-S4-link: X86_X64LINK=step; W3 join: + S3's record sync on S4's resume path
                         if (r == OK && ReachResumeOn && ReachResume(cpu, bi, k, h, ipd, ref at)) { W3N[1]++; continue; }   // W3-S3 (X86_X64RESUME: on at instruction k + 1)
                         return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
                     }
@@ -952,7 +965,7 @@ public sealed unsafe partial class I386
                         }
                         *(long*)(h + XCycle) = RunsOn && bi.S1Rem != null ? cyc + st : cyc /* W3-S1 */; *(int*)(h + XSteps) = st;
                         *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
-                        if (LiveSegOn || ReachRec) ReachSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: a helper may have loaded a segment register)
+                        if ((LiveSegOn || ReachRec) && !(W3Mut == 3 && LinkCfg.Step)) ReachSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: a helper may have loaded a segment register); X86_X64W3MUT=3: test only
                         if (FlowChain != 0) FlowChainResume(cpu, h);   // lane Flow: the helper may have written code lines
                         at = (nint)rec.Arg0;
                         continue;

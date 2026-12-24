@@ -158,9 +158,13 @@ public sealed unsafe partial class I386
         }
         internal static readonly long[] ReachSites = new long[8];
 
+        private static int _reachSaid;
         partial void RegisterReach()
         {
             if (ReachOn) Register(DK_INTERP, EmitReachForm);
+            // W3 fix pass (review REV-W3, issue 4): one line when a switch of this lane (or lane L5's X86_X64LIVESEG) is on, as CHAIN and LINK have, so a timing run's log shows it without X86_X64COUNT. Nothing is printed with all of them off.
+            if ((LiveSegOn || ReachOn || ReachRec || ReachResumeOn || ReachMmxOn || ReachCondOn) && Interlocked.Exchange(ref _reachSaid, 1) == 0)
+                Console.Error.WriteLine($"x86 x64 backend: lane S3-reach: live segments (X86_X64LIVESEG) {(LiveSegOn ? "ON" : "off")}, X86_X64REACH={(ReachAll ? "1" : "-")}: forms {(ReachOn ? "ON" : "off")}, fwait/cli {(ReachFwaitOn ? "ON" : "off")}, sel {(ReachSelOn ? "ON" : "off")}, conds {(ReachCondOn ? "ON" : "off")}, mmx {(ReachMmxOn ? "ON" : "off")}, resume {(ReachResumeAny ? "ON (also at a jump's target)" : ReachResumeOn ? "ON" : "off")}");
         }
 
         // ---------------------------------------------------------------------------------------------------------------- decoder-only forms
