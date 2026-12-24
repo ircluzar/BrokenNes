@@ -857,6 +857,9 @@ public sealed unsafe partial class I386
         // W3 join: the sync on S4's two leave paths (default on = safe), and counters of the two resume-after-step paths (S4, S3 after S4 declined)
         internal static readonly bool W3LeaveSync = Environment.GetEnvironmentVariable("X86_X64W3LEAVESYNC") != "0";
         internal static readonly long[] W3N = new long[2];
+        /// <summary>X86_X64W3MUT=1 (TEST ONLY): PLANTED DEFECT of the join: no record sync after S4's resume after a step.</summary>
+        internal static readonly bool W3Mut1 = W3MutSay();
+        private static bool W3MutSay() { if (Environment.GetEnvironmentVariable("X86_X64W3MUT") != "1") return false; Console.Error.WriteLine("*** x86 x64 backend: X86_X64W3MUT=1: a PLANTED DEFECT is active in the W3 join seam (test only): results are WRONG by design ***"); return true; }
 
         /// <summary>
         /// The dispatcher: the entry prologue (what the IL block's prologue checks: the specialised segments still hold), the X-record,
@@ -928,7 +931,7 @@ public sealed unsafe partial class I386
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
                         int r = HardDevMut != 0 ? HardDevStep(cpu, ipd + (uint)rec.Arg0, cyc, st) /* W3-S6 */ : cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
                         // W3 join (S3 x S4): both lanes go on natively after an interpreter step. S4's first (it also finds another block; when it says no it changed nothing), then S3's.
-                        if (LinkCfg.Step && r == OK && LinkAfterStep(cpu, h, ref bi, k, ref ipd, ref at)) { if (LiveSegOn || ReachRec) ReachSync(cpu, h); W3N[0]++; continue; }   // W3-S4-link: X86_X64LINK=step; W3 join: + S3's record sync on S4's resume path
+                        if (LinkCfg.Step && r == OK && LinkAfterStep(cpu, h, ref bi, k, ref ipd, ref at)) { if ((LiveSegOn || ReachRec) && !W3Mut1) ReachSync(cpu, h); W3N[0]++; continue; }   // W3-S4-link: X86_X64LINK=step; W3 join: + S3's record sync on S4's resume path
                         if (r == OK && ReachResumeOn && ReachResume(cpu, bi, k, h, ipd, ref at)) { W3N[1]++; continue; }   // W3-S3 (X86_X64RESUME: on at instruction k + 1)
                         return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
                     }
