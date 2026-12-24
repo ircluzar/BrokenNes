@@ -360,6 +360,7 @@ public sealed unsafe partial class I386
             if (b2 == null) { LinkN[LnRunNoEntry]++; return false; }
             ulong stamp = LinkStamp(cpu);
             bool fresh = *(ulong*)(e + 8) == stamp;
+            if (GateCfg.Check && !afterStep) BackendX64()!.GateChkCompare(cpu, e, b2, fresh);   // GATE200 (X86_X64GATE=check: the native stub's answer for this entry against the test below)
             if (!fresh && !LinkCfg.MRunGen)
             {   // an older code-write generation (anyspec: or other segment values). regen: what JitTry tests before it runs a block
                 // (not marked as failing its prologue, its bytes still the ones it was compiled from); then, after the segment test
@@ -421,6 +422,7 @@ public sealed unsafe partial class I386
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool LinkLeave(I386 cpu, byte* h, ref BlockInfo? bi, ref uint ipd, uint nextIp, ref nint at)
         {
+            if (GateCfg.Check) GateChkTake();   // GATE200 (X86_X64GATE=check: the answer the native stub noted for this leave, if any)
             if (*(int*)(h + XSteps) <= 0 && !LinkCfg.MRunBud) { LinkN[LnRunBud]++; return false; }   // (Exec1's loop ends)
             if (*(nint*)(h + XChain) == 0) { LinkN[LnRunOff]++; return false; }                              // (the run's CS limit is under 4 GB, or no table yet)
             var lc = LinkOf(cpu);

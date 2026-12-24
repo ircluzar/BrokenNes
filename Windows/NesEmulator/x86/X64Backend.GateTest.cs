@@ -28,6 +28,7 @@ public sealed unsafe partial class I386
     {
         internal int GateTestRun(long steps)
         {
+            if (GateCfg.Check) { Console.Error.WriteLine("x64 gate self-test: REFUSED: X86_X64GATE=check never chains; the test needs X86_X64GATE=1"); return 90; }
             if (!GateCfg.On) { Console.Error.WriteLine("x64 gate self-test: REFUSED: it needs X86_X64GATE=1 (with X86_X64CHAIN and X86_X64LIVESEG=1)"); return 90; }
             var rt = _rt; if (rt == null) { Console.Error.WriteLine("x64 gate self-test: no native runtime"); return 90; }
             var cpu = new I386(CpuModel.PentiumII, 0x100000, new MtBus());
@@ -114,7 +115,7 @@ public sealed unsafe partial class I386
                     if (kind == 5) { id = GateCap + rng.Next(5000); ekey = pa | (pg ? 1UL << 32 : 0) | (ulong)id << 33; }
                     ulong egen = kind == 4 ? gen - 1 - (ulong)rng.Next(3) : gen;
                     nint keepRec = *(nint*)(h + XSeg);
-                    if (kind == 7) { if (GateCfg.Mut == "norec") { norec++; continue; } *(nint*)(h + XSeg) = 0; }
+                    if (kind == 7) { norec++; *(nint*)(h + XSeg) = 0; }   // (under GATEMUT=norec the gate reads through address 0: the process dies there, which is the catch)
                     *(ulong*)ent = ekey; *(ulong*)(ent + 8) = egen; *want = wkey;
                     bool holds = cpu._spm == sp.Spm;
                     for (int s = 0; s < 6 && holds; s++) if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) holds = false;
@@ -130,7 +131,7 @@ public sealed unsafe partial class I386
             }
             bool pass = bad0 == 0 && clob == 0 && cmp > 0 && yes > 0 && yes < cmp;
             Console.Error.WriteLine(GateSummary());
-            Console.Error.WriteLine($"x64 gate self-test: {steps} steps, {real} real segment changes; stub compares {cmp} ({yes} 'chain'); by case: plain {kinds[0]}, no specialisation {kinds[1]}, another address {kinds[2]}, other paging bit {kinds[3]}, older generation {kinds[4]}, id over the cap {kinds[5]}, id-only miss {kinds[6]}, no record {kinds[7]} (skipped under GATEMUT=norec: {norec}); differences {bad0}, T0 / T1 changed {clob}; GATEMUT=\"{GateCfg.Mut}\": {(pass ? "PASS" : "FAIL")}");
+            Console.Error.WriteLine($"x64 gate self-test: {steps} steps, {real} real segment changes; stub compares {cmp} ({yes} 'chain'); by case: plain {kinds[0]}, no specialisation {kinds[1]}, another address {kinds[2]}, other paging bit {kinds[3]}, older generation {kinds[4]}, id over the cap {kinds[5]}, id-only miss {kinds[6]}, no record {kinds[7]}; differences {bad0}, T0 / T1 changed {clob}; GATEMUT=\"{GateCfg.Mut}\": {(pass ? "PASS" : "FAIL")}");
             Console.Out.WriteLine($"x64 gate self-test: {(pass ? "PASS" : "FAIL")} (compares {cmp}, differences {bad0}, clobbers {clob})");
             return pass ? 0 : 3;
         }
