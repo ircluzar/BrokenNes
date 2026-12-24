@@ -35,7 +35,9 @@ namespace BrokenNes.Workshop.X86;
 internal static partial class X86ArmFuzzCli
 {
     private static readonly bool ChainOn = Environment.GetEnvironmentVariable("X86_ARMFUZZ_CHAIN") == "1" && ChainSay();
-    private const uint ChainCnt = Cnt + 0xE0, ChainAcc = Data + 0x80, ChainSlotA = Table + 0x7C0, ChainSlotB = Table + 0x7C4, ChainSlotBack = Table + 0x7C8;
+    // (The loop counters are in the data page, above 64 KB: with the expand-down segments an access below 64 KB is an interpreter step,
+    // after which the block's Jcc has no flag knowledge and is interpreted too: no chain. Measured: seeds 2 and 18 of the first version.)
+    private const uint ChainCnt = Data + 0xA0, ChainAcc = Data + 0x80, ChainSlotA = Table + 0x7C0, ChainSlotB = Table + 0x7C4, ChainSlotBack = Table + 0x7C8;
     private static uint ChainBase(Prog p) => Far + (p.Xd ? 0x20000u : 0x10000u);
     private static int ChainHash(uint pa) => (int)((pa ^ (pa >> 14)) & 0x3FFF);   // (= X64Backend.FlowHash, private to the core: the routine K needs two addresses with one slot)
     private static bool ChainSay()
