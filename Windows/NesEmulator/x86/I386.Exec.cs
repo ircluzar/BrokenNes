@@ -95,6 +95,7 @@ public sealed partial class I386
                     if (rc == JIT_END) return END;
                     if (JitStats) JitCountInterp(paddr);
                 }
+                if (jit && TierEnv) { int tr = TierRun(paddr); if (tr >= 0) return tr; }   // COLD200 hook (I386.Tier.cs, X86_TIER=1; off: nothing)
                 b1 = U8(paddr);
                 _ifPaddr = paddr + 1;
                 NextIp++;
