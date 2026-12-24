@@ -4,6 +4,7 @@
 // NOTHING CHANGES WHAT A SEED MEANS UNLESS X86_ARMFUZZ_REACH IS SET: no random number is drawn here otherwise.
 //   X86_ARMFUZZ_REACH=1       the templates take X86_ARMFUZZ_REACHPCT percent (default 25) of a function's items
 //   X86_ARMFUZZ_REACHONLY=n   only template n
+//   X86_ARMFUZZ_REACH=v1      the lane's programs as its report ran them (see the T1-tests note above ReachItem)
 // The switches are read by the parent and by its children alike (environment), so both arms run the same programs.
 //
 // TEMPLATES: 0 FWAIT; 1 PUSHFD, CLI, an item, POPFD; 2 MOV r32 / r16, Sreg; 3 MOV m16, Sreg; 4 PUSH Sreg (all six, with and without
@@ -26,6 +27,16 @@ internal static partial class X86ArmFuzzCli
         Console.Error.WriteLine($"x86armfuzz: X86_ARMFUZZ_REACH: lane S3-reach's directed templates are ON (pct {Environment.GetEnvironmentVariable("X86_ARMFUZZ_REACHPCT") ?? "25"}, only {Environment.GetEnvironmentVariable("X86_ARMFUZZ_REACHONLY") ?? "-"}): the seeds are NOT the stock generator's programs");
         return true;
     }
+
+    // T1-tests (the standard test net): with these templates only 91 of 300 programs reached main's HLT (review of S3, issue 4). Three causes, fixed
+    // here unless X86_ARMFUZZ_REACH=v1 (the lane's own programs, seed for seed, to replay a seed its report names):
+    //  - template 6, 16-bit: the stack was left 4 bytes off ("sub esp, 2" where "add esp, 2" is due), so the function's RET went to the pushed
+    //    register's value: 1 program in 9 ran wild (#PF at EIP 0, #UD inside the GDT, ...);
+    //  - template 9: 66h + BSWAP is #UD on this CPU: it ended the program the first time it ran (1 program in 6);
+    //  - templates 14 and 15 end the program by design (#NM, ring-3 #GP): they did so in whichever round came first.
+    // Now 6 is balanced, and the faulting forms run in the LAST ROUND of main's loop in 3 uses of 4 (the stock generator's Probe does the
+    // same), so the rest of the program has run, compiled, by then; 1 use in 4 keeps the old shape (a fault in the first round).
+    private static readonly bool ReachV1 = Environment.GetEnvironmentVariable("X86_ARMFUZZ_REACH") == "v1";
 
     private static bool ReachItem(Gen g, Prog p)
     {
@@ -80,7 +91,7 @@ internal static partial class X86ArmFuzzCli
                 if (o16) g.Db(0x66);
                 int d = g.Rnd(3) * 4;
                 if (g.One(2)) g.Db(0x8F, 0x44, 0x24, d); else if (g.One(2)) g.Db(0x8F, 0x04, 0x24); else g.Db(0x8F, 0x84, 0x24).D32((uint)d);
-                if (o16) g.Db(0x83, 0xEC, 2);                               // (the 16-bit pop took 2 bytes: sub esp, 2)
+                if (o16) g.Db(0x83, ReachV1 ? 0xEC : 0xC4, 2);              // (the 16-bit pop took 2 bytes: add esp, 2; "v1": the lane's sub esp, 2, which leaves the stack 4 bytes off)
                 for (int i = 0; i < 3; i++) g.Db(0x58 | g.DReg());
                 return true;
             }
@@ -107,7 +118,14 @@ internal static partial class X86ArmFuzzCli
                 else { var m = g.One(2) ? g.PickMem() : null; g.Ins(size, m, 4 + kk, kk == 0 ? g.AnyReg() : g.DReg(), 0x0F, 0xBA); g.Db(g.Rnd(256)); }
                 return true;
             }
-            case 9: if (g.One(4)) g.Db(0x66); g.Db(0x0F, 0xC8 | g.DReg()); return true;
+            case 9:
+            {
+                if (!g.One(4)) { g.Db(0x0F, 0xC8 | g.DReg()); return true; }
+                int q9 = ReachV1 || g.One(4) ? -1 : LastRoundOpen(g);       // (66h + BSWAP: #UD here, its stub halts)
+                g.Db(0x66, 0x0F, 0xC8 | g.DReg());
+                if (q9 >= 0) LastRoundClose(g, q9);
+                return true;
+            }
             case 10:
             {
                 if (g.RegOnly) return false;
@@ -132,15 +150,18 @@ internal static partial class X86ArmFuzzCli
             }
             case 14:
             {   // CR0.TS (and MP) on, then FWAIT or an MMX instruction: #NM, whose stub halts (the program ends here)
+                int q14 = ReachV1 || g.One(4) ? -1 : LastRoundOpen(g);
                 g.Db(0x0F, 0x20, 0xC0, 0x0C, g.One(4) ? 0x08 : 0x0A, 0x0F, 0x22, 0xC0);   // mov eax, cr0; or al, TS (| MP); mov cr0, eax
                 if (g.One(2)) g.Db(0x9B); else g.Db(0x0F, g.One(2) ? 0x6E : 0xEF, 0xC0 | g.Rnd(8) << 3 | g.Rnd(8));
                 g.Db(0x90, 0xF4);
+                if (q14 >= 0) LastRoundClose(g, q14);
                 return true;
             }
             case 15:
             {   // ring 3 and back through a fault: a TSS and ring-3 segments are made here (GDT entries 28 / 30 / 38), IRETD goes to
                 // ring 3 with IOPL 0 or 3, a loop of CLI / FWAIT / MOV r, Sreg / PUSH Sreg runs there, HLT faults (#GP: the stub halts)
                 bool iopl3 = g.One(2);
+                int q15 = ReachV1 || g.One(4) ? -1 : LastRoundOpen(g);
                 g.Db(0x81, 0xEC).D32(0x100).Db(0x89, 0xE3);                                   // sub esp, 100h; mov ebx, esp
                 g.Db(0x8D, 0x83).D32(0x100).Db(0x36, 0x89, 0x43, 0x04);                       // lea eax, [ebx + 100h]; mov ss:[ebx + 4], eax (ESP0)
                 g.Db(0x36, 0xC7, 0x43, 0x08).D32(0x10);                                       // mov dword ss:[ebx + 8], 10h (SS0)
@@ -168,6 +189,7 @@ internal static partial class X86ArmFuzzCli
                 if (iopl3) g.Db(0xFA);                                                        // cli (allowed with IOPL 3)
                 g.Db(0x49, 0x75, (int)(top - (g.Here + 3)) & 0xff);                           // dec ecx; jnz top
                 g.Db(0xFA, 0x42, 0xF4, 0xEB, 0xFD);                                           // cli (IOPL 0: #GP); inc edx; hlt (#GP); jmp to it
+                if (q15 >= 0) LastRoundClose(g, q15);
                 return true;
             }
             case 16:

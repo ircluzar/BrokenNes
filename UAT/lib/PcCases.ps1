@@ -22,6 +22,7 @@
     - the code arena never filled under policy il (the run's "ARENA FULL ... MIXES the two compilers" line).
   The share itself is shown in the row (it moves with every emitter change, so it is not a golden value); the floor is.
 
+  "tool": [...]  (T1-tests) the case runs that tool of the exe, not --x86boot: expect = exitCode and verdict; "timeoutSeconds": N its own limit.
   "padTo": N  (the directed 16-bit floppy, UAT/pc16): `rom` is a trimmed image; the run gets a copy padded with zeros to N bytes.
   Root {uat} is the UAT folder of this checkout.
 
@@ -71,13 +72,22 @@ function Invoke-PcRunCase {
         $a = @('--x86boot')
         foreach ($x in @(Get-Prop $Case 'args' @())) { $a += (Resolve-PcText ([string]$x) $Roots $RomPath) }
         $a += @('--frames', "$([int](Get-Prop $Case 'frames' 300))", '--framelog', $fl, '--savestate', $st)
+        # T1-tests: "tool": [...] = the case runs another tool of the exe (--x86net, --x86link) in place of --x86boot; it is judged on its exit
+        # code and on its verdict line ("x86net: VERDICT PASS ...", "x86link: ARMS interp vs x64: IDENTICAL ...")
+        $tool = @(Get-Prop $Case 'tool' @())
+        if ($tool.Count -gt 0) { $a = @(); foreach ($x in $tool) { $a += (Resolve-PcText ([string]$x) $Roots $RomPath) } }
         # a clean X86_* environment: a switch left in the shell must not change what a golden means
         foreach ($k in @([Environment]::GetEnvironmentVariables().Keys | Where-Object { $_ -like 'X86_*' })) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $null) }
         $set = @{ 'X86_NONIC' = '1'; 'X86_BACKENDSTAT' = '1' }
         $envs = Get-Prop $Case 'env' $null
         if ($envs) { foreach ($p in $envs.PSObject.Properties) { $set[$p.Name] = [string]$p.Value } }
         foreach ($k in $set.Keys) { if (-not $saved.ContainsKey($k)) { $saved[$k] = $null }; [Environment]::SetEnvironmentVariable($k, $set[$k]) }
-        $r = Invoke-Workshop -Arguments $a -TimeoutMs ($TimeoutSeconds * 1000)
+        $r = Invoke-Workshop -Arguments $a -TimeoutMs (([int](Get-Prop $Case 'timeoutSeconds' $TimeoutSeconds)) * 1000)
+        if ($tool.Count -gt 0) {
+            $verdict = '(none)'
+            foreach ($ln in ([string]$r.StdOut -split "`n")) { if ($ln.Trim() -match '^x86\w+: (VERDICT \w+|ARMS [^:]*: \w+)') { $verdict = $Matches[1] } }
+            return [pscustomobject]@{ Raw = $r; Observed = [pscustomobject]@{ exitCode = $r.ExitCode; verdict = $verdict }; Display = "exit=$($r.ExitCode) $verdict" }
+        }
 
         $frames = 0; $last = ''; $pic = ''
         if (Test-Path -LiteralPath $fl) {

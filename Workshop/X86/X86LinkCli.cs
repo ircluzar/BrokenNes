@@ -25,7 +25,7 @@ namespace BrokenNes.Workshop.X86;
 
 internal static class X86LinkCli
 {
-    private const int LinkGen = 6;
+    private const int LinkGen = 7;   // NET200: 6 (the join x64-w3) + cslim, cslimhot; the 35 older programs and their seeds are unchanged
     private const int MemSize = 0x400000;
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x7000, Cnt = 0x7100, Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000,
         Code = 0x100000, FarA = 0x140000, FarB = 0x141000, FarC = 0x142000, FarD = 0x143000, Data = 0x200000, Slot = 0x201000, Lin = 0x300000;
@@ -203,7 +203,8 @@ internal static class X86LinkCli
         "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16", "pgmix",
         "rv-collide", "rv-ss16", "rv-intn", "rv-pfmid", "rv-lds", "rv-cslim", "rv-ring3", "rv-invself", "rv-cr3self", "rv-cslim2",   // REV-S4 (the review's programs, taken in the fix pass)
         "ssflip",
-        "tab-cs", "tab-ring", "tab-seg", "tab-fp" };   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "tab-cs", "tab-ring", "tab-seg", "tab-fp",
+        "cslim", "cslimhot" };   // NET200: lane B1-dos's two programs (from x64-T1-tests, LinkGen 4 there), at the END so that the 35 programs of LinkGen 6 keep their line order   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -934,6 +935,47 @@ internal static class X86LinkCli
                 x.MovMemImm(Back, x.At + 10 + 5);
                 x.Jmp(it);
                 x.B(0x01, 0x05).D(Acc);                                                    // add [Acc], eax
+                break;
+            }
+            case "cslim": case "cslimhot":
+            {   // W3B-B1-dos. The loop and its far function run under CS 08 (flat, 4 GB) and under CS 38 (base cb, a byte-granular
+                // limit) in turn: the same physical code, compiled, published and chained under the flat segment first. The limit
+                // is drawn from the seed: inside the function's first instruction, before its RET, before the function, exactly at
+                // the end of the function's page, or pages beyond. Where the limit cuts the function the interpreter raises #GP
+                // (handler 13: add 10000h to [Acc], restore ESP, go on in main); a chain or link taken without the limit test runs
+                // the function through. Edge kinds: CALL rel + RET (a computed chain back) or JMP rel there and back (static chains).
+                // cslimhot: the limited segment runs the loop FIRST in every round (its blocks are compiled under the limit).
+                const uint Hnd = 0x7400, SaveEsp = Data + 0x30, Resume = Data + 0x34;
+                bool jmp = rng.Next(2) == 0, same = rng.Next(4) == 0;
+                uint cb = Code + (rng.Next(2) == 0 ? 0u : 0x10u * (uint)rng.Next(0x100));
+                uint lp = Code + 0x4000 + (uint)rng.Next(0x700);
+                uint f = same ? (lp & ~0xfffu) + 0xC00 + (uint)rng.Next(0x300) : FarA + off;
+                uint fI = f - cb;
+                uint pageEnd = (f | 0xfff) - cb;
+                uint lim = rng.Next(7) switch { 0 => fI + 3, 1 => fI + 9, 2 => fI - 1, 3 => pageEnd, 4 => pageEnd + 0x2000, 5 => pageEnd - 1, _ => pageEnd + 1 };
+                byte[] d = { (byte)lim, (byte)(lim >> 8), (byte)cb, (byte)(cb >> 8), (byte)(cb >> 16), 0x9B, (byte)(0x40 | lim >> 16 & 15), (byte)(cb >> 24) };
+                Array.Copy(d, 0, m, Gdt + 0x38, 8);
+                P32(m, Sys, 0x3f | Gdt << 16);                                             // (the GDT limit covers selector 38)
+                var hd = new Asm(m, Hnd);
+                hd.AddMemImm(Acc, 0x10000).B(0x8B, 0x25).D(SaveEsp).B(0x68).D(0x202).B(0x9D).B(0x6A, 0x08).B(0xFF, 0x35).D(Resume).B(0xCB);
+                P32(m, Idt + 13 * 8, (Hnd & 0xffff) | 0x08 << 16); P32(m, Idt + 13 * 8 + 4, 0x8E00 | Hnd & 0xffff0000);
+                var l = new Asm(m, lp);
+                l.MovMemImm(Inner, (uint)inner);
+                l.B(0xEB, 0x00);
+                uint it = l.At;
+                var t = new Asm(m, f);
+                t.AddMemImm(Acc, 1);
+                if (jmp) { l.Jmp(f); t.Jmp(l.At); } else { l.Call(f); t.B(0xC3); }
+                l.B(0x40);                                                                 // inc eax
+                l.DecMem(Inner); l.Jnz(it);
+                l.B(0xCB);                                                                 // retf
+                x.B(0x89, 0x25).D(SaveEsp);                                                // mov [SaveEsp], esp
+                for (int ph = 0; ph < 2; ph++)
+                {
+                    bool limited = (ph == 1) != (name == "cslimhot");
+                    x.MovMemImm(Resume, x.At + 10 + 7);
+                    if (limited) x.B(0x9A).D(lp - cb).B(0x38, 0x00); else x.B(0x9A).D(lp).B(0x08, 0x00);
+                }
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);
