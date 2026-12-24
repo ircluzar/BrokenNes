@@ -16,5 +16,7 @@ if [ "$1" != "none" ]; then
 fi
 echo "join $(git rev-parse --short HEAD) = t1join-base + $1 ($(git rev-parse --short $1 2>/dev/null))"
 cd $T; python mkov.py 9a759143 $J ovj | tail -1
+# (the push never deletes: without this the overlay of the PREVIOUS join stays on the PC and is built in)
+timeout 100 python fl.py ps ZIRCON "Remove-Item -Recurse -Force C:\\brokennes\\x86\\x64s\\T1\\ovj -EA 0; Test-Path C:\\brokennes\\x86\\x64s\\T1\\ovj" | tail -1
 python fl.py push ZIRCON $T/ovj C:/brokennes/x86/x64s/T1/ | tail -1
 python fl.py job ZIRCON t1j$2 "C:\\brokennes\\kit\\pwsh\\pwsh.exe -NoProfile -File C:\\brokennes\\x86\\x64s\\T1\\build.ps1 -Name $2 -Seed C:\\brokennes\\x86\\x64s\\S6\\src -Ov ovj" 1800
