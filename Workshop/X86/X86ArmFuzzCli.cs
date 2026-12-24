@@ -924,7 +924,10 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         Parallel.ForEach(shards, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, par) }, sh =>
         {
             // (a child that stops at the time cap of a program exits with rc 67 after naming the seed: the rest of the shard runs in a new child)
-            int f = sh.f, n = sh.n, part = 0;
+            int f = sh.f, n = sh.n, part = 0, stops = 0;
+            // NET200: at most ShardStops programs of a shard may end at the time cap or by the parent's kill; then the shard is given up and FAILS (its
+            // other programs are missing). Without this a planted error that hangs every program costs cap + 20 s a program: hours, and no verdict.
+            const int ShardStops = 3;
             while (n > 0)
             {
                 string file = Path.Combine(c.Dir, $"{tag}_{arm}_{sh.f}_{part++}.txt");
@@ -961,11 +964,13 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                             else res.Err += $"[{arm} shard {sh.f}: the child wrote every line and then hung: killed by the parent] ";
                         }
                         if (capped >= f + n - 1) break;
+                        if (++stops >= ShardStops) { res.Err += $"[{arm} shard {sh.f}: GIVEN UP after {stops} programs that hit the time cap or were killed by the parent (last: {capped}); {f + n - (capped + 1)} programs of the shard were not run] "; break; }
                         n = f + n - (capped + 1); f = capped + 1; continue;
                     }
                     if (r.Rc != 0 && !(r.Rc == RcCapped && capped >= f)) res.Err += $"[{arm} shard {sh.f}: rc {r.Rc}: {string.Join(" | ", r.Out.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).TakeLast(4))}] ";
                 }
                 if (r.Rc != RcCapped || capped < f) break;
+                if (++stops >= ShardStops && capped < f + n - 1) { lock (res) res.Err += $"[{arm} shard {sh.f}: GIVEN UP after {stops} programs that hit the time cap or were killed by the parent (last: {capped}); {f + n - (capped + 1)} programs of the shard were not run] "; break; }
                 n = f + n - (capped + 1); f = capped + 1;
             }
         });
