@@ -33,3 +33,13 @@ public sealed partial class I386
         public SuperInfo Take(int[] at) => this;
     }
 }
+
+// Join W4: lane S6-hard's merging allocator (X86_X64FULL=flush) lives in X64Backend.Hard.cs, which this stand-alone build does not compile.
+// The runtime file names three of its members; here they are off (the exact-size stacks, as with X86_X64FULL unset). The merging allocator
+// is tested in the real-build mode ("- <dll>") and by lane S6-hard's own tests.
+internal sealed unsafe partial class X64Arena
+{
+    internal const bool Fit = false;
+    private static bool FitTake(int n, out int off) { off = -1; return false; }
+    private static void FitGive(int off, int n) { }
+}
