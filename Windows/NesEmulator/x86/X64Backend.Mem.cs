@@ -85,6 +85,8 @@ public sealed unsafe partial class I386
         private static nint PtePtr(I386 cpu) => _ptePins.GetValue(cpu, c => new PtePin { H = GCHandle.Alloc(c._tlbPpte, GCHandleType.Pinned) }).H.AddrOfPinnedObject();
         /// <summary>Compile-time count of native store operands that carry the dirty-bit test.</summary>
         internal static long PteDirtySites;
+        /// <summary>X86_X64COUNT only (lane C1-core): how many times native code RAN the dirty-bit test (native memory: blocks increment it).</summary>
+        internal static readonly long* PteDirtyRun = (long*)NativeMemory.AllocZeroed(sizeof(long));
 
         // ---- live segments (X86_X64LIVESEG=1, default off): a segment that is NOT specialised in the region (the region has no
         // specialisation at all after its check failed once, or the segment was not usable when the region was built) is tested at
@@ -149,7 +151,7 @@ public sealed unsafe partial class I386
             for (int i = 0; i < (int)MemNo.Count; i++) { long v = Interlocked.Read(ref MemSites[i]); if (v != 0) { sb.Append($" {(MemNo)i}={v}"); any = true; } }
             if (!any) sb.Append(" none");
             sb.Append($" (ModRM operands {Interlocked.Read(ref MemModrmNo)} of them)");
-            sb.Append($"; PTE dirty-bit test (X86_X64PTED): {(PteDirtyOn ? "on" : "OFF")}, {Interlocked.Read(ref PteDirtySites)} store sites");
+            sb.Append($"; PTE dirty-bit test (X86_X64PTED): {(PteDirtyOn ? "on" : "OFF")}, {Interlocked.Read(ref PteDirtySites)} store sites{(CountOn ? $", the test ran {*PteDirtyRun} times" : "")}");
             sb.Append($"; native operands by shape (read/write): flat {Interlocked.Read(ref MemShapes[0])}/{Interlocked.Read(ref MemShapes[5])}, hi-tags {Interlocked.Read(ref MemShapes[1])}/{Interlocked.Read(ref MemShapes[6])}, limit-test {Interlocked.Read(ref MemShapes[2])}/{Interlocked.Read(ref MemShapes[7])}, paging-off {Interlocked.Read(ref MemShapes[3])}/{Interlocked.Read(ref MemShapes[8])}, live-segment {Interlocked.Read(ref MemShapes[4])}/{Interlocked.Read(ref MemShapes[9])}");
             if (LiveSegOn) sb.Append($"; X86_X64LIVESEG: record syncs {SegSyncs} (recomputed {SegSyncFills}){(SegSyncs == 0 ? " - THE DISPATCHER DOES NOT SYNC: every live operand restarts in the interpreter" : "")}");
             return sb.ToString();
@@ -293,6 +295,7 @@ public sealed unsafe partial class I386
                     {   // the PTE's dirty bit is still set (the interpreter sets it on every write translation): else the interpreter.
                         // T2 = the slot; the PTE is inside RAM (TlbRefill reads it through PRead32Safe)
                         Interlocked.Increment(ref PteDirtySites);
+                        if (CountOn) { A.MovRI64(T1, (long)PteDirtyRun); A.IncM(8, new X64M(T1)); }   // (lane C1-core: T1 is loaded again below; the host flags are the test's own)
                         A.MovRI(8, T1, PtePtr(Cpu));
                         A.MovRM(4, T1, new X64M(T1, T2, 4));                                            // _tlbPpte[slot] (zero-extended)
                         A.TestMI(1, new X64M(X64Map.Mem, T1, 1), 0x40);

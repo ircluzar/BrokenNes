@@ -154,6 +154,9 @@ internal enum X64Why : byte
 
 public sealed unsafe partial class I386
 {
+    /// <summary>Tests only (lane C1-core, --x86armfuzz chain routine K): the chain table's slot of a physical address, from the REAL hash (lane Flow's FlowHash), so that a test never keeps a copy of it.</summary>
+    public static int X64ChainSlot(uint pa) => X64Backend.FlowHash(pa);
+
     /// <summary>Offset of XTlbR in the pinned block (X64Layout.Hot needs it outside the backend class).</summary>
     internal const int X64XTlbR = 136;
 
@@ -222,7 +225,7 @@ public sealed unsafe partial class I386
         /// <summary>X86_X64COUNT: [kind + 256 when the instruction has a ModRM memory operand] natively completed instructions (native memory: blocks increment it).</summary>
         internal static readonly long* NativeDone = (long*)NativeMemory.AllocZeroed(512 * sizeof(long));
 
-        /// <summary>The per-form lines of a run's report (appended to X64Rt.Summary by I386.BackendSummary through X64Rt.Extra).</summary>
+        /// <summary>The per-form lines of a run's report (X64Rt.AddSummary("core", ...): printed with X64Rt.Summary by I386.BackendSummary).</summary>
         internal static string FormSummary()
         {
             var sb = new System.Text.StringBuilder();
@@ -312,10 +315,13 @@ public sealed unsafe partial class I386
             _rt = rt; _gated = rt != null && rt.Gated;
             RegisterAlu(); RegisterAlu2(); RegisterMem(); RegisterStr(); RegisterFlow(); RegisterFpu();
             RegisterReach();   // W3-S3
-            // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
-            // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
-            Func<string> core = FormSummary;
-            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary() + (CountOn ? Environment.NewLine + $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "") + Environment.NewLine + HardSummary() + Environment.NewLine + S1Summary();   // W3-S1 (+ S1Summary)   // W3-S6 (+ HardSummary)   // W3-S3 (ReachSummary: "" without X86_X64COUNT)
+            // The run report's lane lines: X64Rt's registry (lane C1-core; see X64Rt.AddSummary for why no order of lanes can loop). Join W4: the
+            // lines the W3 join had put behind X64Rt.Extra are registry sources now, in the same order (core, str, fpu, reach, the join's own
+            // line, hard, s1); a source that returns "" prints nothing. A new lane calls X64Rt.AddSummary("name", fn) from its own Register*.
+            X64Rt.AddSummary("core", FormSummary); X64Rt.AddSummary("str", StrSummary); X64Rt.AddSummary("fpu", FpuSummary);
+            X64Rt.AddSummary("reach", () => ReachSummary().TrimStart('\r', '\n'));   // W3-S3 ("" without X86_X64COUNT)
+            X64Rt.AddSummary("w3join", () => CountOn ? $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "");
+            X64Rt.AddSummary("hard", HardSummary); X64Rt.AddSummary("s1", S1Summary);   // W3-S6, W3-S1
             if (rt != null && HardFull == 2) rt.Arena.Fit = true;   // W3-S6
         }
 

@@ -21,7 +21,8 @@ param(
     [string] $Json,
     [string] $CasesDir,
     [int]    $TimeoutSeconds = 300,
-    [string] $WorkDir
+    [string] $WorkDir,
+    [switch] $NoX64Tools
 )
 $ErrorActionPreference = 'Stop'
 $UatRoot = $PSScriptRoot
@@ -108,13 +109,26 @@ foreach ($s in $missing) {
     $fail++
 }
 if ($rows.Count + 0 -lt $items.Count -and $missing.Count -eq 0) { Write-Host ("{0} case(s) missing from the results" -f ($items.Count - $rows.Count)) -ForegroundColor Red; $fail++ }
+# ---- the x64 backend's test tools must build and pass (UAT/x64-tools.ps1, lane C1-core: tools/x64rt had stopped building and no gate saw it).
+# A full run only (no -Filter, the stock cases). It is not a case: the totals below stay the suite's own; a failure fails the run.
+$toolsFail = $false; $toolsWord = 'NOT RUN'
+if (-not $Filter -and -not $PSBoundParameters.ContainsKey('CasesDir') -and -not $NoX64Tools) {
+    # (the build the suite ran: -Exe, else run-suite.ps1's own default; the tools run inside that same build)
+    $toolsExe = if ($Exe) { $Exe } else { Join-Path (Split-Path -Parent $UatRoot) 'Workshop\bin\Release\net10.0-windows\BrokenNes.Workshop.exe' }
+    $toolsRes = Join-Path $WorkDir 'x64tools.result.txt'
+    $ta = @('-NoProfile', '-File', (Join-Path $UatRoot 'x64-tools.ps1'), '-Out', (Join-Path $WorkDir 'x64tools'), '-Result', $toolsRes, '-Dll', (Join-Path (Split-Path -Parent $toolsExe) 'BrokenNes.Workshop.dll'))
+    & powershell @ta | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { $toolsFail = $true }
+    $toolsWord = if (Test-Path -LiteralPath $toolsRes) { ([string](Get-Content -LiteralPath $toolsRes -TotalCount 1)).Trim() } else { 'FAIL' }
+    if ($toolsWord -eq 'FAIL') { $toolsFail = $true }
+}
 $elapsed = ((Get-Date) - $started).TotalSeconds
 Write-Host ''
 Write-Host ('{0} pass  {1} fail  {2} skip  {3} info   ({4:0.0}s, {5} runners)' -f $pass, $fail, $skip, $info, $elapsed, $Jobs) -ForegroundColor $(if ($fail -gt 0) { 'Red' } else { 'Green' })
 if ($Json) {
     $d = Split-Path -Parent $Json; if ($d) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-    ([ordered]@{ durationSeconds = [Math]::Round($elapsed, 1); runners = $Jobs; filter = $Filter; totals = [ordered]@{ pass = $pass; fail = $fail; skip = $skip; info = $info }; exitCode = $(if ($fail -gt 0) { 1 } else { 0 }); cases = $rows } |
+    ([ordered]@{ durationSeconds = [Math]::Round($elapsed, 1); runners = $Jobs; filter = $Filter; totals = [ordered]@{ pass = $pass; fail = $fail; skip = $skip; info = $info }; exitCode = $(if ($fail -gt 0 -or $toolsFail) { 1 } else { 0 }); x64tools = $toolsWord; cases = $rows } |
         ConvertTo-Json -Depth 8) | Set-Content -LiteralPath $Json -Encoding UTF8
 }
 Write-Host "Shard logs: $WorkDir" -ForegroundColor DarkGray
-if ($fail -gt 0) { exit 1 } else { exit 0 }
+if ($fail -gt 0 -or $toolsFail) { exit 1 } else { exit 0 }
