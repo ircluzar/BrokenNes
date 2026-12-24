@@ -28,14 +28,19 @@ public sealed unsafe partial class I386
                 fls = { 0x93, 0x4093, 0x9b, 0x409b, 0x97, 0x4097, 0x91, 0x99, 0x9f, 0x82, 0, 0x4091, 0x13 };
             T Pick<T>(T[] a) => a[rng.Next(a.Length)];
             var specs = new List<SegSpec>();
-            void NewSpec()
-            {   // a specialisation of the values of now (so it holds until one of its segments changes), any mask
-                var sp = new SegSpec { Mask = rng.Next(4) == 0 ? rng.Next(1, 64) : 1 << rng.Next(6) | 1 << rng.Next(6), Spm = cpu._spm };
-                for (int s = 0; s < 6; s++) { sp.Base[s] = cpu.SegBase[s]; sp.Span[s] = cpu.JSegSpan(s); sp.Lo[s] = cpu.JSegLo(s); }
-                if (specs.Count < 40) specs.Add(sp); else specs[rng.Next(40)] = sp;
-            }
             cpu.Cr0 |= 1;
             for (int s = 0; s < 6; s++) { cpu.SegSel[s] = 0x167; cpu.SegBase[s] = 0; cpu.SegLimit[s] = 0xffffffffu; cpu.SegFlags[s] = 0x4093; }
+            // 40 fixed specialisations (ids 1..40: LinkSpecOk remembers ids under 63 only): one or two segments each, mostly with the
+            // usual values, some with one field of one segment away from them
+            for (int n = 0; n < 40; n++)
+            {
+                var sp = new SegSpec { Mask = 1 << rng.Next(6) | 1 << rng.Next(6), Spm = n % 9 == 8 ? 0xffffu : 0xffffffffu };
+                int odd = rng.Next(6), f = rng.Next(4); uint ks = cpu.SegSel[odd], kb = cpu.SegBase[odd], kl = cpu.SegLimit[odd], kf = cpu.SegFlags[odd];
+                if (n % 3 == 2) { if (f == 0) cpu.SegSel[odd] = Pick(sels); else if (f == 1) cpu.SegBase[odd] = Pick(bases); else if (f == 2) cpu.SegLimit[odd] = Pick(lims); else cpu.SegFlags[odd] = Pick(fls); }
+                for (int s = 0; s < 6; s++) { sp.Base[s] = cpu.SegBase[s]; sp.Span[s] = cpu.JSegSpan(s); sp.Lo[s] = cpu.JSegLo(s); }
+                cpu.SegSel[odd] = ks; cpu.SegBase[odd] = kb; cpu.SegLimit[odd] = kl; cpu.SegFlags[odd] = kf;
+                specs.Add(sp); FlowSpecId(sp);
+            }
             cpu.SegGen++; cpu._spm = cpu.SpMask = 0xffffffffu;
             long recBad = 0, memoBad = 0, recCmp = 0, memoCmp = 0, memoYes = 0, real = 0;
             byte* t = stackalloc byte[SrSize];
@@ -59,7 +64,7 @@ public sealed unsafe partial class I386
                 else if (what < 65) cpu.Cr0 ^= 1;                              // PE (the memo's mode key, not SegGen)
                 else if (what < 66) cpu._h.Flags ^= VM;                        // VM
                 else if (what < 67) { cpu._spm = cpu.SpMask = cpu._spm == 0xffffffffu ? 0xffffu : 0xffffffffu; }
-                else if (what < 70) NewSpec();
+                else if (what < 70) { }
                 else if (what < 73) cpu.SegGen++;                              // (a generation step without a change: a state load, a reload of TR)
                 if (ch) { cpu.SegGen++; real++; }
                 if (rng.Next(10) < 3) continue;                                // several changes between two syncs
