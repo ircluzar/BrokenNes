@@ -88,7 +88,7 @@ public sealed partial class I386
                 {
                     // a compiled block from here (I386.Jit.cs), else interpret this instruction
                     _seqArm = false;
-                    int rc = JitTry(paddr);
+                    int rc = CvOn ? CvTry(paddr) : JitTry(paddr);   // W3-S5 hook (I386.JitCover.cs)
                     if (JitStats && rc != JIT_DECLINE) Step1Jit++;
                     if (rc == OK) return OK;
                     if (rc == FAIL) return FAIL;

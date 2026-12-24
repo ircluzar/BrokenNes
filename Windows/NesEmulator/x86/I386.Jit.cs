@@ -47,6 +47,7 @@ public sealed partial class I386
         public bool Super, Want; public int Heat, Asked;   // X86_SUPERB (I386.Super.cs): a superblock; its ticks, asked for a superblock
         public uint[]? Waited;   // the addresses that were set to wait for it, when fewer of them made it into the code
         public AhRec? Ah;   // X86_AHEAD (I386.Ahead.cs): what a hot list keeps of it
+        public int CvRuns, CvRet, CvBack; public bool CvDone;   // W3-S5 (I386.JitCover.cs, X86_X64DEMOTE): runs from Exec1 being judged (-1: given back), what they retired (given back: when), times given back, judged
         public bool Native;   // compiled by the x64 backend (X86_BACKEND=x64, I386.Backend.cs): Fn enters native code through its dispatcher
         public uint SegKey = 0xffffffff;   // the JSegKey its last full segment check passed with (segment generation)   // its segment specialization no longer held at a run: compiled again without it
     }
@@ -163,6 +164,7 @@ public sealed partial class I386
                 {
                     if (SuperTier && code.Want) { SuperAsk(code, en.K); code = _jcd[ji]!; }   // (X86_JITSYNC: the superblock may be here already)
                     _jitCur = code;
+                    if (CvDemoteOn && !code.CvDone) return CvJudge(code, en.K);   // W3-S5 hook (I386.JitCover.cs)
                     if (PcMachine.TimeProbe) return JitRunTimed(code, en.K);
                     if (!JitRunSlow) return Flat ? JitFlatRun(code, en.K) : JRun(code, en.K);
                     return JitStats ? JitRunCounted(code, en.K) : JitRunCensus(code, en.K);
@@ -864,7 +866,7 @@ public sealed partial class I386
     /// them, and if they get hot they get a region of their own).</summary>
     private static readonly bool JitSeenOnly = Environment.GetEnvironmentVariable("X86_NOJITSEEN") == null;   // (default since 2026-11-20; X86_NOJITSEEN: the whole reachable region again)
     public long JitUnseenCut;
-    private bool JitSeen(uint pa, bool pg) { ref var e = ref _je[JitIndex(pa)]; return e.Used && e.Start == pa && e.C16 == _c16 && e.Pg == pg; }
+    private bool JitSeen(uint pa, bool pg) { if (CvSeenOn && CvSeen(pa)) return true;   /* W3-S5 hook (I386.JitCover.cs) */ ref var e = ref _je[JitIndex(pa)]; return e.Used && e.Start == pa && e.C16 == _c16 && e.Pg == pg; }
     private readonly List<(uint pa, DEntry e)> _jcFound = new();
     private readonly HashSet<uint> _jcSeen = new();
     private readonly Queue<uint> _jcTodo = new();
@@ -872,6 +874,8 @@ public sealed partial class I386
     private void JitCompile(ref JitEntry en)
     {
         uint start = en.Start;
+        if (CvOn) CvMark(start);   // W3-S5 hook (I386.JitCover.cs)
+        if (CvDemoteOn && CvVeto(ref en)) return;   // W3-S5 hook (I386.JitCover.cs): a region given back stays given back
         bool pg = (Cr0 & CR0_PG) != 0;
         ulong key = start | (_c16 ? 1UL << 32 : 0) | (pg ? 1UL << 33 : 0);
         if (JitFindVariant(key) is JitCode old)
@@ -1137,6 +1141,7 @@ public sealed partial class I386
     private void JitRegister(JitCode code)
     {
         if (FnPtr) JitSetFp(code);
+        if (CvOn) CvMarkAll(code.Addrs);   // W3-S5 hook (I386.JitCover.cs)
         if (JitHotPg > 0) { _jitPgCode ??= new bool[(MemSize >> 12) + 1]; if ((code.Start >> 12) < (uint)_jitPgCode.Length) _jitPgCode[code.Start >> 12] = true; }
         for (int k = 0; k < code.Addrs.Length; k++)
         {
