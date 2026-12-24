@@ -154,6 +154,7 @@ public sealed partial class Voodoo1 : IPciMmio
     public void TickFrame()
     {
         _lastFrame++;
+        if (FrameLogOn) FrameLogTick();   // QV200 (X86_VDOFRAMELOG, diagnostic, default off)
         _readsSinceRetrace = 0;
         _vblankCount = Math.Min(_vblankCount + 1, 250);
         if (_vblankSwapPending && _vblankCount >= _vblankSwap) SwapBuffers();
@@ -164,6 +165,7 @@ public sealed partial class Voodoo1 : IPciMmio
     private void SwapBuffers()
     {
         int buffers = _rgbOffs2 < 0 ? 2 : 3;
+        if (FrameLogOn) _flSwaps++;   // QV200
         _front = (_front + 1) % buffers;
         _back = (_front + 1) % buffers;
         Reg[0x258 / 4] = Reg[0x258 / 4] << 4 | (uint)Math.Min(_vblankCount, 15);

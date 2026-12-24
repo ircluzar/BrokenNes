@@ -86,13 +86,14 @@ public sealed partial class Voodoo1
         long head = _qHead;
         if (head - Volatile.Read(ref _qTail) >= QSize)
         {
-            long t0 = DiagSync ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            long t0 = DiagSync || FrameLogOn ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (WaitPark) ParkUntil(head - QSize + 1);   // W3B-B1-dos (X86_VDOWAIT=park)
             else
             {
                 var sw = new SpinWait();
                 while (head - Volatile.Read(ref _qTail) >= QSize && _wErr == null) sw.SpinOnce(-1);
             }
+            if (FrameLogOn) _flFull += System.Diagnostics.Stopwatch.GetTimestamp() - t0;   // QV200 (X86_VDOFRAMELOG)
             if (DiagSync) Count("queue full", 1, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             ThrowIfFailed();
         }
@@ -136,7 +137,9 @@ public sealed partial class Voodoo1
                 ref var j = ref q[tail & QMask];
                 if (j.TexStore) { StoreTex(j.TexP, j.TexData); Volatile.Write(ref _qTail, ++tail); if (WaitPark) ParkSignal(tail); continue; }
                 var k = new NativeSink { V = this, T = j.T };
+                long b0 = FrameLogOn ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;   // QV200 (X86_VDOFRAMELOG)
                 _pixels += Raster3D.Triangle(j.A, j.B, j.C, ref k);
+                if (FrameLogOn) Volatile.Write(ref _flBusy, _flBusy + System.Diagnostics.Stopwatch.GetTimestamp() - b0);
                 Reg[RFbiPixelsIn] += k.T.PixelsIn;
                 Reg[RFbiPixelsOut] += k.T.PixelsOut;
                 j.T = default;   // (drops the slot's array references)
@@ -163,13 +166,14 @@ public sealed partial class Voodoo1
     {
         long tail = Volatile.Read(ref _qTail);
         if (tail >= target) { if (DiagSync) Count(who, 0, 0); ThrowIfFailed(); return; }
-        long t0 = DiagSync ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        long t0 = DiagSync || FrameLogOn ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (WaitPark) ParkUntil(target);   // W3B-B1-dos (X86_VDOWAIT=park)
         else
         {
             var sw = new SpinWait();
             while (Volatile.Read(ref _qTail) < target && _wErr == null) sw.SpinOnce(-1);
         }
+        if (FrameLogOn) FrameLogWait(who, target - tail, System.Diagnostics.Stopwatch.GetTimestamp() - t0);   // QV200 (X86_VDOFRAMELOG)
         if (DiagSync) Count(who, target - tail, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         ThrowIfFailed();
     }
@@ -204,6 +208,39 @@ public sealed partial class Voodoo1
         Interlocked.MemoryBarrier();                                         // (the tail's store before the read of _waitFor)
         long w = Volatile.Read(ref _waitFor);
         if (w != 0 && tail >= w) _drawn.Set();
+    }
+
+    // ---- QV200 (x64 megasprint, reports/QV200.md): X86_VDOFRAMELOG=FILE, a diagnostic. Default: nothing below runs and no file is made.
+    // One line per machine frame (TickFrame): host ms since the first frame, jobs queued in the frame, jobs still queued at the frame
+    // boundary, swaps, then the CPU thread's waits for the raster worker in the frame by cause (ms and how often), the jobs the picture
+    // waited for, and the worker's drawing time in the frame. Pictures, sound and states are not touched.
+    private static readonly string? FrameLogPath = Environment.GetEnvironmentVariable("X86_VDOFRAMELOG");
+    internal static readonly bool FrameLogOn = !string.IsNullOrEmpty(FrameLogPath);
+    private System.IO.StreamWriter? _flOut;
+    private long _flT0, _flHead, _flBusy, _flBusyLast, _flFull, _flRender, _flFill, _flLfb, _flOther, _flRenderJobs;
+    private int _flN, _flSwaps, _flRenderN, _flFillN, _flLfbN, _flOtherN;
+
+    private void FrameLogWait(string who, long pending, long ticks)
+    {
+        if (who == nameof(RenderInto)) { _flRender += ticks; _flRenderN++; _flRenderJobs += pending; }
+        else if (who == "Fastfill") { _flFill += ticks; _flFillN++; }
+        else if (who == "LfbRead" || who == "LfbWrite") { _flLfb += ticks; _flLfbN++; }
+        else { _flOther += ticks; _flOtherN++; }
+    }
+
+    private void FrameLogTick()
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_flOut == null)
+        {
+            _flOut = new System.IO.StreamWriter(FrameLogPath!) { AutoFlush = false };
+            _flOut.WriteLine("# frame t_ms jobs pending swaps render_ms render_n render_jobs fastfill_ms fastfill_n lfb_ms lfb_n full_ms other_ms other_n worker_ms");
+            _flT0 = now; var o = _flOut; AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { o.Flush(); } catch { } };
+        }
+        double k = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        long busy = Volatile.Read(ref _flBusy), pend = _q == null ? 0 : _qHead - Volatile.Read(ref _qTail);
+        _flOut.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{_flN++} {(now - _flT0) * k:F3} {_qHead - _flHead} {pend} {_flSwaps} {_flRender * k:F3} {_flRenderN} {_flRenderJobs} {_flFill * k:F3} {_flFillN} {_flLfb * k:F3} {_flLfbN} {_flFull * k:F3} {_flOther * k:F3} {_flOtherN} {(busy - _flBusyLast) * k:F3}"));
+        _flHead = _qHead; _flBusyLast = busy; _flSwaps = 0; _flRenderN = _flFillN = _flLfbN = _flOtherN = 0; _flRender = _flFill = _flLfb = _flFull = _flOther = _flRenderJobs = 0;
     }
 
     private static void Count(string who, long pending, long ticks)
