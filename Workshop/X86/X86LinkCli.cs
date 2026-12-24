@@ -113,6 +113,11 @@ internal static class X86LinkCli
         string mode = args.Length > 1 ? args[1].ToLowerInvariant() : "";
         if (mode == "bench") return Bench(args);
         if (mode == "test") return Test(args);
+        if (mode == "gatetest")   // GATE200 (S200 row 3): the directed test of the spec gates, X86_X64GATE=1
+        {
+            int grc = X86Arms.Apply("x86link", "x64", 2, false); if (grc != 0) return grc;
+            return I386.GateSelfTest(args.Length > 2 && long.TryParse(args[2], out long gsteps) ? gsteps : 3000000);
+        }
         Console.Error.WriteLine("--x86link bench --arm il|x64|interp [--only name] [--calls N]   |   --x86link test --arm interp,x64 [--only name] [--seeds N]");
         return 2;
     }
