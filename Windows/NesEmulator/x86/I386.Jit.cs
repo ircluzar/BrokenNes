@@ -360,10 +360,12 @@ public sealed partial class I386
     /// device that reads the machine clock (PcMachine.Clock = Cycle + idle: the VGA status the NV / S3 register mirrors read, CGA snow) saw the
     /// clock of the block's entry. With the switch the local is stored to Cycle before every call that can reach the bus: the slow-memory
     /// helpers (never taken for plain RAM) and the out-of-line bodies of the interpreter (ClkCalls). Plain RAM accesses are unchanged.</summary>
-    internal static readonly bool ClkFix = Environment.GetEnvironmentVariable("X86_CLKFIX") == "1";
+    internal static readonly bool ClkFix = Environment.GetEnvironmentVariable("X86_CLKFIX") == "1" && ClkFixSay();
+    private static bool ClkFixSay() { Console.Error.WriteLine("x86: X86_CLKFIX=1: compiled code stores the instruction clock before every call that can reach the bus (lane CLK)"); return true; }
     /// <summary>X86_CLKMUT=n (TEST ONLY, with X86_CLKFIX=1): a PLANTED DEFECT of the clock fix, to show the clock device of --x86armfuzz catches it.
     /// 1 no clock before the slow loads (JRdSlow / JRdLin), 2 none before the slow stores, 3 none before the interpreter's bodies (stack, groups, x87, MMX),
-    /// 4 the clock of the instruction's start (one too early), 5 MUL / DIV with a memory operand keep the clock with their own cost in it.</summary>
+    /// 4 the clock of the instruction's start (one too early), 5 MUL / DIV with a memory operand keep the clock with their own cost in it;
+    /// x64 dispatcher (X64Backend.Core.cs): 6 no clock before a helper, 7 the clock without the instruction's cost before a helper.</summary>
     internal static readonly int ClkMut = ClkFix && int.TryParse(Environment.GetEnvironmentVariable("X86_CLKMUT"), out int cm) ? ClkMutSay(cm) : 0;
     private static int ClkMutSay(int n) { if (n != 0) Console.Error.WriteLine($"*** x86: X86_CLKMUT={n}: a PLANTED DEFECT is active in the clock fix (test only): results are WRONG by design ***"); return n; }
     private static readonly HashSet<string> ClkCalls = new() { "JRdSlow", "JRdLin", "JWrSlow", "JWrLin", "JGrp2", "JGrp3", "JGrp5", "JLeave", "JStk", "JCall", "JRet", "JFpu", "JMmx", "JMovSeg" };
