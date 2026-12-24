@@ -6,7 +6,7 @@
 // wanted key that the entry's key misses), through a small native block. The stub's answer is compared with the plain rule:
 // same address and paging bit, the generation of now, and the entry's specialisation is none or holds by Run's prologue test
 // (JSSameLive per segment of the mask, and the stack mask). T0 and T1 must come back unchanged.
-// Cases drawn: an entry at another address, with the other paging bit, of an older generation, without a specialisation, with an
+// Cases drawn: an entry at another address, an empty slot, with the other paging bit, of an older generation, without a specialisation, with an
 // id over the cap, with an id that has no gate yet, and (rarely) a CPU without a record.
 // Prints PASS / FAIL; exit code 0 / 3. Every planted error (X86_X64GATEMUT) must give FAIL (or kill the process: norec).
 
@@ -73,7 +73,7 @@ public sealed unsafe partial class I386
                 if (call[v] == 0) { Console.Error.WriteLine("x64 gate self-test: the caller could not be installed: " + why); return 90; }
             }
 
-            long bad0 = 0, cmp = 0, yes = 0, real = 0, clob = 0, norec = 0; long[] kinds = new long[8];
+            long bad0 = 0, cmp = 0, yes = 0, real = 0, clob = 0, norec = 0; long[] kinds = new long[9];
             ulong gen = 1000;
             for (long i = 0; i < steps; i++)
             {
@@ -104,9 +104,10 @@ public sealed unsafe partial class I386
                     var sp = specs[rng.Next(specs.Count)]; int id = FlowSpecId(sp), src = FlowSpecId(specs[rng.Next(specs.Count)]);
                     if (rng.Next(8) == 0) src = 0;
                     uint pa = (uint)rng.Next(1 << 24); bool pg = rng.Next(2) == 0;
-                    int kind = rng.Next(100) switch { < 55 => 0, < 65 => 1, < 72 => 2, < 80 => 3, < 90 => 4, < 95 => 5, < 98 => 6, _ => 7 };
+                    int kind = rng.Next(100) switch { < 52 => 0, < 62 => 1, < 69 => 2, < 77 => 3, < 87 => 4, < 92 => 5, < 95 => 6, < 98 => 8, _ => 7 };
                     // 0 the plain case; 1 no specialisation at the target; 2 another address; 3 the other paging bit; 4 an older generation;
-                    // 5 an id over the cap; 6 the same key as wanted except the id (source = target id would be a hit: skipped); 7 no record
+                    // 5 an id over the cap; 6 the same key as wanted except the id (source = target id would be a hit: skipped); 7 no record;
+                    // 8 a slot nothing was ever published in (no native address)
                     if (kind == 1) id = 0;
                     if (id == src) { if (src != 0) src = 0; else continue; }
                     ulong ekey = pa | (pg ? 1UL << 32 : 0) | (ulong)id << 33, wkey = pa | (pg ? 1UL << 32 : 0) | (ulong)src << 33;
@@ -116,11 +117,11 @@ public sealed unsafe partial class I386
                     ulong egen = kind == 4 ? gen - 1 - (ulong)rng.Next(3) : gen;
                     nint keepRec = *(nint*)(h + XSeg);
                     if (kind == 7) { norec++; *(nint*)(h + XSeg) = 0; }   // (under GATEMUT=norec the gate reads through address 0: the process dies there, which is the catch)
-                    *(ulong*)ent = ekey; *(ulong*)(ent + 8) = egen; *want = wkey;
+                    *(ulong*)ent = ekey; *(ulong*)(ent + 8) = egen; *(nint*)(ent + 16) = kind == 8 ? 0 : call[0]; *want = wkey;
                     bool holds = cpu._spm == sp.Spm;
                     for (int s = 0; s < 6 && holds; s++) if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) holds = false;
                     bool gateThere = id != 0 && id < GateCap && _gateTab != null && _gateTab[id] != 0;
-                    bool wantYes = kind != 2 && kind != 3 && kind != 4 && (id == 0 || kind != 5 && kind != 7 && gateThere && holds);
+                    bool wantYes = kind != 2 && kind != 3 && kind != 4 && kind != 8 && (id == 0 || kind != 5 && kind != 7 && gateThere && holds);
                     X64ExitRec rec = default;
                     int rc = rt.EnterFast(h, call[rng.Next(2)], &rec);
                     *(nint*)(h + XSeg) = keepRec;
@@ -131,7 +132,7 @@ public sealed unsafe partial class I386
             }
             bool pass = bad0 == 0 && clob == 0 && cmp > 0 && yes > 0 && yes < cmp;
             Console.Error.WriteLine(GateSummary());
-            Console.Error.WriteLine($"x64 gate self-test: {steps} steps, {real} real segment changes; stub compares {cmp} ({yes} 'chain'); by case: plain {kinds[0]}, no specialisation {kinds[1]}, another address {kinds[2]}, other paging bit {kinds[3]}, older generation {kinds[4]}, id over the cap {kinds[5]}, id-only miss {kinds[6]}, no record {kinds[7]}; differences {bad0}, T0 / T1 changed {clob}; GATEMUT=\"{GateCfg.Mut}\": {(pass ? "PASS" : "FAIL")}");
+            Console.Error.WriteLine($"x64 gate self-test: {steps} steps, {real} real segment changes; stub compares {cmp} ({yes} 'chain'); by case: plain {kinds[0]}, no specialisation {kinds[1]}, another address {kinds[2]}, other paging bit {kinds[3]}, older generation {kinds[4]}, id over the cap {kinds[5]}, plain again {kinds[6]}, no record {kinds[7]}, empty slot {kinds[8]}; differences {bad0}, T0 / T1 changed {clob}; GATEMUT=\"{GateCfg.Mut}\": {(pass ? "PASS" : "FAIL")}");
             Console.Out.WriteLine($"x64 gate self-test: {(pass ? "PASS" : "FAIL")} (compares {cmp}, differences {bad0}, clobbers {clob})");
             return pass ? 0 : 3;
         }
