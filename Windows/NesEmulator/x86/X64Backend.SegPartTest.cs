@@ -30,7 +30,7 @@ public sealed unsafe partial class I386
             var specs = new List<SegSpec>();
             void NewSpec()
             {   // a specialisation of the values of now (so it holds until one of its segments changes), any mask
-                var sp = new SegSpec { Mask = rng.Next(1, 64), Spm = cpu._spm };
+                var sp = new SegSpec { Mask = rng.Next(4) == 0 ? rng.Next(1, 64) : 1 << rng.Next(6) | 1 << rng.Next(6), Spm = cpu._spm };
                 for (int s = 0; s < 6; s++) { sp.Base[s] = cpu.SegBase[s]; sp.Span[s] = cpu.JSegSpan(s); sp.Lo[s] = cpu.JSegLo(s); }
                 if (specs.Count < 40) specs.Add(sp); else specs[rng.Next(40)] = sp;
             }
@@ -42,22 +42,25 @@ public sealed unsafe partial class I386
             for (long i = 0; i < SegPartTestN; i++)
             {
                 int what = rng.Next(100), sg = rng.Next(6); bool ch = false;
-                if (what < 15) { uint v = Pick(sels); ch = cpu.SegSel[sg] != v; cpu.SegSel[sg] = v; }
-                else if (what < 30) { uint v = Pick(bases); ch = cpu.SegBase[sg] != v; cpu.SegBase[sg] = v; }
-                else if (what < 45) { uint v = Pick(lims); ch = cpu.SegLimit[sg] != v; cpu.SegLimit[sg] = v; }
-                else if (what < 60) { uint v = Pick(fls); ch = cpu.SegFlags[sg] != v; cpu.SegFlags[sg] = v; }
-                else if (what < 80)
+                // one field alone: away from the usual value, or back to it (so specialisations hold again and again, and stop holding
+                // for a change of the flags alone, of the limit alone ...). calm: 2 of 3 steps change nothing.
+                if (what < 60 && rng.Next(3) != 0) what = 99;
+                if (what < 15) { uint v = cpu.SegSel[sg] == 0x167 ? Pick(sels) : 0x167; ch = cpu.SegSel[sg] != v; cpu.SegSel[sg] = v; }
+                else if (what < 30) { uint v = cpu.SegBase[sg] == 0 ? Pick(bases) : 0; ch = cpu.SegBase[sg] != v; cpu.SegBase[sg] = v; }
+                else if (what < 45) { uint v = cpu.SegLimit[sg] == 0xffffffffu ? Pick(lims) : 0xffffffffu; ch = cpu.SegLimit[sg] != v; cpu.SegLimit[sg] = v; }
+                else if (what < 60) { uint v = cpu.SegFlags[sg] == 0x4093 ? Pick(fls) : 0x4093; ch = cpu.SegFlags[sg] != v; cpu.SegFlags[sg] = v; }
+                else if (what < 64)
                 {   // a whole register, often one of two usual sets (a ring change loads the same few descriptors again and again)
                     uint a = Pick(sels), b = Pick(bases), l = Pick(lims), f = Pick(fls);
                     if (rng.Next(2) == 0) { a = 0x167; b = 0; l = 0xffffffffu; f = 0x4093; }
                     ch = cpu.SegSel[sg] != a || cpu.SegBase[sg] != b || cpu.SegLimit[sg] != l || cpu.SegFlags[sg] != f;
                     cpu.SegSel[sg] = a; cpu.SegBase[sg] = b; cpu.SegLimit[sg] = l; cpu.SegFlags[sg] = f;
                 }
-                else if (what < 83) cpu.Cr0 ^= 1;                              // PE (the memo's mode key, not SegGen)
-                else if (what < 86) cpu._h.Flags ^= VM;                        // VM
-                else if (what < 88) { cpu._spm = cpu.SpMask = cpu._spm == 0xffffffffu ? 0xffffu : 0xffffffffu; }
-                else if (what < 91) NewSpec();
-                else if (what < 94) cpu.SegGen++;                              // (a generation step without a change: a state load, a reload of TR)
+                else if (what < 65) cpu.Cr0 ^= 1;                              // PE (the memo's mode key, not SegGen)
+                else if (what < 66) cpu._h.Flags ^= VM;                        // VM
+                else if (what < 67) { cpu._spm = cpu.SpMask = cpu._spm == 0xffffffffu ? 0xffffu : 0xffffffffu; }
+                else if (what < 70) NewSpec();
+                else if (what < 73) cpu.SegGen++;                              // (a generation step without a change: a state load, a reload of TR)
                 if (ch) { cpu.SegGen++; real++; }
                 if (rng.Next(10) < 3) continue;                                // several changes between two syncs
                 if (rng.Next(4) != 0)
@@ -72,7 +75,7 @@ public sealed unsafe partial class I386
                     if (*(uint*)(r + SrOk) != ok || *(uint*)(r + SrRd) != rd || *(uint*)(r + SrSpm) != cpu._spm || !new ReadOnlySpan<byte>(r + SrBase, 72).SequenceEqual(new ReadOnlySpan<byte>(t + SrBase, 72)))
                     { if (recBad++ < 4) Console.Error.WriteLine($"x64 segpart self-test: step {i}: the record differs (ok {*(uint*)(r + SrOk):X2} / {ok:X2}, rd {*(uint*)(r + SrRd):X2} / {rd:X2})"); *(uint*)(r + SrValid) = 0; }
                 }
-                for (int n = rng.Next(4); n > 0 && specs.Count > 0; n--)
+                for (int n = rng.Next(6); n > 0 && specs.Count > 0; n--)
                 {
                     var sp = specs[rng.Next(specs.Count)]; int id = FlowSpecId(sp);
                     bool want = cpu._spm == sp.Spm;
