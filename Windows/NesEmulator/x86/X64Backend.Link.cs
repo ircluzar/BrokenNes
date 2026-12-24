@@ -138,7 +138,7 @@ public sealed unsafe partial class I386
             /// XTlbR / XGwGen / the stack mask / the chain table under a CS limit / the budget are left as they were, the table lookup
             /// does not set the current block, `exit` ignores the run number.</summary>
             internal static readonly bool MStepTlbr = Mut == "step-tlbr", MStepGwGen = Mut == "step-gwgen", MStepSpm = Mut == "step-spm", MStepXChain = Mut == "step-xchain", MStepCnt = Mut == "step-cnt", MRunJitCur = Mut == "run-jitcur", MExitRun = Mut == "exit-run";
-            internal static readonly string[] MutNames = { "run-bud", "run-gen", "run-key", "run-spec", "run-tag", "run-regen", "run-jitcur", "step-bud", "step-code", "step-mode", "step-page", "step-spec", "step-tlbr", "step-gwgen", "step-spm", "step-xchain", "step-cnt", "exit-stale", "exit-run", "fall-page", "any-stale", "any-val" };
+            internal static readonly string[] MutNames = { "run-bud", "run-gen", "run-key", "run-spec", "run-tag", "run-regen", "run-jitcur", "step-bud", "step-code", "step-mode", "step-page", "step-spec", "step-tlbr", "step-gwgen", "step-spm", "step-xchain", "step-cnt", "exit-stale", "exit-run", "fall-page", "any-stale", "any-val", "part-flags", "part-keep" };   // (part-*: X86_X64SEGPART, lane P200)
             internal static readonly bool Step = Has("step");
             internal static readonly bool Run = NeedChain("run");
             internal static readonly bool Tag = Run && Has("tag");
@@ -180,6 +180,9 @@ public sealed unsafe partial class I386
             /// <summary>Ids whose values were tested (JSSameLive for every specialised segment) while SegGen / the PE and VM bits /
             /// SpMask were these: the IL prologue's memo key (JSegLoad) plus SpMask.</summary>
             public ulong OkMask; public uint SegGen = 0xffffffffu, Mode = 0xffffffffu, Spm;
+            /// <summary>X86_X64SEGPART (S200 row 2 step A0): the four inputs of each segment register (selector, base, limit, flags) at the
+            /// last memo reset or partial reset, and per segment the ids that were remembered and whose specialisation uses it.</summary>
+            public uint[]? PartIn; public readonly ulong[] PartIds = new ulong[6];
             public SegSpec? LastSpec; public int LastId;
             /// <summary>`exit`: the table entry the last exit of run number CurRun (the CPU's own _linkRun) came from, and its block.</summary>
             public nint CurP; public long CurRun; public BlockInfo? CurBi;
@@ -263,14 +266,51 @@ public sealed unsafe partial class I386
         {
             if (sp == null) return true;
             uint mode = ((cpu._h.Flags >> 16) & 2) | (cpu.Cr0 & 1);
-            if (lc.SegGen != cpu.SegGen || lc.Mode != mode || lc.Spm != cpu.SpMask) { lc.SegGen = cpu.SegGen; lc.Mode = mode; lc.Spm = cpu.SpMask; lc.OkMask = 0; }
+            if (lc.SegGen != cpu.SegGen || lc.Mode != mode || lc.Spm != cpu.SpMask)
+            {
+                if (SegPart != 0) LinkSpecPart(cpu, lc, mode);   // S200 row 2 step A0: only the ids that use a changed segment are forgotten
+                else { lc.SegGen = cpu.SegGen; lc.Mode = mode; lc.Spm = cpu.SpMask; lc.OkMask = 0; }
+            }
             if (cpu._spm != sp.Spm) return false;
-            if ((uint)id < 63 && (lc.OkMask >> id & 1) != 0) return true;
+            if ((uint)id < 63 && (lc.OkMask >> id & 1) != 0)
+            {
+                if (SegPart != 2) return true;
+                SegPartLinkChecks++;
+                for (int s = 0; s < 6; s++)
+                    if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s]))
+                    { if (SegPartLinkBad++ < 8) Console.Error.WriteLine($"*** x86 x64 segpart CHECK: LinkSpecOk remembered 'holds' for specialisation {id}, but segment {s} differs (SegGen {cpu.SegGen}): the full test's answer is taken ***"); lc.OkMask &= ~(1UL << id); return false; }
+                return true;
+            }
             LinkN[LnSpecFull]++;
             for (int s = 0; s < 6; s++)
                 if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) return false;
-            if ((uint)id < 63) lc.OkMask |= 1UL << id;
+            if ((uint)id < 63)
+            {
+                lc.OkMask |= 1UL << id;
+                if (SegPart != 0) for (int s = 0; s < 6; s++) if ((sp.Mask >> s & 1) != 0) lc.PartIds[s] |= 1UL << id;
+            }
             return true;
+        }
+
+        /// <summary>X86_X64SEGPART: LinkSpecOk's memo key moved. PE / VM / the stack mask as they were and a copy of the segment
+        /// inputs at hand: forget the ids that use a segment register whose selector, base, limit or flags changed (JSSameLive for
+        /// segment s reads nothing else besides PE and VM). Otherwise the whole memo, as before.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void LinkSpecPart(I386 cpu, LinkCpu lc, uint mode)
+        {
+            uint[] sel = cpu.SegSel, bas = cpu.SegBase, lim = cpu.SegLimit, fl = cpu.SegFlags;
+            bool part = lc.PartIn != null && lc.Mode == mode && lc.Spm == cpu.SpMask;
+            uint[] q = lc.PartIn ??= new uint[24];
+            ulong drop = 0;
+            for (int s = 0; s < 6; s++)
+            {
+                if (q[4 * s] == sel[s] && q[4 * s + 1] == bas[s] && q[4 * s + 2] == lim[s] && (q[4 * s + 3] == fl[s] || LinkCfg.Mut == "part-flags")) continue;
+                q[4 * s] = sel[s]; q[4 * s + 1] = bas[s]; q[4 * s + 2] = lim[s]; q[4 * s + 3] = fl[s];
+                if (LinkCfg.Mut != "part-keep") drop |= lc.PartIds[s];
+            }
+            if (part) { ulong kept = lc.OkMask & ~drop; SegPartLinkParts++; SegPartLinkKept += System.Numerics.BitOperations.PopCount(kept); lc.OkMask = kept; }
+            else lc.OkMask = 0;
+            lc.SegGen = cpu.SegGen; lc.Mode = mode; lc.Spm = cpu.SpMask;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

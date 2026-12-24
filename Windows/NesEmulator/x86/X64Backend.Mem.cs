@@ -100,6 +100,48 @@ public sealed unsafe partial class I386
         /// <summary>Calls of MemSegSync / the ones that had to recompute the record.</summary>
         internal static long SegSyncs, SegSyncFills;
 
+        // ---- S200 row 2 step A0 (X86_X64SEGPART=1, default off; =check: test mode): when only SegGen moved (PE and VM as they were),
+        // MemSegSync recomputes only the segments whose register really changed, and LinkSpecOk (lane Link) forgets only the
+        // specialisations that use one of them. Exact because everything the record holds for segment s (JSegOk, JSegRdOk, SegBase,
+        // JSegSpan, JSegLo) is a function of that segment's selector, base, limit and flags, plus PE and VM, which are in the key
+        // (and X86_NOEXPANDDOWN / X86_NORDSEG, fixed for the process): the IL prologue's own per-segment memo (JSegLoad, X86_NOSEGMEMO2)
+        // rests on the same fact. The record keeps a copy of the four inputs per segment after lane S3's fields (SpIn).
+        // =check: after every partial sync the whole record is computed again and compared; after every remembered LinkSpecOk "yes"
+        // the full test runs too. A difference is counted and printed (LOUD), and the full values win.
+        internal static readonly int SegPart = SegPartSay();
+        private static int SegPartSay()
+        {
+            string? v = Environment.GetEnvironmentVariable("X86_X64SEGPART");
+            if (v is null or "" or "0") return 0;
+            if (v is not ("1" or "check")) throw new InvalidOperationException($"X86_X64SEGPART: unknown value '{v}' (1, check)");
+            Console.Error.WriteLine($"x86 x64 backend: X86_X64SEGPART={v}: per-segment record sync and per-segment LinkSpecOk memo (S200 row 2 step A0){(v == "check" ? "; CHECK MODE: every partial result is compared with the full one (slower)" : "")}");
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(SegPartSummary());
+            return v == "check" ? 2 : 1;
+        }
+        internal const int SpIn = SxSize, SpSize = SxSize + 96;
+        /// <summary>Partial syncs / segments they recomputed / check compares / check differences (record, LinkSpecOk memo).</summary>
+        internal static long SegSyncParts, SegSyncSegs, SegPartChecks, SegPartBad, SegPartLinkParts, SegPartLinkKept, SegPartLinkChecks, SegPartLinkBad;
+        internal static string SegPartSummary() => $"x86 x64 segpart (X86_X64SEGPART={(SegPart == 2 ? "check" : "1")}): record syncs {SegSyncs}, full recomputes {SegSyncFills}, partial syncs {SegSyncParts} with {SegSyncSegs} segments recomputed ({(SegSyncParts > 0 ? (double)SegSyncSegs / SegSyncParts : 0):F3} each); LinkSpecOk: memo kept in part {SegPartLinkParts} times ({SegPartLinkKept} remembered specialisations kept), full segment tests {LinkN[LnSpecFull]}; check mode: record compares {SegPartChecks}, DIFFERENCES {SegPartBad}; memo compares {SegPartLinkChecks}, DIFFERENCES {SegPartLinkBad}";
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void MemSegOne(I386 cpu, byte* r, int s, ref uint ok, ref uint rd)
+        {
+            uint bit = 1u << s; ok &= ~bit; rd &= ~bit;
+            if (cpu.JSegOk(s)) { ok |= bit; rd |= bit; }
+            else if (cpu.JSegRdOk(s)) rd |= bit;
+            *(uint*)(r + SrBase + 4 * s) = cpu.SegBase[s]; *(uint*)(r + SrSpan + 4 * s) = cpu.JSegSpan(s); *(uint*)(r + SrLo + 4 * s) = cpu.JSegLo(s);
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void MemSegPartCheck(I386 cpu, byte* r, uint ok, uint rd)
+        {
+            SegPartChecks++;
+            byte* t = stackalloc byte[SrSize]; uint ok2 = 0, rd2 = 0;
+            for (int s = 0; s < 6; s++) MemSegOne(cpu, t, s, ref ok2, ref rd2);
+            bool same = ok == ok2 && rd == rd2 && new ReadOnlySpan<byte>(r + SrBase, 72).SequenceEqual(new ReadOnlySpan<byte>(t + SrBase, 72));
+            if (same) return;
+            if (SegPartBad++ < 8) Console.Error.WriteLine($"*** x86 x64 segpart CHECK: the partial record DIFFERS from the full one (ok {ok:X2} / {ok2:X2}, rd {rd:X2} / {rd2:X2}, SegGen {cpu.SegGen}): the full values are taken ***");
+            Unsafe.CopyBlockUnaligned(r + SrBase, t + SrBase, 72); *(uint*)(r + SrOk) = ok2; *(uint*)(r + SrRd) = rd2;
+        }
+
         /// <summary>The CPU's segment record is made current (see above). For the dispatcher: before a native entry, and after a helper
         /// that returned HOk. Cheap when nothing changed (SegGen, PE, VM: the IL's JSegLoad memo key).</summary>
         internal static void MemSegSync(I386 cpu, byte* h)
@@ -107,7 +149,7 @@ public sealed unsafe partial class I386
             byte* r = *(byte**)(h + XSeg);
             if (r == null)
             {
-                var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed(SxSize) }   /* W3-S3: SxSize = SrSize + lane S3's fields */);
+                var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed(SpSize) }   /* W3-S3: SxSize = SrSize + lane S3's fields; P200: + the per-segment inputs (SpIn) */);
                 r = (byte*)rec.P; *(nint*)(h + XSeg) = rec.P;
             }
             SegSyncs++;
@@ -117,6 +159,23 @@ public sealed unsafe partial class I386
             SegSyncFills++;
             long t0p = T0Probe ? T0Now() : 0;   // P200 T0: the recompute alone
             uint ok = 0, rd = 0;
+            if (SegPart != 0)
+            {   // S200 row 2 step A0 (see SegPart)
+                uint[] sel = cpu.SegSel, bas = cpu.SegBase, lim = cpu.SegLimit, fl = cpu.SegFlags;
+                bool part = *(uint*)(r + SrValid) != 0 && *(uint*)(r + SrMode) == mode;
+                if (part) { ok = *(uint*)(r + SrOk); rd = *(uint*)(r + SrRd); SegSyncParts++; SegSyncFills--; }
+                for (int s = 0; s < 6; s++)
+                {
+                    uint* q = (uint*)(r + SpIn + 16 * s);
+                    if (part && q[0] == sel[s] && q[1] == bas[s] && (q[2] == lim[s] || MemMut == 19) && q[3] == fl[s]) continue;
+                    q[0] = sel[s]; q[1] = bas[s]; q[2] = lim[s]; q[3] = fl[s];
+                    if (part) SegSyncSegs++;
+                    if (part && MemMut == 20) { uint o1 = ok, r1 = rd; MemSegOne(cpu, r, s, ref ok, ref rd); ok |= o1; rd |= r1; }   // (planted: a segment never loses a bit)
+                    else MemSegOne(cpu, r, s, ref ok, ref rd);
+                }
+                if (part && SegPart == 2) { *(uint*)(r + SrOk) = ok; *(uint*)(r + SrRd) = rd; MemSegPartCheck(cpu, r, ok, rd); ok = *(uint*)(r + SrOk); rd = *(uint*)(r + SrRd); }
+            }
+            else
             for (int s = 0; s < 6; s++)
             {
                 if (cpu.JSegOk(s)) { ok |= 1u << s; rd |= 1u << s; }
@@ -173,7 +232,8 @@ public sealed unsafe partial class I386
         /// test, 8 no code-line test under a store, 9 a write tests the read tags, 10 MOV Sreg does not leave a block whose segment
         /// changed, 11 MOV r32, Sreg keeps the register's high word, 12 the tag is compared with the FIRST byte's page (a split access
         /// passes), 13 PUSH ESP stores the new ESP, 14 POP ESP adds 4 after the load, 15 PUSH imm stores imm + 1, 16 paging off: no
-        /// end-of-RAM test, 17 live segments: no limit test, 18 no PTE dirty-bit test under a store (= X86_X64PTED=0).</summary>
+        /// end-of-RAM test, 17 live segments: no limit test, 18 no PTE dirty-bit test under a store (= X86_X64PTED=0), 19 X86_X64SEGPART: a
+        /// segment whose limit alone changed is not recomputed, 20 X86_X64SEGPART: a recomputed segment keeps its old usable bits.</summary>
         internal static readonly int MemMut = int.TryParse(Environment.GetEnvironmentVariable("X86_X64MEMMUT"), out int mm) ? mm : 0;
 
         private static void MemCountNo(MemNo why)
