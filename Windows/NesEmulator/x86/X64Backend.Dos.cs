@@ -150,7 +150,7 @@ public sealed unsafe partial class I386
             if (pin.Why != null || pin.SelAt == 0) { Interlocked.Increment(ref DosSrHelper); return EmitMovSr(c); }
             int seg = DosCfg.MSr ? (e.Reg + 1) % 6 : e.Reg;
             a.MovRI(8, Ctx.T2, (long)pin.SelAt + 4 * seg);
-            if (e.Bits == 32) a.MovzxRM(4, Ctx.G(e.Rm), 2, new X64M(Ctx.T2));
+            if (e.Bits == 32 || DosCfg.Mut == "rv-sr16" /* REV-B1 mutant */) a.MovzxRM(4, Ctx.G(e.Rm), 2, new X64M(Ctx.T2));
             else { a.MovzxRM(4, Ctx.T2, 2, new X64M(Ctx.T2)); a.MovRR(2, Ctx.G(e.Rm), Ctx.T2); }
             Interlocked.Increment(ref DosSrSites);
             return true;
@@ -174,10 +174,10 @@ public sealed unsafe partial class I386
             int opc = left ? 0x0FA4 : 0x0FAC;
             var x = Ctx.G((int)mrm & 7); var y = Ctx.G(DosCfg.MShdSrc ? (int)(mrm >> 3 & 7) ^ 1 : (int)(mrm >> 3 & 7));
             c.FlagSrc1(32, x);
-            if (count == 1) c.FlagDst2(32, x);
+            if (count == 1 && DosCfg.Mut != "rv-shd1" /* REV-B1 mutant */) c.FlagDst2(32, x);
             else { a.MovRR(4, Ctx.T2, x); a.RR(4, opc, (int)y, (int)Ctx.T2); a.Byte(DosCfg.MShd ? count : count - 1); c.FlagDst2(32, Ctx.T2); }
             a.RR(4, opc, (int)y, (int)x); a.Byte(count);
-            c.FlagDst(32, x); c.FlagOp(left ? Cc.SHLD : Cc.SHRD, LOGIC, 32);
+            if (count == 1 && DosCfg.Mut == "rv-shd1") c.FlagDst2(32, x); c.FlagDst(32, x); c.FlagOp(left ? Cc.SHLD : Cc.SHRD, LOGIC, 32);
             Interlocked.Increment(ref DosShdSites);
             return true;
         }
@@ -243,7 +243,7 @@ public sealed unsafe partial class I386
                     return;
                 }
                 A.MovRR(4, T1, T3); A.AluRI(X64Alu.Or, 4, T1, 4095); A.AluRR(X64Alu.Sub, 4, T1, T3);    // the bytes left on the page after la
-                A.MovRR(4, T2, nextIp); A.AluRR(X64Alu.Add, 8, T1, T2);                                    // the Ip of the page's last byte (64 bits)
+                A.MovRR(4, T2, nextIp); A.AluRR(X64Alu.Add, DosCfg.Mut == "rv-cross32" ? 4 : 8, T1, T2);   /* REV-B1 mutant */                                    // the Ip of the page's last byte (64 bits)
                 A.MovRI64(T2, FlowCsLimitAt(Cpu!)); A.MovRM(4, T2, new X64M(T2));
                 A.AluRR(X64Alu.Cmp, 8, T1, T2); A.Jcc(X64Cc.A, miss);
             }
