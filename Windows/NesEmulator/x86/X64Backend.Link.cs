@@ -419,6 +419,11 @@ public sealed unsafe partial class I386
             {   // lane Flow's run state: the generation of now; chains only under a 4 GB CS limit (the step may have changed CS)
                 *(ulong*)(h + XGwGen) = LinkStamp(cpu);
                 var fc = lc.Fc ?? LinkFc(lc, h);
+                // W3B-B1-dos fix pass (review finding 1): a run that began with skip's early out did not pass FlowChainEnter's
+                // "fc.LastP = 0". The run's rule is: no chain taken yet in this run (XBlk == 0) <=> LastP == 0. Restore it here, the one
+                // place besides FlowChainEnter that turns chaining on, so that the last chained entry of an EARLIER run never counts as
+                // this run's (FlowChainExitSlow / LinkExitSlow would then leave the fetch page where it was). Counted when it cleared one.
+                if (DosCfg.SkipFast && fc != null && *(nint*)(h + XBlk) == 0 && fc.LastP != 0 && !DosCfg.MSkipLastP) { fc.LastP = 0; DosN[DnSkipOn]++; }
                 *(nint*)(h + XChain) = fc != null && (cpu.SegLimit[SEG_CS] == 0xffffffffu || DosLimOk(cpu, next) /* W3B-B1-dos */) ? (nint)fc.Tab : 0;
             }
             return true;

@@ -703,7 +703,8 @@ public sealed unsafe partial class I386
                     Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape;
                     int kind = E.Kind;
                     X64Why w = X64Why.None;
-                    bool dosNat = kind == DK_INTERP && DosCfg.Shd && DosEmitInterp(this);   // W3B-B1-dos (X86_X64DOS=shd)
+                    // W3B-B1-dos (X86_X64DOS=shd). Fix pass (review finding 3): offered only when the core's own Deny / Only tests let kind INTERP through
+                    bool dosNat = kind == DK_INTERP && DosCfg.Shd && !X64Rt.Deny.Kind(kind) && (Only == null || Only[kind]) && DosEmitInterp(this);
                     if (dosNat) { }
                     else if (kind == DK_INTERP) w = X64Why.InterpForm;
                     else if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind]) w = X64Why.Denied;

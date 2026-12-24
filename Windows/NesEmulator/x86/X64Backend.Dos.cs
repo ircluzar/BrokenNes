@@ -34,9 +34,12 @@
 //          off under a limit, as before.
 //   skip   WHERE CHAINING IS OFF FOR A RUN, PAY NOTHING: FlowChainEnter then publishes nothing and sets no TLB tag (the entry
 //          could only be reached by a chain, and no chain is taken under that CS). Without `lim` that is every run under a limit.
+//          Without `lim` it also leaves FlowChainEnter before "fc.LastP = 0" (SkipFast): lane S4-link's resume after a step
+//          (LinkAfterStep) restores that reset when the run has taken no chain (fix pass, review finding 1; mutant skip-lastp).
 //   sr     MOV r32 / r16, Sreg IN NATIVE CODE (DosEmitMovSr): the selector is read from the CPU's pinned SegSel array (lane L7's
 //          pin). Was a helper call = a full exit and entry; Quake DOS's timer routine makes 6 per call (12.0 M per 2000 frames).
-//   shd    SHLD / SHRD r32, r32, imm8 IN NATIVE CODE (DosEmitInterp): the decoder has no kind for them (DK_INTERP), so every one
+//   shd    SHLD / SHRD r32, r32, imm8 IN NATIVE CODE (DosEmitInterp; held back by X86_X64DENY=dos-shd, by a kind-level deny of
+//          INTERP (k22) and by X86_X64ONLY without kind 22): the decoder has no kind for them (DK_INTERP), so every one
 //          was an interpreter step (6.0 M per 2000 frames in Quake DOS). The lazy flag record is written as ShldShrd writes it.
 //   sizes  (a tool, no change of code: X86_X64DOS=sizes) machine-code bytes per instruction kind at compile time, printed at exit.
 //
@@ -61,7 +64,7 @@ public sealed unsafe partial class I386
 
     private sealed unsafe partial class X64Backend
     {
-        internal const int DnLimOn = 0, DnLimOff = 1, DnFindMiss = 2, DnGenDrop = 3, DnSkip = 4, DnCount = 5;
+        internal const int DnLimOn = 0, DnLimOff = 1, DnFindMiss = 2, DnGenDrop = 3, DnSkip = 4, DnSkipOn = 5, DnCount = 6;
         internal static readonly long[] DosN = new long[DnCount];
         internal static long[] DosStatsNow() => new[] { DosN[DnLimOn], DosN[DnLimOff], FlowCnt[14], DosN[DnFindMiss], DosN[DnGenDrop] };
 
@@ -71,7 +74,7 @@ public sealed unsafe partial class I386
             internal static readonly string Env = Environment.GetEnvironmentVariable("X86_X64DOS") ?? "";
             private static bool Has(string n) { string l = "," + Env + ","; return Env.Length > 0 && (l.Contains(",every,") || l.Contains(",all,") && n is not "sizes" || l.Contains("," + n + ",")); }
             internal static readonly string Mut = Environment.GetEnvironmentVariable("X86_X64DOSMUT") ?? "";
-            internal static readonly bool MCross = Mut == "lim-cross", MFind = Mut == "lim-find", MEnter = Mut == "lim-enter", MGen = Mut == "lim-gen", MSr = Mut == "sr-reg", MShd = Mut == "shd-d2", MShdSrc = Mut == "shd-src";
+            internal static readonly bool MCross = Mut == "lim-cross", MFind = Mut == "lim-find", MEnter = Mut == "lim-enter", MGen = Mut == "lim-gen", MSr = Mut == "sr-reg", MShd = Mut == "shd-d2", MShdSrc = Mut == "shd-src", MSkipLastP = Mut == "skip-lastp";
             internal static readonly bool Lim = LimInit();
             internal static readonly bool Skip = Has("skip") && FlowChain != 0;
             /// <summary>skip without lim: FlowChainEnter decides before it reads anything else (X86_X64DOSMUT=skip-slow: the first version, after the table lookup).</summary>
@@ -100,7 +103,7 @@ public sealed unsafe partial class I386
         internal static string DosSummary()
         {
             var n = DosN;
-            return $"x86 x64 dos (X86_X64DOS={DosCfg.Env}): native runs entered under a CS limit under 4 GB: with chaining on {n[DnLimOn]}, with chaining off (the entry's page runs past the limit) {n[DnLimOff]}; chains to another page refused by the native limit test (X86_X64COUNT=1 only) {FlowCnt[14]}; C# lookups refused by the limit test {n[DnFindMiss]}; chain state dropped after a helper (segment registers changed) {n[DnGenDrop]}; entries not published because chaining was off for the run (skip) {n[DnSkip]}; compile time: MOV r, Sreg sites native {DosSrSites} / left to the helper {DosSrHelper} (sr), SHLD / SHRD sites native {DosShdSites} (shd)";
+            return $"x86 x64 dos (X86_X64DOS={DosCfg.Env}): native runs entered under a CS limit under 4 GB: with chaining on {n[DnLimOn]}, with chaining off (the entry's page runs past the limit) {n[DnLimOff]}; chains to another page refused by the native limit test (X86_X64COUNT=1 only) {FlowCnt[14]}; C# lookups refused by the limit test {n[DnFindMiss]}; chain state dropped after a helper (segment registers changed) {n[DnGenDrop]}; entries not published because chaining was off for the run (skip) {n[DnSkip]}, a stale last-chained entry of an earlier run cleared when a step resumed such a run (fix pass) {n[DnSkipOn]}; compile time: MOV r, Sreg sites native {DosSrSites} / left to the helper {DosSrHelper} (sr), SHLD / SHRD sites native {DosShdSites} (shd)";
         }
 
         /// <summary>FlowChainEnter / lane S4-link's resume, under a CS limit below 4 GB: may the run that goes on at Ip

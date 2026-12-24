@@ -196,7 +196,7 @@ internal static class X86LinkCli
     private sealed class Prog { public string Name = ""; public byte[] Img = Array.Empty<byte>(); public uint Hlt; }
 
     private static readonly string[] TestNames = { "remap", "remapjmp", "invlpg", "smc-target", "smc-source", "smc-far", "pgoff", "csbase", "dsbase", "retflip", "ptwrite",
-        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16", "pgmix", "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg" };   // (cslim, cslimhot: lane B1-dos)
+        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16", "pgmix", "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon" };   // (cslim, cslimhot: lane B1-dos)
 
     /// <summary>
     /// One directed program. Every one has the same frame: a loop of <c>rounds</c> rounds; a round runs an inner loop of
@@ -604,6 +604,52 @@ internal static class X86LinkCli
                     bool limited = (ph == 1) != (name == "cslimhot");   // (shdsr: as cslim)
                     x.MovMemImm(Resume, x.At + 10 + 7);
                     if (limited) x.B(0x9A).D(lp - cb).B(0x38, 0x00); else x.B(0x9A).D(lp).B(0x08, 0x00);
+                }
+                break;
+            }
+            case "skipon":
+            {   // W3B-B1-dos fix pass (review finding 1). CS 38 = base 0 with a limit under 4 GB that covers everything: the same Ip
+                // under both segments. The loop leaves the limited CS with JMP FAR 08:next (an interpreter step that lands on the
+                // block's own next instruction: lane S4-link resumes the run and turns chaining ON), calls the function (a chain into
+                // its entry; an interpreter step inside it ends the run's native stretch IN the chained block), and goes back with
+                // JMP FAR [ptr] (08 or 38 by phase). With X86_X64DOS=skip and no lim, a run that began under CS 38 took skip's early
+                // out; its first chain after the far jump is into the entry that was the last chained entry of the flat phase.
+                const uint Hnd = 0x7400, SaveEsp = Data + 0x30, Resume = Data + 0x34, Ptr = Data + 0x38;
+                bool jmp = rng.Next(2) == 0, same = rng.Next(3) == 0;
+                uint lp = Code + 0x4000 + (uint)rng.Next(0x700);
+                uint f = same ? (lp & ~0xfffu) + 0xC00 + (uint)rng.Next(0x300) : FarA + off;
+                byte[] d = { 0xFE, 0xFF, 0, 0, 0, 0x9B, 0xCF, 0 };                         // base 0, limit FFFFEFFFh (page-granular)
+                Array.Copy(d, 0, m, Gdt + 0x38, 8);
+                P32(m, Sys, 0x3f | Gdt << 16);
+                var hd = new Asm(m, Hnd);
+                hd.AddMemImm(Acc, 0x10000).B(0x8B, 0x25).D(SaveEsp).B(0x68).D(0x202).B(0x9D).B(0x6A, 0x08).B(0xFF, 0x35).D(Resume).B(0xCB);
+                P32(m, Idt + 13 * 8, (Hnd & 0xffff) | 0x08 << 16); P32(m, Idt + 13 * 8 + 4, 0x8E00 | Hnd & 0xffff0000);
+                var l = new Asm(m, lp);
+                l.MovMemImm(Inner, (uint)inner);
+                l.B(0xEB, 0x00);
+                uint it = l.At;
+                if (rng.Next(4) != 0) l.B(0xEA).D(l.At + 7).B(0x08, 0x00);                 // jmp far 08:next
+                l.B(0x40);                                                                 // inc eax
+                var t = new Asm(m, f);
+                t.AddMemImm(Acc, 1);
+                int stepIn = rng.Next(3);
+                if (stepIn != 0) t.B(0xB1, (byte)rng.Next(40)).B(0x0F, 0xA5, 0xC2).B(0x01, 0x15).D(Acc);   // mov cl, n; shld edx, eax, cl (the interpreter's); add [Acc], edx
+                if (stepIn == 2) t.B(0x40);
+                if (jmp) { l.Jmp(f); t.Jmp(l.At); } else { l.Call(f); t.B(0xC3); }
+                if (rng.Next(3) == 0) l.B(0x0F, 0xA5, 0xC2).B(0x01, 0x15).D(Acc);          // (a step in the loop too)
+                l.B(0xFF, 0x2D).D(Ptr);                                                    // jmp far [Ptr]
+                P32(m, Ptr, l.At);
+                l.B(0x40);
+                l.DecMem(Inner); l.Jnz(it);
+                l.B(0xCB);                                                                 // retf
+                x.B(0x89, 0x25).D(SaveEsp);                                                // mov [SaveEsp], esp
+                int order = rng.Next(16);
+                for (int ph = 0; ph < 4; ph++)
+                {
+                    bool limited = ph == 0 ? false : ph == 1 ? true : (order >> ph & 1) != 0;
+                    x.MovMemImm(Ptr + 4, limited ? 0x38u : 0x08u);
+                    x.MovMemImm(Resume, x.At + 10 + 7);
+                    x.B(0x9A).D(lp).B((byte)(limited ? 0x38 : 0x08), 0x00);
                 }
                 break;
             }
