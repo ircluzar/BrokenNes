@@ -317,6 +317,7 @@ public sealed unsafe partial class I386
             Func<string> core = FormSummary;
             X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary() + (CountOn ? Environment.NewLine + $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "") + Environment.NewLine + HardSummary() + Environment.NewLine + S1Summary() + T0Summary();   // W3-S1 (+ S1Summary)   // W3-S6 (+ HardSummary)   // W3-S3 (ReachSummary: "" without X86_X64COUNT)
             if (rt != null && HardFull == 2) rt.Arena.Fit = true;   // W3-S6
+            if (RunFastTestN != 0) RunFastSelfTest();   // RUN200 (X86_X64RUNFASTTEST: the directed test of X86_X64RUNFAST, then the process exits)
             if (SegPartTestN != 0) SegPartSelfTest();   // P200 (X86_X64SEGPARTTEST: the directed test of X86_X64SEGPART, then the process exits)
         }
 
@@ -1042,6 +1043,16 @@ public sealed unsafe partial class I386
                 if ((m & 1) != 0) bad |= (RfMut == 2 ? 0 : *(uint*)(r + SrBase + 4 * s) ^ b[s]) | (RfMut == 3 ? 0 : *(uint*)(r + SrSpan + 4 * s) ^ sn[s]) | (RfMut == 4 ? 0 : *(uint*)(r + SrLo + 4 * s) ^ lo[s]);
             return bad == 0 && (cpu._spm == sp.Spm || RfMut == 5);
         }
+        /// <summary>Part spec as Run uses it: the record made current, then the test on it.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool RfSpecGo(I386 cpu, byte* h, SegSpec sp)
+        {
+            if (RfMut != 6) ReachSync(cpu, h); else if (*(nint*)(h + XSeg) == 0) ReachSync(cpu, h);
+            return RfSpecOk(cpu, h, sp);
+        }
+        /// <summary>Part fc: are the read tags of linear page lp (tag slot tg) what TagSet(tg, lp) would write? Then JCross has nothing to do.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool RfTagHeld(uint* tags, int tg, uint lp) => tags[tg] == lp && (lp < LoPages || tags[tg + 4 * TlbSize] == lp || RfMut == 7) && !M7LoMut;
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool RfSpecCheck(I386 cpu, SegSpec sp, bool fast)
         {
@@ -1098,8 +1109,7 @@ public sealed unsafe partial class I386
             if (FlowChain >= 2 && bi.R.Pg)
             {
                 uint la = cpu.SegBase[SEG_CS] + cpu.Ip, lp = la >> 12; int tg = (cpu.Cpl == 3 ? 2 * TlbSize : 0) + TlbIdx(lp);
-                uint* tags = cpu._tlbTag;
-                if (tags[tg] == lp && (lp < LoPages || tags[tg + 4 * TlbSize] == lp || RfMut == 7) && !M7LoMut) RfFcTagSet++;   // (JCross: nothing, or TagSet of the very same values)
+                if (RfTagHeld(cpu._tlbTag, tg, lp)) RfFcTagSet++;   // (JCross: nothing, or TagSet of the very same values)
                 else { RfFcCross++; cpu.JCross(la); }
             }
         }
@@ -1126,9 +1136,7 @@ public sealed unsafe partial class I386
             var sp = bi.Spec;
             if (sp != null && RfSpec && LiveSegOn)
             {   // RUN200 part spec: the same test on the live-segment record (made current here instead of further down)
-                byte* hs = (byte*)cpu._hAddr;
-                if (RfMut != 6) ReachSync(cpu, hs); else if (*(nint*)(hs + XSeg) == 0) ReachSync(cpu, hs);
-                bool okf = RfSpecOk(cpu, hs, sp); RfSpecN++;
+                bool okf = RfSpecGo(cpu, (byte*)cpu._hAddr, sp); RfSpecN++;
                 if (RfCheck) okf = RfSpecCheck(cpu, sp, okf);
                 if (!okf) { RfSpecNo++; RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; if (T0Probe) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }
             }
