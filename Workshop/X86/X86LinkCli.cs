@@ -829,7 +829,7 @@ internal static class X86LinkCli
                 break;
             }
             case "gate-ro":
-            {   // GATE200: main JMPs to t1 (registers only: no specialisation), t1 JMPs to t2 on another page, which reads and WRITES
+            {   // GATE200: main JMPs to t1, t1 JMPs through memory (a computed target: never one region with it; t1 uses DS only) to t2 on another page, which reads and WRITES
                 // through FS. Round 1: FS = 10h (flat, writable): t2 becomes hot, specialised on FS, and published. Then FS = 38h: the
                 // same base and limit, READ-ONLY. In round 2 the write through FS is a #GP (the image's handler halts). A chain t1 -> t2
                 // that does not test "FS is usable for a write" (planted error X86_X64GATEMUT=ok) runs t2's native store instead.
@@ -842,7 +842,8 @@ internal static class X86LinkCli
                 uint it = x.At;
                 x.Jmp(t1.At);
                 uint back = x.At;
-                t1.B(0x40); t1.Jmp(t2.At);                                                 // inc eax; jmp t2
+                P32(m, Slot, t2.At);
+                t1.B(0x40); t1.JmpMem(Slot);                                               // inc eax; jmp [Slot] (= t2)
                 t2.B(0x64, 0x8B, 0x15).D(Tmp); t2.B(0x64, 0x01, 0x15).D(Acc); t2.Jmp(back);   // mov edx, fs:[Tmp]; add fs:[Acc], edx; jmp back
                 x.B(0x43);                                                                 // inc ebx
                 x.DecMem(Inner); x.Jnz(it);
