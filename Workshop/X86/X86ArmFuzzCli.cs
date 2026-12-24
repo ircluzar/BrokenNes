@@ -33,7 +33,8 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
 {
     private const int MemSize = 0x400000;
     /// <summary>Bumped whenever the generator changes what a seed means (a report names it with its seeds).</summary>
-    private const int GenVersion = 4;   // (4: T1 templates 8, 9, 10 exist behind X86_ARMFUZZ_T1; bins t6 / t7 still print 3)
+    private const int GenVersion = 5;   // (5, NET200: the join x64-w3 + the net; review-S1 hook before review-S3 as in the join; T1 templates 9, 10 changed, 11 - 13 new)
+    // was 4:   // (4: T1 templates 8, 9, 10 exist behind X86_ARMFUZZ_T1; bins t6 / t7 still print 3)
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Low16 = 0x6400, XdLimit = 0x63FF, Sys = 0x7000, Cnt = 0x7100, Vars = 0x7200, Zero = 0x7300,
         Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000, Code = 0x100000, Data = 0x200000, Table = Data + 0xF000, Unmapped = 0x3FE000, Far = 0x300000;
 
@@ -142,6 +143,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         public readonly List<(uint at, uint end, string name)> Funcs = new();
         public int[] Batch = Array.Empty<int>(); public bool[] Irq = Array.Empty<bool>();
         public uint MainHlt;
+        public readonly List<(uint a, uint b)> T1Far = new();   // NET200: where template 11 of X86ArmFuzzCli.T1.cs put its far targets
     }
 
     private struct MemOp { public int Seg; public bool A16; public int Mod, Rm; public int Sib; public uint Disp; public int DispLen; }
@@ -825,6 +827,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
             return 0;
         }
         long points = 0, instr = 0; int na = 0; var ends = new Dictionary<string, int>();
+        w.AutoFlush = true;   // NET200: every result line at once: the parent watches this file and kills a child that stops writing (RunArm)
         var cap = new CapWatch(w, int.Parse(Arg(args, "--cap") ?? "0"));
         using var endsW = Environment.GetEnvironmentVariable("X86_ARMFUZZ_ENDS") == "1" ? new StreamWriter(outPath + ".ends") : null;   // T1-tests: where the programs that do not reach main's HLT stop
         var sw = Stopwatch.StartNew(); var bc0 = I386.ArmBackendNow();
@@ -841,6 +844,10 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
             // (T1 fix pass) X86_ARMFUZZ_CAPTEST=n: a planted error in the NET ITSELF, never in use: every arm but the interpreter reports seed n as capped,
             // exactly as CapWatch does. "--x86net" must then FAIL that leg (the arm capped alone), and "--kill" must call it caught.
             if (arm != "interp" && int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_CAPTEST"), out int capt) && capt == s) { w.WriteLine($"{s} cap"); w.WriteLine($"#capped {s} by X86_ARMFUZZ_CAPTEST"); w.Flush(); Environment.Exit(RcCapped); }
+            // NET200, X86_ARMFUZZ_HANGTEST=n: a planted error in the NET ITSELF, never in use: every arm but the interpreter never comes back from seed n
+            // and its own watchdog does nothing (as native code that loops: the watchdog's exit never runs). The PARENT must kill the child, count the
+            // seed as "capped on the arm alone" (= FAIL / CAUGHT) and run the rest of the shard in a new child.
+            if (arm != "interp" && int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_HANGTEST"), out int hangt) && hangt == s) { lock (cap) cap.Done(); System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite); }
             var (h, pts, ins, end, applied) = RunCase(rig, p, passes, mut, rtap);
             rtap?.W?.Dispose();
             points += pts; instr += ins; if (mut != null && !applied) na++;
@@ -905,7 +912,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
 
     private sealed record Cfg(string[] Arms, int Hot, bool Stat, int Passes, string Dir, int Jobs, int Shard, bool FreshA = false, int Cap = 30, (string, string?)[]? EnvA = null);
 
-    private sealed class ArmRun { public readonly Dictionary<int, string> Lines = new(); public readonly List<string> Stats = new(); public readonly List<int> Capped = new(); public string Err = ""; }
+    private sealed class ArmRun { public readonly Dictionary<int, string> Lines = new(); public readonly List<string> Stats = new(); public readonly List<int> Capped = new(); public readonly List<int> Killed = new(); public readonly List<string> Notes = new(); public string Err = ""; }
     private static bool IsCap(string? l) => l != null && l.EndsWith(" cap");
 
     /// <summary>One arm over [first, first + seeds), in shards of child processes; extraEnv / mut for a mutant arm.</summary>
@@ -925,7 +932,9 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                 if (!c.Stat) a.Add("--nostat");
                 if (mut != null) { a.Add("--mut"); a.Add(mut); }
                 if (fresh) a.Add("--fresh");
-                var r = X86Arms.RunChild(arm, a, c.Hot, c.Stat, extraEnv);
+                // NET200: the parent's own deadline. The child's watchdog (CapWatch) ends a program after c.Cap seconds; a child that cannot run it
+                // (native code that loops) writes nothing more: after c.Cap + 20 s without a new line the parent kills it.
+                var r = X86Arms.RunChild(arm, a, c.Hot, c.Stat, extraEnv, 0, c.Cap > 0 ? file : null, c.Cap > 0 ? c.Cap + 20 : 0);
                 int capped = -1;
                 lock (res)
                 {
@@ -938,6 +947,19 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                             else { int sp = l.IndexOf(' '); if (sp > 0) res.Lines[int.Parse(l[..sp])] = l; }
                         }
                         try { File.Delete(file); } catch { }
+                    }
+                    if (r.Rc == X86Arms.RcParentKill)
+                    {   // the program after the last one that wrote its line never came back: it is "capped" (on this arm), named, and the shard goes on after it
+                        if (capped >= f) { res.Killed.Add(capped); res.Notes.Add($"parentkill {capped}: the child's own watchdog named the program and then could not exit; killed by the parent"); }   // (its "seed cap" line is already read)
+                        else
+                        {
+                            int last = f - 1; foreach (var kv in res.Lines) if (kv.Key >= f && kv.Key < f + n && kv.Key > last) last = kv.Key;
+                            capped = last + 1;
+                            if (capped < f + n) { res.Lines[capped] = $"{capped} cap"; res.Capped.Add(capped); res.Killed.Add(capped); res.Notes.Add($"parentkill {capped}: no result line for {c.Cap + 20} s, the child was killed by the parent"); }
+                            else res.Err += $"[{arm} shard {sh.f}: the child wrote every line and then hung: killed by the parent] ";
+                        }
+                        if (capped >= f + n - 1) break;
+                        n = f + n - (capped + 1); f = capped + 1; continue;
                     }
                     if (r.Rc != 0 && !(r.Rc == RcCapped && capped >= f)) res.Err += $"[{arm} shard {sh.f}: rc {r.Rc}: {string.Join(" | ", r.Out.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).TakeLast(4))}] ";
                 }

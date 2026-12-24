@@ -1,0 +1,11 @@
+# NET200: the join's own planted errors (x64-w3: X86_X64W3MUT 1, 3, 5, 6; X86_X64REACHMUT=32), with the BEST switch list, and the expected catcher per line.
+# W3A 9.3 / 9.4: link test 40 seeds 249 / 81 / 80 / 180 of 1400 lines; reviewers' templates: W3MUT=5 4 of 2000 from 8710001, W3MUT=3 22 of 2000 from 8500001;
+# REACHMUT=32: 12 of 1400 (S3 alone), 22 of 3500 (BEST), tab-cs alone 1348 of 4000.
+CONTROL||BEST|x64sw|
+W3|X86_X64W3MUT=1|BEST|x64sw|link/,reach/,pinw3
+W3|X86_X64W3MUT=3|BEST|x64sw|link/,pinw3b
+W3|X86_X64W3MUT=5|BEST|x64sw|link/,pinw3a
+W3|X86_X64W3MUT=6|BEST|x64sw|link/
+W3|X86_X64REACHMUT=32|BEST|x64sw|link/,t1far
+CONTROL||X86_X64CHAIN=2;X86_X64LIVESEG=1;X86_X64REACH=1|x64sw|
+W3|X86_X64REACHMUT=32|X86_X64CHAIN=2;X86_X64LIVESEG=1;X86_X64REACH=1|x64sw|link/,t1far
