@@ -87,8 +87,12 @@ public sealed partial class Voodoo1
         if (head - Volatile.Read(ref _qTail) >= QSize)
         {
             long t0 = DiagSync ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-            var sw = new SpinWait();
-            while (head - Volatile.Read(ref _qTail) >= QSize && _wErr == null) sw.SpinOnce(-1);
+            if (WaitPark) ParkUntil(head - QSize + 1);   // W3B-B1-dos (X86_VDOWAIT=park)
+            else
+            {
+                var sw = new SpinWait();
+                while (head - Volatile.Read(ref _qTail) >= QSize && _wErr == null) sw.SpinOnce(-1);
+            }
             if (DiagSync) Count("queue full", 1, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             ThrowIfFailed();
         }
@@ -130,19 +134,21 @@ public sealed partial class Voodoo1
                     continue;   // woken right at the timeout
                 }
                 ref var j = ref q[tail & QMask];
-                if (j.TexStore) { StoreTex(j.TexP, j.TexData); Volatile.Write(ref _qTail, ++tail); continue; }
+                if (j.TexStore) { StoreTex(j.TexP, j.TexData); Volatile.Write(ref _qTail, ++tail); if (WaitPark) ParkSignal(tail); continue; }
                 var k = new NativeSink { V = this, T = j.T };
                 _pixels += Raster3D.Triangle(j.A, j.B, j.C, ref k);
                 Reg[RFbiPixelsIn] += k.T.PixelsIn;
                 Reg[RFbiPixelsOut] += k.T.PixelsOut;
                 j.T = default;   // (drops the slot's array references)
                 Volatile.Write(ref _qTail, ++tail);   // release: the pixels and counters above are visible to whoever sees the new tail
+                if (WaitPark) ParkSignal(tail);   // W3B-B1-dos (X86_VDOWAIT=park)
             }
         }
         catch (Exception ex)
         {
             _wErr = ex;
             Interlocked.Exchange(ref _wState, WNone);
+            if (WaitPark) _drawn.Set();   // W3B-B1-dos (a parked waiter sees the failure at once)
         }
     }
 
@@ -158,10 +164,46 @@ public sealed partial class Voodoo1
         long tail = Volatile.Read(ref _qTail);
         if (tail >= target) { if (DiagSync) Count(who, 0, 0); ThrowIfFailed(); return; }
         long t0 = DiagSync ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        var sw = new SpinWait();
-        while (Volatile.Read(ref _qTail) < target && _wErr == null) sw.SpinOnce(-1);
+        if (WaitPark) ParkUntil(target);   // W3B-B1-dos (X86_VDOWAIT=park)
+        else
+        {
+            var sw = new SpinWait();
+            while (Volatile.Read(ref _qTail) < target && _wErr == null) sw.SpinOnce(-1);
+        }
         if (DiagSync) Count(who, target - tail, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         ThrowIfFailed();
+    }
+
+    // ---- W3B-B1-dos (x64 megasprint wave 3B, lane B1-dos; reports/B1-dos.md section 4): X86_VDOWAIT=park. Default: nothing below runs.
+    // The CPU thread waits for the worker with SpinWait.SpinOnce(-1): it never blocks, it yields in a loop. On a PC with few cores the
+    // waiter then shares a core (its second hardware thread) with the worker for the whole wait, and the longer the CPU thread waits
+    // (a faster CPU back end = more waiting: the scene is bound by the raster), the slower the worker draws. With park the waiter
+    // spins for a short time (PAUSE only), then blocks on an event the worker sets when it passes the waiter's target. What is drawn
+    // and when the CPU thread goes on (tail >= target) are the same: frames and states are identical either way.
+    internal static readonly bool WaitPark = Environment.GetEnvironmentVariable("X86_VDOWAIT") == "park";
+    private static readonly int ParkSpins = int.TryParse(Environment.GetEnvironmentVariable("X86_VDOWAITSPINS"), out int ps) ? Math.Max(0, ps) : 1500;
+    private long _waitFor;   // 0 = nobody is parked; else the tail the CPU thread waits for
+    private readonly ManualResetEventSlim _drawn = new(false, 0);
+
+    private void ParkUntil(long target)
+    {
+        for (int i = 0; i < ParkSpins && Volatile.Read(ref _qTail) < target && _wErr == null; i++) Thread.SpinWait(8);
+        while (Volatile.Read(ref _qTail) < target && _wErr == null)
+        {
+            _drawn.Reset();
+            Interlocked.Exchange(ref _waitFor, target);                      // (full fence: pairs with ParkSignal's)
+            if (Volatile.Read(ref _qTail) < target && _wErr == null) _drawn.Wait(100);
+            Interlocked.Exchange(ref _waitFor, 0);
+        }
+    }
+
+    /// <summary>The worker, after it moved the tail: wake the CPU thread when it is parked for a tail we have reached.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void ParkSignal(long tail)
+    {
+        Interlocked.MemoryBarrier();                                         // (the tail's store before the read of _waitFor)
+        long w = Volatile.Read(ref _waitFor);
+        if (w != 0 && tail >= w) _drawn.Set();
     }
 
     private static void Count(string who, long pending, long ticks)

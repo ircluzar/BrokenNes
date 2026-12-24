@@ -726,17 +726,21 @@ public sealed unsafe partial class I386
                     K = k; E = r.Ins[k]; Pa = r.Pas[k]; Pe = Pa + E.Len;
                     if (RunsOn) S1Start(k, fell); else   // W3-S1
                     A.Bind(B[k]);
+                    int dosAt = A.Length;   // W3B-B1-dos (X86_X64DOS=sizes)
                     list?.Add((k, A.Length));
                     if (!fell || Join[k]) Known = Kn.None;
                     Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape;
                     int kind = E.Kind;
                     X64Why w = X64Why.None;
-                    if (kind == DK_INTERP && !ReachOn) w = X64Why.InterpForm;   // W3-S3 (X86_X64FORMS: lane S3's handler decodes it; what it does not know is an InterpForm site as before)
+                    // W3B-B1-dos (X86_X64DOS=shd). Fix pass (review finding 3): offered only when the core's own Deny / Only tests let kind INTERP through
+                    bool dosNat = kind == DK_INTERP && DosCfg.Shd && !X64Rt.Deny.Kind(kind) && (Only == null || Only[kind]) && DosEmitInterp(this);
+                    if (dosNat) { }
+                    else if (kind == DK_INTERP && !ReachOn) w = X64Why.InterpForm;   // W3-S3 (X86_X64FORMS: lane S3's handler decodes it; what it does not know is an InterpForm site as before). Join W4: B1's native SHLD / SHRD is asked first, S3's handler gets the rest
                     else if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind]) w = X64Why.Denied;
                     else if (Be._emit[kind] == null) w = X64Why.NoEmitter;
                     else if (r.C16 && HardC16Deny(E)) w = X64Why.Declined;   // W3-S6 (16-bit regions: CALL / RET / indirect / x87 stay interpreted)
                     int knf = KnownFrom; _usedKnown = false;
-                    if (w == X64Why.None)
+                    if (w == X64Why.None && !dosNat)
                     {
                         var mk = A.Mark(); int coldMk = Cold.Count; var kn = Known; int knb = KnownBits; _stubExit = false;
                         if (!Be._emit[kind]!(this) || _stubExit)
@@ -752,6 +756,7 @@ public sealed unsafe partial class I386
                         if (RunsOn) S1Before(true);   // W3-S1
                         A.MovRI(4, X64Map.ExitArg0, IpRel); A.MovRI(4, X64Map.ExitArg1, k | (int)w << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); A.JmpTo(Rt.ExitStub);
                         OutOfLine++; Interlocked.Increment(ref SitesInterp[kind, (int)w]);
+                        if (DosCfg.Sizes) DosSize(E, Mem, A.Length - dosAt, false);   // W3B-B1-dos
                         fell = false;
                         continue;
                     }
@@ -762,10 +767,12 @@ public sealed unsafe partial class I386
                     if (_usedKnown) for (int i = knf + 1; i <= k; i++) EntryStub[i] = true;
                     Native++; Interlocked.Increment(ref SitesNative[kind]);
                     if (!Ended) Edge(Pe, true);
+                    if (DosCfg.Sizes) DosSize(E, Mem, A.Length - dosAt, true);   // W3B-B1-dos
                     fell = Fell;
                 }
                 // the cold part: restart stubs (interpret instruction k) and budget-out leaves, then the stubs of entries that must not run natively
                 S1HotEnd();   // W3-S1
+                int dosCold = A.Length;   // W3B-B1-dos
                 var entryStub = new int[N];
                 for (int k = 0; k < N; k++) if (EntryStub[k]) { entryStub[k] = A.NewLabel(); Cold.Add((entryStub[k], k, X64Why.Flags, 0, 0)); }
                 foreach (var cs in Cold)
@@ -782,6 +789,7 @@ public sealed unsafe partial class I386
                 for (int k = 0; k < N; k++) A.Set32(4 + 4 * k, A.LabelPos(EntryStub[k] ? entryStub[k] : B[k]));
                 S1Entries();   // W3-S1
                 if (list != null) List(list);
+                if (DosCfg.Sizes) { Interlocked.Add(ref DosSzCold, A.Length - dosCold); Interlocked.Add(ref DosSzHead, 4 + 4 * N + 15 & ~15); Interlocked.Add(ref DosSzTotal, A.Length); Interlocked.Increment(ref DosSzRegions); }   // W3B-B1-dos
             }
 
             private void List(List<(int K, int At)> at)
@@ -942,6 +950,7 @@ public sealed unsafe partial class I386
                             continue;
                         }
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
+                        if (DosCfg.Sizes) DosStepCensus(cpu, bi, k);   // W3B-B1-dos (X86_X64DOS=sizes)
                         long cyc = *(long*)(h + XCycle); int st = *(int*)(h + XSteps);
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3

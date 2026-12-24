@@ -348,7 +348,7 @@ public sealed unsafe partial class I386
             Register(DK_POP, EmitPop);
             Register(DK_LEAVE, EmitLeave);
             Register(DK_STKOP, EmitStkOp);
-            Register(DK_MOVSR, EmitMovSr);
+            Register(DK_MOVSR, DosCfg.Sr ? DosEmitMovSr : EmitMovSr);   // W3B-B1-dos (X86_X64DOS=sr)
             Register(DK_SRMOV, EmitSrMov);
         }
 
