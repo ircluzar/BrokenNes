@@ -578,6 +578,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
     private static void Item(Gen g, Prog p, int f, int nf, uint[] fAt, bool[] fRet8, ref int loopVar)
     {
         if (FlowOn && g.Rnd(100) < FlowPct && FlowItem(g, p, f, nf, fAt, fRet8)) return;   // L6 flow hook
+        if (ReachOn && g.Rnd(100) < ReachPct && ReachItem(g, p)) return;   // S3 reach hook
         int k = g.Rnd(100);
         if (k < 68) { g.Simple(); return; }
         if (k < 76)

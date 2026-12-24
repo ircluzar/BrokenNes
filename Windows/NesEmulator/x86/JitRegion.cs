@@ -81,6 +81,8 @@ public sealed partial class I386
         /// <summary>The backend the front-end asked for (X86_BACKEND). A backend may check it; the front-end never hands a region to the
         /// wrong one.</summary>
         public JitBackendKind Want;
+        /// <summary>W3-S3: the bytes the region was built from (JitCode.Bytes / RunAt / RunLen: the copy the install compares with memory), for a backend that decodes a DK_INTERP form itself. Never written.</summary>
+        public byte[]? CodeBytes; public int[]? CodeAt, CodeLen;
 
         public int Count => Pas.Length;
 
@@ -90,6 +92,7 @@ public sealed partial class I386
         {
             Start = Start, Pas = Array.ConvertAll(at, k => Pas[k]), Ins = Array.ConvertAll(at, k => Ins[k]), Order = Order, Lo = Lo, Hi = Hi,
             C16 = C16, Pg = Pg, MemSize = MemSize, IoMem = IoMem, Spec = Spec, ExtraCost = ExtraCost, Sup = Sup?.Take(at), Want = Want,
+            CodeBytes = CodeBytes, CodeAt = CodeAt, CodeLen = CodeLen,   // W3-S3
         };
     }
 

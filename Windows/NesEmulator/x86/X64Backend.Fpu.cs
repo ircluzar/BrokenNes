@@ -502,6 +502,7 @@ public sealed unsafe partial class I386
         private static bool EmitMmx(Ctx c)
         {
             if (c.Denied("mmx-helper")) return c.Interp(X64Why.Denied);
+            { int rr = ReachMmx(c); if (rr != 0) return rr == 1; }   // W3-S3 (X86_X64MMX: natively)
             c.FlagsTouched();
             c.Helper(HidMmx);
             return true;

@@ -107,7 +107,7 @@ public sealed unsafe partial class I386
             byte* r = *(byte**)(h + XSeg);
             if (r == null)
             {
-                var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed(SrSize) });
+                var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed(SxSize) }   /* W3-S3: SxSize = SrSize + lane S3's fields */);
                 r = (byte*)rec.P; *(nint*)(h + XSeg) = rec.P;
             }
             SegSyncs++;
@@ -432,6 +432,7 @@ public sealed unsafe partial class I386
             }
             if (c.Cpu == null || c.Cpu._old) return c.Interp();
             if (c.Denied("stkop")) return c.Interp(X64Why.Denied);
+            { int rr = ReachPushSeg(c); if (rr != 0) return rr == 1; }   // W3-S3 (X86_X64SEL: PUSH Sreg natively)
             if (op == 0x9c) c.FlagsTouched();   // (PushF: RefreshFlags, CcMask = 0)
             c.Helper(HidStk);
             return true;
@@ -453,6 +454,7 @@ public sealed unsafe partial class I386
         {
             if (c.Cpu == null || c.Cpu._old) return c.Interp();   // (8086 / 286: other Sreg rules in the interpreter; they have no 32-bit code anyway)
             if (c.Denied("movsr")) return c.Interp(X64Why.Denied);
+            { int rr = ReachMovSr(c); if (rr != 0) return rr == 1; }   // W3-S3 (X86_X64SEL: MOV r/m, Sreg natively)
             c.Helper(HidMovSr);
             return true;
         }

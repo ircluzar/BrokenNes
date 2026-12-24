@@ -1009,6 +1009,7 @@ public sealed partial class I386
         {
             Start = code.Start, Pas = pas, Ins = ins, Order = order, Lo = lo, Hi = hi, C16 = c16, Pg = pg, MemSize = memSize, IoMem = ioMem,
             Spec = spec, ExtraCost = xc, Sup = sup, Want = BackendX64On ? JitBackendKind.X64 : JitBackendKind.Il,
+            CodeBytes = code.Bytes, CodeAt = code.RunAt, CodeLen = code.RunLen,   // W3-S3 (references only: for the x64 back end's own decode of DK_INTERP forms, X86_X64FORMS)
         });
 
     private void JitInstall(JitCode code, ulong key)
