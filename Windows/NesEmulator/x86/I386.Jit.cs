@@ -153,6 +153,7 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int JitTry(uint paddr)
     {
+        if (RunProbeOn) X64Backend.RpTry(this);   // RUN200 probe hook (default off: a constant false)
         int ji = JitIndex(paddr);
         ref var en = ref _je[ji];
         if (en.Used && en.Start == paddr && en.C16 == _c16 && en.Pg == ((Cr0 & CR0_PG) != 0))
@@ -166,6 +167,7 @@ public sealed partial class I386
                     _jitCur = code;
                     if (CvDemoteOn && !code.CvDone) return CvJudge(code, en.K);   // W3-S5 hook (I386.JitCover.cs)
                     if (PcMachine.TimeProbe) return JitRunTimed(code, en.K);
+                    if (RunProbeOn) X64Backend.RpCall();   // RUN200 probe hook
                     if (!JitRunSlow) return Flat ? JitFlatRun(code, en.K) : JRun(code, en.K);
                     return JitStats ? JitRunCounted(code, en.K) : JitRunCensus(code, en.K);
                 }

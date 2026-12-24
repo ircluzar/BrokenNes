@@ -156,6 +156,8 @@ public sealed partial class I386
 
     /// <summary>A native block as the front-end holds it: the JitFn it calls is <see cref="Run"/>. When nothing refers to it any more
     /// (its JitCode fell out of the variant table and the dispatch table) the finalizer queues its arena space for the CPU's thread.</summary>
+    /// <summary>X86_X64RUNPROBE=1 (lane RUN200, diagnostics, default off): the probe's marks in Exec1 and JitTry (kept here, so the hooks read no static of X64Backend).</summary>
+    private static readonly bool RunProbeOn = Environment.GetEnvironmentVariable("X86_X64RUNPROBE") == "1";
     private sealed class NativeBlock
     {
         private readonly X64Backend _be;

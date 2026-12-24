@@ -52,6 +52,7 @@ public sealed partial class I386
     private bool Exec1(int stepcount)
     {
         _steps = stepcount;
+        if (RunProbeOn) X64Backend.RpExec(this);   // RUN200 probe hook (default off: a constant false)
         for (; _steps > 0; _steps--)
         {
             if (JitStats && !PcMachine.TimeProbe && !Census) Step1Calls++;   // (Step1Timed / Step1Census count their own: was counted twice with X86_TIMEPROBE)

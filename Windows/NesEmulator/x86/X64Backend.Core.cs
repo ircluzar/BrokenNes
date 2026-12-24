@@ -935,13 +935,179 @@ public sealed unsafe partial class I386
             return sb.ToString();
         }
 
+        // ---- RUN200 (S200 row 6, the way into native code). Two things, both default off = constants false: no load, no branch.
+        // (1) X86_X64RUNPROBE=1 (diagnostics; needs X86_X64T0PROBE=1): P200's two T0 buckets "Run prologue" and "gap: Run's return to
+        //     the next Run call" cut into parts with more marks of the same kind (same clock, same T0Last chain; every mark costs what
+        //     T0's summary prints). The parts are kept apart for Run calls that follow a Run return with no guest instruction between
+        //     ("same") and Run calls that follow interpreter work ("step"). Marks outside this file: Exec1's start, JitTry (two).
+        // (2) X86_X64RUNFAST=<parts> (1 = all; spec, fc; check = all + every fast answer compared with the old one): the trial.
+        //     spec: the prologue's segment test reads the live-segment record (made current first) instead of calling JSSameLive per
+        //           specialised segment. The record's bit / base / span / lo of segment s ARE JSegOk(s) / SegBase[s] / JSegSpan(s) /
+        //           JSegLo(s) at the current SegGen, PE and VM (MemSegSync), which is all JSSameLive reads. Needs X86_X64LIVESEG=1.
+        //     fc:   FlowChainEnter's work with three reads / writes less: the chain table from the CPU's link state instead of the weak
+        //           GC handle, no store of the same JitCode into the table's Codes slot, and no JCross call when the read tag of the
+        //           entry's page is already set (JCross would write the same tag again or do nothing).
+        // X86_X64RUNMUT=<n> (TEST ONLY): PLANTED ERRORS of this lane: 1 the ok bit not tested, 2 base, 3 span, 4 lo, 5 the stack mask,
+        //     6 the record is not made current before the test, 7 fc: JCross skipped on the first tag alone, 8 fc: Codes slot never written.
+        internal static readonly bool RpOn = RpSay();
+        private static bool RpSay()
+        {
+            if (Environment.GetEnvironmentVariable("X86_X64RUNPROBE") != "1") return false;
+            if (!T0Probe) throw new InvalidOperationException("X86_X64RUNPROBE=1 needs X86_X64T0PROBE=1");
+            Console.Error.WriteLine("x86 x64 backend: X86_X64RUNPROBE=1: more time marks in Run's prologue and its caller path (RUN200, diagnostics: this run is SLOWER, its hashes are unchanged)");
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(RpSummary());
+            return true;
+        }
+        internal const int RpA = 0, RpA1 = 1, RpA2 = 2, RpB = 3, RpC = 5, RpP = 7, RpSize = 20;
+        internal static readonly string[] RpNames = { "gap A: Run's return to JitTry, Exec1 not left (same)", "gap A1: Run's return to Exec1's next start (the machine's loop between) (same)", "gap A2: Exec1's start to JitTry (same)",
+            "gap B: JitTry (entry lookup, JitSame) up to the block call (same)", "gap B (step)", "gap C: the block call (delegate, NativeBlock.Run) to Run's first line (same)", "gap C (step)",
+            "prologue a: block lookup (same)", "prologue b: segment specialisation test (same)", "prologue c: X-record (same)", "prologue d: ReachSync (same)", "prologue e: FlowChainEnter (same)",
+            "prologue a: block lookup (step)", "prologue b: segment specialisation test (step)", "prologue c: X-record (step)", "prologue d: ReachSync (step)", "prologue e: FlowChainEnter (step)", "-", "-", "-" };
+        internal static readonly long[] RpT = new long[RpSize], RpN = new long[RpSize];
+        internal static int RpKind; internal static bool RpExecSeen;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal static void RpMark(int b) { long now = T0Now(); RpT[b] += now - T0Last; RpN[b]++; T0Last = now; }
+        /// <summary>Exec1's first line: the time since Run's return when no guest instruction ran since (the machine's loop).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void RpExec(I386 cpu)
+        {
+            if (T0Last == 0 || cpu.Cycle != T0RunCyc) return;
+            long now = T0Now(), d = now - T0Last; T0Last = now; RpExecSeen = true;
+            if (d > T0LongTicks) { T0T[T0GapLong] += d; T0C[T0GapLong]++; } else { RpT[RpA1] += d; RpN[RpA1]++; }
+        }
+        /// <summary>JitTry's first line.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void RpTry(I386 cpu)
+        {
+            if (T0Last == 0) return;
+            long now = T0Now(), d = now - T0Last; T0Last = now;
+            if (cpu.Cycle == T0RunCyc)
+            {
+                RpKind = 0;
+                if (RpExecSeen) { RpT[RpA2] += d; RpN[RpA2]++; }
+                else if (d > T0LongTicks) { T0T[T0GapLong] += d; T0C[T0GapLong]++; }
+                else { RpT[RpA] += d; RpN[RpA]++; }
+            }
+            else { RpKind = 1; int b = d > T0LongTicks ? T0GapLong : T0GapStep; T0T[b] += d; T0C[b]++; }
+            RpExecSeen = false;
+        }
+        /// <summary>JitTry, right before it calls the block.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)] internal static void RpCall() { if (T0Last != 0) RpMark(RpB + RpKind); }
+        internal static string RpSummary()
+        {
+            if (!RpOn || T0Last == 0) return "";
+            long sw1 = System.Diagnostics.Stopwatch.GetTimestamp(), tsc1 = T0Now();
+            double ns = (sw1 - T0Sw0) * 1e9 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, tsc1 - T0Tsc0);
+            var sb = new System.Text.StringBuilder();
+            sb.Append($"x86 x64 runprobe (RUN200): name | count | raw ms | raw ns each (one mark, as the t0probe line says, is inside each)");
+            for (int i = 0; i < RpSize; i++) if (RpN[i] != 0) { sb.AppendLine(); sb.Append($"x86 x64 runprobe  {RpNames[i]} | {RpN[i]} | {RpT[i] * ns / 1e6:F1} | {RpT[i] * ns / RpN[i]:F1}"); }
+            return sb.ToString();
+        }
+
+        internal static readonly int RfMut = int.TryParse(Environment.GetEnvironmentVariable("X86_X64RUNMUT"), out int rfm) ? rfm : 0;
+        internal static readonly int RfParts = RfSay();
+        internal const int RfSpecBit = 1, RfFcBit = 2, RfCheckBit = 256;
+        private static int RfSay()
+        {
+            string? v = Environment.GetEnvironmentVariable("X86_X64RUNFAST");
+            if (v is null or "" or "0") { if (RfMut != 0) throw new InvalidOperationException("X86_X64RUNMUT needs X86_X64RUNFAST"); return 0; }
+            int m = 0;
+            foreach (string p in v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                m |= p switch { "1" or "all" => RfSpecBit | RfFcBit, "spec" => RfSpecBit, "fc" => RfFcBit, "check" => RfSpecBit | RfFcBit | RfCheckBit, _ => throw new InvalidOperationException($"X86_X64RUNFAST: unknown part '{p}' (1, all, spec, fc, check)") };
+            if ((m & RfSpecBit) != 0 && !LiveSegOn) { m &= ~RfSpecBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part spec is OFF, it needs X86_X64LIVESEG=1 (the old segment test runs)"); }
+            if ((m & RfSpecBit) != 0 && Census) { m &= ~RfSpecBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part spec is OFF under the census (JSSameLive is counted there)"); }
+            if ((m & RfFcBit) != 0 && (FlowChain == 0 || LinkCfg.AnySpec)) { m &= ~RfFcBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part fc is OFF, it needs X86_X64CHAIN and no X86_X64LINK=anyspec (the old FlowChainEnter runs)"); }
+            Console.Error.WriteLine($"x86 x64 backend: X86_X64RUNFAST={v}: parts{((m & RfSpecBit) != 0 ? " spec" : "")}{((m & RfFcBit) != 0 ? " fc" : "")}{((m & RfCheckBit) != 0 ? "; CHECK MODE: every fast answer is compared with the old one (slower)" : "")} (RUN200, S200 row 6)");
+            if (RfMut != 0) Console.Error.WriteLine($"*** x86 x64 backend: X86_X64RUNMUT={RfMut}: a PLANTED ERROR is active in RUN200's prologue (test only): results may be WRONG by design ***");
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(RfSummary());
+            return m;
+        }
+        internal static readonly bool RfSpec = (RfParts & RfSpecBit) != 0, RfFc = (RfParts & RfFcBit) != 0, RfCheck = (RfParts & RfCheckBit) != 0;
+        /// <summary>Fast segment tests / of them "no" / check compares / check differences; fast chain enters / sent to the old one / Codes stores saved / JCross calls saved / made; check differences of fc.</summary>
+        internal static long RfSpecN, RfSpecNo, RfSpecChecks, RfSpecBad, RfFcN, RfFcOld, RfFcCodeSame, RfFcTagSet, RfFcCross, RfFcBad;
+        internal static string RfSummary() => $"x86 x64 runfast (X86_X64RUNFAST, parts {RfParts & 255}{(RfCheck ? " check" : "")}): segment tests on the record {RfSpecN} ({RfSpecNo} said no); check compares {RfSpecChecks}, DIFFERENCES {RfSpecBad}; chain enters {RfFcN} (+ {RfFcOld} by the old routine), Codes stores saved {RfFcCodeSame}, JCross calls saved {RfFcTagSet}, made {RfFcCross}; check DIFFERENCES fc {RfFcBad}";
+
+        /// <summary>Part spec: Run's segment test on the live-segment record (current: the caller has run ReachSync).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool RfSpecOk(I386 cpu, byte* h, SegSpec sp)
+        {
+            byte* r = *(byte**)(h + XSeg);
+            int m = sp.Mask & 63; uint ok = *(uint*)(r + SrOk);
+            if ((ok & (uint)m) != (uint)m && RfMut != 1) return false;
+            uint[] b = sp.Base, sn = sp.Span, lo = sp.Lo;
+            uint bad = 0;
+            for (int s = 0; m != 0; s++, m >>= 1)
+                if ((m & 1) != 0) bad |= (RfMut == 2 ? 0 : *(uint*)(r + SrBase + 4 * s) ^ b[s]) | (RfMut == 3 ? 0 : *(uint*)(r + SrSpan + 4 * s) ^ sn[s]) | (RfMut == 4 ? 0 : *(uint*)(r + SrLo + 4 * s) ^ lo[s]);
+            return bad == 0 && (cpu._spm == sp.Spm || RfMut == 5);
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool RfSpecCheck(I386 cpu, SegSpec sp, bool fast)
+        {
+            RfSpecChecks++;
+            bool old = cpu._spm == sp.Spm;
+            for (int s = 0; s < 6 && old; s++) if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) old = false;
+            if (old != fast && RfSpecBad++ < 8) Console.Error.WriteLine($"*** x86 x64 runfast CHECK: the segment test on the record says {fast}, JSSameLive says {old} (mask {sp.Mask:X2}, SegGen {cpu.SegGen}): the old answer is taken ***");
+            return old;
+        }
+
+        /// <summary>Check mode of part fc: the fast routine, then the old one over it; what the old one left must be what the fast one left
+        /// (the X-record's chain fields, the table entry, its two object slots, both read tags of the entry's page).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void RfChainCheck(I386 cpu, BlockInfo bi, int entry, byte* h, nint at)
+        {
+            RfChainEnter(cpu, bi, entry, h, at);
+            if (*(nint*)(h + XChainObj) == 0 || GCHandle.FromIntPtr(*(nint*)(h + XChainObj)).Target is not FlowCpu fc) { FlowChainEnter(cpu, bi, entry, h, at); return; }
+            int idx = FlowHash(bi.R.Pas[entry]); byte* e = fc.Tab + idx * 32;
+            uint la = cpu.SegBase[SEG_CS] + cpu.Ip, lp = la >> 12; int tg = (cpu.Cpl == 3 ? 2 * TlbSize : 0) + TlbIdx(lp);
+            ulong e0 = *(ulong*)e, e1 = *(ulong*)(e + 8), e2 = *(ulong*)(e + 16), e3 = *(ulong*)(e + 24), g = *(ulong*)(h + XGwGen);
+            nint ch = *(nint*)(h + XChain), xb = *(nint*)(h + XBlk), lp0 = fc.LastP; var i0 = fc.Infos[idx]; var c0 = fc.Codes[idx]; uint t0 = cpu._tlbTag[tg], t1 = cpu._tlbTag[tg + 4 * TlbSize];
+            long pub = FlowChainPublished;
+            FlowChainEnter(cpu, bi, entry, h, at);
+            bool same = e0 == *(ulong*)e && e1 == *(ulong*)(e + 8) && e2 == *(ulong*)(e + 16) && e3 == *(ulong*)(e + 24) && g == *(ulong*)(h + XGwGen) && ch == *(nint*)(h + XChain) && xb == *(nint*)(h + XBlk) && lp0 == fc.LastP
+                && ReferenceEquals(i0, fc.Infos[idx]) && ReferenceEquals(c0, fc.Codes[idx]) && t0 == cpu._tlbTag[tg] && t1 == cpu._tlbTag[tg + 4 * TlbSize] && pub == FlowChainPublished;
+            if (!same && RfFcBad++ < 8) Console.Error.WriteLine($"*** x86 x64 runfast CHECK: FlowChainEnter changed what the fast chain enter left (entry {idx}, tags {t0:X}/{cpu._tlbTag[tg]:X} {t1:X}/{cpu._tlbTag[tg + 4 * TlbSize]:X}, codes same {ReferenceEquals(c0, fc.Codes[idx])}): the old routine's state is kept ***");
+        }
+
+        /// <summary>Part fc: lane Flow's FlowChainEnter (DISPATCHER HOOK 1), the same effects with fewer reads and writes (see above).
+        /// TO THE JOIN: this is a copy of FlowChainEnter's body; if lane GATE200 changes the table entry, fold the three changes into
+        /// FlowChainEnter itself and delete this.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void RfChainEnter(I386 cpu, BlockInfo bi, int entry, byte* h, nint at)
+        {
+            FlowCpu? fc = cpu._linkCpu is LinkCpu lc ? lc.Fc : null;
+            if (fc == null || *(nint*)(h + XChainObj) == 0) { RfFcOld++; FlowChainEnter(cpu, bi, entry, h, at); return; }   // (no table yet, or the link state has not seen it: the old routine makes both)
+            RfFcN++;
+            ulong gen = cpu._gwGen;   // (LinkStamp without anyspec; part fc is off with anyspec)
+            *(ulong*)(h + XGwGen) = gen; *(nint*)(h + XBlk) = 0; fc.LastP = 0;
+            if (cpu.SegLimit[SEG_CS] == 0xffffffffu) *(nint*)(h + XChain) = (nint)fc.Tab; else { *(nint*)(h + XChain) = 0; FlowChainLimitRuns++; }
+            var code = cpu._jitCur;
+            if (code == null || code.Start != bi.R.Start) { FlowChainNoPublish++; return; }
+            uint pa = bi.R.Pas[entry];
+            int idx = FlowHash(pa);
+            byte* e = fc.Tab + idx * 32;
+            if (!ReferenceEquals(fc.Infos[idx], bi) || *(nint*)(e + 16) != at)
+            {
+                *(ulong*)(e + 8) = ulong.MaxValue;
+                *(ulong*)e = FlowKey(pa, bi.R.Pg, FlowSpecId(bi.R.Spec)); *(nint*)(e + 16) = at; *(uint*)(e + 24) = bi.IpRel[entry];
+                fc.Infos[idx] = bi; FlowChainPublished++;
+            }
+            if (!ReferenceEquals(fc.Codes[idx], code)) { if (RfMut != 8) fc.Codes[idx] = code; } else RfFcCodeSame++;
+            *(ulong*)(e + 8) = gen;
+            if (FlowChain >= 2 && bi.R.Pg)
+            {
+                uint la = cpu.SegBase[SEG_CS] + cpu.Ip, lp = la >> 12; int tg = (cpu.Cpl == 3 ? 2 * TlbSize : 0) + TlbIdx(lp);
+                uint* tags = cpu._tlbTag;
+                if (tags[tg] == lp && (lp < LoPages || tags[tg + 4 * TlbSize] == lp || RfMut == 7) && !M7LoMut) RfFcTagSet++;   // (JCross: nothing, or TagSet of the very same values)
+                else { RfFcCross++; cpu.JCross(la); }
+            }
+        }
+
         /// <summary>
         /// The dispatcher: the entry prologue (what the IL block's prologue checks: the specialised segments still hold), the X-record,
         /// the native code, and what its exit asks for. Returns what a JitFn returns, with Ip / NextIp / Cycle / _steps as Exec1 expects.
         /// </summary>
         public int Run(I386 cpu, in JitBlockCode code, int entry)
         {
-            if (T0Probe && cpu != null) T0Enter(cpu);   // P200 T0
+            if (T0Probe && cpu != null) { if (RpOn && T0Last != 0) RpMark(RpC + RpKind); else T0Enter(cpu); }   // P200 T0; RUN200 probe
             if (HardFlushDue && cpu != null) HardFlush(cpu, entry);   // W3-S6 (X86_X64FULL=flush; off: a constant false; never on a compiler thread's entry -1)
             var blocks = _blocks; int slot = (int)code.Handle;
             BlockInfo? bi = (uint)slot < (uint)blocks.Length ? blocks[slot] : null;
@@ -953,14 +1119,24 @@ public sealed unsafe partial class I386
                 return JIT_DECLINE;
             }
             if (cpu == null) return RunBare(bi, entry);
+            if (RpOn) RpMark(RpP + 5 * RpKind);   // RUN200 probe
             var sp = bi.Spec;
-            if (sp != null)
+            if (sp != null && RfSpec)
+            {   // RUN200 part spec: the same test on the live-segment record (made current here instead of further down)
+                byte* hs = (byte*)cpu._hAddr;
+                if (RfMut != 6) ReachSync(cpu, hs); else if (*(nint*)(hs + XSeg) == 0) ReachSync(cpu, hs);
+                bool okf = RfSpecOk(cpu, hs, sp); RfSpecN++;
+                if (RfCheck) okf = RfSpecCheck(cpu, sp, okf);
+                if (!okf) { RfSpecNo++; RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; if (T0Probe) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }
+            }
+            else if (sp != null)
             {   // segment specialisation, as the IL prologue (per specialised segment: usable, same base / span / lo; and the stack mask)
                 for (int s = 0; s < 6; s++)
                     if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; if (T0Probe) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }
                 if (cpu._spm != sp.Spm) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; if (T0Probe) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }
             }
             if (HardC16 && bi.C16 && !HardC16Entry(cpu, bi, entry)) { if (T0Probe) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }   // W3-S6 (16-bit block: all its Ips inside 64 KB in this run; HardC16 off = a constant false: no load, no branch)
+            if (RpOn) RpMark(RpP + 1 + 5 * RpKind);   // RUN200 probe
             byte* h = (byte*)cpu._hAddr;
             if (*(nint*)(h + XTlbX) == 0) FirstEntry(cpu, h);
             uint ipd = cpu.Ip - bi.IpRel[entry];
@@ -969,12 +1145,17 @@ public sealed unsafe partial class I386
             if (RunsOn && bi.S1Rem != null)   // W3-S1: the head's work for this entry (K = Cycle + steps in the XCycle slot), or the budget tail
             { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) { if (bi.S1Twin == null) { if (T0Probe) T0Ret(cpu, T0Other); return S1Tail(cpu, bi, entry, cpu.Ip, cyc0, st0, true); } S1TwinRuns++; bi = bi.S1Twin; } else { *(long*)(h + XCycle) = cyc0 + st0 - bi.S1Pre![entry]; *(int*)(h + XSteps) = st0 - rem; } }
             *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
-            if (LiveSegOn || ReachRec) ReachSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: the live-segment record, X86_X64LIVESEG; + this lane's fields)
+            if (RpOn) RpMark(RpP + 2 + 5 * RpKind);   // RUN200 probe
+            if ((LiveSegOn || ReachRec) && !(RfSpec && sp != null && RfMut != 6)) ReachSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: the live-segment record, X86_X64LIVESEG; + this lane's fields)   // RUN200 part spec: done before the segment test
+            if (RpOn) RpMark(RpP + 3 + 5 * RpKind);   // RUN200 probe
             nint at = bi.Native + bi.Entry[entry];
             var rt = _rt!;
             X64ExitRec rec = default;
             RunEntries++; if (LinkCfg.Exit) cpu._linkRun++;   // W3-S4-link (X86_X64LINK=exit: the CPU's own run number)
+            if (RfFc) { if (RfCheck) RfChainCheck(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at); else RfChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at); }   // RUN200 part fc (off: a constant false)
+            else
             if (FlowChain != 0) FlowChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at /* W3-S1 */);   // lane Flow (X86_X64CHAIN): publish this entry, start the run's chain state
+            if (RpOn) RpMark(RpP + 4 + 5 * RpKind);   // RUN200 probe
             if (T0Probe) T0Cur = T0Pro;
             for (;;)
             {
