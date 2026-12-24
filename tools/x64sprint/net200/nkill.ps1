@@ -1,6 +1,7 @@
 param([string]$Bin, [string]$List, [string]$Level = 'quick', [string]$Tag = '', [int]$Limit = 900, [int]$First = 1, [switch]$All, [string]$X = 'C:\brokennes\x86\x64s\NET200')
 # NET200: the planted-error table. One line of <List> = FAMILY|K=V|switch list|arms|expected catcher(s)
 #   K=V empty = the CONTROL (the net itself with that switch list, no error). Switch list "BEST" = the join's BEST. Arms default: x64, or x64sw with a switch list.
+#   A token "--nopc16" in the switch list is passed to --x86net as an option (the two 16-bit floppy legs left out: say why in the list).
 #   expected catcher(s): leg-name prefixes, comma separated (link, t1ring, pinw3a, ...). With -All (--killall, no early stop: every catching leg is
 #   counted) the result line ends with "EXPECTED yes [legs]" or "EXPECTED NO" (caught, but not by the test written for it = a catch by luck).
 # Each line runs "--x86net <Level> --arms .. [--sw ..] --kill K=V" on bin <Bin>; one result line each -> out\kill_<Tag>.txt
@@ -10,7 +11,8 @@ New-Item -ItemType Directory $O -Force | Out-Null
 foreach($k in @(gci env: | ?{ $_.Name -like 'X86_*' })){ Remove-Item "env:$($k.Name)" }
 foreach($line in Get-Content "$X\$List"){ if(!$line -or $line.StartsWith('#')){continue}; $fam,$kv,$sw,$arms,$exp=$line.Split('|',5)
   if($sw -eq 'BEST'){ $sw='X86_X64CHAIN=2;X86_X64LIVESEG=1;X86_X64REACH=1;X86_X64LINK=all' }
-  $a=@('--x86net',$Level,'--refcache',"$X\refcache",'--work',$O)
+  $xa=@($sw.Split(';') | ?{ $_.StartsWith('--') }); $sw=(@($sw.Split(';') | ?{ $_ -and !$_.StartsWith('--') }) -join ';')   # (a "--option" in the switch list is an option of --x86net for this line, e.g. --nopc16)
+  $a=@('--x86net',$Level,'--refcache',"$X\refcache",'--work',$O) + $xa
   if($sw){ $a+=@('--arms',$(if($arms){$arms}else{'x64sw'}),'--sw',$sw) } else { $a+=@('--arms',$(if($arms){$arms}else{'x64'}),'--sw','none') }
   if($First -ne 1){ $a+=@('--first',"$First") }
   if($All -and $kv){ $a+=@('--killall') }

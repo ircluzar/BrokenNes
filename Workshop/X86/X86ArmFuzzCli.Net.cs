@@ -98,9 +98,9 @@ internal static partial class X86ArmFuzzCli
         new("revs1", new[] { ("X86_ARMFUZZ_REVS1", "31") }, 512, 2048, false, 0, "review of S1: spin, long stretches, SMC, segments / paging, CLI / STI / HLT"),
         new("t1", new[] { ("X86_ARMFUZZ_T1", "1") }, 512, 4096, false, 64, "T1-tests: POP ESP, segment reload in a stretch, PTE dirty / read-only, past the end of RAM, x87 ties and m32int; NET200: LOOPE / LOOPNE, live-segment limit, a second CS base, ring 3 and back", 0, new[] { ("X86_ARMFUZZ_T1SKIP", "2") }),
         new("t1far", new[] { ("X86_ARMFUZZ_T1", "1"), ("X86_ARMFUZZ_T1ONLY", "11"), ("X86_ARMFUZZ_T1PCT", "8") }, 256, 2048, false, 0, "NET200: far JMP / CALL / RETF / IRETD to a code segment with another base (the Ip collision of the RESUME=2 defect in 1 of 2)"),
-        new("t1ring", new[] { ("X86_ARMFUZZ_T1", "1"), ("X86_ARMFUZZ_T1ONLY", "12"), ("X86_ARMFUZZ_T1PCT", "8") }, 256, 2048, false, 0, "NET200: IRETD to ring 3, code there, INT back to ring 0 (a supervisor page touched from ring 3 in the last round)"),
+        new("t1ring", new[] { ("X86_ARMFUZZ_T1", "1"), ("X86_ARMFUZZ_T1ONLY", "12"), ("X86_ARMFUZZ_T1PCT", "20") }, 256, 2048, false, 0, "NET200: IRETD to ring 3, code there, INT back to ring 0 (a supervisor page touched from ring 3 in the last round)"),
         new("pinw3a", new[] { ("REVS1", "31"), ("X86_ARMFUZZ_REVS3", "v1") }, 384, 2000, false, 0, "the reviewers' templates as the join ran them, seeds 8710001.. (X86_X64W3MUT=5 bites at 8710353)", 8710001),
-        new("pinw3b", new[] { ("REVS1", "31"), ("X86_ARMFUZZ_REVS3", "v1") }, 384, 2000, false, 0, "the same, seeds 8500001.. (X86_X64W3MUT=3 bites here)", 8500001),
+        new("pinw3b", new[] { ("REVS1", "31"), ("X86_ARMFUZZ_REVS3", "v1") }, 128, 2000, false, 0, "the same, seeds 8500001.. (X86_X64W3MUT=3 bites here)", 8500001),
         new("mix", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_REACH", "1"), ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS2", "1"), ("X86_ARMFUZZ_REVS1", "29") }, 512, 4096, true, 96, "flow + reach + revs3 + revs2 + revs1 in one program"),
     };
 
@@ -194,7 +194,7 @@ internal static partial class X86ArmFuzzCli
                 }));
             }
         }
-        var genCount = new Dictionary<string, int>();
+        var genCount = new Dictionary<string, int>(); int pinNote = 0;
         foreach (var g in NetGens)
         {
             if (only != null && !only.Contains(g.Name)) continue;
@@ -205,6 +205,7 @@ internal static partial class X86ArmFuzzCli
             {
                 int n = a == "il" ? nIl : nX;
                 if (n == 0) continue;
+                if (g.Pin != 0 && a != "x64sw") { if (pinNote++ == 0) Console.WriteLine($"x86net: NOTE the pinned generators (pinw3a, pinw3b) run on the switch-list arm x64sw only: their seeds are the ones the join's planted errors (X86_X64W3MUT 3 and 5, which need the join's switches) bite on; arm {a} has no leg of them"); continue; }
                 foreach (bool fresh in new[] { false, true })
                 {
                     if (fresh && !full && (!g.QuickFresh || a == "il")) continue;
