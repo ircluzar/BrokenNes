@@ -130,7 +130,7 @@ internal static partial class X86ArmFuzzCli
                         case 0: case 1: g.Db(0x0F, 0xA4, mr, sib); break;                    // shld [..], r, n
                         case 2: case 3: g.Db(0x0F, 0xAC, mr, sib); break;                    // shrd [..], r, n
                         case 4: g.Db(0x87, mod << 6 | g.DReg() << 3 | 4, sib); break;        // xchg [..], r32
-                        case 5: g.Db(0x0F, g.One(2) ? 0xA3 : 0xAB, mr, sib); break;          // bt / bts [..], r
+                        case 5: g.Db(0x86, mod << 6 | g.Rnd(4) << 3 | 4, sib); break;        // xchg [..], r8 (no BT with a register offset: it leaves the segment)
                         case 6: g.Db(0x0F, 0xBA, mod << 6 | (4 + g.Rnd(4)) << 3 | 4, sib); break;   // bt / bts / btr / btc [..], n
                         case 7: g.Db(0x0F, g.One(2) ? 0xBC : 0xBD, mod << 6 | g.DReg() << 3 | 4, sib); break;   // bsf / bsr r, [..]
                         default: g.Db(g.One(2) ? 0x89 : 0x8B, mod << 6 | g.DReg() << 3 | 4, sib); break;        // mov (the decode cache's own rule)
