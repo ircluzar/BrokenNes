@@ -55,7 +55,25 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
 
     /// <summary>Speed harness only (Workshop --x86speed): time spent drawing the picture, in Stopwatch ticks. Never part of a state.</summary>
     public bool Profiling; public long RenderTicks;
-    public long Clock => Cpu.Cycle + _idle;
+    public long Clock { get { if (I386.ClkCount && _clkInMem) ClkNote(); return Cpu.Cycle + _idle; } }
+    // lane CLK (X86_CLKFIX=1 + X86_CLKCOUNT=1, measurement only; off: constants, the code above is `Cpu.Cycle + _idle`): the machine clock read while a
+    // memory-mapped device access runs, by where the access came from: the interpreter, compiled code, and compiled code whose Cycle was behind.
+    private bool _clkInMem; private bool _clkHooked;
+    public static long ClkMemAccesses, ClkMemReads, ClkMemJit, ClkMemStale, ClkMemBehindMax, ClkMemBehindSum;
+    public static readonly System.Collections.Generic.Dictionary<uint, long> ClkMemAt = new();
+    private uint _clkAddr;
+    private void ClkNote()
+    {
+        ClkMemReads++; ClkMemAt[_clkAddr >> 8] = ClkMemAt.GetValueOrDefault(_clkAddr >> 8) + 1;
+        if (Cpu.ClkJit) { ClkMemJit++; if (Cpu.ClkStale) { ClkMemStale++; ClkMemBehindSum += Cpu.ClkBehind; if (Cpu.ClkBehind > ClkMemBehindMax) ClkMemBehindMax = Cpu.ClkBehind; } }
+    }
+    private void ClkIn(uint a)
+    {
+        if (!_clkHooked) { _clkHooked = true; AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(ClkSummary()); }
+        _clkInMem = true; _clkAddr = a; ClkMemAccesses++;
+    }
+    public static string ClkSummary() => $"x86 clkcount: memory-mapped accesses {ClkMemAccesses}; machine-clock reads inside them {ClkMemReads}, of them from compiled code {ClkMemJit}, of them with Cycle behind {ClkMemStale} (behind by: mean {(ClkMemStale > 0 ? (double)ClkMemBehindSum / ClkMemStale : 0):F1} max {ClkMemBehindMax} clock units); compiled calls bracketed {I386.ClkCallsRun}, with Cycle behind {I386.ClkCallsStale}; by address / 256: "
+        + string.Join(" ", ClkMemAt.OrderByDescending(kv => kv.Value).Take(8).Select(kv => $"{kv.Key << 8:X}:{kv.Value}"));
     public long PitNow => _clkEpoch == 0 && _pitEpoch == 0 ? (long)((Int128)Clock * Pit8254.Freq / InstructionsPerSecond)
         : _pitEpoch + (long)((Int128)(Clock - _clkEpoch) * Pit8254.Freq / InstructionsPerSecond);
     /// <summary>Where the current instruction rate began (Clock, PIT time): 0/0 = from power-on. Set when the rate changes under a
@@ -225,12 +243,13 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
 
     // the CPU's accesses to the video card's memory (and the S3's registers) wait for the bus: ISA VGA ~650 ns on a 386 board, ~450 ns on a 486, the PCI S3 ~150 ns per
     // access, charged as machine time on a CPU model (the classic machine: no wait, as before)
-    public byte MemRead8(uint a) { VramWait(); return RawRead8(a); }
-    public void MemWrite8(uint a, byte v) { VramWait(); RawWrite8(a, v); }
-    public ushort MemRead16(uint a) { VramWait(); return RawRead16(a); }
-    public void MemWrite16(uint a, ushort v) { VramWait(); RawWrite16(a, v); }
-    public uint MemRead32(uint a) { VramWait(); return RawRead32(a); }
-    public void MemWrite32(uint a, uint v) { VramWait(); RawWrite32(a, v); }
+    public byte MemRead8(uint a) { if (I386.ClkCount) { ClkIn(a); byte r = RawRead8w(a); _clkInMem = false; return r; } VramWait(); return RawRead8(a); }
+    public void MemWrite8(uint a, byte v) { if (I386.ClkCount) { ClkIn(a); VramWait(); RawWrite8(a, v); _clkInMem = false; return; } VramWait(); RawWrite8(a, v); }
+    public ushort MemRead16(uint a) { if (I386.ClkCount) { ClkIn(a); VramWait(); ushort r = RawRead16(a); _clkInMem = false; return r; } VramWait(); return RawRead16(a); }
+    public void MemWrite16(uint a, ushort v) { if (I386.ClkCount) { ClkIn(a); VramWait(); RawWrite16(a, v); _clkInMem = false; return; } VramWait(); RawWrite16(a, v); }
+    public uint MemRead32(uint a) { if (I386.ClkCount) { ClkIn(a); VramWait(); uint r = RawRead32(a); _clkInMem = false; return r; } VramWait(); return RawRead32(a); }
+    public void MemWrite32(uint a, uint v) { if (I386.ClkCount) { ClkIn(a); VramWait(); RawWrite32(a, v); _clkInMem = false; return; } VramWait(); RawWrite32(a, v); }
+    private byte RawRead8w(uint a) { VramWait(); return RawRead8(a); }
     private readonly int _vramNs;
     /// <summary>IX86BulkBus: the S3 linear frame buffer bytes [a, a + bytes) when all of it is there, the bus wait of `accesses` single accesses charged.</summary>
     public Span<byte> BulkSpan(uint a, int bytes, int accesses)
