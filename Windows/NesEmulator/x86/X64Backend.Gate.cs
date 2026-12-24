@@ -55,7 +55,7 @@ public sealed unsafe partial class I386
         internal static class GateCfg
         {
             internal static readonly string Mut = Environment.GetEnvironmentVariable("X86_X64GATEMUT") ?? "";
-            internal static readonly string[] MutNames = { "ok", "spm", "seg", "base", "gen", "any", "norec" };
+            internal static readonly string[] MutNames = { "ok", "spm", "seg", "base", "gen", "any", "norec", "span", "lo", "rd", "pgbit", "slot" };   // REV-GATE200: span / lo (that compare is skipped), rd (the READ-usable bits are tested in place of the write-usable ones), pgbit (the stub ignores the paging bit of the key), slot (no empty-slot test)
             internal static readonly bool On = Say();
             /// <summary>X86_X64GATE=check (see the file header).</summary>
             internal static readonly bool Check = On && Environment.GetEnvironmentVariable("X86_X64GATE") == "check";
@@ -145,15 +145,15 @@ public sealed unsafe partial class I386
                 string m = GateCfg.Mut;
                 a.MovRM(8, r, new X64M(X64Map.State, XSeg));
                 if (m != "norec") { a.TestRR(8, r, r); a.Jcc(X64Cc.E, fail); }                     // (no record: the dispatcher did not sync)
-                if (m != "ok") { a.MovRM(4, t, new X64M(r, SrOk)); a.NotR(4, t); a.TestRI(4, t, sp.Mask & 63); a.Jcc(X64Cc.NE, no); }   // every segment of the mask usable (JSegOk)
+                if (m != "ok") { a.MovRM(4, t, new X64M(r, m == "rd" ? SrRd : SrOk)); a.NotR(4, t); a.TestRI(4, t, sp.Mask & 63); a.Jcc(X64Cc.NE, no); }   // every segment of the mask usable (JSegOk)
                 if (m != "spm") { a.AluMI(X64Alu.Cmp, 4, new X64M(r, SrSpm), unchecked((int)sp.Spm)); a.Jcc(X64Cc.NE, no); }             // the stack mask
                 int last = -1; for (int s = 0; s < 6; s++) if ((sp.Mask >> s & 1) != 0) last = s;
                 for (int s = 0; s < 6; s++)
                 {
                     if ((sp.Mask >> s & 1) == 0 || m == "seg" && s == last) continue;
                     if (m != "base") { a.AluMI(X64Alu.Cmp, 4, new X64M(r, SrBase + 4 * s), unchecked((int)sp.Base[s])); a.Jcc(X64Cc.NE, no); }
-                    a.AluMI(X64Alu.Cmp, 4, new X64M(r, SrSpan + 4 * s), unchecked((int)sp.Span[s])); a.Jcc(X64Cc.NE, no);
-                    a.AluMI(X64Alu.Cmp, 4, new X64M(r, SrLo + 4 * s), unchecked((int)sp.Lo[s])); a.Jcc(X64Cc.NE, no);
+                    if (m != "span") { a.AluMI(X64Alu.Cmp, 4, new X64M(r, SrSpan + 4 * s), unchecked((int)sp.Span[s])); a.Jcc(X64Cc.NE, no); }
+                    if (m != "lo") { a.AluMI(X64Alu.Cmp, 4, new X64M(r, SrLo + 4 * s), unchecked((int)sp.Lo[s])); a.Jcc(X64Cc.NE, no); }
                 }
                 a.AluRR(X64Alu.Cmp, 4, r, r);                                                       // ZF = 1: it holds
                 a.Bind(no); a.Ret();
@@ -188,8 +188,8 @@ public sealed unsafe partial class I386
                 void No() { a.TestRR(8, X64R.RSP, X64R.RSP); a.Ret(); }
                 void Note(int o) { a.MovRI64(k, (long)GateChk); a.MovMR(8, new X64M(k, o), e); }
                 void Yes() { if (GateCfg.Check) { Note(0); No(); } else { a.AluRR(X64Alu.Cmp, 4, s, s); a.Ret(); } }   // (check mode: noted, and the edge leaves)
-                a.AluRM(X64Alu.Xor, 8, k, new X64M(e)); a.ShiftRI(X64Sh.Shl, 8, k, 31); a.Jcc(X64Cc.NE, other);   // bits 0..32 of the two keys: the address and the paging bit
-                a.AluMI(X64Alu.Cmp, 8, new X64M(e, 16), 0); a.Jcc(X64Cc.E, other);                   // (a slot nothing was ever published in: as LinkFind)
+                a.AluRM(X64Alu.Xor, 8, k, new X64M(e)); a.ShiftRI(X64Sh.Shl, 8, k, GateCfg.Mut == "pgbit" ? 32 : 31); a.Jcc(X64Cc.NE, other);   // bits 0..32 of the two keys: the address and the paging bit
+                if (GateCfg.Mut != "slot") { a.AluMI(X64Alu.Cmp, 8, new X64M(e, 16), 0); a.Jcc(X64Cc.E, other); }                  // (a slot nothing was ever published in: as LinkFind)
                 if (GateCfg.Mut != "gen") { a.MovRM(8, s, new X64M(X64Map.State, XGwGen)); a.AluMR(X64Alu.Cmp, 8, new X64M(e, 8), s); a.Jcc(X64Cc.NE, gen); }
                 a.MovRM(8, s, new X64M(e)); a.ShiftRI(X64Sh.Shr, 8, s, 33); a.Jcc(X64Cc.E, id0);     // the entry's specialisation id; 0: Run tests nothing
                 if (GateCfg.Mut == "any") a.Jmp(id0);

@@ -209,7 +209,7 @@ internal static class X86LinkCli
         "rv-collide", "rv-ss16", "rv-intn", "rv-pfmid", "rv-lds", "rv-cslim", "rv-ring3", "rv-invself", "rv-cr3self", "rv-cslim2",   // REV-S4 (the review's programs, taken in the fix pass)
         "ssflip",
         "tab-cs", "tab-ring", "tab-seg", "tab-fp",
-        "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm" };   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm", "rg-base", "rg-lim", "rg-ed", "rg-null", "rg-inl", "rg-smc", "rg-remap", "rg-pgoff", "rg-ptea", "rg-ss" };   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -1173,7 +1173,7 @@ internal static class X86LinkCli
                 x.MovMemImm(Inner, (uint)inner * 2);
                 x.B(0xEB, 0x00);
                 uint it = x.At;
-                x.Jmp(t1.At);
+                x.Jmp(FarA + off);                                                         // (the first byte of t1: t1.At is past its code by now)
                 uint back = x.At;
                 P32(m, Slot, t2.At);
                 t1.B(0x40); t1.JmpMem(Slot);                                               // inc eax; jmp [Slot] (= t2)
@@ -1197,7 +1197,7 @@ internal static class X86LinkCli
                 x.B(0xEB, 0x00);
                 uint it = x.At;
                 x.B(0x0F, 0xB2, 0x25).D(PS2);                                              // lss esp, [PS2]
-                x.Jmp(t1.At);
+                x.Jmp(FarA + off);                                                         // (the first byte of t1: t1.At is past its code by now)
                 uint back = x.At;
                 t1.B(0x40); t1.Jmp(t2.At);                                                 // inc eax; jmp t2
                 t2.B(0x50, 0x5A, 0x53); t2.Jmp(back);                                      // push eax; pop edx; push ebx (stays on the stack); jmp back
@@ -1207,6 +1207,82 @@ internal static class X86LinkCli
                 x.B(0x43, 0x43);                                                           // inc ebx; inc ebx
                 x.DecMem(Inner); x.Jnz(it);
                 x.B(0x80, 0x35).D(PS2 + 4).B(0x28);                                        // xor byte [PS2 + 4], 28h: selector 10h <-> 38h
+                break;
+            }
+            case "rg-base": case "rg-lim": case "rg-ed": case "rg-null": case "rg-inl": case "rg-smc": case "rg-remap": case "rg-pgoff": case "rg-ptea": case "rg-ss":
+            {   // REV-GATE200 (review of S200 row 3, X86_X64GATE). One frame, ten traps. main -> t1 (DS only) -> t2a (DS + FS) -> t2b (FS + ES)
+                // -> main, every edge a COMPUTED jump (JMP [mem]: never merged into one region), so t1 -> t2a and t2a -> t2b are chains
+                // between blocks of different segment specialisations. Every 4th iteration of the inner loop ONE thing changes:
+                //   rg-base  FS 10h <-> 30h (base 1000h)            rg-lim  FS 10h <-> 38h (limit 1FFFFFh: the reads fault, #GP)
+                //   rg-ed    FS 10h <-> 40h (expand-down: #GP)      rg-null FS 10h <-> 0 (#GP)
+                //   rg-inl   one of the four, and the FS load is INSIDE t1 (a helper in the very native run that then chains)
+                //   rg-smc   t2a's own immediate is rewritten       rg-remap t2a's linear page maps FarB <-> FarD (CR3 reload)
+                //   rg-pgoff paging off <-> on (linear Lin is physical Lin without paging: a third t2a)
+                //   rg-ptea  the accessed bit of t2a's PTE is cleared (CR3 reload); main adds the PTE into the sums
+                //   rg-ss    t1 loads SS with a 32-bit / a 16-bit stack segment (same base and limit) right before its jump; t2a pushes
+                // The #GP handler counts and skips the 7-byte faulting load, so a run goes on and every later use is compared too.
+                Put8(m, Gdt + 0x38, 0xFF, 0x01, 0, 0, 0, 0x92, 0xC0, 0);                    // data, base 0, limit 1FFFFFh, not yet accessed
+                Put8(m, Gdt + 0x40, 0xFF, 0x02, 0, 0, 0, 0x97, 0xC0, 0);                    // expand-down data, base 0, valid above 2FFFFFh
+                Put8(m, Gdt + 0x48, 0xFF, 0xFF, 0, 0, 0, 0x93, 0x8F, 0);                    // 16-bit stack, base 0, limit 4 GB
+                P32(m, Sys, 0x67 | Gdt << 16);
+                var gp = new Asm(m, Code + 0x9000);
+                gp.B(0x83, 0x05).D(Acc + 8).B(0x01).B(0x83, 0xC4, 0x04).B(0x83, 0x04, 0x24, 0x07).B(0xCF);   // add dword [Acc + 8], 1; add esp, 4; add dword [esp], 7; iretd
+                SetGate(m, 13, Code + 0x9000, 0x8E);
+                uint sel2 = name switch { "rg-base" => 0x30u, "rg-lim" => 0x38u, "rg-ed" => 0x40u, "rg-null" => 0u, "rg-inl" => new uint[] { 0x30, 0x38, 0x40, 0 }[rng.Next(4)], _ => 0x10u };
+                bool fsProg = sel2 != 0x10, inl = name == "rg-inl" || fsProg && rng.Next(3) == 0;
+                bool viaLin = name is "rg-remap" or "rg-pgoff" or "rg-ptea";
+                const uint S1 = Slot + 0x40, S2 = Slot + 0x44, S3 = Slot + 0x48, SelV = Data + 0x40, PS2 = Data + 0x90, Sum = Data + 0x50;   // (Acc + 16 / + 20 are the loop counters)
+                uint pte = Pt + (Lin >> 12) * 4;
+                P32(m, Tmp, 5); P32(m, Tmp + 8, 9); P32(m, Tmp + 0x1000, 0x900); P32(m, Tmp + 0x1008, 0x70000);
+                P32(m, SelV, fsProg ? sel2 : 0x10);                                         // (the first iteration toggles: FS = 10h for the first four, then the other one)
+                uint offB = 0x10 + (uint)rng.Next(0xE00);
+                uint t2aPhys = FarB + off, t2bAt = FarC + offB, t2aLin = viaLin ? Lin + off : t2aPhys;
+                if (viaLin) P32(m, pte, FarB | 7);
+                P32(m, S1, t2aLin); P32(m, S2, t2bAt);
+                var t1 = new Asm(m, FarA + off);
+                t1.B(0x8B, 0x0D).D(Tmp + 4);                                               // mov ecx, [Tmp + 4]
+                if (inl) { t1.B(0x8B, 0x35).D(SelV); t1.B(0x8E, 0xE6); }                   // mov esi, [SelV]; mov fs, si
+                if (name == "rg-ss") t1.B(0x8E, 0x15).D(SelV);                             // mov ss, [SelV]
+                t1.B(0x40); t1.JmpMem(S1);                                                 // inc eax; jmp [S1] (= t2a)
+                uint immAt = 0;
+                void T2a(uint at, uint add)
+                {
+                    var a = new Asm(m, at);
+                    a.B(0xBA).D(0x01000000);                                               // mov edx, 1000000h
+                    a.B(0x64, 0x8B, 0x15).D(Tmp);                                          // mov edx, fs:[Tmp]   (7 bytes)
+                    a.B(0x01, 0x15).D(Acc);                                                // add [Acc], edx
+                    if (at == t2aPhys) immAt = a.At + 2;
+                    a.B(0x81, 0xC3).D(add);                                                // add ebx, imm32
+                    if (name == "rg-ss") a.B(0x50, 0x5A, 0x53, 0x5F);                      // push eax; pop edx; push ebx; pop edi
+                    a.JmpMem(S2);
+                }
+                T2a(t2aPhys, 1);
+                if (viaLin) { T2a(FarD + off, 0x100); if (name == "rg-pgoff") T2a(Lin + off, 0x10000); }
+                var t2b = new Asm(m, t2bAt);
+                t2b.B(0xBE).D(0x02000000);                                                 // mov esi, 2000000h
+                t2b.B(0x64, 0x8B, 0x35).D(Tmp + 8);                                        // mov esi, fs:[Tmp + 8]   (7 bytes)
+                t2b.B(0x26, 0x01, 0x35).D(Acc + 4);                                        // add es:[Acc + 4], esi
+                t2b.JmpMem(S3);
+                if (name == "rg-ss") { P32(m, PS2, 0x0031F008); m[PS2 + 4] = 0x10; x.B(0x0F, 0xB2, 0x25).D(PS2); x.MovMemImm(SelV, 0x48); }   // lss esp, [PS2]
+                x.MovMemImm(Inner, (uint)inner * 4);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x8B, 0x0D).D(Inner).B(0xF6, 0xC1, 0x03).B(0x75, 0x00);                // mov ecx, [Inner]; test cl, 3; jnz skip
+                uint jnzAt = x.At;
+                if (fsProg) { x.XorMemImm(SelV, 0x10 ^ sel2); if (!inl) { x.B(0x8B, 0x35).D(SelV); x.B(0x8E, 0xE6); } }
+                else if (name == "rg-ss") x.XorMemImm(SelV, 0x10 ^ 0x48);
+                else if (name == "rg-smc") x.XorMemImm(immAt, 0x0101);
+                else if (name == "rg-remap") { x.XorMemImm(pte, FarB ^ FarD); x.ReloadCr3(); }
+                else if (name == "rg-ptea") { x.AndMemImm(pte, ~0x20u); x.ReloadCr3(); }
+                else if (name == "rg-pgoff") x.B(0x0F, 0x20, 0xC0, 0x35).D(0x80000000).B(0x0F, 0x22, 0xC0);   // mov eax, cr0; xor eax, 80000000h; mov cr0, eax
+                m[jnzAt - 1] = (byte)(x.At - jnzAt);
+                x.Jmp(FarA + off);                                                         // (the first byte of t1: t1.At is past its code by now)
+                uint back = x.At;
+                P32(m, S3, back);
+                x.B(0x01, 0x1D).D(Sum);                                                    // add [Sum], ebx
+                if (name == "rg-ss") { x.B(0x8B, 0x0D).D(0x31F004); x.B(0x01, 0x0D).D(Sum + 4); x.B(0x8B, 0x0D).D(0x00F004); x.B(0x01, 0x0D).D(Sum + 8); }
+                if (name == "rg-ptea") { x.B(0x8B, 0x0D).D(pte); x.B(0x01, 0x0D).D(Acc + 12); }
+                x.DecMem(Inner); x.Jnz(it);
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);
