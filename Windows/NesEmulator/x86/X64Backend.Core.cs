@@ -312,7 +312,7 @@ public sealed unsafe partial class I386
             // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
             // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
             Func<string> core = FormSummary;
-            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary();   // W3-S3 (ReachSummary: "" without X86_X64COUNT)
+            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary() + (CountOn ? Environment.NewLine + $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "");   // W3-S3 (ReachSummary: "" without X86_X64COUNT)
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file
@@ -631,6 +631,7 @@ public sealed unsafe partial class I386
             /// this page (a fall-through: the next one; a jump: a marked join) and the budget allows, else out.</summary>
             private void Edge(uint target, bool fall)
             {
+                if (LinkCfg.Fall && LinkEdge(target, fall)) return;   // W3-S4-link: X86_X64LINK=fall
                 Commit();
                 if (InRegion(target, out int j) && (fall && j == K + 1 || Join[j]))
                 {
@@ -829,6 +830,10 @@ public sealed unsafe partial class I386
             *(nint*)(h + XTlbX) = p.H.AddrOfPinnedObject();
         }
 
+        // W3 join: the sync on S4's two leave paths (default on = safe), and counters of the two resume-after-step paths (S4, S3 after S4 declined)
+        internal static readonly bool W3LeaveSync = Environment.GetEnvironmentVariable("X86_X64W3LEAVESYNC") != "0";
+        internal static readonly long[] W3N = new long[2];
+
         /// <summary>
         /// The dispatcher: the entry prologue (what the IL block's prologue checks: the specialised segments still hold), the X-record,
         /// the native code, and what its exit asks for. Returns what a JitFn returns, with Ip / NextIp / Cycle / _steps as Exec1 expects.
@@ -860,20 +865,22 @@ public sealed unsafe partial class I386
             nint at = bi.Native + bi.Entry[entry];
             var rt = _rt!;
             X64ExitRec rec = default;
-            RunEntries++;
+            RunEntries++; if (LinkCfg.Exit) cpu._linkRun++;   // W3-S4-link (X86_X64LINK=exit: the CPU's own run number)
             if (FlowChain != 0) FlowChainEnter(cpu, bi, entry, h, at);   // lane Flow (X86_X64CHAIN): publish this entry, start the run's chain state
             for (;;)
             {
                 int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
-                if (FlowChain != 0) bi = FlowChainExit(cpu, h, bi, ref ipd);   // lane Flow: the block this exit came from (a chain may have changed it)
+                if (FlowChain != 0) bi = LinkCfg.Exit ? LinkExit(cpu, h, bi, ref ipd) : FlowChainExit(cpu, h, bi, ref ipd);   // W3-S4-link (X86_X64LINK=exit);   // lane Flow: the block this exit came from (a chain may have changed it)
                 switch (rc)
                 {
                     case XC_LEAVE:
                         RunLeaves++;
+                        if (LinkCfg.Run && LinkLeave(cpu, h, ref bi, ref ipd, ipd + (uint)rec.Arg1, ref at)) { if (W3LeaveSync && (LiveSegOn || ReachRec)) ReachSync(cpu, h); continue; }   // W3 join: S3's record sync (X86_X64W3LEAVESYNC=0 takes it out; not proven safe)   // W3-S4-link: X86_X64LINK=run
                         cpu.Ip = ipd + (uint)rec.Arg0; cpu.NextIp = ipd + (uint)rec.Arg1; cpu.Cycle = *(long*)(h + XCycle); cpu._steps = *(int*)(h + XSteps) + 1;
                         return OK;
                     case XC_LEAVE_IP:
                         RunLeaves++;
+                        if (LinkCfg.Run && LinkLeave(cpu, h, ref bi, ref ipd, (uint)rec.Arg1, ref at)) { if (W3LeaveSync && (LiveSegOn || ReachRec)) ReachSync(cpu, h); continue; }   // W3 join: S3's record sync (X86_X64W3LEAVESYNC=0 takes it out; not proven safe)   // W3-S4-link: X86_X64LINK=run
                         cpu.Ip = ipd + (uint)rec.Arg0; cpu.NextIp = (uint)rec.Arg1; cpu.Cycle = *(long*)(h + XCycle); cpu._steps = *(int*)(h + XSteps) + 1;
                         return OK;
                     case XC_STEP:
@@ -884,7 +891,9 @@ public sealed unsafe partial class I386
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
                         int r = cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
-                        if (r == OK && ReachResumeOn && ReachResume(cpu, bi, k, h, ipd, ref at)) continue;   // W3-S3 (X86_X64RESUME: on at instruction k + 1)
+                        // W3 join (S3 x S4): both lanes go on natively after an interpreter step. S4's first (it also finds another block; when it says no it changed nothing), then S3's.
+                        if (LinkCfg.Step && r == OK && LinkAfterStep(cpu, h, ref bi, k, ref ipd, ref at)) { if (LiveSegOn || ReachRec) ReachSync(cpu, h); W3N[0]++; continue; }   // W3-S4-link: X86_X64LINK=step; W3 join: + S3's record sync on S4's resume path
+                        if (r == OK && ReachResumeOn && ReachResume(cpu, bi, k, h, ipd, ref at)) { W3N[1]++; continue; }   // W3-S3 (X86_X64RESUME: on at instruction k + 1)
                         return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
                     }
                     case XC_HELPER:

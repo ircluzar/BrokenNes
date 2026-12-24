@@ -1,0 +1,896 @@
+// x64 megasprint wave 3A, lane S4-link: --x86link, the lane's tool.
+//
+//   --x86link bench --arm il|x64|interp [--only name] [--calls N]
+//        Tiny guest loops (32-bit flat, paging on) that do ONE kind of block-to-block event per iteration; prints ns per iteration
+//        and the backend's dispatcher entries per iteration. The cost of one dispatcher entry + exit = (ns of the cross-page loop -
+//        ns of the same loop inside one region) / entries per iteration. One process per arm (the back end is a process-wide choice).
+//   --x86link test --arm interp,x64 [--only name] [--seeds N]
+//        Directed UNLINKING tests: every way a link between two blocks can become wrong (code writes into the target, into the
+//        source, a page remapped under a far target with CR3 reloaded or INVLPG, paging switched off and on, CS / DS with another
+//        base, a far function that changes between calls). Each program runs on both arms with the same random batch lengths and
+//        interrupts; one line per program = the hash of the architectural state, RAM windows and bus at every batch end.
+//        Lines must be IDENTICAL (X86Arms.Pair). Switches of the build under test come from the environment (X86_X64CHAIN ...).
+//
+// The programs are written here as bytes; nothing is drawn from the stock arm fuzz, so a seed here means the same for ever
+// (LinkGen below is the version; bump it when a program changes).
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using NesEmulator.X86;
+
+namespace BrokenNes.Workshop.X86;
+
+internal static class X86LinkCli
+{
+    private const int LinkGen = 5;
+    private const int MemSize = 0x400000;
+    private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x7000, Cnt = 0x7100, Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000,
+        Code = 0x100000, FarA = 0x140000, FarB = 0x141000, FarC = 0x142000, FarD = 0x143000, Data = 0x200000, Slot = 0x201000, Lin = 0x300000;
+
+    private sealed class Bus : IX86Bus
+    {
+        public int Irqs;
+        public byte In8(int port) => 0xff; public void Out8(int port, byte v) { }
+        public ushort In16(int port) => 0xffff; public void Out16(int port, ushort v) { }
+        public uint In32(int port) => 0xffffffff; public void Out32(int port, uint v) { }
+        public bool MapsIoMem => false;
+        public byte MemRead8(uint a) => 0xff; public void MemWrite8(uint a, byte v) { }
+        public ushort MemRead16(uint a) => 0xffff; public void MemWrite16(uint a, ushort v) { }
+        public uint MemRead32(uint a) => 0xffffffff; public void MemWrite32(uint a, uint v) { }
+        public int AckIrq() => 0x20 + (Irqs++ & 7);
+    }
+
+    /// <summary>A byte writer at a guest address.</summary>
+    private sealed class Asm
+    {
+        public readonly byte[] M; public uint At;
+        public Asm(byte[] m, uint at) { M = m; At = at; }
+        public Asm B(params int[] b) { foreach (int x in b) M[At++] = (byte)x; return this; }
+        public Asm D(uint v) { M[At++] = (byte)v; M[At++] = (byte)(v >> 8); M[At++] = (byte)(v >> 16); M[At++] = (byte)(v >> 24); return this; }
+        public Asm Jmp(uint to) { B(0xE9); return D(to - (At + 4)); }
+        public Asm Call(uint to) { B(0xE8); return D(to - (At + 4)); }
+        public Asm Jnz(uint to) { B(0x0F, 0x85); return D(to - (At + 4)); }
+        public Asm Jz(uint to) { B(0x0F, 0x84); return D(to - (At + 4)); }
+        public Asm MovEaxImm(uint v) { B(0xB8); return D(v); }
+        public Asm MovMemImm(uint a, uint v) { B(0xC7, 0x05); D(a); return D(v); }
+        public Asm IncMem(uint a) { B(0xFF, 0x05); return D(a); }
+        public Asm DecMem(uint a) { B(0xFF, 0x0D); return D(a); }
+        public Asm AddMemImm(uint a, uint v) { B(0x81, 0x05); D(a); return D(v); }
+        public Asm XorMemImm(uint a, uint v) { B(0x81, 0x35); D(a); return D(v); }
+        public Asm CallMem(uint a) { B(0xFF, 0x15); return D(a); }
+        public Asm JmpMem(uint a) { B(0xFF, 0x25); return D(a); }
+        public Asm ReloadCr3() => B(0x0F, 0x20, 0xD8, 0x0F, 0x22, 0xD8);
+        public Asm Invlpg(uint la) { B(0x0F, 0x01, 0x3D); return D(la); }
+        public Asm AndMemImm(uint a, uint v) { B(0x81, 0x25); D(a); return D(v); }   // REV-S4
+        public Asm OrMemImm(uint a, uint v) { B(0x81, 0x0D); D(a); return D(v); }    // REV-S4
+    }
+
+    private static void Put8(byte[] m, uint a, params uint[] b) { for (int i = 0; i < b.Length; i++) m[a + i] = (byte)b[i]; }   // REV-S4
+    private static void SetGate(byte[] m, int n, uint h, uint fl) { Put8(m, Idt + (uint)n * 8, h & 0xff, h >> 8 & 0xff, 0x08, 0, 0, fl, h >> 16 & 0xff, h >> 24); }   // REV-S4
+    private static void P32(byte[] m, uint a, uint v) { m[a] = (byte)v; m[a + 1] = (byte)(v >> 8); m[a + 2] = (byte)(v >> 16); m[a + 3] = (byte)(v >> 24); }
+
+    /// <summary>The common image: GDT (08 flat code, 10 flat data, 18 data based at Data, 28 code based at 1000h, 30 data based at 1000h),
+    /// IDT (interrupts 20..27 count and return, everything else halts), identity page tables for the first 4 MB. Returns the writer
+    /// at main, after the mode setup (paging on unless <paramref name="paging"/> is false).</summary>
+    private static Asm Image(byte[] m, bool paging = true)
+    {
+        void Put(uint a, params int[] b) { for (int i = 0; i < b.Length; i++) m[a + i] = (byte)b[i]; }
+        Put(Gdt + 0x08, 0xFF, 0xFF, 0, 0, 0, 0x9B, 0xCF, 0); Put(Gdt + 0x10, 0xFF, 0xFF, 0, 0, 0, 0x93, 0xCF, 0);
+        Put(Gdt + 0x18, 0xFF, 0xFF, 0, 0, 0x20, 0x93, 0x4F, 0);
+        Put(Gdt + 0x28, 0xFF, 0xFF, 0x00, 0x10, 0, 0x9B, 0xCF, 0); Put(Gdt + 0x30, 0xFF, 0xFF, 0x00, 0x10, 0, 0x93, 0xCF, 0);
+        for (uint n = 0; n < 256; n++)
+        {
+            uint stub = Stubs + n * 8, gate = Idt + n * 8;
+            Put(gate, (int)(stub & 0xff), (int)(stub >> 8), 0x08, 0, 0, 0x8E, 0, 0);
+            if (n is >= 0x20 and <= 0x27) { Put(stub, 0xFF, 0x05); P32(m, stub + 2, Cnt + (n & 0x1f) * 4); m[stub + 6] = 0xCF; }
+            else Put(stub, 0xF4, 0xEB, 0xFD);
+        }
+        P32(m, Sys, 0x37 | Gdt << 16); P32(m, Sys + 4, Gdt >> 16); P32(m, Sys + 8, 0x7ff | Idt << 16); P32(m, Sys + 12, Idt >> 16);
+        P32(m, Pd, Pt | 7);
+        for (uint i = 0; i < 1024; i++) P32(m, Pt + i * 4, i << 12 | 7);
+        var x = new Asm(m, Code);
+        x.B(0x0F, 0x01, 0x15).D(Sys).B(0x0F, 0x01, 0x1D).D(Sys + 8);
+        if (paging) x.MovEaxImm(Pd).B(0x0F, 0x22, 0xD8, 0x0F, 0x20, 0xC0, 0x0D).D(0x80010000).B(0x0F, 0x22, 0xC0, 0xEB, 0x00);
+        x.MovEaxImm(0x10).B(0x8E, 0xD8, 0x8E, 0xC0, 0x8E, 0xD0, 0x8E, 0xE0, 0x8E, 0xE8).B(0xBC).D(StackTop);
+        x.B(0xEA).D(x.At + 6).B(0x08, 0x00);
+        x.B(0x68).D(0x202).B(0x9D);                                                        // IF on
+        x.B(0x31, 0xC0, 0x31, 0xDB, 0x31, 0xD2, 0x31, 0xF6, 0x31, 0xFF, 0x31, 0xED);      // eax ebx edx esi edi ebp = 0
+        return x;
+    }
+
+    private static I386 NewCpu(string arm, Bus bus)
+    {
+        var cpu = new I386(CpuModel.PentiumII, MemSize, bus);
+        if (!cpu.SetArm(arm, out string why)) throw new InvalidOperationException(why);
+        return cpu;
+    }
+
+    public static int Run(string[] args)
+    {
+        string mode = args.Length > 1 ? args[1].ToLowerInvariant() : "";
+        if (mode == "bench") return Bench(args);
+        if (mode == "test") return Test(args);
+        Console.Error.WriteLine("--x86link bench --arm il|x64|interp [--only name] [--calls N]   |   --x86link test --arm interp,x64 [--only name] [--seeds N]");
+        return 2;
+    }
+
+    // ================================================================================================================ bench
+    private static readonly (string Name, string What)[] BenchNames =
+    {
+        ("inreg", "2 JMPs to the next instruction (inside one region): the baseline of xjmp"),
+        ("xjmp", "JMP to another page and JMP back: 2 static cross-page edges"),
+        ("incall", "CALL + RET of a function on the same page"),
+        ("xcall", "CALL + RET of a function on another page: 1 static edge, 1 computed"),
+        ("xcallm", "CALL [mem] + RET of a function on another page: 2 computed edges"),
+        ("xjmpm", "JMP [mem] to another page and JMP [mem] back: 2 computed edges"),
+        ("xcall4", "4 CALLs of one far function from 4 sites (the RET has 4 targets)"),
+        ("xcalld", "CALL far f1, which CALLs far f2 (depth 2): 2 static, 2 computed edges"),
+        ("step", "one SHLD (a decoder-only form: an interpreter step from the block)"),
+        ("helper", "one MOVQ mm0, mm1 (a C# helper call from the block)"),
+        ("plain", "8 register instructions, nothing else: the cost of straight native code"),
+    };
+
+    private static byte[] BenchImage(string name)
+    {
+        var m = new byte[MemSize];
+        var x = Image(m);
+        x.B(0xB9).D(0x7FFFFFFF);                                                          // mov ecx, 7FFFFFFFh
+        x.B(0xEB, 0x00);
+        uint top = x.At;
+        var fa = new Asm(m, FarA + 0x10); var fb = new Asm(m, FarB + 0x10);
+        switch (name)
+        {
+            case "inreg": x.Jmp(x.At + 5); x.Jmp(x.At + 5); break;
+            case "xjmp": { x.Jmp(fa.At); uint back = x.At; fa.Jmp(back); break; }
+            case "incall": { uint f = Code + 0x800; x.Call(f); m[f] = 0xC3; break; }
+            case "xcall": x.Call(fa.At); fa.B(0xC3); break;
+            case "xcallm": P32(m, Slot, fa.At); x.CallMem(Slot); fa.B(0xC3); break;
+            case "xjmpm": { P32(m, Slot, fa.At); x.JmpMem(Slot); P32(m, Slot + 4, x.At); fa.JmpMem(Slot + 4); break; }
+            case "xcall4": for (int i = 0; i < 4; i++) { x.Call(FarA + 0x10); x.B(0x40); } fa.B(0xC3); break;
+            case "xcalld": x.Call(fa.At); fa.Call(fb.At); fa.B(0xC3); fb.B(0xC3); break;
+            case "step": x.B(0x0F, 0xA4, 0xD8, 0x01); break;                               // shld eax, ebx, 1
+            case "helper": x.B(0x0F, 0x6F, 0xC1); break;                                   // movq mm0, mm1
+            case "plain": x.B(0x40, 0x01, 0xC3, 0x31, 0xDA, 0x8D, 0x34, 0x18, 0x29, 0xF7, 0x09, 0xFD, 0x21, 0xC5, 0x47); break;   // inc eax; add ebx,eax; xor edx,ebx; lea esi,[eax+ebx]; sub edi,esi; or ebp,edi; and ebp,eax; inc edi
+            default: throw new ArgumentException("bench: no program " + name);
+        }
+        x.B(0x49);                                                                         // dec ecx
+        x.Jnz(top);
+        x.B(0xF4, 0xEB, 0xFD);
+        return m;
+    }
+
+    private static int Bench(string[] args)
+    {
+        var arms = X86Arms.Parse(args, "x64");
+        if (arms.Length != 1) throw new ArgumentException("--x86link bench takes one arm");
+        int rc = X86Arms.Apply("x86link", arms[0], 2, false); if (rc != 0) return rc;
+        string? only = X86Arms.Arg(args, "--only");
+        int calls = int.Parse(X86Arms.Arg(args, "--calls") ?? "400"), reps = int.Parse(X86Arms.Arg(args, "--reps") ?? "5");
+        Console.WriteLine($"x86link bench gen {LinkGen} arm {arms[0]} calls {calls} x Step(100000), best of {reps}; env: " + string.Join(" ", new[] { "X86_X64CHAIN", "X86_X64LINK", "X86_X64COUNT", "X86_X64DENY" }.Select(k => k + "=" + (Environment.GetEnvironmentVariable(k) ?? "-"))));
+        if (arms[0] == "x64" && (only == null || only.Split(',').Contains("stub"))) Console.WriteLine("bench stub    " + I386.LinkStubBench(20000000));
+        foreach (var (name, what) in BenchNames)
+        {
+            if (only != null && !only.Split(',').Contains(name)) continue;
+            var bus = new Bus(); var cpu = NewCpu(arms[0], bus);
+            var img = BenchImage(name);
+            Buffer.BlockCopy(img, 0, cpu.Mem, 0, MemSize);
+            cpu.ResetPm(Code); cpu.Cycle = 0;
+            for (int i = 0; i < 60; i++) cpu.Step(100000);                                 // warm up: compile, publish, link
+            double best = double.MaxValue; double epi = 0, ipi = 0, lpi = 0, spi = 0, hpi = 0;
+            for (int r = 0; r < reps; r++)
+            {
+                uint c0 = cpu.R[1]; long cy0 = cpu.Cycle; var s0 = arms[0] == "x64" ? I386.LinkStats() : new long[8];
+                long t0 = Stopwatch.GetTimestamp();
+                for (int i = 0; i < calls; i++) cpu.Step(100000);
+                double ns = (Stopwatch.GetTimestamp() - t0) * 1e9 / Stopwatch.Frequency;
+                var s1 = arms[0] == "x64" ? I386.LinkStats() : new long[8];
+                double iters = c0 - cpu.R[1];
+                if (iters <= 0 || cpu.Halt) { Console.WriteLine($"bench {name}: the loop did not run (halt {cpu.Halt}, eip {cpu.NextIp:X8})"); best = -1; break; }
+                if (ns / iters < best) { best = ns / iters; epi = (s1[0] - s0[0]) / iters; lpi = (s1[1] - s0[1]) / iters; spi = (s1[2] - s0[2]) / iters; hpi = (s1[3] - s0[3]) / iters; ipi = (cpu.Cycle - cy0) / iters; }
+            }
+            Console.WriteLine($"bench {name,-7} {best,8:F2} ns/iter  {ipi,5:F2} instr/iter  entries/iter {epi:F3} leaves {lpi:F3} steps {spi:F3} helpers {hpi:F3}   ({what})");
+        }
+        return 0;
+    }
+
+    // ================================================================================================================ test
+    private sealed class Prog { public string Name = ""; public byte[] Img = Array.Empty<byte>(); public uint Hlt; }
+
+    private static readonly string[] TestNames = { "remap", "remapjmp", "invlpg", "smc-target", "smc-source", "smc-far", "pgoff", "csbase", "dsbase", "retflip", "ptwrite",
+        "stepmix", "stepsmc", "steppage", "popds", "specmix", "foldout", "fallpage", "c16", "pgmix",
+        "rv-collide", "rv-ss16", "rv-intn", "rv-pfmid", "rv-lds", "rv-cslim", "rv-ring3", "rv-invself", "rv-cr3self", "rv-cslim2",   // REV-S4 (the review's programs, taken in the fix pass)
+        "ssflip" };
+
+    /// <summary>
+    /// One directed program. Every one has the same frame: a loop of <c>rounds</c> rounds; a round runs an inner loop of
+    /// <c>inner</c> iterations of a hot edge (hot enough to be compiled, published and linked in the first round), then changes what
+    /// the edge's target IS, then runs the edge again at once. The variants are drawn from the seed: the kind of edge (CALL rel,
+    /// CALL [mem], JMP [mem] / JMP rel there and back), the counts, padding that moves the code over page offsets.
+    /// The result of every target is added into [Data] so that running a stale target shows in RAM at the next compare point.
+    /// </summary>
+    private static Prog Make(string name, int seed)
+    {
+        var rng = new Random(seed * 7919 + name.Length * 31 + name[0]);
+        var m = new byte[MemSize];
+        var p = new Prog { Name = name, Img = m };
+        const uint Acc = Data, Rounds = Data + 0x10, Inner = Data + 0x14, Back = Slot + 8, Tmp = Data + 0x20;
+        int rounds = 4 + rng.Next(4), inner = 5 + rng.Next(8), kind = rng.Next(4);
+        uint pad = (uint)rng.Next(0x40);
+        var x = Image(m);
+        for (uint i = 0; i < pad; i++) x.B(0x90);
+
+        // the far function, version X at physical FarA + off, version Y at physical FarB + off (same page offset)
+        uint off = 0x10 + (uint)rng.Next(0xE00);
+        void Far(uint at, uint add, bool jmpBack)
+        {
+            var f = new Asm(m, at);
+            f.AddMemImm(Acc, add);
+            if (jmpBack) f.JmpMem(Back); else f.B(0xC3);
+        }
+        // one use of the edge to linear address `to` (kind: 0 CALL rel, 1 CALL [mem], 2 JMP [mem] with JMP [mem] back, 3 JMP rel with JMP [mem] back)
+        void Edge(Asm a, uint to)
+        {
+            if (kind == 0) a.Call(to);
+            else if (kind == 1) { a.MovMemImm(Slot, to); a.CallMem(Slot); }
+            else { a.MovMemImm(Back, a.At + 10 + (kind == 2 ? 10u + 6u : 5u)); if (kind == 2) { a.MovMemImm(Slot, to); a.JmpMem(Slot); } else a.Jmp(to); }
+        }
+        bool jb = kind >= 2;
+        // the inner loop: `inner` uses of the edge to `to`
+        void Loop(Asm a, uint to)
+        {
+            a.MovMemImm(Inner, (uint)inner);
+            a.B(0xEB, 0x00);
+            uint it = a.At;
+            Edge(a, to);
+            a.B(0x40);                                                                     // inc eax
+            a.DecMem(Inner); a.Jnz(it);
+        }
+
+        x.MovMemImm(Rounds, (uint)rounds);
+        x.B(0xEB, 0x00);
+        uint top = x.At;
+        switch (name)
+        {
+            case "remap": case "remapjmp": case "invlpg": case "ptwrite":
+            {   // linear page Lin maps FarA, then FarB, in turn. remap: PTE flip + CR3 reload; invlpg: PTE flip + INVLPG; ptwrite: the
+                // PTE is flipped and NOT flushed for the first half of the next loop (the stale translation must go on being used,
+                // as on hardware and in the interpreter), then flushed.
+                if (name == "remapjmp") { kind = 2 + rng.Next(2); jb = true; }
+                P32(m, Pt + (Lin >> 12) * 4, FarA | 7);
+                Far(FarA + off, 1, jb); Far(FarB + off, 0x100, jb);
+                Loop(x, Lin + off);
+                x.XorMemImm(Pt + (Lin >> 12) * 4, FarA ^ FarB);
+                if (name == "ptwrite") Loop(x, Lin + off);
+                if (name == "invlpg") x.Invlpg(Lin + off); else x.ReloadCr3();
+                Loop(x, Lin + off);
+                break;
+            }
+            case "smc-target": case "smc-far":
+            {   // the target's own bytes are rewritten (the immediate of its ADD) between two uses. smc-target: the function is on the
+                // loop's page; smc-far: on another page.
+                uint f = name == "smc-far" ? FarA + off : (x.At & ~0xfffu) + 0xC00 + (uint)rng.Next(0x100);
+                Far(f, 1, jb);
+                Loop(x, f);
+                x.AddMemImm(f + 6, 0x01000100);                                            // the ADD's immediate (81 05 a32 i32: at + 6)
+                Loop(x, f);
+                break;
+            }
+            case "smc-source":
+            {   // the SOURCE of the edge is rewritten: the CALL / JMP displacement moves between two far functions after every pass
+                // of the inner loop (two passes a round)
+                kind = rng.Next(2) == 0 ? 0 : 3; jb = kind == 3;
+                Far(FarA + off, 1, jb); Far(FarB + off, 0x100, jb);
+                x.MovMemImm(Tmp, 2);
+                x.B(0xEB, 0x00);
+                uint again = x.At;
+                x.MovMemImm(Inner, (uint)inner);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                if (jb) x.MovMemImm(Back, x.At + 10 + 5);
+                uint site = x.At;
+                if (kind == 0) x.Call(FarA + off); else x.Jmp(FarA + off);
+                x.B(0x40);
+                x.DecMem(Inner); x.Jnz(it);
+                x.XorMemImm(site + 1, (FarA + off - (site + 5)) ^ (FarB + off - (site + 5)));
+                x.DecMem(Tmp); x.Jnz(again);
+                break;
+            }
+            case "pgoff":
+            {   // paging off and on: with paging, linear Lin is physical FarA; without, linear Lin is physical Lin (another function)
+                P32(m, Pt + (Lin >> 12) * 4, FarA | 7);
+                Far(FarA + off, 1, jb); Far(Lin + off, 0x100, jb);
+                Loop(x, Lin + off);
+                x.B(0x0F, 0x20, 0xC0, 0x25).D(0x7FFFFFFF).B(0x0F, 0x22, 0xC0);             // mov eax, cr0; and eax, 7FFFFFFFh; mov cr0, eax
+                Loop(x, Lin + off);
+                x.B(0x0F, 0x20, 0xC0, 0x0D).D(0x80000000).B(0x0F, 0x22, 0xC0);             // paging on again
+                break;
+            }
+            case "csbase":
+            {   // the loop runs under CS 08 (base 0) and under CS 28 (base 1000h) in turn: the same Ip is another linear address, so
+                // the same CALL rel reaches FarA + off under one and FarB + off under the other. The loop itself exists twice
+                // (physical page P and P + 1000h, same bytes) so that it runs under both.
+                kind = rng.Next(2) == 0 ? 0 : 1; jb = false;
+                Far(FarA + off, 1, false); Far(FarB + off, 0x100, false);
+                uint lp = Code + 0x4000 + (uint)rng.Next(0x800);
+                var l = new Asm(m, lp);
+                Loop(l, FarA + off);
+                l.B(0xCB);                                                                 // retf
+                Array.Copy(m, lp, m, lp + 0x1000, l.At - lp);
+                x.B(0x9A).D(lp).B(0x08, 0x00);                                             // call 08:lp
+                x.B(0x9A).D(lp).B(0x28, 0x00);                                             // call 28:lp  (linear lp + 1000h; its CALL reaches FarB + off)
+                break;
+            }
+            case "dsbase":
+            {   // the far function reads through DS; DS is 10 (base 0) and 30 (base 1000h) in turn. [Tmp] under base 0 and under base
+                // 1000h are two different dwords.
+                P32(m, Tmp, 3); P32(m, Tmp + 0x1000, 0x500);
+                var f = new Asm(m, FarA + off);
+                f.B(0x8B, 0x15).D(Tmp);                                                    // mov edx, [Tmp]
+                f.B(0x36, 0x01, 0x15).D(Acc);                                              // add ss:[Acc], edx
+                if (jb) f.B(0x36).JmpMem(Back); else f.B(0xC3);
+                void LoopSs(uint to)
+                {   // as Loop, with every memory operand through SS (DS is the thing under test)
+                    x.B(0x36).MovMemImm(Inner, (uint)inner);
+                    x.B(0xEB, 0x00);
+                    uint it = x.At;
+                    if (kind == 0) x.Call(to);
+                    else if (kind == 1) { x.B(0x36).MovMemImm(Slot, to); x.B(0x36).CallMem(Slot); }
+                    else { x.B(0x36).MovMemImm(Back, x.At + 10 + 5); x.Jmp(to); }
+                    x.B(0x40);
+                    x.B(0x36).DecMem(Inner); x.Jnz(it);
+                }
+                if (kind == 2) kind = 3;
+                jb = kind == 3;
+                // (the far function was written before kind settled: write it again)
+                f = new Asm(m, FarA + off); f.B(0x8B, 0x15).D(Tmp); f.B(0x36, 0x01, 0x15).D(Acc); if (jb) f.B(0x36).JmpMem(Back); else f.B(0xC3);
+                LoopSs(FarA + off);
+                x.MovEaxImm(0x30).B(0x8E, 0xD8);                                           // ds = 30
+                LoopSs(FarA + off);
+                x.MovEaxImm(0x10).B(0x8E, 0xD8);                                           // ds = 10
+                x.B(0x36).DecMem(Rounds); x.Jnz(top);
+                p.Hlt = x.At; x.B(0xF4, 0xEB, 0xFD);
+                return p;
+            }
+            case "retflip":
+            {   // one far function returns to two callers in turn, then its return address is replaced on the stack (a RET to a place
+                // no CALL came from), every round
+                jb = false; kind = 0;
+                var f = new Asm(m, FarA + off);
+                f.AddMemImm(Acc, 1); f.B(0xC3);
+                var g = new Asm(m, FarB + off);                                            // g: replaces its return address by `other`, returns there
+                g.AddMemImm(Acc, 0x100); g.B(0xC7, 0x04, 0x24); uint fix = g.At; g.D(0); g.B(0xC3);
+                Loop(x, FarA + off);
+                x.Call(FarA + off); x.B(0x43);                                             // a second caller; inc ebx
+                x.Call(FarB + off);
+                x.B(0x42, 0x42);                                                           // skipped: inc edx; inc edx
+                P32(m, fix, x.At);
+                x.B(0x46);                                                                 // inc esi (the place g returns to)
+                break;
+            }
+            case "stepmix":
+            {   // interpreter steps (SHLD, BSWAP, XADD: decoder-only forms) between native instructions, a taken and a not-taken Jcc
+                // after one, and a CALL of a far function after one: the budget and the clock at every batch end
+                Far(FarA + off, 1, false);
+                x.MovMemImm(Inner, (uint)inner * 3);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x43);                                                                 // inc ebx
+                x.B(0x0F, 0xA4, 0xD8, 0x03);                                               // shld eax, ebx, 3     (step)
+                x.B(0x01, 0xC2);                                                           // add edx, eax
+                x.B(0x0F, 0xCA);                                                           // bswap edx            (step)
+                x.B(0x0F, 0xC1, 0x1D).D(Tmp);                                              // xadd [Tmp], ebx      (step, writes memory)
+                x.B(0xF6, 0xC3, 0x01);                                                     // test bl, 1
+                x.B(0x0F, 0xA4, 0xD8, 0x01);                                               // shld eax, ebx, 1     (step; changes the flags)
+                x.B(0x72, 0x02);                                                           // jc +2
+                x.B(0x46, 0x46);                                                           // inc esi; inc esi
+                x.B(0x0F, 0xCE);                                                           // bswap esi            (step)
+                x.Call(FarA + off);
+                x.B(0x01, 0x35).D(Acc);                                                    // add [Acc], esi
+                x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "stepsmc":
+            {   // an interpreter step (BTC m32, imm8) rewrites the immediate of the instruction right after it, every time
+                x.MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x40);
+                uint btc = x.At;
+                x.B(0x0F, 0xBA, 0x3D).D(btc + 8 + 6).B(rng.Next(32));                      // btc dword [imm of the ADD below], n
+                x.AddMemImm(Acc, 0x00010001);
+                x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "steppage":
+            {   // the loop runs at linear Lin (physical FarC, then FarD: the same bytes but for one immediate). Inside the loop the
+                // page is remapped and CR3 reloaded (an interpreter step): the instruction right after the reload comes from the
+                // other physical page.
+                P32(m, Pt + (Lin >> 12) * 4, FarC | 7);
+                var l = new Asm(m, FarC + off % 0x800);
+                uint lin0 = Lin + off % 0x800;
+                // (written at its physical place; every address inside is absolute or relative within the page)
+                l.MovMemImm(Inner, (uint)inner);
+                l.B(0xEB, 0x00);
+                uint lit = l.At;
+                l.B(0x40);
+                l.XorMemImm(Pt + (Lin >> 12) * 4, FarC ^ FarD);
+                l.ReloadCr3();
+                uint immAt = l.At + 6;
+                l.AddMemImm(Acc, 1);
+                l.B(0x43);
+                l.DecMem(Inner); l.Jnz(lit);
+                l.JmpMem(Back);
+                Array.Copy(m, FarC, m, FarD, 0x1000);
+                P32(m, immAt - FarC + FarD, 0x100);
+                x.MovMemImm(Back, x.At + 10 + 5);
+                x.Jmp(lin0);
+                // (an odd number of flips leaves the page on the other version for the next round: both orders are run)
+                break;
+            }
+            case "popds":
+            {   // as dsbase, but DS is loaded by POP DS (an interpreter step) and the very next instruction reads through DS
+                P32(m, Tmp, 3); P32(m, Tmp + 0x1000, 0x500);
+                x.B(0x36).MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x6A, 0x30, 0x1F);                                                     // push 30h; pop ds
+                x.B(0x8B, 0x15).D(Tmp);                                                    // mov edx, [Tmp]       (base 1000h)
+                x.B(0x36, 0x01, 0x15).D(Acc);                                              // add ss:[Acc], edx
+                x.B(0x6A, 0x10, 0x1F);                                                     // push 10h; pop ds
+                x.B(0x8B, 0x15).D(Tmp);                                                    // mov edx, [Tmp]       (base 0)
+                x.B(0x36, 0x01, 0x15).D(Acc);
+                x.B(0x36).DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "specmix":
+            {   // edges between blocks with DIFFERENT segment sets: main uses DS and SS, f1 only registers (no segment), f2 FS and
+                // ES; FS is loaded with another base between two uses (MOV Sreg)
+                P32(m, Tmp, 7); P32(m, Tmp + 0x1000, 0x900);
+                var f1 = new Asm(m, FarA + off); f1.B(0x40, 0x01, 0xC3, 0xC3);             // inc eax; add ebx, eax; ret
+                var f2 = new Asm(m, FarB + off); f2.B(0x64, 0x8B, 0x15).D(Tmp); f2.B(0x26, 0x01, 0x15).D(Acc); f2.B(0xC3);   // mov edx, fs:[Tmp]; add es:[Acc], edx; ret
+                x.MovMemImm(Inner, (uint)inner);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.Call(FarA + off); x.Call(FarB + off);
+                x.B(0x01, 0x1D).D(Acc + 4);                                                // add [Acc + 4], ebx
+                x.DecMem(Inner); x.Jnz(it);
+                x.MovEaxImm(0x30).B(0x8E, 0xE0);                                           // fs = 30 (base 1000h)
+                x.MovMemImm(Inner, (uint)inner);
+                x.B(0xEB, 0x00);
+                uint it2 = x.At;
+                x.Call(FarB + off); x.Call(FarA + off);
+                x.DecMem(Inner); x.Jnz(it2);
+                x.MovEaxImm(0x10).B(0x8E, 0xE0);                                           // fs = 10
+                break;
+            }
+            case "fallpage":
+            {   // an edge over a page end: code on linear page Lin - 1000h (physical FarC) jumps (JMP rel32) to linear Lin = physical
+                // FarA, then FarB. Physical FarD = FarC + 1000h (what a chain by PHYSICAL address would reach) holds a third
+                // version, run through its own address so that it is a block too.
+                P32(m, Pt + (Lin >> 12) * 4, FarA | 7); P32(m, Pt + ((Lin - 0x1000) >> 12) * 4, FarC | 7);
+                new Asm(m, FarC + 0xF00).AddMemImm(Acc, 1).B(0xE9).D(Lin - (Lin - 0x1000 + 0xF00 + 10 + 5));
+                foreach (var (at, add) in new[] { (FarA, 0x10u), (FarB, 0x1000u), (FarD, 0x100000u) }) { var t = new Asm(m, at); t.AddMemImm(Acc, add); t.JmpMem(Back); }
+                void L2(uint to)
+                {
+                    x.MovMemImm(Inner, (uint)inner);
+                    x.B(0xEB, 0x00);
+                    uint it = x.At;
+                    x.MovMemImm(Back, x.At + 10 + 5);
+                    x.Jmp(to);
+                    x.B(0x40);
+                    x.DecMem(Inner); x.Jnz(it);
+                }
+                L2(Lin - 0x100); L2(FarD);
+                x.XorMemImm(Pt + (Lin >> 12) * 4, FarA ^ FarB);
+                if (rng.Next(2) == 0) x.Invlpg(Lin); else x.ReloadCr3();
+                L2(Lin - 0x100);
+                break;
+            }
+            case "pgmix":
+            {   // the same physical code runs with paging on and off. Its data operand is linear Lin + 40h: with paging physical
+                // Data + 40h, without physical Lin + 40h. A block compiled for one mode and run in the other writes to the wrong place.
+                P32(m, Pt + (Lin >> 12) * 4, Data | 7);
+                uint f = rng.Next(2) == 0 ? FarA + off : (x.At & ~0xfffu) + 0xC00 + (uint)rng.Next(0x100);
+                var t = new Asm(m, f);
+                t.AddMemImm(Lin + 0x40, 1);
+                if (jb) t.JmpMem(Back); else t.B(0xC3);
+                Loop(x, f);
+                x.B(0x0F, 0x20, 0xC0, 0x25).D(0x7FFFFFFF).B(0x0F, 0x22, 0xC0);             // paging off
+                Loop(x, f);
+                x.B(0x0F, 0x20, 0xC0, 0x0D).D(0x80000000).B(0x0F, 0x22, 0xC0);             // paging on again
+                break;
+            }
+            case "c16":
+            {   // a far transfer (an interpreter step inside a block) into a 16-BIT code segment (GDT 20: base FarA) whose first
+                // instruction is at the physical address of a hot 32-bit block. The bytes there are two programs: as 32-bit code
+                // "mov eax, 02EB1111h; jmp tail" (tail: add [Acc], 1; jmp [Back]); as 16-bit code "mov ax, 1111h; jmp +2;
+                // jmp 0008:ret". A link that takes the 32-bit block for the 16-bit target runs the wrong one.
+                byte[] d16 = { 0xFF, 0xFF, 0x00, 0x00, 0x14, 0x9B, 0x8F, 0x00 };
+                Array.Copy(d16, 0, m, Gdt + 0x20, 8);
+                uint f = FarA + off;
+                var t = new Asm(m, f);
+                t.B(0xB8, 0x11, 0x11, 0xEB, 0x02);
+                t.B(0xEB, 0x0A);
+                uint retAt = t.At + 2;
+                t.B(0x66, 0xEA).D(0).B(0x08, 0x00);
+                t.B(0x90, 0x90);
+                t.AddMemImm(Acc, 1); t.JmpMem(Back);
+                x.MovMemImm(Inner, (uint)inner);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.MovMemImm(Back, x.At + 10 + 5);
+                x.Jmp(f);
+                x.B(0x01, 0x05).D(Acc);                                                    // add [Acc], eax
+                x.DecMem(Inner); x.Jnz(it);
+                if (rng.Next(2) == 0) x.B(0xEA).D(off).B(0x20, 0x00);                      // jmp 0020:off
+                else { x.B(0x6A, 0x20); x.B(0x68).D(off); x.B(0xCB); }                     // push 20h; push off; retf
+                P32(m, retAt, x.At);
+                x.B(0x01, 0x05).D(Acc);
+                break;
+            }
+            case "foldout":
+            {   // edges lane Flow's native chain does not take: a folded CMP + JZ / JNZ rel8 out of the region's page run, and a
+                // fall-through into code that is first reached by a jump (so it is a block of its own); the target of the fold is
+                // rewritten between two uses
+                uint f = (x.At & ~0xfffu) + 0xD00 + (uint)rng.Next(0x80);
+                var t = new Asm(m, f);
+                t.AddMemImm(Acc, 1); t.JmpMem(Back);
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    x.MovMemImm(Inner, (uint)inner);
+                    x.B(0xEB, 0x00);
+                    uint it = x.At;
+                    x.B(0x40);
+                    x.MovMemImm(Back, x.At + 10 + 3 + 2 + 5 + 5);
+                    x.B(0x83, 0xF8, 0x00);                                                 // cmp eax, 0
+                    x.B(0x75, 0x05);                                                       // jnz +5 (folded into the CMP by the interpreter)
+                    x.Jmp(x.At + 5);
+                    x.Jmp(f);
+                    x.DecMem(Inner); x.Jnz(it);
+                    if (pass == 0) x.AddMemImm(f + 6, 0x01000100);
+                }
+                break;
+            }
+            // ================================================================= REV-S4 (adversarial review of lane S4-link): directed programs
+            case "rv-collide":
+            {   // two hot far functions whose entries fall into the SAME slot of lane Flow's chain table (FlowHash), called in turn, with
+                // interpreter steps inside them and between the calls; then one of them is rewritten
+                uint o = (0x40 + (uint)rng.Next(0xD00)) & ~1u;
+                uint f1 = FarA + o, f2 = FarA + 0x4000 + (o ^ 1);
+                if (((f1 ^ f1 >> 14) & 0x3fff) != ((f2 ^ f2 >> 14) & 0x3fff)) throw new InvalidOperationException("rv-collide: the two entries do not collide");
+                var a1 = new Asm(m, f1); a1.AddMemImm(Acc, 1).B(0x0F, 0xA4, 0xD8, 0x01).B(0x01, 0x05).D(Acc + 4); if (jb) a1.JmpMem(Back); else a1.B(0xC3);
+                var a2 = new Asm(m, f2); a2.AddMemImm(Acc, 0x100).B(0x0F, 0xCA); if (jb) a2.JmpMem(Back); else a2.B(0xC3);
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    x.MovMemImm(Inner, (uint)inner * 2);
+                    x.B(0xEB, 0x00);
+                    uint it = x.At;
+                    Edge(x, f1); Edge(x, f2);
+                    x.B(0x0F, 0xA4, 0xD8, 0x03);                                           // shld eax, ebx, 3 (step)
+                    Edge(x, f1);
+                    x.B(0x43);
+                    x.DecMem(Inner); x.Jnz(it);
+                    if (pass == 0) x.AddMemImm(f2 + 6, 0x01000100);
+                }
+                break;
+            }
+            case "rv-ss16":
+            {   // the stack segment changes between a 32-bit one and a 16-bit one with the SAME base and limit (only SpMask differs),
+                // by LSS (an interpreter step inside the block); the very next instructions push, call and pop
+                Put8(m, Gdt + 0x38, 0xFF, 0xFF, 0, 0, 0, 0x93, 0x8F, 0);
+                P32(m, Sys, 0x5F | Gdt << 16);
+                const uint P16 = Data + 0x40, P32a = Data + 0x48;
+                P32(m, P16, 0x0030F000); m[P16 + 4] = 0x38;   // (ESP 0030F000h: as a 32-bit pointer it is RAM too, so a push through the wrong stack size lands in RAM, elsewhere)
+                P32(m, P32a, StackTop); m[P32a + 4] = 0x10;   // (fix pass: this line was swallowed by the comment above in the review build, so the second LSS loaded a null SS and the program ended in the #GP stub)
+                Far(FarA + off, 1, false);
+                x.MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.AddMemImm(0x30EF00, 1);                                                  // (the page under ESP-as-32-bit is in the TLB with its tags)
+                x.B(0x0F, 0xB2, 0x25).D(P16);                                              // lss esp, [P16]
+                x.B(0x50);                                                                 // push eax
+                x.Call(FarA + off);
+                x.B(0x5A);                                                                 // pop edx
+                x.B(0x01, 0x15).D(Acc + 4);                                                // add [Acc + 4], edx
+                x.B(0x0F, 0xB2, 0x25).D(P32a);                                             // lss esp, [P32a]
+                x.B(0x53);                                                                 // push ebx
+                x.Call(FarA + off);
+                x.B(0x5A);
+                x.B(0x01, 0x15).D(Acc + 8);
+                x.B(0x40, 0x43, 0x43);
+                x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "rv-intn":
+            {   // INT n inside the hot loop (a step that goes elsewhere; the handler ends in IRET, a step that comes back), and
+                // CLI / STI / POPF (steps that fall through; STI opens the interrupt window one instruction later)
+                uint hd = Code + 0x6000 + (uint)rng.Next(0x800);
+                new Asm(m, hd).IncMem(Cnt + 0x40).AddMemImm(Acc + 8, 3).B(0xCF);
+                SetGate(m, 0x30, hd, 0x8E);
+                x.MovMemImm(Inner, (uint)inner * 3);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x40);
+                x.B(0xCD, 0x30);                                                           // int 30h
+                x.B(0x01, 0x05).D(Acc);                                                    // add [Acc], eax
+                x.B(0xFA);                                                                 // cli
+                x.B(0x43);
+                x.B(0xFB);                                                                 // sti
+                x.B(0x42);
+                x.B(0x9C, 0x9D);                                                           // pushfd; popfd
+                x.B(0x01, 0x1D).D(Acc + 4);                                                // add [Acc + 4], ebx
+                x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "rv-pfmid":
+            {   // page faults in the middle of a run: from a native store right after a step that was resumed in the block, and from
+                // a step; the handler makes the page present and returns to the faulting instruction
+                const uint PL = Lin + 0x2000, PP = Data + 0x2000; uint pte = Pt + (PL >> 12) * 4;
+                P32(m, pte, PP | 7);
+                uint hd = Code + 0x7000 + (uint)rng.Next(0x800);
+                new Asm(m, hd).IncMem(Cnt + 0x44).MovMemImm(pte, PP | 7).B(0x83, 0xC4, 0x04).B(0xCF);
+                SetGate(m, 14, hd, 0x8E);
+                x.MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.AndMemImm(pte, ~1u); x.Invlpg(PL);
+                x.B(0x40);
+                x.B(0x0F, 0xA4, 0xD8, 0x01);                                               // shld eax, ebx, 1 (step)
+                x.AddMemImm(PL + 0x10, 5);                                                 // (#PF from native code)
+                x.B(0x43);
+                x.AndMemImm(pte, ~1u); x.Invlpg(PL);
+                x.B(0x42);
+                x.B(0x0F, 0xC1, 0x1D).D(PL + 0x20);                                        // xadd [PL + 20h], ebx (#PF from a step)
+                x.B(0x01, 0x05).D(Acc);
+                x.B(0x8B, 0x0D).D(PL + 0x10); x.B(0x01, 0x0D).D(Acc + 4);                  // mov ecx, [PL + 10h]; add [Acc + 4], ecx
+                x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "rv-lds":
+            {   // DS changes base by LDS (an interpreter step inside the block); the very next instruction reads through DS
+                P32(m, Tmp, 3); P32(m, Tmp + 0x1000, 0x500);
+                const uint PA = Data + 0x60, PB = Data + 0x68;
+                P32(m, PA, 0x11111111); m[PA + 4] = 0x30; P32(m, PB, 0x01010101); m[PB + 4] = 0x10;
+                x.B(0x36).MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x36, 0xC5, 0x15).D(PA);                                               // lds edx, ss:[PA]
+                x.B(0x8B, 0x0D).D(Tmp);                                                    // mov ecx, [Tmp]
+                x.B(0x36, 0x01, 0x0D).D(Acc);                                              // add ss:[Acc], ecx
+                x.B(0x36, 0x01, 0x15).D(Acc + 4);                                          // add ss:[Acc + 4], edx
+                x.B(0x36, 0xC5, 0x15).D(PB);                                               // lds edx, ss:[PB]
+                x.B(0x8B, 0x0D).D(Tmp);
+                x.B(0x36, 0x01, 0x0D).D(Acc);
+                x.B(0x36).DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "rv-cslim":
+            {   // a far JMP to the very next instruction (a step whose next instruction IS the block's next one) under a CS with the
+                // same base and a limit that ends inside the block: the instruction past the limit must #GP
+                uint r0 = 0x90000 + 0x100 + (uint)rng.Next(0xC00);
+                const uint Sw = Data + 0x70;
+                uint g = Code + 0x7800 + (uint)rng.Next(0x400);
+                var l = new Asm(m, r0);
+                l.MovMemImm(Inner, (uint)inner * 2);
+                l.B(0xEB, 0x00);
+                uint it = l.At;
+                l.B(0x40);
+                l.B(0xFF, 0x2D).D(Sw);                                                     // jmp far [Sw]: to the next instruction, under CS 08 or CS 58
+                P32(m, Sw, l.At); m[Sw + 4] = 0x08;
+                l.B(0x43);
+                l.AddMemImm(Acc, 1);
+                uint lim = l.At - 1;
+                l.B(0x42);                                                                 // inc edx (past the limit under CS 58)
+                l.AddMemImm(Acc + 4, 0x10);
+                l.B(0xEA).D(l.At + 6).B(0x08, 0x00);                                       // jmp 0008:next
+                l.DecMem(Inner); l.Jnz(it);
+                l.JmpMem(Back);
+                Put8(m, Gdt + 0x58, lim & 0xff, lim >> 8 & 0xff, 0, 0, 0, 0x9B, 0x40 | (lim >> 16 & 0xf), 0);
+                P32(m, Sys, 0x5F | Gdt << 16);
+                var gh = new Asm(m, g);
+                gh.IncMem(Cnt + 0x48).B(0x83, 0xC4, 0x04).B(0xC7, 0x04, 0x24); uint fixRec = gh.At; gh.D(0); gh.B(0xC7, 0x44, 0x24, 0x04).D(8).B(0xCF);
+                SetGate(m, 13, g, 0x8E);
+                x.B(0x66, 0xC7, 0x05).D(Sw + 4).B(0x08, 0x00);                             // mov word [Sw + 4], 8
+                x.MovMemImm(Back, x.At + 10 + 5); x.Jmp(r0);
+                x.B(0x66, 0xC7, 0x05).D(Sw + 4).B(0x58, 0x00);                             // mov word [Sw + 4], 58h
+                x.MovMemImm(Back, x.At + 10 + 5); x.Jmp(r0);
+                x.B(0x46);                                                                 // inc esi: only when no #GP came
+                P32(m, fixRec, x.At);
+                x.B(0xBC).D(StackTop);                                                     // rec: mov esp, StackTop
+                x.B(0x47);
+                break;
+            }
+            case "rv-ring3":
+            {   // ring 3 and ring 0 in turn (INT with a stack switch, IRET), over a page that is supervisor-only: ring 0 reads it
+                // natively (the read tag of CPL 0), ring 3 must fault on it every time
+                const uint Tss = 0x6000, UStack = 0x7C000, SaveEsp = Data + 0x78, PL = Lin + 0x3000; uint pte = Pt + (PL >> 12) * 4;
+                Put8(m, Gdt + 0x40, 0xFF, 0xFF, 0, 0, 0, 0xFA, 0xCF, 0); Put8(m, Gdt + 0x48, 0xFF, 0xFF, 0, 0, 0, 0xF2, 0xCF, 0);
+                Put8(m, Gdt + 0x50, 0x67, 0x00, Tss & 0xff, Tss >> 8 & 0xff, Tss >> 16 & 0xff, 0x89, 0x00, 0x00);
+                P32(m, Sys, 0x5F | Gdt << 16);
+                P32(m, Tss + 4, 0x7E800); P32(m, Tss + 8, 0x10);
+                uint ue = Code + 0x8000 + (uint)rng.Next(0x800), h30 = Code + 0x9000 + (uint)rng.Next(0x800), h31 = Code + 0xA000 + (uint)rng.Next(0x800), h14 = Code + 0xB000 + (uint)rng.Next(0x800);
+                SetGate(m, 0x30, h30, 0xEE); SetGate(m, 0x31, h31, 0xEE); SetGate(m, 14, h14, 0x8E);
+                var u = new Asm(m, ue);
+                u.MovEaxImm(0x4B).B(0x8E, 0xD8, 0x8E, 0xC0);
+                u.MovMemImm(Inner, (uint)inner);
+                u.B(0xEB, 0x00);
+                uint uit = u.At;
+                u.AddMemImm(PL + 0x10, 1);
+                u.B(0x0F, 0xA4, 0xD8, 0x01);
+                u.B(0x8B, 0x15).D(PL + 0x14);
+                u.B(0x01, 0x15).D(Acc);
+                u.B(0xCD, 0x30);
+                u.B(0x43);
+                u.DecMem(Inner); u.Jnz(uit);
+                u.B(0xCD, 0x31);
+                new Asm(m, h30).AndMemImm(pte, ~4u).Invlpg(PL).AddMemImm(PL + 0x14, 0x10).B(0x8B, 0x0D).D(PL + 0x10).B(0x01, 0x0D).D(Acc + 8).B(0xCF);
+                new Asm(m, h14).IncMem(Cnt + 0x44).OrMemImm(pte, 4).Invlpg(PL).B(0x83, 0xC4, 0x04).B(0xCF);
+                var a31 = new Asm(m, h31);
+                a31.B(0x8B, 0x25).D(SaveEsp).MovEaxImm(0x10).B(0x8E, 0xD8, 0x8E, 0xC0); uint fixCont = a31.At + 1; a31.Jmp(0);
+                x.B(0xC6, 0x05).D(Gdt + 0x55).B(0x89);
+                x.MovEaxImm(0x50).B(0x0F, 0x00, 0xD8);                                     // ltr ax
+                x.AndMemImm(pte, ~4u).Invlpg(PL);
+                x.B(0x89, 0x25).D(SaveEsp);                                                // mov [SaveEsp], esp
+                x.B(0x6A, 0x4B).B(0x68).D(UStack).B(0x68).D(0x202).B(0x6A, 0x43).B(0x68).D(ue).B(0xCF);
+                P32(m, fixCont, x.At - (fixCont + 4));
+                x.B(0x68).D(0x202).B(0x9D);                                                // cont: IF on again
+                break;
+            }
+            case "rv-invself": case "rv-cr3self":
+            {   // as steppage, with INVLPG of the loop's own page in place of the CR3 reload (rv-invself), or with the CR3 reload and
+                // a REGISTER instruction right after it (rv-cr3self: steppage's ADD [mem] misses the emptied TLB, so the
+                // interpreter runs it from the new page whatever the block does)
+                P32(m, Pt + (Lin >> 12) * 4, FarC | 7);
+                var l = new Asm(m, FarC + off % 0x800);
+                uint lin0 = Lin + off % 0x800;
+                l.MovMemImm(Inner, (uint)inner);
+                l.B(0xEB, 0x00);
+                uint lit = l.At;
+                l.B(0x40);
+                l.XorMemImm(Pt + (Lin >> 12) * 4, FarC ^ FarD);
+                uint immAt;
+                if (name == "rv-invself") { l.Invlpg(Lin); immAt = l.At + 6; l.AddMemImm(Acc, 1); }
+                else { l.ReloadCr3(); immAt = l.At + 2; l.B(0x81, 0xC6).D(1); }              // add esi, 1 / add esi, 100h
+                l.B(0x43);
+                l.DecMem(Inner); l.Jnz(lit);
+                l.JmpMem(Back);
+                Array.Copy(m, FarC, m, FarD, 0x1000);
+                P32(m, immAt - FarC + FarD, 0x100);
+                x.MovMemImm(Back, x.At + 10 + 5);
+                x.Jmp(lin0);
+                x.B(0x01, 0x35).D(Acc + 12);                                               // add [Acc + 12], esi
+                break;
+            }
+            case "rv-cslim2":
+            {   // code that runs natively under a CS whose limit is under 4 GB (its page ends at the limit) jumps to a hot block
+                // past the limit: the fetch there must #GP (a chain or a table lookup would run the block)
+                uint r1 = 0x93000 + 0x40 + (uint)rng.Next(0xE00), t = 0x95000 + 0x40 + (uint)rng.Next(0xE00);
+                const uint Sw1 = Data + 0x80, Sw2 = Data + 0x88;
+                uint g = Code + 0x7800 + (uint)rng.Next(0x400);
+                new Asm(m, r1).B(0x40).AddMemImm(Acc, 1).Jmp(t);
+                new Asm(m, t).AddMemImm(Acc + 4, 0x10).B(0xFF, 0x2D).D(Sw2);
+                Put8(m, Gdt + 0x60, 0xFF, 0x3F, 0, 0, 0, 0x9B, 0x49, 0);                   // code, base 0, limit 93FFFh
+                P32(m, Sys, 0x67 | Gdt << 16);
+                var gh = new Asm(m, g);
+                gh.IncMem(Cnt + 0x48).B(0x83, 0xC4, 0x04).B(0xC7, 0x04, 0x24); uint fixRec = gh.At; gh.D(0); gh.B(0xC7, 0x44, 0x24, 0x04).D(8).B(0xCF);
+                SetGate(m, 13, g, 0x8E);
+                P32(m, Sw1, r1); m[Sw1 + 4] = 0x08; m[Sw2 + 4] = 0x08;
+                x.B(0x66, 0xC7, 0x05).D(Sw1 + 4).B(0x08, 0x00);                            // mov word [Sw1 + 4], 8
+                x.MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.MovMemImm(Sw2, x.At + 10 + 6);
+                x.B(0xFF, 0x2D).D(Sw1);                                                    // jmp far [Sw1] -> r1 -> t -> back here
+                x.B(0x43);
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0x66, 0xC7, 0x05).D(Sw1 + 4).B(0x60, 0x00);                            // mov word [Sw1 + 4], 60h
+                x.MovMemImm(Sw2, x.At + 10 + 6);
+                x.B(0xFF, 0x2D).D(Sw1);                                                    // r1 under CS 60; its JMP t must #GP
+                x.B(0x46);                                                                 // inc esi: only when no #GP came
+                P32(m, fixRec, x.At);
+                x.B(0xBC).D(StackTop);
+                x.B(0x47);
+                break;
+            }
+            case "ssflip":
+            {   // fix pass (the review's planted defect "the stack mask is not refreshed after a step" was caught by 1 of 40 seeds):
+                // ONE LSS site whose pointer names a 32-bit stack segment in one round and a 16-bit one (same base and limit) in the
+                // next. The code after the LSS becomes hot, compiled and published under the 32-bit stack; in the next round the same
+                // LSS (an interpreter step) loads the 16-bit one, and the block that follows must not go on as it is: its PUSH / POP /
+                // CALL would use ESP where the CPU uses SP (ESP 0031F008h: 31F004h under the 32-bit stack, 0F004h under the 16-bit one)
+                Put8(m, Gdt + 0x38, 0xFF, 0xFF, 0, 0, 0, 0x93, 0x8F, 0);
+                P32(m, Sys, 0x67 | Gdt << 16);
+                const uint PS = Data + 0x90;
+                P32(m, PS, 0x0031F008); m[PS + 4] = 0x10;
+                Far(FarA + off, 1, jb);
+                x.MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x0F, 0xB2, 0x25).D(PS);                                               // lss esp, [PS]
+                x.B(0x50);                                                                 // push eax
+                x.B(0x5A);                                                                 // pop edx
+                x.B(0x01, 0x15).D(Acc + 4);                                                // add [Acc + 4], edx
+                x.B(0x53);                                                                 // push ebx (stays on the stack)
+                x.B(0x8B, 0x0D).D(0x31F004); x.B(0x01, 0x0D).D(Acc + 8);                   // mov ecx, [31F004h]; add [Acc + 8], ecx
+                x.B(0x8B, 0x0D).D(0x00F004); x.B(0x01, 0x0D).D(Acc + 12);                  // mov ecx, [0F004h]; add [Acc + 12], ecx
+                Edge(x, FarA + off);
+                x.B(0x40, 0x43, 0x43);
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0x80, 0x35).D(PS + 4).B(0x28);                                         // xor byte [PS + 4], 28h: selector 10h <-> 38h
+                break;
+            }
+            default: throw new ArgumentException("test: no program " + name);
+        }
+        x.DecMem(Rounds); x.Jnz(top);
+        p.Hlt = x.At; x.B(0xF4, 0xEB, 0xFD);
+        return p;
+    }
+
+    private static readonly bool RevShort = Environment.GetEnvironmentVariable("X86_REVSHORT") == "1";   // REV-S4
+    private static ulong Mix(ulong h, ulong v) { h ^= v; h *= 1099511628211UL; return h ^ h >> 29; }
+
+    private static string RunProg(I386 cpu, Bus bus, Prog p, int seed, out long instr)
+    {
+        var rng = new Random(seed * 104729 + 3);
+        Buffer.BlockCopy(p.Img, 0, cpu.Mem, 0, MemSize);
+        bus.Irqs = 0;
+        cpu.ResetPm(Code); cpu.Cycle = 0; cpu.Intr = false; cpu.ArmResetModel();
+        ulong h = 14695981039346656037UL; int points = 0; string end = "cap";
+        for (int b = 0; b < 4000; b++)
+        {
+            int k = rng.Next(10), n = k == 0 ? 1 : k == 1 ? 2 + rng.Next(4) : k < 4 ? 6 + rng.Next(35) : k < 7 ? 41 + rng.Next(260) : 301 + rng.Next(1700);
+            if (RevShort && rng.Next(3) != 0) n = 1 + rng.Next(4);   // REV-S4: X86_REVSHORT=1: two batches of three are 1 to 4 instructions long
+            if (rng.Next(8) == 0) cpu.RaiseIrq();
+            try { cpu.Step(n); }
+            catch (I386AbortException e) { end = "abort " + e.Message; break; }
+            h = Mix(h, Mix(Mix(cpu.ArmDigest(), cpu.ArmMemHash(Data, Data + 0x2000)), cpu.ArmMemHash(0x7E000, 0x80000) ^ cpu.ArmMemHash(Cnt, Cnt + 0x100)));
+            points++;
+            if (cpu.Halt) { end = cpu.NextIp == p.Hlt + 1 ? "done" : $"hlt@{cpu.NextIp:X}"; break; }
+        }
+        h = Mix(h, cpu.ArmMemHash(0, MemSize));
+        instr = cpu.Cycle;
+        uint acc = BitConverter.ToUInt32(cpu.Mem, (int)Data);
+        return $"{p.Name} {seed} points {points} instr {cpu.Cycle} end {end} acc {acc:X8} {h:X16}";
+    }
+
+    private static int Test(string[] args)
+    {
+        var arms = X86Arms.Parse(args, "interp,x64");
+        if (arms.Length == 2) return X86Arms.Pair("x86link", args, arms, 2, false);
+        int rc = X86Arms.Apply("x86link", arms[0], 2, false); if (rc != 0) return rc;
+        string outPath = X86Arms.Arg(args, "--armout") ?? throw new ArgumentException("--x86link test with one arm needs --armout");
+        string? only = X86Arms.Arg(args, "--only");
+        int seeds = int.Parse(X86Arms.Arg(args, "--seeds") ?? "40"), first = int.Parse(X86Arms.Arg(args, "--first") ?? "1");
+        bool fresh = args.Contains("--fresh");
+        using var w = new StreamWriter(outPath);
+        var bus = new Bus(); I386? cpu = null; int uses = 0; long total = 0; int notDone = 0;
+        bool x64 = arms[0] == "x64"; var never = new List<string>();
+        foreach (string name in TestNames)
+        {
+            if (only != null && !only.Split(',').Contains(name)) continue;
+            var s0 = x64 ? I386.LinkStats() : new long[13]; long pins = 0;
+            for (int s = first; s < first + seeds; s++)
+            {
+                if (cpu == null || fresh || uses >= 64) { cpu = NewCpu(arms[0], bus); uses = 0; }
+                uses++;
+                string line = RunProg(cpu, bus, Make(name, s), s, out long ins);
+                total += ins; pins += ins; if (!line.Contains(" end done ")) notDone++;
+                w.WriteLine(line);
+            }
+            if (x64)
+            {   // fix pass (review REV-S4 2.4): what of this program ran natively, so that a program that never compiles cannot pass silently
+                var s1 = I386.LinkStats(); long D(int i) => s1[i] - s0[i];
+                w.WriteLine($"#prog {name}: instr {pins}, x64 entries {D(0)}, leaves {D(1)}, interpreter steps from blocks {D(2)}, entries published {D(6)}, steps resumed in the block {D(7)}, re-dispatched {D(8)}, 'fetch page or address' stops {D(10)}"
+                    + (Environment.GetEnvironmentVariable("X86_X64COUNT") == "1" ? $", native instructions {D(9)} = {(pins == 0 ? 0 : 100.0 * D(9) / pins):F1}% of all" : ""));
+                if (D(0) == 0) never.Add(name);
+            }
+        }
+        if (never.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: NO native block ran in program(s) {string.Join(", ", never)}: those lines compare the interpreter with itself");
+        var st = arms[0] == "x64" ? I386.LinkStats() : new long[8];
+        w.WriteLine($"#stat arm {arms[0]} gen {LinkGen} instr {total} programs not ended by main's HLT {notDone}; x64 entries {st[0]} leaves {st[1]} steps {st[2]} helpers {st[3]} published {st[6]}");
+        return 0;
+    }
+}

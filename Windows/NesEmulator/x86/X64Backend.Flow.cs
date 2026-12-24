@@ -144,7 +144,7 @@ public sealed unsafe partial class I386
         private static int FlowChainSay(int n) { Console.Error.WriteLine($"x86 x64 backend: X86_X64CHAIN={n}: native block-to-block chaining ON (lane Flow; needs the dispatcher hooks, else no chain is ever taken)"); return n; }
         internal const int FlowTabBits = 14, FlowTabN = 1 << FlowTabBits, FlowHashShift = 14;
         internal static int FlowHash(uint pa) => (int)((pa ^ (pa >> FlowHashShift)) & (FlowTabN - 1));
-        internal static ulong FlowKey(uint pa, bool pg, int specId) => pa | (pg ? 1UL << 32 : 0) | (ulong)specId << 33;
+        internal static ulong FlowKey(uint pa, bool pg, int specId) => pa | (pg ? 1UL << 32 : 0) | (LinkCfg.AnySpec ? 0 : (ulong)specId << 33);   // W3-S4-link (X86_X64LINK=anyspec: no specialisation in the key; LinkStamp carries it)
 
         private static readonly Dictionary<string, int> _flowSpecIds = new();
         private static readonly ConditionalWeakTable<SegSpec, object> _flowSpecOf = new();
@@ -187,7 +187,7 @@ public sealed unsafe partial class I386
         {
             nint o = *(nint*)(h + XChainObj);
             FlowCpu fc = o != 0 && GCHandle.FromIntPtr(o).Target is FlowCpu f ? f : FlowCpuNew(cpu, h);
-            ulong gen = cpu._gwGen;
+            ulong gen = LinkStamp(cpu);   // W3-S4-link (= cpu._gwGen unless X86_X64LINK=anyspec)
             *(ulong*)(h + XGwGen) = gen; *(nint*)(h + XBlk) = 0; fc.LastP = 0;
             // chains only while the CS limit is 4 GB: then no fetch at any Ip can fault on the limit, which is the one test of Exec1's
             // fetch a chain to the fetched page would skip. (CS does not change inside a native run.) Else XChain = 0: counted.
@@ -241,7 +241,7 @@ public sealed unsafe partial class I386
         /// <summary>DISPATCHER HOOK 3 (Run, before it re-enters native code after a helper): the helper ran C#, which may have written
         /// code lines: chains go on only against the generation of now.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void FlowChainResume(I386 cpu, byte* h) { *(ulong*)(h + XGwGen) = cpu._gwGen; if (cpu.SegLimit[SEG_CS] != 0xffffffffu) *(nint*)(h + XChain) = 0; }
+        internal static void FlowChainResume(I386 cpu, byte* h) { *(ulong*)(h + XGwGen) = LinkStamp(cpu) /* W3-S4-link */; if (cpu.SegLimit[SEG_CS] != 0xffffffffu) *(nint*)(h + XChain) = 0; }
 
         /// <summary>LOOPE / LOOPNE native (default since the fix pass: the directed templates reach the form and catch the mutant loopz).
         /// X86_X64LOOPZ=0: the interpreter's, counted Declined (as before the fix pass).</summary>
