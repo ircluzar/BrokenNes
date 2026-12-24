@@ -746,7 +746,8 @@ public sealed unsafe partial class I386
                 }
                 // the cold part: restart stubs (interpret instruction k) and budget-out leaves, then the stubs of entries that must not run natively
                 var entryStub = new int[N];
-                for (int k = 0; k < N; k++) if (EntryStub[k]) { entryStub[k] = A.NewLabel(); Cold.Add((entryStub[k], k, X64Why.Flags, 0, 0)); }
+                for (int k = 0; k < N; k++) if (EntryStub[k]) entryStub[k] = A.NewLabel();
+                for (int k = 0; k < N; k++) if (EntryStub[k] && !FormsEntryCopy(k, entryStub) /* W3-B2 (X86_X64ECOPY: a native copy that tests the record at run time) */) Cold.Add((entryStub[k], k, X64Why.Flags, 0, 0));
                 foreach (var cs in Cold)
                 {
                     A.Bind(cs.Label);

@@ -38,6 +38,15 @@
 //                   (so the END case never happens here; with one pending the interpreter does the whole instruction, whatever
 //                   IF becomes); then the same mask from the record's CPL and the old IOPL. Not on a strict model or a 286 (its
 //                   FlagsMask changes at run time), not in 16-bit code, not with a prefix.
+//   X86_X64ECOPY=1  an ENTRY COPY. The core lets a handler use what it knows about the flag record at compile time (CMP then Jcc);
+//                   a run that STARTS between the producer and the consumer must not use that, so the core sends those entries to
+//                   the interpreter for one step (counted "<kind>/Flags at a run's entry"; its own note says "to do: a cold copy
+//                   that tests the record at run time"). Measured: Quake II on the Voodoo 1 does it 2.22 M times per 2000 frames
+//                   (one JZ after a TEST whose region ends at the TEST), Quake DOS P3 1.54 M, StarCraft 765 K.
+//                   This switch emits, for each such entry, the same instruction once more after the block's hot code, compiled
+//                   as the first instruction of a block is (nothing known about the record: every condition is tested at run
+//                   time), and goes on at the next instruction's own entry. A handler that says no there keeps the interpreter step.
+//                   NOT part of FORMS2.
 //   X86_X64FORMS2=1 the first three (one of them =0 takes it out again). X86_X64POPF is NOT part of it (built after its gates).
 //   X86_X64FORMSMUT=n (TEST ONLY) a planted defect: 1 STI without the pending-interrupt test, 2 STI without the budget test, 3 STI
 //                   without the IOPL test, 4 SHLD / SHRD: CcDst2 from the full count, 5 SHRD takes the source's bits from the wrong
@@ -45,7 +54,7 @@
 //                   operand does not add the memory cost, 9 the slow MOV helper loads into the next register, 10 POPF without
 //                   the pending-interrupt test, 11 POPF at CPL > 0 takes the popped IOPL, 12 POPF with IOPL < CPL takes the
 //                   popped IF, 13 POPF leaves the lazy-flag mask, 14 POPF without the VM test, 15 POPF keeps the old VM bit out
-//                   (takes the popped one).
+//                   (takes the popped one), 16 the entry copy is compiled as if a logic operation had made the record.
 //
 // X86_X64COUNT=1 prints the lane's line: compile-time sites and run-time helper calls ("x86 x64 forms (B2):").
 
@@ -69,10 +78,13 @@ public sealed unsafe partial class I386
         /// <summary>The record's two fields are kept current (STI and POPF read them).</summary>
         internal static readonly bool FormsRecOn = FormsStiOn || FormsPopfOn;
         internal static readonly bool FormsDecOn = FormsStiOn || FormsShdOn || FormsPopfOn;
+        /// <summary>X86_X64ECOPY=1: entries that must not use the compile-time flag knowledge get a native copy of their instruction.</summary>
+        internal static readonly bool FormsEcopyOn = Environment.GetEnvironmentVariable("X86_X64ECOPY") == "1";
         internal static readonly int FormsMut = int.TryParse(Environment.GetEnvironmentVariable("X86_X64FORMSMUT"), out int fm) ? fm : 0;
 
-        /// <summary>Compile-time sites: 0 STI, 1 PAUSE, 2 SHLD, 3 SHRD, 4 slow stub MOV store, 5 slow stub MOV load, 6 slow stub x87, 7 POPF.</summary>
-        internal static readonly long[] FormsSites = new long[8];
+        /// <summary>Compile-time sites: 0 STI, 1 PAUSE, 2 SHLD, 3 SHRD, 4 slow stub MOV store, 5 slow stub MOV load, 6 slow stub x87, 7 POPF,
+        /// 8 entry copies, 9 entries whose handler said no in the copy (the interpreter step stays).</summary>
+        internal static readonly long[] FormsSites = new long[10];
         /// <summary>Run-time calls of the slow MOV helper: 0 stores, 1 loads, 2 faults, 3 left (the block's code changed).</summary>
         internal static readonly long[] FormsSlowRuns = new long[4];
 
@@ -96,10 +108,11 @@ public sealed unsafe partial class I386
 
         internal static string FormsSummary()
         {
-            if (!CountOn || !(FormsDecOn || FormsSlowOn)) return "";
+            if (!CountOn || !(FormsDecOn || FormsSlowOn || FormsEcopyOn)) return "";
             long S(int i) => Interlocked.Read(ref FormsSites[i]);
             return Environment.NewLine + $"  x86 x64 forms (B2): switches sti {(FormsStiOn ? 1 : 0)} shd {(FormsShdOn ? 1 : 0)} slowh {(FormsSlowOn ? 1 : 0)}; native sites compiled: sti {S(0)} pause {S(1)} shld {S(2)} shrd {S(3)} popf {S(7)} (switch {(FormsPopfOn ? 1 : 0)}); "
-                + $"slow-memory stubs compiled: mov store {S(4)} mov load {S(5)} x87 {S(6)}; slow mov helper calls: stores {FormsSlowRuns[0]} loads {FormsSlowRuns[1]} faults {FormsSlowRuns[2]} left for changed code {FormsSlowRuns[3]}";
+                + $"slow-memory stubs compiled: mov store {S(4)} mov load {S(5)} x87 {S(6)}; slow mov helper calls: stores {FormsSlowRuns[0]} loads {FormsSlowRuns[1]} faults {FormsSlowRuns[2]} left for changed code {FormsSlowRuns[3]}"
+                + (FormsEcopyOn ? $"; entry copies (X86_X64ECOPY) compiled {S(8)}, kept as an interpreter step {S(9)}" : "");
         }
 
         // ---------------------------------------------------------------------------------------------------------------- DK_INTERP
@@ -274,6 +287,42 @@ public sealed unsafe partial class I386
 
         internal sealed partial class Ctx
         {
+            /// <summary>
+            /// X86_X64ECOPY: instruction k's entry must not run the hot code (it uses flag knowledge of an earlier instruction of the
+            /// same run). Emits here (after the hot code, before the cold stubs) the label and the instruction once more with nothing
+            /// known, as the walk does for a block's first instruction, then goes on at instruction k + 1's entry (its own copy when
+            /// that one has the same problem, else its hot code, which by the core's marking uses nothing from before it).
+            /// False: nothing emitted (the core adds the interpreter-step stub as before).
+            /// </summary>
+            internal bool FormsEntryCopy(int k, int[] entryStub)
+            {
+                if (!FormsEcopyOn || Cpu == null) return false;
+                var e = R.Ins[k]; int kind = e.Kind;
+                if (kind == DK_INTERP && !ReachOn && !FormsDecOn) return false;
+                if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind] || Be._emit[kind] == null || X64Rt.Deny.Name("forms-ecopy")) return false;
+                K = k; E = e; Pa = R.Pas[k]; Pe = Pa + e.Len;
+                A.Bind(entryStub[k]);
+                Known = FormsMut == 16 ? Kn.Logic : Kn.None; if (FormsMut == 16) KnownBits = 32;
+                Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape; _usedKnown = false; _stubExit = false;
+                var mk = A.Mark(); int coldMk = Cold.Count;
+                bool ok = Be._emit[kind]!(this) && !_stubExit;
+                if (ok)
+                {
+                    if (!Ended) Edge(Pe, true);
+                    if (Fell) A.Jmp(EntryStub[k + 1] ? entryStub[k + 1] : B[k + 1]);
+                    Interlocked.Increment(ref FormsSites[8]);
+                }
+                else
+                {   // the handler said no without the knowledge: the interpreter step, as the core's stub
+                    A.Rewind(mk); Cold.RemoveRange(coldMk, Cold.Count - coldMk);
+                    foreach (var key in _restart.Keys.Where(q => q.Item1 == k).ToArray()) _restart.Remove(key);
+                    A.MovRI(4, X64Map.ExitArg0, R.Pas[k] + D[k]); A.MovRI(4, X64Map.ExitArg1, k | (int)X64Why.Flags << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); A.JmpTo(Rt.ExitStub);
+                    Interlocked.Increment(ref FormsSites[9]);
+                }
+                Known = Kn.None; _usedKnown = false; Ended = false; Fell = false; _stubExit = false;
+                return true;
+            }
+
             /// <summary>
             /// The cold stub of a failed guard of instruction k (the label is bound): with X86_X64SLOWH and a slow-memory restart of a
             /// MOV or an x87 memory form, the helper exit instead of the interpreter step, then on as after c.Helper (the next
