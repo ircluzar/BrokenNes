@@ -13,7 +13,8 @@
 // every size and x87 stores / loads on the device window (only with the device; else ordinary data: the slow path is then a TLB
 // miss or a split); 4 a ring-3 excursion with STI / PAUSE in a loop (IOPL 3) that ends with STI at IOPL 0 (#GP) or a fault;
 // 5 (FORMS=2) PUSHFD, PUSH imm32, POPFD with any IOPL / IF / AC / ID / VM / RF image (never TF, DF, NT), the result read back with
-// PUSHFD / POP r and a SETcc, then the saved flags popped again (in ring 0, and in ring 3 with IOPL 0 or 3 inside template 4).
+// PUSHFD / POP r and a SETcc, then the saved flags popped again (in ring 0, and in ring 3 with IOPL 0 or 3 inside template 4);
+// 6 (FORMS=3, which also has 5) a flag producer, 0-2 instructions that keep the flags, 1-2 consumers (Jcc, SETcc, CMOVcc, ADC, SBB).
 
 namespace BrokenNes.Workshop.X86;
 
@@ -29,7 +30,42 @@ internal static partial class X86ArmFuzzCli
         return true;
     }
 
-    private static readonly bool FormsPopf = Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMS") == "2";
+    private static readonly bool FormsPopf = Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMS") is "2" or "3";
+    private static readonly bool FormsEc = Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMS") == "3";
+    /// <summary>Template 6: a flag producer, up to two instructions that leave the flags alone, then one or two consumers (the batch
+    /// lengths are random, so a batch also ends between them and the next run starts at the consumer: X86_X64ECOPY's entry).</summary>
+    private static void FormsEcItem(Gen g)
+    {
+        int a = g.DReg(), b = g.AnyReg();
+        switch (g.Rnd(7))
+        {
+            case 0: g.Db(0x39, 0xC0 | b << 3 | a); break;                       // cmp a, b
+            case 1: g.Db(0x85, 0xC0 | b << 3 | a); break;                       // test a, b
+            case 2: g.Db(0x83, 0xE8 | a, g.Rnd(256)); break;                    // sub a, imm8
+            case 3: g.Db(0x83, 0xC0 | a, g.Rnd(256)); break;                    // add a, imm8
+            case 4: g.Db(0x83, 0xE0 | a, g.Rnd(256)); break;                    // and a, imm8
+            case 5: g.Db(0x83, 0xF8 | a, g.Rnd(256)); break;                    // cmp a, imm8
+            default: g.Db(0x01, 0xC0 | b << 3 | a); break;                      // add a, b
+        }
+        int n = g.Rnd(3);
+        for (int i = 0; i < n; i++)
+            switch (g.Rnd(3))
+            {
+                case 0: g.Db(0x89, 0xC0 | g.AnyReg() << 3 | g.DReg()); break;   // mov r, r
+                case 1: { int r = g.DReg(); g.Db(0x8D, 0x40 | r << 3 | r, g.Rnd(256)); break; }   // lea r, [r + disp8]
+                default: g.Db(0x90); break;
+            }
+        n = 1 + g.Rnd(2);
+        for (int i = 0; i < n; i++)
+            switch (g.Rnd(6))
+            {
+                case 0: case 1: g.Db(0x70 | g.Rnd(16), 0x01, 0x40 | g.DReg()); break;   // jcc +1; inc r
+                case 2: g.Db(0x0F, 0x90 | g.Rnd(16), 0xC0 | g.Rnd(4)); break;           // setcc r8
+                case 3: g.Db(0x0F, 0x40 | g.Rnd(16), 0xC0 | g.DReg() << 3 | g.AnyReg()); break;   // cmovcc r, r
+                case 4: g.Db(0x11, 0xC0 | g.AnyReg() << 3 | g.DReg()); break;           // adc r, r
+                default: g.Db(0x83, 0xD8 | g.DReg(), g.Rnd(256)); break;                // sbb r, imm8
+            }
+    }
     private static void FormsPopfItem(Gen g, bool ring3 = false)
     {
         uint v = (uint)g.Rnd(0x10000) << 16 | (uint)g.Rnd(0x10000);
@@ -51,6 +87,7 @@ internal static partial class X86ArmFuzzCli
     {
         int k = g.Rnd(4);
         if (FormsPopf && g.One(4)) k = 5;
+        if (FormsEc && g.One(2)) k = 6;
         if (g.One(60)) k = 4;                                                   // (ends the program: seldom)
         if (FormsOnly >= 0) k = FormsOnly;
         switch (k)
@@ -92,6 +129,7 @@ internal static partial class X86ArmFuzzCli
                 return true;
             }
             case 5: FormsPopfItem(g); return true;
+            case 6: FormsEcItem(g); return true;
             case 3:
             {
                 if (g.RegOnly) return false;
