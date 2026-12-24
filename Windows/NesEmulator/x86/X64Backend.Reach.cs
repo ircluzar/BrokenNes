@@ -398,7 +398,7 @@ public sealed unsafe partial class I386
             MemSegSync(cpu, h);
             if (!ReachRec) return;
             byte* r = *(byte**)(h + XSeg);
-            if (FormsStiOn) FormsSync(cpu, r);   // W3-B2 (X86_X64STI: the CPL and the pending interrupt)
+            if (FormsRecOn) FormsSync(cpu, r);   // W3-B2 (X86_X64STI: the CPL and the pending interrupt)
             if (ReachFwaitOn)
             {
                 uint cr0 = cpu.Cr0; bool es = (cpu._fsw & FSW_ES) != 0 && (cr0 & 0x20) != 0;

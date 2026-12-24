@@ -29,11 +29,23 @@
 //                   MOV: helper 224 below (TranslateE + Store / Load, as the interpreter's MovEGCore / MovGECore). x87: lane L7's own
 //                   whole-instruction helper (HidFpu), the one X86_X64FPU=helper uses for every form.
 //                   Nothing is emitted in the block's hot path: only the cold restart stub changes.
-//   X86_X64FORMS2=1 all three (one of them =0 takes it out again).
+//   X86_X64POPF=1   POPFD (9D), 32-bit operand size, 32-bit stack, paging on (so CR0.PE is set). Measured: the Win98 start makes
+//                   4.77 M interpreter steps for it per 12500 frames, AoE 548 K per 2000.
+//                   The interpreter's PopF (I386.Exec.cs): VM with IOPL < 3 -> #GP; mask = VM (+ IOPL when CPL > 0, + IF when
+//                   IOPL < CPL); Flags = (Flags & mask) | (the popped dword & ~mask); &= FlagsMask; |= 2; CcMask = 0; ESP += 4;
+//                   then END (the batch ends) when an interrupt is pending and IF is now set, or always on a strict model.
+//                   Native: guards before the first write: the stack read (lane L5's MemStack), VM clear, NO INTERRUPT PENDING
+//                   (so the END case never happens here; with one pending the interpreter does the whole instruction, whatever
+//                   IF becomes); then the same mask from the record's CPL and the old IOPL. Not on a strict model or a 286 (its
+//                   FlagsMask changes at run time), not in 16-bit code, not with a prefix.
+//   X86_X64FORMS2=1 the first three (one of them =0 takes it out again). X86_X64POPF is NOT part of it (built after its gates).
 //   X86_X64FORMSMUT=n (TEST ONLY) a planted defect: 1 STI without the pending-interrupt test, 2 STI without the budget test, 3 STI
 //                   without the IOPL test, 4 SHLD / SHRD: CcDst2 from the full count, 5 SHRD takes the source's bits from the wrong
 //                   end, 6 the slow MOV helper stores register Rm, 7 PAUSE costs one clock unit more, 8 SHLD / SHRD with a memory
-//                   operand does not add the memory cost, 9 the slow MOV helper loads into the next register.
+//                   operand does not add the memory cost, 9 the slow MOV helper loads into the next register, 10 POPF without
+//                   the pending-interrupt test, 11 POPF at CPL > 0 takes the popped IOPL, 12 POPF with IOPL < CPL takes the
+//                   popped IF, 13 POPF leaves the lazy-flag mask, 14 POPF without the VM test, 15 POPF keeps the old VM bit out
+//                   (takes the popped one).
 //
 // X86_X64COUNT=1 prints the lane's line: compile-time sites and run-time helper calls ("x86 x64 forms (B2):").
 
@@ -50,13 +62,16 @@ public sealed unsafe partial class I386
         private static bool FormsEnv(string name)
             => Environment.GetEnvironmentVariable("X86_X64FORMS2") == "1" ? Environment.GetEnvironmentVariable(name) != "0" : Environment.GetEnvironmentVariable(name) == "1";
         /// <summary>For lane S3's ReachRec (a static initialiser in another file: this reads the environment, no field of this file).</summary>
-        internal static bool FormsRecEnv() => FormsEnv("X86_X64STI");
+        internal static bool FormsRecEnv() => FormsEnv("X86_X64STI") || Environment.GetEnvironmentVariable("X86_X64POPF") == "1";
         internal static readonly bool FormsStiOn = FormsEnv("X86_X64STI"), FormsShdOn = FormsEnv("X86_X64SHD"), FormsSlowOn = FormsEnv("X86_X64SLOWH");
         /// <summary>The lane takes the DK_INTERP handler (and gives what it does not know to lane S3's, or to the interpreter).</summary>
-        internal static readonly bool FormsDecOn = FormsStiOn || FormsShdOn;
+        internal static readonly bool FormsPopfOn = Environment.GetEnvironmentVariable("X86_X64POPF") == "1";
+        /// <summary>The record's two fields are kept current (STI and POPF read them).</summary>
+        internal static readonly bool FormsRecOn = FormsStiOn || FormsPopfOn;
+        internal static readonly bool FormsDecOn = FormsStiOn || FormsShdOn || FormsPopfOn;
         internal static readonly int FormsMut = int.TryParse(Environment.GetEnvironmentVariable("X86_X64FORMSMUT"), out int fm) ? fm : 0;
 
-        /// <summary>Compile-time sites: 0 STI, 1 PAUSE, 2 SHLD, 3 SHRD, 4 slow stub MOV store, 5 slow stub MOV load, 6 slow stub x87.</summary>
+        /// <summary>Compile-time sites: 0 STI, 1 PAUSE, 2 SHLD, 3 SHRD, 4 slow stub MOV store, 5 slow stub MOV load, 6 slow stub x87, 7 POPF.</summary>
         internal static readonly long[] FormsSites = new long[8];
         /// <summary>Run-time calls of the slow MOV helper: 0 stores, 1 loads, 2 faults, 3 left (the block's code changed).</summary>
         internal static readonly long[] FormsSlowRuns = new long[4];
@@ -83,7 +98,7 @@ public sealed unsafe partial class I386
         {
             if (!CountOn || !(FormsDecOn || FormsSlowOn)) return "";
             long S(int i) => Interlocked.Read(ref FormsSites[i]);
-            return Environment.NewLine + $"  x86 x64 forms (B2): switches sti {(FormsStiOn ? 1 : 0)} shd {(FormsShdOn ? 1 : 0)} slowh {(FormsSlowOn ? 1 : 0)}; native sites compiled: sti {S(0)} pause {S(1)} shld {S(2)} shrd {S(3)}; "
+            return Environment.NewLine + $"  x86 x64 forms (B2): switches sti {(FormsStiOn ? 1 : 0)} shd {(FormsShdOn ? 1 : 0)} slowh {(FormsSlowOn ? 1 : 0)}; native sites compiled: sti {S(0)} pause {S(1)} shld {S(2)} shrd {S(3)} popf {S(7)} (switch {(FormsPopfOn ? 1 : 0)}); "
                 + $"slow-memory stubs compiled: mov store {S(4)} mov load {S(5)} x87 {S(6)}; slow mov helper calls: stores {FormsSlowRuns[0]} loads {FormsSlowRuns[1]} faults {FormsSlowRuns[2]} left for changed code {FormsSlowRuns[3]}";
         }
 
@@ -121,6 +136,38 @@ public sealed unsafe partial class I386
                 if (FormsMut == 7) c.Cost[c.K] += 1;
                 Interlocked.Increment(ref FormsSites[1]);
                 return true;                                                  // (nothing to do: the edge counts the clock and the step)
+            }
+            if (FormsPopfOn && len == 1 && b[0] == 0x9d && c.R.Pg && !cpu._strict && !cpu._is286)
+            {
+                if (c.Denied("forms-popf")) return c.Interp(X64Why.Denied);
+                a.MovRR(4, Ctx.T3, X64Map.Esp);
+                if (!c.MemStack(Ctx.T3, 4, false, out var ms)) return c.Interp(c.MemWhy);
+                a.MovRM(4, Ctx.T0, ms);                                                              // T0 = the popped dword
+                a.MovRM(8, Ctx.T1, St(XSeg)); a.TestRR(8, Ctx.T1, Ctx.T1); c.GuardJcc(X64Cc.E, X64Why.Guard);   // (no record: the interpreter)
+                a.MovRM(4, Ctx.T2, St(HotState.OfsFlags));                                           // T2 = the old flags
+                if (FormsMut != 14) { a.TestRI(4, Ctx.T2, unchecked((int)VM)); c.GuardJcc(X64Cc.NE, X64Why.Guard); }
+                if (FormsMut != 10) { a.AluMI(X64Alu.Cmp, 4, new X64M(Ctx.T1, SyIntr), 0); c.GuardJcc(X64Cc.NE, X64Why.Guard); }
+                a.MovRM(4, Ctx.T3, new X64M(Ctx.T1, SyCpl));                                         // T3 = the CPL (the record is not needed after it)
+                a.MovRR(4, Ctx.T1, Ctx.T2); a.ShiftRI(X64Sh.Shr, 4, Ctx.T1, 12); a.AluRI(X64Alu.And, 4, Ctx.T1, 3);   // the old IOPL
+                int l1 = a.NewLabel(), l2 = a.NewLabel();
+                a.AluRR(X64Alu.Cmp, 4, Ctx.T1, Ctx.T3);
+                a.MovRI(4, Ctx.T1, FormsMut == 15 ? 0 : unchecked((int)VM));                         // T1 = the mask of kept bits (MOV: the host flags stay)
+                a.Jcc(X64Cc.AE, l1, true);
+                if (FormsMut != 12) a.AluRI(X64Alu.Or, 4, Ctx.T1, unchecked((int)IF));               // IOPL < CPL: IF stays
+                a.Bind(l1);
+                a.TestRR(4, Ctx.T3, Ctx.T3); a.Jcc(X64Cc.E, l2, true);
+                if (FormsMut != 11) a.AluRI(X64Alu.Or, 4, Ctx.T1, unchecked((int)IOPL));             // CPL > 0: IOPL stays
+                a.Bind(l2);
+                a.AluRR(X64Alu.And, 4, Ctx.T2, Ctx.T1);                                              // old & mask
+                a.AluRI(X64Alu.Xor, 4, Ctx.T1, -1); a.AluRR(X64Alu.And, 4, Ctx.T0, Ctx.T1);          // popped & ~mask
+                a.AluRR(X64Alu.Or, 4, Ctx.T0, Ctx.T2);
+                a.AluRI(X64Alu.And, 4, Ctx.T0, unchecked((int)cpu.FlagsMask)); a.AluRI(X64Alu.Or, 4, Ctx.T0, 2);
+                a.MovMR(4, St(HotState.OfsFlags), Ctx.T0);
+                if (FormsMut != 13) a.MovMI(4, St(HotState.OfsCcMask), 0);
+                a.Lea(4, X64Map.Esp, new X64M(X64Map.Esp, 4));
+                c.FlagsTouched();
+                Interlocked.Increment(ref FormsSites[7]);
+                return true;
             }
             if (FormsShdOn && FormsShd(c, b, len, out bool right, out int mod, out int reg, out int rm, out int count))
             {

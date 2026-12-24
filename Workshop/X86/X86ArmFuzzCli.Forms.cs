@@ -3,13 +3,17 @@
 //
 // NOTHING CHANGES WHAT A SEED MEANS UNLESS X86_ARMFUZZ_FORMS IS SET: no random number is drawn here otherwise.
 //   X86_ARMFUZZ_FORMS=1       the templates take X86_ARMFUZZ_FORMSPCT percent (default 25) of a function's items
+//   X86_ARMFUZZ_FORMS=2       the same plus template 5 (POPFD) and POPFD in template 4's ring-3 loop (a different program per seed
+//                             than with =1: the gates of the first three switches were run with =1)
 //   X86_ARMFUZZ_FORMSONLY=n   only template n
 //
 // TEMPLATES: 0 CLI, an item, STI, items (the interrupts the fuzzer raises at batch starts are pending under the CLI, so STI meets a
 // pending interrupt; the batch lengths are random, so STI also meets the last step of a batch); 1 the idle loop's shape: PAUSE, STI,
 // NOP, NOP, CLI ... STI; 2 SHLD / SHRD r/m32, r32, imm8 with the counts that matter (0, 1, 31, 32, any); 3 MOV stores and loads of
 // every size and x87 stores / loads on the device window (only with the device; else ordinary data: the slow path is then a TLB
-// miss or a split); 4 a ring-3 excursion with STI / PAUSE in a loop (IOPL 3) that ends with STI at IOPL 0 (#GP) or a fault.
+// miss or a split); 4 a ring-3 excursion with STI / PAUSE in a loop (IOPL 3) that ends with STI at IOPL 0 (#GP) or a fault;
+// 5 (FORMS=2) PUSHFD, PUSH imm32, POPFD with any IOPL / IF / AC / ID / VM / RF image (never TF, DF, NT), the result read back with
+// PUSHFD / POP r and a SETcc, then the saved flags popped again (in ring 0, and in ring 3 with IOPL 0 or 3 inside template 4).
 
 namespace BrokenNes.Workshop.X86;
 
@@ -25,6 +29,18 @@ internal static partial class X86ArmFuzzCli
         return true;
     }
 
+    private static readonly bool FormsPopf = Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMS") == "2";
+    private static void FormsPopfItem(Gen g, bool ring3 = false)
+    {
+        uint v = (uint)g.Rnd(0x10000) << 16 | (uint)g.Rnd(0x10000);
+        v &= ~0x4500u;                                                          // (no TF, DF, NT)
+        if (g.One(3)) v &= ~0x200u;                                             // (IF clear more often than a coin gives)
+        g.Db(0x9C).Db(0x68).D32(v).Db(0x9D);                                    // pushfd; push imm32; popfd
+        if (g.One(2)) g.Db(0x0F, 0x90 | g.Rnd(16), 0xC0 | (ring3 ? 2 : g.Rnd(4)));   // setcc r8 (ring 3: dl, ECX counts the loop)
+        if (g.One(2)) g.Db(0x9C, 0x58 | (ring3 ? 2 : g.DReg()));                // pushfd; pop r
+        g.Db(0x9D);                                                             // popfd (the saved image)
+    }
+
     private static MemOp FormsMem(Gen g, Prog p)
     {
         uint at = p.Dev && !g.One(4) ? 0xA0000 + (uint)g.Rnd(0x1FF0) : Data + (g.DataOff() & 0xEFF0);
@@ -34,6 +50,7 @@ internal static partial class X86ArmFuzzCli
     private static bool FormsItem(Gen g, Prog p)
     {
         int k = g.Rnd(4);
+        if (FormsPopf && g.One(4)) k = 5;
         if (g.One(60)) k = 4;                                                   // (ends the program: seldom)
         if (FormsOnly >= 0) k = FormsOnly;
         switch (k)
@@ -74,6 +91,7 @@ internal static partial class X86ArmFuzzCli
                 if (g.One(3)) g.Db(0x0F, 0x90 | g.Rnd(16), 0xC0 | g.Rnd(4));    // setcc r8 (the flags of the shift are read)
                 return true;
             }
+            case 5: FormsPopfItem(g); return true;
             case 3:
             {
                 if (g.RegOnly) return false;
@@ -114,8 +132,9 @@ internal static partial class X86ArmFuzzCli
                 uint top = g.Here;
                 int n = 1 + g.Rnd(4);
                 for (int i = 0; i < n; i++)
-                    switch (g.Rnd(4))
+                    switch (g.Rnd(FormsPopf ? 6 : 4))
                     {
+                        case 4: case 5: FormsPopfItem(g, true); break;                              // popfd in ring 3 (IOPL 0: IF stays; IOPL never changes)
                         case 0: g.Db(0xF3, 0x90); break;                                      // pause
                         case 1: if (iopl3) g.Db(0xFB); else g.Db(0x42); break;                // sti (allowed with IOPL 3)
                         case 2: g.Db(0x0F, 0xAC, 0xC0 | g.Rnd(4) << 3 | 2, 1 + g.Rnd(31)); break;   // shrd edx, r, n
