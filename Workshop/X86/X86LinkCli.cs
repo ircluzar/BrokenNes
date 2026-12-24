@@ -857,6 +857,10 @@ internal static class X86LinkCli
                 new Asm(m, h16).IncMem(Cnt + 0x54).B(0xDB, 0xE2, 0xCF);                    // #MF: count; fnclex; iretd
                 new Asm(m, h13).IncMem(Cnt + 0x58).B(0x83, 0xC4, 0x04, 0xFF, 0x04, 0x24, 0xCF);   // #GP: count; add esp, 4; inc dword [esp] (skip the CLI); iretd
                 uint lp = FarC + 0x40 + (uint)rng.Next(0x700), tp = FarD + 0x40 + (uint)rng.Next(0x700);
+                // tab-cs, one seed in three: CS 28h, and the far target's Ip (its address - 1000h) IS the Ip of an instruction of the loop's own block, on
+                // the same page: a resume that looks the next Ip up in the block it left (lane S3's X86_X64RESUME=2 did, without testing the address:
+                // found here in the fix pass, 20 of 4000 seeds before this line made it one in three) runs the loop's code in place of the far target
+                if (name == "tab-cs" && rng.Next(3) == 0) { alt = 0x28; altBase = 0x1000; tp = lp + 0x1000 + (rng.Next(2) == 0 ? 0u : 6u); }
                 var l = new Asm(m, lp); var t = new Asm(m, tp);
                 uint it = lp;
                 l.B(0x8B, 0x35).D(Acc + 4).B(0x01, 0xC6, 0x31, 0xF7, 0x40);                // mov esi, [Acc + 4]; add esi, eax; xor edi, esi; inc eax

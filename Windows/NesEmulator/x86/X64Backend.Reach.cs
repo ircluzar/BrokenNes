@@ -116,7 +116,7 @@ public sealed unsafe partial class I386
             for (int i = 0; i < 64; i++) if (ReachFlagSteps[i, 0] + ReachFlagSteps[i, 1] > 0) sb.Append($" {(Cc)i}={ReachFlagSteps[i, 0]}/{ReachFlagSteps[i, 1]}");
             sb.Append("; of them Jcc by condition (E0+ = LOOPNZ LOOPZ LOOP JCXZ):");
             for (int i = 64; i < 96; i++) if (ReachFlagSteps[i, 0] + ReachFlagSteps[i, 1] > 0) sb.Append($" {(i < 80 ? ((X64Cc)(i - 64)).ToString() : "E" + (i - 80))}={ReachFlagSteps[i, 0]}/{ReachFlagSteps[i, 1]}");
-            sb.Append($"; resume after a step (X86_X64RESUME): tried {ReachResumeTried}, resumed {ReachResumes} (of them at a jump's target {ReachResumeJumps}), not: last-or-not-next {ReachResumeNo[0]} other-NextIp {ReachResumeNo[1]} budget {ReachResumeNo[2]} JStill {ReachResumeNo[3]} code-changed {ReachResumeNo[4]} segments {ReachResumeNo[5]}");
+            sb.Append($"; resume after a step (X86_X64RESUME): tried {ReachResumeTried}, resumed {ReachResumes} (of them at a jump's target {ReachResumeJumps}), not: last-or-not-next {ReachResumeNo[0]} other-NextIp {ReachResumeNo[1]} budget {ReachResumeNo[2]} JStill {ReachResumeNo[3]} code-changed {ReachResumeNo[4]} segments {ReachResumeNo[5]} next-instruction-not-at-its-address {ReachResumeNo[6]}");
             sb.Append($"; native sites compiled: flag-routine calls (X86_X64CONDS) {Interlocked.Read(ref ReachCondSites)} fwait/cli {Interlocked.Read(ref ReachSites[0])} movsr {Interlocked.Read(ref ReachSites[1])} push-sreg {Interlocked.Read(ref ReachSites[2])}; decoder-only forms native (X86_X64FORMS): mmx (X86_X64MMX) {Interlocked.Read(ref ReachMmxSites)} (left to the helper {Interlocked.Read(ref ReachMmxSitesNo)}); xchg-mem {ReachFormSites[1]} pop-ev {ReachFormSites[2]} bt-reg {ReachFormSites[3]} bt-imm {ReachFormSites[4]} bsf {ReachFormSites[5]} bsr {ReachFormSites[6]} bswap {ReachFormSites[7]}, not known to the lane {Interlocked.Read(ref ReachFormUnknown)}");
             return sb.ToString();
         }
@@ -148,7 +148,8 @@ public sealed unsafe partial class I386
         /// segment test, 7 MOV r, Sreg takes the next segment register, 8 resume without the code-changed test, 11 XCHG r, m stores the
         /// memory value back, 12 POP [esp + d] addresses with the old ESP, 13 BT.. imm: the neighbouring bit, 14 BSF / BSR of zero:
         /// ZF not set, 16 BT.. m, r: the address moves in bytes, 15 a decoder-only form with a memory operand costs one clock unit more, 21 MMX: no CR0.TS test, 22 MMX: the tags
-        /// are not made valid, 23 MMX: the register's exponent word is not set, 24 PADDW adds bytes, 31 the flags routine: OF after DEC from the wrong value.</summary>
+        /// are not made valid, 23 MMX: the register's exponent word is not set, 24 PADDW adds bytes, 31 the flags routine: OF after DEC from the wrong value,
+        /// 32 (W3 fix pass) resume without the test that the next instruction is at its physical address (the defect --x86link test tab-cs found).</summary>
         internal static readonly int ReachMut = ReachMutParse();
         private static int ReachMutParse()
         {
@@ -720,6 +721,13 @@ public sealed unsafe partial class I386
                 ReachResumeJumps++;
             }
             else { ReachResumeNo[rel == bi.NextRel[k] ? 0 : 1]++; return false; }
+            // W3 fix pass (found by --x86link test tab-cs, 20 of 4000 seeds with X86_X64RESUME=2 alone): `rel` is an Ip distance, and the tests above and
+            // JStill below hold for the page of instruction k, the one the interpreter has just run. When that instruction loaded CS with ANOTHER BASE (a far
+            // JMP / CALL / RET / IRET), the same Ip is another linear address: the block's instruction k1 is not the one the CPU fetches next, and the resume ran
+            // code of this block in place of the far target. So, as lane S4's LinkAfterStep: the next instruction's linear address must be on the cached fetch
+            // page, inside the CS limit, and at exactly k1's physical address. (X86_X64REACHMUT=32 takes the test out: test only.)
+            uint nip = cpu.NextIp, nla = cpu.SegBase[SEG_CS] + nip;
+            if (!(((ulong)nla ^ cpu._ifLaddr) < 4096 - 16 && !cpu.LimNear(nip) && !cpu.LimPage(nip, nla) && (cpu._ifXaddr ^ nla) == r.Pas[k1]) && ReachMut != 32) { ReachResumeNo[6]++; return false; }
             int st = cpu._steps - 1;
             if (st <= 0 && ReachMut != 5) { ReachResumeNo[2]++; return false; }
             if (!cpu.JStill(false, r.Pg, r.Pas[k], 0, false)) { ReachResumeNo[3]++; return false; }
