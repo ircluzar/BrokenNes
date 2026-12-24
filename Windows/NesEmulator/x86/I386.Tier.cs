@@ -64,6 +64,7 @@ public sealed unsafe partial class I386
         "bails inside a run (the run ended one record early)", "table entries replaced", "links followed into another stretch", "runs ended by the step budget", "runs of one record (the sequential skip was not armed)",
         "runs ended at a stretch end", "runs ended by a taken branch, a call, a return or a short Jcc", "runs ended near the CS limit" };
     private static readonly long[] TierBailH = new long[256];
+    private static readonly long[] TierNoOp = new long[65536];   // X86_TIERSTAT: steps at a head outside the list, by its first two bytes
 
     // handler numbers (H). Below H_RARE: inline in TierRun's switch; from H_RARE: TierRare; H_END / H_LINK end a stretch
     private const byte H_MOV_RR = 1, H_MOV_RM = 2, H_MOV_MR = 3, H_MOV_RI = 4, H_LEA = 5, H_PUSH_R = 6, H_POP_R = 7, H_JCC8 = 8, H_JCC32 = 9, H_JMP = 10,
@@ -91,6 +92,7 @@ public sealed unsafe partial class I386
     private static void TierReport()
     {
         for (int i = 0; i < TierNName.Length; i++) Console.Error.WriteLine($"tierstat: {TierN[i],14} {TierNName[i]}");
+        Console.Error.WriteLine("tierstat: heads outside the list, by first two bytes: " + string.Join(" ", Enumerable.Range(0, 65536).Where(i => TierNoOp[i] > 0).OrderByDescending(i => TierNoOp[i]).Take(40).Select(i => $"{i >> 8:X2}{i & 255:X2}:{TierNoOp[i]}")));
         Console.Error.WriteLine("tierstat: bails by handler: " + string.Join(" ", Enumerable.Range(0, 256).Where(i => TierBailH[i] > 0).OrderByDescending(i => TierBailH[i]).Take(16).Select(i => $"{i}:{TierBailH[i]}")));
     }
     private void TierReset(bool count)
@@ -186,7 +188,7 @@ public sealed unsafe partial class I386
         int ix = te.V;
         if (ix <= 0)
         {
-            if (ix == TIER_NOTIER) { if (TierStat) TierN[TN_NOTIER]++; return TIER_NONE; }
+            if (ix == TIER_NOTIER) { if (TierStat) { TierN[TN_NOTIER]++; TierNoOp[Mem[paddr] << 8 | Mem[paddr + 1]]++; } return TIER_NONE; }
             if (1 - ix < TierHot) { te.V = ix - 1; if (TierStat) TierN[TN_COUNT]++; return TIER_NONE; }
             ix = TierBuild(paddr);
             te = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_tt), (nint)((paddr * 0x9E3779B1u) >> (32 - TierBits)));
