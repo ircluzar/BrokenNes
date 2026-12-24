@@ -57,12 +57,13 @@ public sealed unsafe partial class I386
 
     // counters (X86_TIERSTAT; process-wide)
     private const int TN_RUN = 0, TN_REC = 1, TN_MODE = 2, TN_NOTIER = 3, TN_COUNT = 4, TN_BUILD = 5, TN_BUILT = 6, TN_RESET = 7, TN_STALE = 8,
-        TN_BAIL0 = 9, TN_BAILN = 10, TN_EVICT = 11, TN_LINK = 12, TN_BUDGET = 13, TN_ONE = 14, TN_END = 15, TN_BR = 16, TN_LIM = 17;
+        TN_BAIL0 = 9, TN_BAILN = 10, TN_EVICT = 11, TN_LINK = 12, TN_BUDGET = 13, TN_ONE = 14, TN_END = 15, TN_BR = 16, TN_LIM = 17, TN_REDO = 18;
     private static readonly long[] TierN = new long[24];
     private static readonly string[] TierNName = { "runs entered", "records run", "steps refused: 16-bit code, 16-bit stack or a data breakpoint", "steps at a head outside the list",
         "steps at a head still counting", "stretches decoded", "records decoded", "arena resets", "records refused: bytes changed", "bails at a run's first record (the step went to Step1)",
         "bails inside a run (the run ended one record early)", "table entries replaced", "links followed into another stretch", "runs ended by the step budget", "runs of one record (the sequential skip was not armed)",
-        "runs ended at a stretch end", "runs ended by a taken branch, a call, a return or a short Jcc", "runs ended near the CS limit" };
+        "runs ended at a stretch end", "runs ended by a taken branch, a call, a return or a short Jcc", "runs ended near the CS limit", "records decoded again in place after their bytes changed" };
+    private static readonly bool NoTierRedo = Environment.GetEnvironmentVariable("X86_TIERREDO") == "0";
     private static readonly long[] TierBailH = new long[256];
     private static readonly long[] TierNoOp = new long[65536];   // X86_TIERSTAT: steps at a head outside the list, by its first two bytes
 
@@ -74,6 +75,9 @@ public sealed unsafe partial class I386
         H_RARE = 64, H_MOV_MI = 64, H_MOV8_MR = 65, H_MOV8_RR = 66, H_MOV8_MI = 67, H_PUSH_I = 68, H_PUSH_M = 69, H_ALUV_RR = 70, H_ALUV_RI = 71, H_ALU_RM = 72,
         H_ALU_MR = 73, H_ALU_MI = 74, H_CMP_MR = 75, H_TEST_RI = 76, H_TEST_MI = 77, H_TEST8_RR = 78, H_TEST8_RI = 79, H_TEST8_MI = 80, H_SHIFT_RI = 81,
         H_SHIFT_RCL = 82, H_CDQ = 83, H_CALL_M = 84, H_CALL_R = 85, H_JMP_M = 86, H_JMP_R = 87, H_MOVX_RR = 88, H_MOVX_RM = 89, H_NOT_R = 90, H_NEG_R = 91,
+        H16_MOV_RR = 100, H16_MOV_RM = 101, H16_MOV_MR = 102, H16_MOV_RI = 103, H16_MOV_MI = 104, H16_ALU_RR = 105, H16_ALU_RI = 106, H16_ALU_RM = 107,
+        H16_ALU_MR = 108, H16_ALU_MI = 109, H16_TEST_RR = 110, H16_TEST_MR = 111, H16_INC = 112, H16_DEC = 113, H16_LEA = 114,
+        H8_ALU_RR = 120, H8_ALU_RI = 121, H8_ALU_RM = 122, H8_ALU_MR = 123, H8_ALU_MI = 124, H_LEAVE = 125, H_INCDEC_M = 126, H_SETCC_R = 127, H_SETCC_M = 128,
         H_END = 254, H_LINK = 255;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -207,9 +211,17 @@ public sealed unsafe partial class I386
         {
             if (((Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Mem), (nint)pa)) ^ r.Code) << ((8 - r.Len) << 3)) != 0 && TierMut != 1)
             {
+                // the bytes changed (a patched immediate or jump, a new program at the address): decode this one instruction again, in its
+                // record, when it still has the same length (the records after it are checked against their own bytes as always)
                 if (TierStat) TierN[TN_STALE]++;
-                if (first) te.V = 0;   // decoded again once counted again
-                goto bail;
+                var nr = new TRec();
+                if (NoTierRedo || TierDecode(pa, ref nr) == 0 || nr.Len != r.Len || (pa & 0xfff) + 16 > 4096)
+                {
+                    if (first) te.V = 0;   // decoded again once counted again
+                    goto bail;
+                }
+                r = nr;
+                if (TierStat) TierN[TN_REDO]++;
             }
             uint nip = ip + r.Len, m, v;
             int e;
@@ -412,15 +424,107 @@ public sealed unsafe partial class I386
             case H_MOVX_RR:
                 v = LReg((r.Imm & 1) != 0 ? 16 : 8, r.B);
                 if ((r.Imm & 2) != 0) v = (r.Imm & 1) != 0 ? Sext16(v) : Sext8(v);
-                Unsafe.Add(ref R, r.R) = v; return 1;
+                if ((r.Imm & 4) != 0) S16(r.R, v); else Unsafe.Add(ref R, r.R) = v;
+                return 1;
             case H_MOVX_RM:
                 if ((r.Imm & 1) != 0) { if (!TRd(r.Seg, TEa(ref r, ref R), 2, cplOff, out m)) return 0; v = U16(m); if ((r.Imm & 2) != 0) v = Sext16(v); }
                 else { if (!TRd(r.Seg, TEa(ref r, ref R), 1, cplOff, out m)) return 0; v = U8(m); if ((r.Imm & 2) != 0) v = Sext8(v); }
-                Unsafe.Add(ref R, r.R) = v; return 1;
+                if ((r.Imm & 4) != 0) S16(r.R, v); else Unsafe.Add(ref R, r.R) = v;
+                return 1;
             case H_NOT_R: Unsafe.Add(ref R, r.R) = ~Unsafe.Add(ref R, r.R); return 1;
             case H_NEG_R:
                 _h.CcSrc1 = Unsafe.Add(ref R, r.R); _h.CcDst = 0 - _h.CcSrc1; _h.CcOp = (int)Cc.NEG32; _h.CcMask = ALL;
                 Unsafe.Add(ref R, r.R) = _h.CcDst; return 1;
+            // ---- 16-bit operands (a 66 prefix in 32-bit code) ----
+            case H16_MOV_RR: S16(r.R, L16(r.B)); return 1;
+            case H16_MOV_RM:
+                if (!TRd(r.Seg, TEa(ref r, ref R), 2, cplOff, out m)) return 0;
+                S16(r.R, U16(m)); return 1;
+            case H16_MOV_MR:
+                a = TEa(ref r, ref R);
+                if (!TWr(r.Seg, a, 2, cplOff, out m, out e)) return 0;
+                TDirty(e, 2, r.Seg, a, 2, m);
+                US16(m, L16(r.R)); return 1;
+            case H16_MOV_RI: S16(r.R, r.Imm); return 1;
+            case H16_MOV_MI:
+                a = TEa(ref r, ref R);
+                if (!TWr(r.Seg, a, 2, cplOff, out m, out e)) return 0;
+                TDirty(e, 2, r.Seg, a, 2, m);
+                US16(m, r.Imm); return 1;
+            case H16_ALU_RR:   // (Sc = the operation; 7 = CMP)
+                v = Alu(r.Sc, 16, L16(r.R), L16(r.B));
+                if (r.Sc == 7) goto fold;
+                S16(r.R, v); return 1;
+            case H16_ALU_RI:
+                v = Alu(r.Sc, 16, L16(r.R), r.Imm);
+                if (r.Sc == 7) goto fold;
+                S16(r.R, v); return 1;
+            case H16_ALU_RM:   // G, E (X86: Imm >> 8 is free; the operation is in Imm)
+                if (!TRd(r.Seg, TEa(ref r, ref R), 2, cplOff, out m)) return 0;
+                v = Alu((int)r.Imm, 16, L16(r.R), U16(m));
+                if (r.Imm == 7) goto fold;
+                S16(r.R, v); return 1;
+            case H16_ALU_MR:   // E, G
+                a = TEa(ref r, ref R);
+                if (r.Imm == 7) { if (!TRd(r.Seg, a, 2, cplOff, out m)) return 0; Alu(7, 16, U16(m), L16(r.R)); goto fold; }
+                if (!TWr(r.Seg, a, 2, cplOff, out m, out e)) return 0;
+                TDirty(e, 3, r.Seg, a, 2, m);
+                US16(m, Alu((int)r.Imm, 16, U16(m), L16(r.R))); return 1;
+            case H16_ALU_MI:   // (R = the operation)
+                a = TEa(ref r, ref R);
+                if (r.R == 7) { if (!TRd(r.Seg, a, 2, cplOff, out m)) return 0; Alu(7, 16, U16(m), r.Imm); goto fold; }
+                if (!TWr(r.Seg, a, 2, cplOff, out m, out e)) return 0;
+                TDirty(e, 3, r.Seg, a, 2, m);
+                US16(m, Alu(r.R, 16, U16(m), r.Imm)); return 1;
+            case H16_TEST_RR: Alu(4, 16, L16(r.R), L16(r.B)); goto fold;
+            case H16_TEST_MR:
+                if (!TRd(r.Seg, TEa(ref r, ref R), 2, cplOff, out m)) return 0;
+                Alu(4, 16, U16(m), L16(r.R)); goto fold;
+            case H16_INC: IncDecReg(16, r.R, false); return 1;
+            case H16_DEC: IncDecReg(16, r.R, true); return 1;
+            case H16_LEA: S16(r.R, TEa(ref r, ref R)); return 1;
+            // ---- 8-bit ALU, LEAVE, INC / DEC of a dword in memory, SETcc ----
+            case H8_ALU_RR:
+                v = Alu(r.Sc, 8, LReg(8, r.R), LReg(8, r.B));
+                if (r.Sc == 7) goto fold;
+                SReg(8, r.R, v); return 1;
+            case H8_ALU_RI:
+                v = Alu(r.Sc, 8, LReg(8, r.R), r.Imm);
+                if (r.Sc == 7) goto fold;
+                SReg(8, r.R, v); return 1;
+            case H8_ALU_RM:
+                if (!TRd(r.Seg, TEa(ref r, ref R), 1, cplOff, out m)) return 0;
+                v = Alu((int)r.Imm, 8, LReg(8, r.R), U8(m));
+                if (r.Imm == 7) goto fold;
+                SReg(8, r.R, v); return 1;
+            case H8_ALU_MR:
+                a = TEa(ref r, ref R);
+                if (r.Imm == 7) { if (!TRd(r.Seg, a, 1, cplOff, out m)) return 0; Alu(7, 8, U8(m), LReg(8, r.R)); goto fold; }
+                if (!TWr(r.Seg, a, 1, cplOff, out m, out e)) return 0;
+                TDirty(e, 3, r.Seg, a, 1, m);
+                US8(m, Alu((int)r.Imm, 8, U8(m), LReg(8, r.R))); return 1;
+            case H8_ALU_MI:
+                a = TEa(ref r, ref R);
+                if (r.R == 7) { if (!TRd(r.Seg, a, 1, cplOff, out m)) return 0; Alu(7, 8, U8(m), r.Imm); goto fold; }
+                if (!TWr(r.Seg, a, 1, cplOff, out m, out e)) return 0;
+                TDirty(e, 3, r.Seg, a, 1, m);
+                US8(m, Alu(r.R, 8, U8(m), r.Imm)); return 1;
+            case H_LEAVE:
+                a = Unsafe.Add(ref R, 5);
+                if (!TRd(SEG_SS, a, 4, cplOff, out m)) return 0;
+                Unsafe.Add(ref R, 4) = a + 4; Unsafe.Add(ref R, 5) = U32(m); return 1;
+            case H_INCDEC_M:
+                a = TEa(ref r, ref R);
+                if (!TWr(r.Seg, a, 4, cplOff, out m, out e)) return 0;
+                TDirty(e, 3, r.Seg, a, 4, m);
+                _mod = 0; _meml.Two = false; _meml.A1 = m;   // (IncDec reads and writes its operand through these)
+                IncDec(32, r.Imm != 0); return 1;
+            case H_SETCC_R: SReg(8, r.B, Cond(r.R) ? 1u : 0u); return 1;
+            case H_SETCC_M:
+                a = TEa(ref r, ref R);
+                if (!TWr(r.Seg, a, 1, cplOff, out m, out e)) return 0;
+                TDirty(e, 2, r.Seg, a, 1, m);
+                US8(m, Cond(r.R) ? 1u : 0u); return 1;
             default: return 0;
         }
     fold:
@@ -496,12 +600,30 @@ public sealed unsafe partial class I386
 
     /// <summary>One instruction at RAM address <paramref name="pa"/> into <paramref name="r"/>: 0 = not in the list (the stretch ends before it),
     /// 1 = in the list, 2 = in the list and the stretch ends after it (a transfer; a short Jcc, whose fall-through Step1 looks up).</summary>
-    private int TierDecode(uint pa, ref TRec r)
+    private int TierDecode(uint pa0, ref TRec r)
     {
+        // prefixes: 66 (operand size) and one segment override, as Step1's prefix loop; any other prefix is left to the interpreter
+        int np = 0, sego = -1; bool o16 = false;
+        for (; np < 3; np++)
+        {
+            uint pb = Mem[pa0 + (uint)np];
+            if (pb == 0x66) o16 = true;
+            else if (pb == 0x26) sego = SEG_ES; else if (pb == 0x2e) sego = SEG_CS; else if (pb == 0x36) sego = SEG_SS; else if (pb == 0x3e) sego = SEG_DS;
+            else if (pb == 0x64) sego = SEG_FS; else if (pb == 0x65) sego = SEG_GS;
+            else break;
+        }
+        if (NoTierPfx && np != 0) return 0;
+        uint pa = pa0 + (uint)np;
         uint b = Mem[pa];
+        if (IsPrefix[b]) return 0;
         int len, mod, reg, rm, n, k = 1;
         bool mem = false;
         int cost0f = 0;
+        if (o16)
+        {
+            if ((len = TierDecode16(pa, b, ref r, out mem, out cost0f)) == 0) return 0;
+            goto fin;
+        }
         switch (b)
         {
             case 0x01: case 0x09: case 0x11: case 0x19: case 0x21: case 0x29: case 0x31: case 0x39:   // ALU Ev, Gv
@@ -522,6 +644,25 @@ public sealed unsafe partial class I386
                 else { r.R = (byte)reg; r.Imm = (uint)op; r.H = op == 7 ? H_CMP_RM : H_ALU_RM; }
                 break;
             }
+            case 0x00: case 0x08: case 0x10: case 0x18: case 0x20: case 0x28: case 0x30: case 0x38:   // ALU Eb, Gb
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0) return 0;
+                len = 1 + n; mem = mod != 3;
+                if (!mem) { r.H = H8_ALU_RR; r.R = (byte)rm; r.B = (byte)reg; r.Sc = (byte)(b >> 3); } else { r.H = H8_ALU_MR; r.R = (byte)reg; r.Imm = b >> 3; }
+                break;
+            case 0x02: case 0x0a: case 0x12: case 0x1a: case 0x22: case 0x2a: case 0x32: case 0x3a:   // ALU Gb, Eb
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0) return 0;
+                len = 1 + n; mem = mod != 3;
+                if (!mem) { r.H = H8_ALU_RR; r.R = (byte)reg; r.B = (byte)rm; r.Sc = (byte)(b >> 3); } else { r.H = H8_ALU_RM; r.R = (byte)reg; r.Imm = b >> 3; }
+                break;
+            case 0x04: case 0x0c: case 0x14: case 0x1c: case 0x24: case 0x2c: case 0x34: case 0x3c:   // ALU AL, Ib
+                r.H = H8_ALU_RI; r.R = 0; r.Sc = (byte)(b >> 3); r.Imm = Mem[pa + 1]; len = 2; break;
+            case 0x80:
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0) return 0;
+                mem = mod != 3; r.Imm = Mem[pa + 1 + (uint)n]; len = 2 + n;
+                if (!mem) { r.H = H8_ALU_RI; r.R = (byte)rm; r.Sc = (byte)reg; } else { r.H = H8_ALU_MI; r.R = (byte)reg; }
+                break;
+            case 0xa8: r.H = H_TEST8_RI; r.R = 0; r.Imm = Mem[pa + 1]; len = 2; break;
+            case 0xc9: r.H = H_LEAVE; len = 1; break;
             case 0x05: case 0x0d: case 0x15: case 0x1d: case 0x25: case 0x2d: case 0x35: case 0x3d:   // ALU eAX, Iv
                 r.R = 0; r.Imm = P32(pa + 1); len = 5; TierAluRI(ref r, (int)(b >> 3)); break;
             case >= 0x40 and <= 0x47: r.H = H_INC; r.R = (byte)(b & 7); len = 1; break;
@@ -610,7 +751,7 @@ public sealed unsafe partial class I386
                 len = 1 + n; mem = mod != 3;
                 switch (reg)
                 {
-                    case 0: case 1: if (mem) return 0; r.H = reg == 0 ? H_INC : H_DEC; r.R = (byte)rm; break;
+                    case 0: case 1: if (mem) { r.H = H_INCDEC_M; r.Imm = (uint)reg; } else { r.H = reg == 0 ? H_INC : H_DEC; r.R = (byte)rm; } break;
                     case 2: if (mem) r.H = H_CALL_M; else { r.H = H_CALL_R; r.R = (byte)rm; } k = 2; break;
                     case 4: if (mem) r.H = H_JMP_M; else { r.H = H_JMP_R; r.R = (byte)rm; } k = 2; break;
                     case 6: if (mem) r.H = H_PUSH_M; else { r.H = H_PUSH_R; r.R = (byte)rm; } break;
@@ -621,24 +762,100 @@ public sealed unsafe partial class I386
             {
                 uint b2 = Mem[pa + 1];
                 if ((b2 & 0xf0) == 0x80) { r.H = H_JCC32; r.R = (byte)(b2 & 15); r.Imm = P32(pa + 2); len = 6; break; }   // (OpTwo's own path: no 0F-table charge)
-                if (b2 is not (0xb6 or 0xb7 or 0xbe or 0xbf)) return 0;
+                if (b2 is not (0xb6 or 0xb7 or 0xbe or 0xbf or (>= 0x90 and <= 0x9f))) return 0;
                 if (!_legacy && !ModelAllows0F(b2)) return 0;
                 if (_opCost0F != null) cost0f = _opCost0F[b2];
                 if ((n = TierModrm(pa + 2, ref r, out mod, out reg, out rm)) == 0) return 0;
                 len = 2 + n; mem = mod != 3;
+                if (b2 < 0xa0) { r.R = (byte)(b2 & 15); if (!mem) { r.H = H_SETCC_R; r.B = (byte)rm; } else r.H = H_SETCC_M; break; }
                 r.Imm = (b2 & 1) | (b2 >= 0xbe ? 2u : 0u); r.R = (byte)reg;
                 if (!mem) { r.H = H_MOVX_RR; r.B = (byte)rm; } else r.H = H_MOVX_RM;
                 break;
             }
             default: return 0;
         }
+    fin:
+        if (sego >= 0) { if (!mem) return 0; r.Seg = (byte)sego; }   // (an override on a form with no memory operand: the interpreter's)
+        len += np;
         if (len > 8) return 0;   // (the record holds 8 bytes to compare)
         int cost = 1 + (_opCost != null ? _opCost[b] : 0) + (mem ? _memCost : 0) + cost0f;
         if (TierMut == 6 && mem) cost--;
         if ((uint)cost > 255) return 0;
         r.Len = (byte)len; r.Cost = (byte)cost;
-        r.Code = Unsafe.ReadUnaligned<ulong>(ref Mem[pa]) & (ulong.MaxValue >> ((8 - len) << 3));
+        r.Code = Unsafe.ReadUnaligned<ulong>(ref Mem[pa0]) & (ulong.MaxValue >> ((8 - len) << 3));
         return k;
+    }
+    private static readonly bool NoTierPfx = Environment.GetEnvironmentVariable("X86_TIERPFX") == "0";   // (A/B: without the prefixed forms)
+
+    /// <summary>The 66-prefixed forms (16-bit operand in 32-bit code; no transfer, no stack form): the length after the prefixes, or 0.</summary>
+    private int TierDecode16(uint pa, uint b, ref TRec r, out bool mem, out int cost0f)
+    {
+        int mod, reg, rm, n, len;
+        mem = false; cost0f = 0;
+        switch (b)
+        {
+            case 0x01: case 0x09: case 0x11: case 0x19: case 0x21: case 0x29: case 0x31: case 0x39:   // ALU Ew, Gw
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0) return 0;
+                mem = mod != 3;
+                if (!mem) { r.H = H16_ALU_RR; r.R = (byte)rm; r.B = (byte)reg; r.Sc = (byte)(b >> 3); }
+                else { r.H = H16_ALU_MR; r.R = (byte)reg; r.Imm = b >> 3; }
+                return 1 + n;
+            case 0x03: case 0x0b: case 0x13: case 0x1b: case 0x23: case 0x2b: case 0x33: case 0x3b:   // ALU Gw, Ew
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0) return 0;
+                mem = mod != 3;
+                if (!mem) { r.H = H16_ALU_RR; r.R = (byte)reg; r.B = (byte)rm; r.Sc = (byte)(b >> 3); }
+                else { r.H = H16_ALU_RM; r.R = (byte)reg; r.Imm = b >> 3; }
+                return 1 + n;
+            case 0x05: case 0x0d: case 0x15: case 0x1d: case 0x25: case 0x2d: case 0x35: case 0x3d:
+                r.H = H16_ALU_RI; r.R = 0; r.Sc = (byte)(b >> 3); r.Imm = P16(pa + 1); return 3;
+            case >= 0x40 and <= 0x47: r.H = H16_INC; r.R = (byte)(b & 7); return 1;
+            case >= 0x48 and <= 0x4f: r.H = H16_DEC; r.R = (byte)(b & 7); return 1;
+            case 0x81: case 0x83:
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0) return 0;
+                mem = mod != 3;
+                if (b == 0x81) { r.Imm = P16(pa + 1 + (uint)n); len = 3 + n; } else { r.Imm = Sext8(Mem[pa + 1 + (uint)n]); len = 2 + n; }
+                if (!mem) { r.H = H16_ALU_RI; r.R = (byte)rm; r.Sc = (byte)reg; } else { r.H = H16_ALU_MI; r.R = (byte)reg; }
+                return len;
+            case 0x85:
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0) return 0;
+                mem = mod != 3;
+                if (!mem) { r.H = H16_TEST_RR; r.R = (byte)rm; r.B = (byte)reg; } else { r.H = H16_TEST_MR; r.R = (byte)reg; }
+                return 1 + n;
+            case 0x89:
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0) return 0;
+                mem = mod != 3;
+                if (!mem) { r.H = H16_MOV_RR; r.R = (byte)rm; r.B = (byte)reg; } else { r.H = H16_MOV_MR; r.R = (byte)reg; }
+                return 1 + n;
+            case 0x8b:
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0) return 0;
+                mem = mod != 3;
+                if (!mem) { r.H = H16_MOV_RR; r.R = (byte)reg; r.B = (byte)rm; } else { r.H = H16_MOV_RM; r.R = (byte)reg; }
+                return 1 + n;
+            case 0x8d:
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0 || mod == 3) return 0;
+                mem = true; r.H = H16_LEA; r.R = (byte)reg; return 1 + n;
+            case 0xa1: case 0xa3:
+                r.B = 8; r.X = 8; r.Seg = SEG_DS; r.Disp = P32(pa + 1); r.R = 0; mem = true; r.H = b == 0xa1 ? H16_MOV_RM : H16_MOV_MR; return 5;
+            case >= 0xb8 and <= 0xbf: r.H = H16_MOV_RI; r.R = (byte)(b & 7); r.Imm = P16(pa + 1); return 3;
+            case 0xc7:
+                if ((n = TierModrm(pa + 1, ref r, out mod, out reg, out rm)) == 0 || reg != 0) return 0;
+                mem = mod != 3; r.Imm = P16(pa + 1 + (uint)n);
+                if (!mem) { r.H = H16_MOV_RI; r.R = (byte)rm; } else r.H = H16_MOV_MI;
+                return 3 + n;
+            case 0x0f:
+            {
+                uint b2 = Mem[pa + 1];
+                if (b2 is not (0xb6 or 0xb7 or 0xbe or 0xbf)) return 0;
+                if (!_legacy && !ModelAllows0F(b2)) return 0;
+                if (_opCost0F != null) cost0f = _opCost0F[b2];
+                if ((n = TierModrm(pa + 2, ref r, out mod, out reg, out rm)) == 0) return 0;
+                mem = mod != 3;
+                r.Imm = (b2 & 1) | (b2 >= 0xbe ? 2u : 0u) | 4u; r.R = (byte)reg;
+                if (!mem) { r.H = H_MOVX_RR; r.B = (byte)rm; } else r.H = H_MOVX_RM;
+                return 2 + n;
+            }
+            default: return 0;
+        }
     }
     private static void TierAluRR(ref TRec r, int op) { r.Sc = (byte)op; r.H = op switch { 0 => H_ADD_RR, 1 => H_OR_RR, 4 => H_AND_RR, 5 => H_SUB_RR, 6 => H_XOR_RR, 7 => H_CMP_RR, _ => H_ALUV_RR }; }
     private static void TierAluRI(ref TRec r, int op) { r.Sc = (byte)op; r.H = op switch { 0 => H_ADD_RI, 1 => H_OR_RI, 4 => H_AND_RI, 5 => H_SUB_RI, 6 => H_XOR_RI, 7 => H_CMP_RI, _ => H_ALUV_RI }; }
