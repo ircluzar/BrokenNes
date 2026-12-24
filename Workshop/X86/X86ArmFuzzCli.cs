@@ -52,8 +52,12 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         private void Mix(uint a, uint v, int k) { N++; H = (H ^ a ^ (ulong)v << 32 ^ (ulong)k << 60) * 1099511628211; }
         // every access is logged with its kind and WIDTH (a split, merged, dropped, repeated or reordered device access shows), and a read
         // returns the byte mixed with the access count (a dropped / repeated read changes what the guest sees)
-        public byte MemRead8(uint a) { Mix(a, 0, 1); return (byte)(D[Ix(a)] ^ (byte)N); }
-        public void MemWrite8(uint a, byte v) { Mix(a, v, 2); D[Ix(a)] = v; }
+        // lane CLK (X86_ARMFUZZ_CLK=1; the review REV-B2's name X86_ARMFUZZ_REVCLK=1 too): the device sees the CPU's clock, as PcMachine.Clock (X86ArmFuzzCli.Clk.cs)
+        public static readonly bool Clk = Environment.GetEnvironmentVariable("X86_ARMFUZZ_CLK") == "1" || Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVCLK") == "1";
+        public I386? RevCpu;   // (REV-B2's templates: a write to device address A1FF8 raises the CPU's interrupt line; lane CLK: the clock)
+        public long ClkReads, ClkWrites;
+        public byte MemRead8(uint a) { Mix(a, 0, 1); if (Clk && RevCpu != null) { ClkReads++; Mix(a, (uint)RevCpu.Cycle, 5); return (byte)(D[Ix(a)] ^ (byte)N ^ (byte)RevCpu.Cycle); } return (byte)(D[Ix(a)] ^ (byte)N); }
+        public void MemWrite8(uint a, byte v) { Mix(a, v, 2); if (Clk && RevCpu != null) { ClkWrites++; Mix(a, (uint)RevCpu.Cycle, 6); } D[Ix(a)] = v; if (RevOn && RevCpu != null && a == 0xA1FF8) RevCpu.RaiseIrq(); }
         public ushort MemRead16(uint a) { Mix(a, 16, 3); return (ushort)(MemRead8(a) | MemRead8(a + 1) << 8); }
         public void MemWrite16(uint a, ushort v) { Mix(a, 16, 4); MemWrite8(a, (byte)v); MemWrite8(a + 1, (byte)(v >> 8)); }
         public uint MemRead32(uint a) { Mix(a, 32, 3); return (uint)(MemRead8(a) | MemRead8(a + 1) << 8 | MemRead8(a + 2) << 16 | MemRead8(a + 3) << 24); }
@@ -579,6 +583,8 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
     {
         if (FlowOn && g.Rnd(100) < FlowPct && FlowItem(g, p, f, nf, fAt, fRet8)) return;   // L6 flow hook
         if (ReachOn && g.Rnd(100) < ReachPct && ReachItem(g, p)) return;   // S3 reach hook
+        if (RevOn && g.Rnd(100) < RevPct && RevItem(g, p)) return;   // REV-B2 hook (the review's templates, taken by lane CLK)
+        if (ClkTOn && g.Rnd(100) < ClkTPct && ClkItem(g, p)) return;   // lane CLK hook
         if (RevS1 != 0 && g.B.Count < 0x500 && g.Rnd(4) == 0 && RevItem(g)) return;   // REV-S1 directed templates (env REVS1, default off: the generator is unchanged)
         if (RevOn && g.Rnd(100) < RevPct && RevItem(g, p)) return;   // REVIEW S3 hook
         int k = g.Rnd(100);
@@ -746,6 +752,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
             Buffer.BlockCopy(p.Img, 0, cpu.Mem, 0, MemSize);
             if (tOn) cpu.Mem[tAddr] = tNew;
             bus.Reset();
+            bus.RevCpu = RevOn || Bus.Clk ? cpu : null;   // REV-B2 / lane CLK
             cpu.ResetPm(Code); cpu.Cycle = 0; cpu.Intr = false; cpu.ArmResetModel();   // (every pass starts from the same architectural state, whatever ran before)
             end = "cap";
             for (int b = 0; b < p.Batch.Length; b++)
