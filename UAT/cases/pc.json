@@ -777,7 +777,7 @@
                                     "pc-x64",
                                     "pc-net"
                                 ],
-                      "description":  "T1-tests: THE STANDARD TEST NET, quick level, x64 arm (every program generator against the interpreter, fresh and with CPU history, the link programs and the 16-bit floppies). The il legs (--x86net quick without --arms) pass only on a tree with REFFIX 2affd3e0: add that case when x64-int has this branch.",
+                      "description":  "T1-tests: THE STANDARD TEST NET, quick level, x64 arm (every program generator against the interpreter, fresh and with CPU history, the link programs and the 16-bit floppies). The il legs (--x86net quick without --arms) pass only on a tree with REFFIX 2affd3e0: add that case when x64-int has this branch. NET200: 4 workers and a 90 s program cap here: the suite runs 8 cases at once on a shared PC, and with 12 workers under that load an x64 child stood still for 30 s+ in 3 of 7 runs (0 programs different in all 7; reports/NET200.md).",
                       "rom":  "{uat}/pc16/d16.bin",
                       "tool":  [
                                     "--x86net",
@@ -785,7 +785,11 @@
                                     "--arms",
                                     "x64",
                                     "--pc16",
-                                    "{uat}/pc16"
+                                    "{uat}/pc16",
+                                    "--jobs",
+                                    "4",
+                                    "--cap",
+                                    "90"
                                 ],
                       "timeoutSeconds":  900,
                       "expect":  {
