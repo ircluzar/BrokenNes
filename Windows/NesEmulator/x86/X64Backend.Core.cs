@@ -255,7 +255,7 @@ public sealed unsafe partial class I386
 
         // ---------------------------------------------------------------------------------------------------------------- blocks
         /// <summary>What the dispatcher (and a helper) knows about a compiled block.</summary>
-        internal sealed class BlockInfo
+        internal sealed partial class BlockInfo   // W3-S6 (partial: the 16-bit Ip span, X64Backend.Hard.cs)
         {
             public nint Native; public int Bytes;
             /// <summary>Offset of the native entry of instruction k.</summary>
@@ -312,7 +312,8 @@ public sealed unsafe partial class I386
             // TRIAL join: lanes Str and Fpu each chained their report lines behind X64Rt.Extra; together the two chains call each other for ever
             // (stack overflow in the ProcessExit report: the process never exits). Here: one owner, a fixed list.
             Func<string> core = FormSummary;
-            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary() + (CountOn ? Environment.NewLine + $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "");   // W3-S3 (ReachSummary: "" without X86_X64COUNT)
+            X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary() + (CountOn ? Environment.NewLine + $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "") + Environment.NewLine + HardSummary();   // W3-S6 (+ HardSummary)   // W3-S3 (ReachSummary: "" without X86_X64COUNT)
+            if (rt != null && HardFull == 2) rt.Arena.Fit = true;   // W3-S6
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file
@@ -631,6 +632,7 @@ public sealed unsafe partial class I386
             /// this page (a fall-through: the next one; a jump: a marked join) and the budget allows, else out.</summary>
             private void Edge(uint target, bool fall)
             {
+                if (R.C16 && !fall) HardC16Wrap(target);   // W3-S6 (a jump in 16-bit code: the target Ip is masked to 16 bits)
                 if (LinkCfg.Fall && LinkEdge(target, fall)) return;   // W3-S4-link: X86_X64LINK=fall
                 Commit();
                 if (InRegion(target, out int j) && (fall && j == K + 1 || Join[j]))
@@ -715,6 +717,7 @@ public sealed unsafe partial class I386
                     if (kind == DK_INTERP && !ReachOn) w = X64Why.InterpForm;   // W3-S3 (X86_X64FORMS: lane S3's handler decodes it; what it does not know is an InterpForm site as before)
                     else if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind]) w = X64Why.Denied;
                     else if (Be._emit[kind] == null) w = X64Why.NoEmitter;
+                    else if (r.C16 && HardC16Deny(E)) w = X64Why.Declined;   // W3-S6 (16-bit regions: CALL / RET / indirect / x87 stay interpreted)
                     int knf = KnownFrom; _usedKnown = false;
                     if (w == X64Why.None)
                     {
@@ -776,7 +779,7 @@ public sealed unsafe partial class I386
         {
             code = default; why = JitDecline.None; index = -1; detail = -1;
             if (!Available) { why = JitDecline.Unavailable; X64Rt.Count("decline-unavailable"); return false; }
-            if (r.C16) { why = JitDecline.Shape; detail = 16; X64Rt.Count("decline-shape-16bit"); return false; }
+            if (r.C16 && !HardC16Ok(r) /* W3-S6: X86_X64C16 */) { why = JitDecline.Shape; detail = 16; X64Rt.Count("decline-shape-16bit"); return false; }
             try
             {
                 int n = r.Count;
@@ -791,7 +794,9 @@ public sealed unsafe partial class I386
                 int size = a.Length;
                 var bi = new BlockInfo { R = r, Spec = r.Spec != null && r.Spec.Mask != 0 ? r.Spec : null, Entry = new int[n], IpRel = new uint[n], NextRel = new uint[n], Cost = c.Cost, Bytes = size };
                 for (int k = 0; k < n; k++) { bi.IpRel[k] = r.Pas[k] + c.D[k]; bi.NextRel[k] = r.Pas[k] + r.Ins[k].Len + c.D[k]; }
+                if (r.C16) HardC16Block(bi);   // W3-S6
                 nint at = _rt!.Install(a, out string? err);
+                if (at == 0 && err == "arena full" && HardArenaFull(r, out code)) return true;   // W3-S6 (counted, LOUD; X86_X64FULL=interp / flush: a declining block instead of IL)
                 if (at == 0) { why = err == "arena full" ? JitDecline.ArenaFull : JitDecline.Error; X64Rt.Count(err == "arena full" ? "arena-full" : "install-error"); if (why == JitDecline.Error && Interlocked.Increment(ref _installErrors) <= 8) Console.Error.WriteLine($"x86 x64 backend: install of region {r.Start:X8} failed: {err}"); return false; }
                 bi.Native = at;
                 int* tab = (int*)at;
@@ -840,10 +845,12 @@ public sealed unsafe partial class I386
         /// </summary>
         public int Run(I386 cpu, in JitBlockCode code, int entry)
         {
+            if (HardFlushDue && cpu != null) HardFlush(cpu, entry);   // W3-S6 (X86_X64FULL=flush; off: a constant false; never on a compiler thread's entry -1)
             var blocks = _blocks; int slot = (int)code.Handle;
             BlockInfo? bi = (uint)slot < (uint)blocks.Length ? blocks[slot] : null;
             if (bi == null || bi.Native != code.Native || (uint)entry >= (uint)bi.Entry.Length)   // (Native: the slot was given to another block since)
             {
+                if (HardFull != 0 && HardDeclineRun(in code, entry)) return JIT_DECLINE;   // W3-S6 (a region that did not fit: interpreted, counted)
                 if (entry != -1) { RunsBadEntry++; X64Rt.Count("run-bad-entry"); }   // (-1 = "compile only" for the IL backend: nothing to do here)
                 return JIT_DECLINE;
             }
@@ -855,6 +862,7 @@ public sealed unsafe partial class I386
                     if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; return JIT_DECLINE; }
                 if (cpu._spm != sp.Spm) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; return JIT_DECLINE; }
             }
+            if (HardC16 && bi.C16 && !HardC16Entry(cpu, bi, entry)) return JIT_DECLINE;   // W3-S6 (16-bit block: all its Ips inside 64 KB in this run; HardC16 off = a constant false: no load, no branch)
             byte* h = (byte*)cpu._hAddr;
             if (*(nint*)(h + XTlbX) == 0) FirstEntry(cpu, h);
             uint ipd = cpu.Ip - bi.IpRel[entry];
@@ -890,7 +898,7 @@ public sealed unsafe partial class I386
                         long cyc = *(long*)(h + XCycle); int st = *(int*)(h + XSteps);
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
-                        int r = cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
+                        int r = HardDevMut != 0 ? HardDevStep(cpu, ipd + (uint)rec.Arg0, cyc, st) /* W3-S6 */ : cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
                         // W3 join (S3 x S4): both lanes go on natively after an interpreter step. S4's first (it also finds another block; when it says no it changed nothing), then S3's.
                         if (LinkCfg.Step && r == OK && LinkAfterStep(cpu, h, ref bi, k, ref ipd, ref at)) { if (LiveSegOn || ReachRec) ReachSync(cpu, h); W3N[0]++; continue; }   // W3-S4-link: X86_X64LINK=step; W3 join: + S3's record sync on S4's resume path
                         if (r == OK && ReachResumeOn && ReachResume(cpu, bi, k, h, ipd, ref at)) { W3N[1]++; continue; }   // W3-S3 (X86_X64RESUME: on at instruction k + 1)
@@ -902,7 +910,7 @@ public sealed unsafe partial class I386
                         RunHelpers++;
                         if (CountOn) ReachHelp(cpu, bi, k, id);   // W3-S3
                         long cyc = *(long*)(h + XCycle) + bi.Cost[k]; int st = *(int*)(h + XSteps);
-                        int r = ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc);
+                        int r = HardDevMut != 0 ? HardDevHelper(_helpers[id], cpu, bi, k, ref cyc) /* W3-S6 */ : ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc);
                         if (r == HFail) { RunHelperFails++; cpu.Ip = ipd + bi.IpRel[k]; cpu.Cycle = cyc; cpu._steps = st; return FAIL; }   // (JExitFail)
                         st--;
                         if (r != HOk || st <= 0)

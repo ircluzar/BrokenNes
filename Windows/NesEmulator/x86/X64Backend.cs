@@ -410,7 +410,7 @@ internal sealed class X64Options
 /// in them: only the thread that made the arena may write (anything else throws).
 /// Space is committed as the bump pointer grows. Freed blocks go to free lists by size (64-byte classes) and are filled with int3.
 /// </summary>
-internal sealed unsafe class X64Arena : IDisposable
+internal sealed unsafe partial class X64Arena : IDisposable   // W3-S6 (partial: X64Backend.Hard.cs adds the merging free list of X86_X64FULL=flush)
 {
     private const uint MEM_COMMIT = 0x1000, MEM_RESERVE = 0x2000, MEM_RELEASE = 0x8000, PAGE_READWRITE = 0x04, PAGE_EXECUTE_READ = 0x20,
         PAGE_EXECUTE_READWRITE = 0x40, SEC_RESERVE = 0x4000000, FILE_MAP_WRITE = 2, FILE_MAP_READ = 4, FILE_MAP_EXECUTE = 0x20;
@@ -501,6 +501,7 @@ internal sealed unsafe class X64Arena : IDisposable
         lock (_lock)
         {
             if (_disposed) { why = "arena disposed"; return 0; }
+            if (Fit) { if (FitTake(n, out int fo)) { Reused++; Allocs++; Live += n; return (nint)(_rx + fo); } } else   // W3-S6 (X86_X64FULL=flush: merged free runs instead of the exact-size stacks)
             if (_free.TryGetValue(n, out var st) && st.Count > 0) { Reused++; Allocs++; Live += n; return (nint)(_rx + st.Pop()); }
             if (_top + n > _size) { why = "arena full"; return 0; }
             if (!Commit(_top + n, out why)) return 0;
@@ -517,6 +518,7 @@ internal sealed unsafe class X64Arena : IDisposable
         Fill(at, n, 0xCC);
         lock (_lock)
         {
+            if (Fit) { FitGive((int)(at - (nint)_rx), n); Frees++; Live -= n; return; }   // W3-S6
             if (!_free.TryGetValue(n, out var st)) _free[n] = st = new Stack<int>();
             st.Push((int)(at - (nint)_rx)); Frees++; Live -= n;
         }
