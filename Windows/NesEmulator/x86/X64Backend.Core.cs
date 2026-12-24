@@ -1015,11 +1015,14 @@ public sealed unsafe partial class I386
             foreach (string p in v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 m |= p switch { "1" or "all" => RfSpecBit | RfFcBit, "spec" => RfSpecBit, "fc" => RfFcBit, "check" => RfSpecBit | RfFcBit | RfCheckBit, _ => throw new InvalidOperationException($"X86_X64RUNFAST: unknown part '{p}' (1, all, spec, fc, check)") };
             // (the environment is read here, not the other files' static fields: across partial files the order of static
-            // initializers is not fixed, and a field of another file may still be false when this runs. Run tests the fields too.)
+            // initializers is not fixed, and a field of another file may still be false when this runs. Run tests the fields too.
+            // Nor LinkCfg: touching it here would run ITS initializers before X86_X64CHAIN is read, and `run` / `exit` / `fall`
+            // would come out off - measured: leaves re-dispatched 0 in the first build.)
+            string lnk = "," + (Environment.GetEnvironmentVariable("X86_X64LINK") ?? "") + ","; bool anySpec = lnk.Contains(",anyspec,") || lnk.Contains(",every,");
             bool liveSeg = Environment.GetEnvironmentVariable("X86_X64LIVESEG") == "1", chain = Environment.GetEnvironmentVariable("X86_X64CHAIN") is "1" or "2", census = Environment.GetEnvironmentVariable("X86_JITCENSUS") != null;
             if ((m & RfSpecBit) != 0 && !liveSeg) { m &= ~RfSpecBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part spec is OFF, it needs X86_X64LIVESEG=1 (the old segment test runs)"); }
             if ((m & RfSpecBit) != 0 && census) { m &= ~RfSpecBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part spec is OFF under the census (JSSameLive is counted there)"); }
-            if ((m & RfFcBit) != 0 && (!chain || LinkCfg.AnySpec)) { m &= ~RfFcBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part fc is OFF, it needs X86_X64CHAIN and no X86_X64LINK=anyspec (the old FlowChainEnter runs)"); }
+            if ((m & RfFcBit) != 0 && (!chain || anySpec)) { m &= ~RfFcBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part fc is OFF, it needs X86_X64CHAIN and no X86_X64LINK=anyspec (the old FlowChainEnter runs)"); }
             Console.Error.WriteLine($"x86 x64 backend: X86_X64RUNFAST={v}: parts{((m & RfSpecBit) != 0 ? " spec" : "")}{((m & RfFcBit) != 0 ? " fc" : "")}{((m & RfCheckBit) != 0 ? "; CHECK MODE: every fast answer is compared with the old one (slower)" : "")} (RUN200, S200 row 6)");
             if (RfMut != 0) Console.Error.WriteLine($"*** x86 x64 backend: X86_X64RUNMUT={RfMut}: a PLANTED ERROR is active in RUN200's prologue (test only): results may be WRONG by design ***");
             AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(RfSummary());
@@ -1163,7 +1166,7 @@ public sealed unsafe partial class I386
             var rt = _rt!;
             X64ExitRec rec = default;
             RunEntries++; if (LinkCfg.Exit) cpu._linkRun++;   // W3-S4-link (X86_X64LINK=exit: the CPU's own run number)
-            if (RfFc && FlowChain != 0) { if (RfCheck) RfChainCheck(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at); else RfChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at); }   // RUN200 part fc (off: a constant false)
+            if (RfFc && FlowChain != 0 && !LinkCfg.AnySpec) { if (RfCheck) RfChainCheck(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at); else RfChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at); }   // RUN200 part fc (off: a constant false)
             else
             if (FlowChain != 0) FlowChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at /* W3-S1 */);   // lane Flow (X86_X64CHAIN): publish this entry, start the run's chain state
             if (RpOn) RpMark(RpP + 4 + 5 * RpKind);   // RUN200 probe
