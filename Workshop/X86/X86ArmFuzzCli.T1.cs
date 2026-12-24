@@ -10,6 +10,8 @@
 //   6 FILD m64 / FLD m80 of a mantissa that is an exact tie for a double, FSTP m64              -> X86_X64FPUMUT=2
 //   7 FLD of n + 0.5, FISTP m16 / m32 / m64 or FRNDINT (a tie: to even)                         -> X86_X64FPUMUT=3
 //   8 NEG of a value whose low nibble is 8 (AF from bit 3 alone), a Jcc / SETcc / ADC, then PUSHFD / LAHF / DAS / AAS -> the review of S3's X86_X64REVMUT=116
+//   9 a LOOPZ / LOOPNZ / LOOP loop whose body sets ZF in a known way (always, never, at the k-th turn) -> X86_X64FLOWMUT=loopz (caught by one old seed only)
+//  10 last round: a segment register loaded in the stretch, then a load past that segment's limit (#GP) -> X86_X64MEMMUT=17 with X86_X64LIVESEG=1
 using System;
 
 namespace BrokenNes.Workshop.X86;
@@ -19,7 +21,7 @@ internal static partial class X86ArmFuzzCli
     private static readonly bool T1On = Environment.GetEnvironmentVariable("X86_ARMFUZZ_T1") is string t1v && t1v.Length > 0 && t1v != "0";
     private static readonly int T1Pct = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_T1PCT"), out int t1p) ? t1p : 12;
     private static readonly int T1Only = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_T1ONLY"), out int t1o) ? t1o : -1;
-    private const int T1Count = 9;
+    private const int T1Count = 11;
 
     private static bool T1Item(Gen g, Prog p)
     {
@@ -141,6 +143,37 @@ internal static partial class X86ArmFuzzCli
                     case 2: g.Db(0x2F, 0xA3).D32(v); break;                                    // das; mov [v], eax
                     default: g.Db(0x3F, 0xA3).D32(v); break;                                   // aas; mov [v], eax
                 }
+                return true;
+            }
+            case 9:
+            {
+                if ((g.Avoid & 2) != 0) goto case 0;                                           // (ECX is in use here)
+                g.Db(0xC7, 0x05).D32(v).D32(0);                                                // mov dword [v], 0
+                g.Db(0xB9).D32((uint)(2 + g.Rnd(7)));                                          // mov ecx, n
+                int top = g.B.Count;
+                g.Db(0xFF, 0x05).D32(v);                                                       // L: inc dword [v]
+                switch (g.Rnd(4))
+                {
+                    case 0: g.Db(0x39, 0xC0 | r << 3 | r); break;                              // cmp r, r (ZF = 1)
+                    case 1: g.Db(0x85, 0xE4); break;                                           // test esp, esp (ZF = 0)
+                    case 2: g.Db(0x83, 0x3D).D32(v).Db(1 + g.Rnd(4)); break;                   // cmp dword [v], k (ZF = 1 at the k-th turn)
+                    default: g.Db(0xF6, 0x05).D32(v).Db(1); break;                             // test byte [v], 1 (ZF alternates)
+                }
+                g.Db(new[] { 0xE1, 0xE1, 0xE0, 0xE0, 0xE2 }[g.Rnd(5)]); g.Db(top - (g.B.Count + 1));   // loopz / loopnz / loop L
+                g.Db(0x89, 0x0D).D32(v + 4);                                                   // mov [v + 4], ecx
+                return true;
+            }
+            case 10:
+            {
+                bool fs = g.One(2); int sr = fs ? 4 : 5, pre = fs ? 0x64 : 0x65;
+                var f = new Gen(g.R, 0, p);
+                f.Db(0xB8 | r).D32(0x18).Db(0x8E, 0xC0 | sr << 3 | r);                         // mov r, 18h; mov fs / gs, r (base Data, limit FFFFF)
+                f.Db(pre, 0x8B, 0x05 | r << 3).D32((uint)g.Rnd(0xE000));                       // a load inside the limit
+                f.Db(pre, 0x8B, 0x05 | r << 3).D32(0xFFFFD + (uint)g.Rnd(0x40));               // a load over / past the limit: #GP
+                f.Db(0x89, 0x05 | r << 3).D32(v);
+                f.Db(0xB8 | r).D32(fs ? 0x18u : 0x10u).Db(0x8E, 0xC0 | sr << 3 | r);           // (not reached)
+                g.Db(0x83, 0x3D).D32(Vars).Db(0x01, 0x75, f.B.Count);                          // cmp dword [rounds], 1; jne over
+                foreach (byte b in f.B) g.B.Add(b);
                 return true;
             }
             default:
