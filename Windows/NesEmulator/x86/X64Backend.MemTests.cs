@@ -68,12 +68,14 @@ public sealed unsafe partial class I386
         public readonly long[] Native = new long[512]; public readonly long[,] Interp = new long[256, (int)X64Why.Count]; public long Helpers, Entries;
         /// <summary>Compile-time refusals of the memory services: all reasons / the ModRM operands / segment SS / a 16-bit stack.</summary>
         public long Sites, Modrm, SiteSs, Site16;
+        public long SlowSt, SlowLd;   // W3-B2: slow-memory MOVs done by helper 224 (X86_X64SLOWH) instead of an interpreter step
         public static MtCounts Now()
         {
             var c = new MtCounts();
             for (int i = 0; i < 512; i++) c.Native[i] = X64Backend.NativeDone[i];
             Array.Copy(X64Backend.RunInterp, c.Interp, c.Interp.Length);
             c.Helpers = X64Backend.RunHelpers; c.Entries = X64Backend.RunEntries;
+            c.SlowSt = X64Backend.FormsSlowRuns[0]; c.SlowLd = X64Backend.FormsSlowRuns[1];   // W3-B2
             for (int i = 0; i < (int)X64Backend.MemNo.Count; i++) c.Sites += X64Backend.MemSites[i];
             c.Modrm = X64Backend.MemModrmNo; c.SiteSs = X64Backend.MemSites[(int)X64Backend.MemNo.SegSs] + X64Backend.MemSites[(int)X64Backend.MemNo.SpecNone]; c.Site16 = X64Backend.MemSites[(int)X64Backend.MemNo.Stack16];
             return c;
@@ -84,12 +86,15 @@ public sealed unsafe partial class I386
             for (int i = 0; i < 512; i++) c.Native[i] = Native[i] - o.Native[i];
             for (int k = 0; k < 256; k++) for (int w = 0; w < (int)X64Why.Count; w++) c.Interp[k, w] = Interp[k, w] - o.Interp[k, w];
             c.Helpers = Helpers - o.Helpers; c.Entries = Entries - o.Entries;
+            c.SlowSt = SlowSt - o.SlowSt; c.SlowLd = SlowLd - o.SlowLd;   // W3-B2
             c.Sites = Sites - o.Sites; c.Modrm = Modrm - o.Modrm; c.SiteSs = SiteSs - o.SiteSs; c.Site16 = Site16 - o.Site16;
             return c;
         }
         /// <summary>Instructions of a Kind completed natively (register and memory forms).</summary>
         public long Nat(int kind) => Native[kind] + Native[kind + 256];
-        public long Itp(int kind, X64Why why) => Interp[kind, (int)why];
+        /// <summary>Instructions of a Kind that left the hot code for a reason. W3-B2: with X86_X64SLOWH a MOV stopped by a memory guard
+        /// is done by helper 224 instead of an interpreter step; the guard stopped it all the same, so it counts here.</summary>
+        public long Itp(int kind, X64Why why) => Interp[kind, (int)why] + (why == X64Why.MemSlow ? kind == DK_MOVEG ? SlowSt : kind == DK_MOVGE ? SlowLd : 0 : 0);
         /// <summary>The counting rule (review of L5: MemOperand returned before the count): interpreter steps with reason MemShape on a
         /// form that is not a stack form mean ModRM operands were refused at compile time, so the per-reason count must have moved;
         /// the same for the stack forms and the counts as a whole. Null = fine.</summary>

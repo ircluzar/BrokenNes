@@ -26,8 +26,10 @@
 //                   decoded instruction, the interpreter step decodes it again and the resume after it tests the block again.
 //                   Measured: Quake II on the Voodoo 1 stores its triangle setup straight into the card's registers
 //                   (14.1 M MOV stores, 11.4 M FSTP, 2.0 M MOV loads per 2000 frames).
-//                   MOV: helper 224 below (TranslateE + Store / Load, as the interpreter's MovEGCore / MovGECore). x87: lane L7's own
-//                   whole-instruction helper (HidFpu), the one X86_X64FPU=helper uses for every form.
+//                   MOV: helper 224 below (TranslateE + Store / Load, as the interpreter's MovEGCore / MovGECore). x87: helper 225,
+//                   which is lane L7's own whole-instruction helper (HidFpu, the one X86_X64FPU=helper uses for every form) after
+//                   the CPU's clock is made current. Both write cpu.Cycle first: a memory-mapped device may read the machine clock
+//                   (review REV-B2, FIX 1: the dispatcher's helper path does not, the interpreter step it replaces does).
 //                   Nothing is emitted in the block's hot path: only the cold restart stub changes.
 //   X86_X64POPF=1   POPFD (9D), 32-bit operand size, 32-bit stack, paging on (so CR0.PE is set). Measured: the Win98 start makes
 //                   4.77 M interpreter steps for it per 12500 frames, AoE 548 K per 2000.
@@ -56,7 +58,10 @@
 //                   popped IF, 13 POPF leaves the lazy-flag mask, 14 POPF without the VM test, 15 POPF keeps the old VM bit out
 //                   (takes the popped one), 16 the entry copy is compiled as if a logic operation had made the record,
 //                   17 the entry copy of a decoder-only form with a memory operand counts the memory cost twice,
-//                   18 a slow-memory restart of an entry copy takes the helper stub (and goes on in the hot code).
+//                   18 a slow-memory restart of an entry copy takes the helper stub (and goes on in the hot code),
+//                   19 the slow MOV helper does not make the CPU's clock current (a device sees the clock of the run's entry),
+//                   20 the same for the x87 slow helper (225), 21 the record (CPL, pending interrupt) is not copied at the first
+//                   sync after a slow-memory helper (a device write that raises the IRQ, then STI / POPFD).
 //
 // X86_X64COUNT=1 prints the lane's line: compile-time sites and run-time helper calls ("x86 x64 forms (B2):").
 
@@ -68,7 +73,7 @@ public sealed unsafe partial class I386
 {
     private sealed unsafe partial class X64Backend
     {
-        private const int HidMovSlow = 224;
+        private const int HidMovSlow = 224, HidFpuSlow = 225;   // (225: lane L7's x87 helper with the clock made current first, see HFpuSlow)
 
         private static bool FormsEnv(string name)
             => Environment.GetEnvironmentVariable("X86_X64FORMS2") == "1" ? Environment.GetEnvironmentVariable(name) != "0" : Environment.GetEnvironmentVariable(name) == "1";
@@ -97,14 +102,17 @@ public sealed unsafe partial class I386
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void FormsSync(I386 cpu, byte* r)
         {
+            if (FormsMut == 21 && _formsMutSkip) { _formsMutSkip = false; return; }   // (21: planted defect, no copy after a slow-memory helper; FormsMut is read-only: nothing is left of this line without it)
             *(uint*)(r + SyCpl) = (uint)cpu.Cpl;
             *(uint*)(r + SyIntr) = cpu.Intr ? 1u : 0u;
         }
 
+        private static bool _formsMutSkip;
+
         partial void RegisterForms()
         {
             if (FormsDecOn) Register(DK_INTERP, EmitFormsB2);
-            if (FormsSlowOn) RegisterHelper(HidMovSlow, &HMovSlow);
+            if (FormsSlowOn) { RegisterHelper(HidMovSlow, &HMovSlow); RegisterHelper(HidFpuSlow, &HFpuSlow); }
             if (FormsMut != 0) Console.Error.WriteLine($"x86 x64 forms: X86_X64FORMSMUT={FormsMut}: A PLANTED DEFECT IS ON (test only)");
         }
 
@@ -250,6 +258,7 @@ public sealed unsafe partial class I386
                     else { e.Base = (byte)bb; if ((bb == 4 || bb == 5) && sg == -1) sg = SEG_SS; }
                     int ii = (int)(sib >> 3 & 7);
                     if (ii != 4) { e.Index = (byte)ii; e.Scale = (byte)(sib >> 6); }
+                    else if (sib >= 0x40) return false;                       // (no index, scale 1-3: an i386 scales the BASE, X86_ACCFIX part 100 on main; the decode cache leaves this form to the interpreter on every model, and so does this decoder)
                 }
                 else if (rm == 5 && mod == 0) { if (p + 4 > len) return false; disp = BitConverter.ToUInt32(b.Slice(p, 4)); p += 4; }
                 else { e.Base = (byte)rm; if (rm == 5 && sg == -1) sg = SEG_SS; }
@@ -272,6 +281,12 @@ public sealed unsafe partial class I386
         {
             var e = b.Ins(k);
             int bits = e.Bits;
+            // The clock a device sees (PcMachine.Clock = Cpu.Cycle + idle: the VGA status an NV card mirrors in its registers, CGA
+            // snow): the interpreter step this helper replaces has the instruction's whole cost counted at its access (JInterp sets
+            // Cycle, Exec1 adds the opcode's and DecodeModrm the memory operand's cost before the access). The dispatcher does not
+            // write cpu.Cycle before a helper, so the helper does (review REV-B2, FIX 1).
+            if (FormsMut != 19) cpu.Cycle = cyc;
+            if (FormsMut == 21) _formsMutSkip = true;
             cpu.JPrep(b.Ip(cpu, k), b.NextIp(cpu, k), b.Pa(k) + e.Len, e.O16, e.A16, e.Seg, e.Mod, e.Reg, e.Rm, HelperEa(cpu, e));
             if (e.Kind == DK_MOVEG)
             {
@@ -285,6 +300,16 @@ public sealed unsafe partial class I386
             cpu.SReg(bits, FormsMut == 9 ? (e.Reg + 1) & 7 : e.Reg, cpu.ReadE(bits));
             FormsSlowRuns[1]++;
             return HOk;
+        }
+
+        /// <summary>An x87 memory form on the slow memory path, whole: lane L7's helper (HidFpu) after the clock is made current, as
+        /// HMovSlow (with #NM pending the helper takes the memory cost back and nothing is accessed, so the value written here is
+        /// only seen when the access happens). Lane L7's own calls of HidFpu (X86_X64FPU=helper) are not changed.</summary>
+        private static int HFpuSlow(I386 cpu, BlockInfo b, int k, ref long cyc)
+        {
+            if (FormsMut != 20) cpu.Cycle = cyc;
+            if (FormsMut == 21) _formsMutSkip = true;
+            return HFpu(cpu, b, k, ref cyc);
         }
 
         internal sealed partial class Ctx
@@ -359,7 +384,7 @@ public sealed unsafe partial class I386
                 var e = R.Ins[k];
                 int id, site;
                 if (e.Kind is DK_MOVEG or DK_MOVGE && e.Mod != 3 && e.Bits is 8 or 16 or 32) { id = HidMovSlow; site = e.Kind == DK_MOVEG ? 4 : 5; if (X64Rt.Deny.Name("forms-slowmov")) return false; }
-                else if (e.Kind == DK_FPU && e.Mod != 3) { id = HidFpu; site = 6; if (X64Rt.Deny.Name("forms-slowfpu")) return false; }
+                else if (e.Kind == DK_FPU && e.Mod != 3) { id = HidFpuSlow; site = 6; if (X64Rt.Deny.Name("forms-slowfpu") || Be._helpers[HidFpu] == 0) return false; }
                 else return false;
                 if (Be._helpers[id] == 0) return false;
                 uint pa = R.Pas[k], pe = pa + e.Len;

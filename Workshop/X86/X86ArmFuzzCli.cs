@@ -42,6 +42,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
     private sealed class Bus : IX86Bus
     {
         public bool Dev; public int Irqs;
+        public I386? RevCpu;   // REV-B2: a write to device address A1FF8 raises the CPU's interrupt line
         public readonly byte[] D = new byte[0x20000]; public long N; public ulong H = 1469598103934665603;
         public void Reset() { Array.Clear(D); N = 0; H = 1469598103934665603; Irqs = 0; }
         public byte In8(int port) => 0xff; public void Out8(int port, byte v) { }
@@ -52,8 +53,9 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         private void Mix(uint a, uint v, int k) { N++; H = (H ^ a ^ (ulong)v << 32 ^ (ulong)k << 60) * 1099511628211; }
         // every access is logged with its kind and WIDTH (a split, merged, dropped, repeated or reordered device access shows), and a read
         // returns the byte mixed with the access count (a dropped / repeated read changes what the guest sees)
-        public byte MemRead8(uint a) { Mix(a, 0, 1); return (byte)(D[Ix(a)] ^ (byte)N); }
-        public void MemWrite8(uint a, byte v) { Mix(a, v, 2); D[Ix(a)] = v; }
+        public static readonly bool RevClk = Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVCLK") == "1";   // REV-B2: the device sees the CPU's clock (as PcMachine.Clock: the VGA status the NV card mirrors in its registers, CGA snow)
+        public byte MemRead8(uint a) { Mix(a, 0, 1); if (RevClk && RevCpu != null) { Mix(a, (uint)RevCpu.Cycle, 5); return (byte)(D[Ix(a)] ^ (byte)N ^ (byte)RevCpu.Cycle); } return (byte)(D[Ix(a)] ^ (byte)N); }
+        public void MemWrite8(uint a, byte v) { Mix(a, v, 2); if (RevClk && RevCpu != null) Mix(a, (uint)RevCpu.Cycle, 6); D[Ix(a)] = v; if (RevCpu != null && a == 0xA1FF8) RevCpu.RaiseIrq(); }
         public ushort MemRead16(uint a) { Mix(a, 16, 3); return (ushort)(MemRead8(a) | MemRead8(a + 1) << 8); }
         public void MemWrite16(uint a, ushort v) { Mix(a, 16, 4); MemWrite8(a, (byte)v); MemWrite8(a + 1, (byte)(v >> 8)); }
         public uint MemRead32(uint a) { Mix(a, 32, 3); return (uint)(MemRead8(a) | MemRead8(a + 1) << 8 | MemRead8(a + 2) << 16 | MemRead8(a + 3) << 24); }
@@ -580,6 +582,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         if (FlowOn && g.Rnd(100) < FlowPct && FlowItem(g, p, f, nf, fAt, fRet8)) return;   // L6 flow hook
         if (ReachOn && g.Rnd(100) < ReachPct && ReachItem(g, p)) return;   // S3 reach hook
         if (FormsOn && g.Rnd(100) < FormsPct && FormsItem(g, p)) return;   // B2 forms hook
+        if (RevOn && g.Rnd(100) < RevPct && RevItem(g, p)) return;   // REV-B2 hook
         int k = g.Rnd(100);
         if (k < 68) { g.Simple(); return; }
         if (k < 76)
@@ -676,6 +679,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
             Buffer.BlockCopy(p.Img, 0, cpu.Mem, 0, MemSize);
             if (tOn) cpu.Mem[tAddr] = tNew;
             bus.Reset();
+            bus.RevCpu = RevOn || Bus.RevClk ? cpu : null;   // REV-B2
             cpu.ResetPm(Code); cpu.Cycle = 0; cpu.Intr = false; cpu.ArmResetModel();   // (every pass starts from the same architectural state, whatever ran before)
             end = "cap";
             for (int b = 0; b < p.Batch.Length; b++)

@@ -257,6 +257,7 @@ public sealed unsafe partial class I386
                         else { e.Base = (byte)bb; if ((bb == 4 || bb == 5) && sg == -1) sg = SEG_SS; }
                         int ii = (int)(sib >> 3 & 7);
                         if (ii != 4) { e.Index = (byte)ii; e.Scale = (byte)(sib >> 6); }
+                        else if (sib >= 0x40) return false;   // W3-B2 (review REV-B2, FIX 3): no index, scale 1-3 stays with the interpreter (X86_ACCFIX part 100 on main: an i386 scales the base)
                     }
                     else if (rm == 5 && mod == 0) { if (p + 4 > len) return false; disp = BitConverter.ToUInt32(b.Slice(p, 4)); p += 4; }
                     else { e.Base = (byte)rm; if (rm == 5 && sg == -1) sg = SEG_SS; }
