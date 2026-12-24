@@ -62,6 +62,8 @@
 //                   19 the slow MOV helper does not make the CPU's clock current (a device sees the clock of the run's entry),
 //                   20 the same for the x87 slow helper (225), 21 the record (CPL, pending interrupt) is not copied at the first
 //                   sync after a slow-memory helper (a device write that raises the IRQ, then STI / POPFD).
+//                   22 SHLD / SHRD takes a SIB byte with no index and scale 1-3 (equal on this base: the base has no
+//                   X86_ACCFIX part 100; the count line shows it, and after the join an i386 model would differ).
 //
 // X86_X64COUNT=1 prints the lane's line: compile-time sites and run-time helper calls ("x86 x64 forms (B2):").
 
@@ -258,7 +260,7 @@ public sealed unsafe partial class I386
                     else { e.Base = (byte)bb; if ((bb == 4 || bb == 5) && sg == -1) sg = SEG_SS; }
                     int ii = (int)(sib >> 3 & 7);
                     if (ii != 4) { e.Index = (byte)ii; e.Scale = (byte)(sib >> 6); }
-                    else if (sib >= 0x40) return false;                       // (no index, scale 1-3: an i386 scales the BASE, X86_ACCFIX part 100 on main; the decode cache leaves this form to the interpreter on every model, and so does this decoder)
+                    else if (sib >= 0x40 && FormsMut != 22) return false;    // (no index, scale 1-3: an i386 scales the BASE, X86_ACCFIX part 100 on main; the decode cache leaves this form to the interpreter on every model, and so does this decoder)
                 }
                 else if (rm == 5 && mod == 0) { if (p + 4 > len) return false; disp = BitConverter.ToUInt32(b.Slice(p, 4)); p += 4; }
                 else { e.Base = (byte)rm; if (rm == 5 && sg == -1) sg = SEG_SS; }
