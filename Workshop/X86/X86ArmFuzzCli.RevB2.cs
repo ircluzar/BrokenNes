@@ -10,66 +10,66 @@ namespace BrokenNes.Workshop.X86;
 
 internal static partial class X86ArmFuzzCli
 {
-    private static readonly bool RevOn = Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2") == "1";
-    private static readonly int RevPct = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2PCT"), out int rp) ? rp : 25;
-    private static readonly int RevOnly = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2ONLY"), out int ro) ? ro : -1;
-    private const uint RevIrqAt = 0xA1FF8, RevSave = Data + 0xEFF8;
+    private static readonly bool RvBOn = Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2") == "1";
+    private static readonly int RvBPct = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2PCT"), out int rp) ? rp : 25;
+    private static readonly int RvBOnly = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2ONLY"), out int ro) ? ro : -1;
+    private const uint RvBIrqAt = 0xA1FF8, RvBSave = Data + 0xEFF8;
 
-    private static void RevRaise(Gen g)
+    private static void RvBRaise(Gen g)
     {
         switch (g.Rnd(6))
         {
-            case 0: case 1: g.Db(0x89, 0x05 | g.AnyReg() << 3).D32(RevIrqAt); break;        // mov [irq], r32
-            case 2: g.Db(0x88, 0x05 | g.AnyReg() << 3).D32(RevIrqAt); break;                // mov [irq], r8
-            case 3: g.Db(0xD9, 0xEE, 0xD9, 0x1D).D32(RevIrqAt); break;                      // fldz; fstp dword [irq]
-            case 4: g.Db(0xA3).D32(RevIrqAt); break;                                        // mov [irq], eax
-            default: g.Db(0x64, 0x89, 0x05 | g.AnyReg() << 3).D32(RevIrqAt); break;         // mov fs:[irq], r32
+            case 0: case 1: g.Db(0x89, 0x05 | g.AnyReg() << 3).D32(RvBIrqAt); break;        // mov [irq], r32
+            case 2: g.Db(0x88, 0x05 | g.AnyReg() << 3).D32(RvBIrqAt); break;                // mov [irq], r8
+            case 3: g.Db(0xD9, 0xEE, 0xD9, 0x1D).D32(RvBIrqAt); break;                      // fldz; fstp dword [irq]
+            case 4: g.Db(0xA3).D32(RvBIrqAt); break;                                        // mov [irq], eax
+            default: g.Db(0x64, 0x89, 0x05 | g.AnyReg() << 3).D32(RvBIrqAt); break;         // mov fs:[irq], r32
         }
     }
-    private static void RevSimples(Gen g, int max)
+    private static void RvBSimples(Gen g, int max)
     {
         bool ro = g.RegOnly; g.RegOnly = true;
         int n = g.Rnd(max + 1); for (int i = 0; i < n; i++) g.Simple();
         g.RegOnly = ro;
     }
 
-    private static bool RevItem(Gen g, Prog p)
+    private static bool RvBItem(Gen g, Prog p)
     {
         int k = g.Rnd(8);
         if (k == 6 && !g.One(6)) k = g.Rnd(6);                                              // (6 ends the program: seldom)
-        if (RevOnly >= 0) k = RevOnly;
+        if (RvBOnly >= 0) k = RvBOnly;
         if (g.RegOnly) return false;
         switch (k)
         {
             case 0:
                 if (!p.Dev) return false;
-                g.Db(0x9C, 0xFA); RevSimples(g, 2); RevRaise(g); RevSimples(g, 2);
+                g.Db(0x9C, 0xFA); RvBSimples(g, 2); RvBRaise(g); RvBSimples(g, 2);
                 if (g.One(4)) g.Db(0xF3, 0x90);
-                g.Db(0xFB); RevSimples(g, 3); if (g.One(3)) g.Db(0xFB);
+                g.Db(0xFB); RvBSimples(g, 3); if (g.One(3)) g.Db(0xFB);
                 g.Db(0x9D);
                 return true;
             case 1:
                 if (!p.Dev) return false;
-                g.Db(0x9C, 0xFA); RevSimples(g, 2); RevRaise(g); RevSimples(g, 2); g.Db(0x9D); RevSimples(g, 2);
+                g.Db(0x9C, 0xFA); RvBSimples(g, 2); RvBRaise(g); RvBSimples(g, 2); g.Db(0x9D); RvBSimples(g, 2);
                 return true;
             case 2:
             {
                 if (!p.Dev) return false;
                 uint v = (uint)g.Rnd(0x10000) << 16 | (uint)g.Rnd(0x10000);
                 v &= ~0x4500u; if (!g.One(4)) v |= 0x200;
-                g.Db(0x9C, 0x68).D32(v).Db(0xFA); RevRaise(g); RevSimples(g, 1); g.Db(0x9D); RevSimples(g, 2); g.Db(0x9D);
+                g.Db(0x9C, 0x68).D32(v).Db(0xFA); RvBRaise(g); RvBSimples(g, 1); g.Db(0x9D); RvBSimples(g, 2); g.Db(0x9D);
                 return true;
             }
             case 3:
                 if (!p.Dev) return false;
-                RevRaise(g); RevSimples(g, 3); if (g.One(2)) g.Db(0xFB);
+                RvBRaise(g); RvBSimples(g, 3); if (g.One(2)) g.Db(0xFB);
                 return true;
             case 4:
             {
                 if (!p.Dev) return false;
                 g.Db(0x9C, 0x51, 0xB9).D32((uint)(8 + g.Rnd(40)));                          // pushfd; push ecx; mov ecx, n
                 uint top = g.Here;
-                g.Db(0xFA); if (!g.One(4)) RevRaise(g);
+                g.Db(0xFA); if (!g.One(4)) RvBRaise(g);
                 if (g.One(2)) g.Db(0xF3, 0x90);
                 g.Db(0xFB); if (g.One(2)) g.Db(0x90); if (g.One(2)) g.Db(0x90);
                 if (g.One(3)) g.Db(0xFA);
@@ -85,9 +85,9 @@ internal static partial class X86ArmFuzzCli
                 uint v = (uint)g.Rnd(0x10000) << 16 | (uint)g.Rnd(0x10000); v &= ~0x4500u;
                 g.Db(0x9C);
                 g.Db(0xC7, 0x05).D32(x).D32(v);                                             // mov dword [x], image
-                g.Db(0x89, 0x25).D32(RevSave).Db(0xBC).D32(x).Db(0x9D);                     // mov [save], esp; mov esp, x; popfd
+                g.Db(0x89, 0x25).D32(RvBSave).Db(0xBC).D32(x).Db(0x9D);                     // mov [save], esp; mov esp, x; popfd
                 if (g.One(2)) g.Db(0x0F, 0x90 | g.Rnd(16), 0xC0 | g.DReg());                // setcc r8
-                g.Db(0x8B, 0x25).D32(RevSave).Db(0x9D);                                     // mov esp, [save]; popfd
+                g.Db(0x8B, 0x25).D32(RvBSave).Db(0x9D);                                     // mov esp, [save]; popfd
                 return true;
             }
             case 6:

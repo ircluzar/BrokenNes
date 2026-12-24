@@ -29,7 +29,7 @@ internal static partial class X86ArmFuzzCli
             case 0:
             {
                 g.Db(0x9C, 0xFA);                                                           // pushfd; cli
-                g.Db(0x89, 0x25).D32(RevSave).Db(0xBC).D32(0xA0100 + (uint)g.Rnd(0x1E00) & ~3u | (g.One(4) ? (uint)g.Rnd(4) : 0));   // mov [save], esp; mov esp, device
+                g.Db(0x89, 0x25).D32(RvBSave).Db(0xBC).D32(0xA0100 + (uint)g.Rnd(0x1E00) & ~3u | (g.One(4) ? (uint)g.Rnd(4) : 0));   // mov [save], esp; mov esp, device
                 int n = 1 + g.Rnd(5);
                 for (int i = 0; i < n; i++)
                 {
@@ -47,9 +47,9 @@ internal static partial class X86ArmFuzzCli
                         case 10: g.Db(0xFF, 0x35).D32(g.One(2) ? ClkDev(g) : Data + (uint)g.Rnd(0xE000)); break;   // push dword [device / RAM]
                         default: g.Db(0x58 | g.DReg()); break;                              // pop r32 (a device read)
                     }
-                    if (g.One(3)) RevSimples(g, 1);
+                    if (g.One(3)) RvBSimples(g, 1);
                 }
-                g.Db(0x8B, 0x25).D32(RevSave).Db(0x9D);                                     // mov esp, [save]; popfd
+                g.Db(0x8B, 0x25).D32(RvBSave).Db(0x9D);                                     // mov esp, [save]; popfd
                 return true;
             }
             case 1:
