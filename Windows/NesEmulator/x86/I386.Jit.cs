@@ -374,6 +374,14 @@ public sealed partial class I386
     private static int ClkMutSay(int n) { if (n != 0) Console.Error.WriteLine($"*** x86: X86_CLKMUT={n}: a PLANTED DEFECT is active in the clock fix (test only): results are WRONG by design ***"); return n; }
     private static readonly HashSet<string> ClkCalls = new() { "JRdSlow", "JRdLin", "JWrSlow", "JWrLin", "JGrp2", "JGrp3", "JGrp5", "JLeave", "JStk", "JCall", "JRet", "JFpu", "JMmx", "JMovSeg" };
     private static bool ClkCall(string name) => ClkCalls.Contains(name) && !(ClkMut == 1 && name is "JRdSlow" or "JRdLin") && !(ClkMut == 2 && name is "JWrSlow" or "JWrLin") && !(ClkMut == 3 && name[1] is not ('R' or 'W'));
+    /// <summary>X86_CLKCOUNT=1 (with X86_CLKFIX=1; measurement only): compiled calls that can reach the bus are bracketed (JClkBegin / JClkEnd), so the
+    /// machine can count the clock reads made inside a memory-mapped access by where they came from (PcMachine.Clock, printed at exit).
+    /// ClkJit: such a call is running; ClkStale: Cycle was not the instruction's clock before the fix wrote it (the device would have seen an old clock).</summary>
+    internal static readonly bool ClkCount = ClkFix && Environment.GetEnvironmentVariable("X86_CLKCOUNT") == "1";
+    public bool ClkJit, ClkStale; public long ClkBehind;
+    public static long ClkCallsRun, ClkCallsStale;
+    private void JClkBegin(long cyc) { ClkJit = true; ClkStale = Cycle != cyc; ClkBehind = cyc - Cycle; ClkCallsRun++; if (ClkStale) ClkCallsStale++; Cycle = cyc; }
+    private void JClkEnd() { ClkJit = false; }
     /// <summary>JITSTAT / the fuzz: how many compiled call sites store the clock first (compile time).</summary>
     public static long ClkSites;
     /// <summary>X86_M6CEIL (ticket M6, round 3): MEASUREMENT ONLY, NOT EXACT. Bits drop one part of every compiled body to price it:
@@ -817,6 +825,8 @@ public sealed partial class I386
             d[n] = M(n);
         return d;
     });
+    private static readonly Lazy<MethodInfo> _mClkBegin = new(() => M("JClkBegin")), _mClkEnd = new(() => M("JClkEnd"));
+    private static MethodInfo MClkBegin => _mClkBegin.Value; private static MethodInfo MClkEnd => _mClkEnd.Value;
 
     /// <summary>Is the compiled code's code still what is in memory (every byte range it was compiled from)? No store has touched its code
     /// lines since it was last checked (the same page generations, no outside write): yes at once; else its bytes are compared (and the
@@ -1249,7 +1259,7 @@ public sealed partial class I386
         }
 
         var coldTail = ColdTail ? new List<Action>() : null;   // X86_COLDTAIL: deferred slow paths (each ends with its own Br back)
-        void Call(string name) { if (ClkFix && ClkCall(name)) ClkSync(); il.Emit(OpCodes.Call, mm[name]); }   // (X86_CLKFIX: Cycle = the instruction's clock before a call that can reach the bus; stack-neutral, so it may sit between the call's arguments)
+        void Call(string name) { bool ck = ClkFix && ClkCall(name); if (ck) ClkSync(); il.Emit(OpCodes.Call, mm[name]); if (ck && ClkCount) { Ld0(); il.Emit(OpCodes.Call, MClkEnd); } }   // (X86_CLKFIX: Cycle = the instruction's clock before a call that can reach the bus; stack-neutral, so it may sit between the call's arguments)
         void Ld0() => il.Emit(OpCodes.Ldarg_0);
         void I4(int v) => il.Emit(OpCodes.Ldc_I4, v);
         void U4(uint v) => il.Emit(OpCodes.Ldc_I4, unchecked((int)v));
@@ -1261,7 +1271,7 @@ public sealed partial class I386
         long pc = 0; int ps = 0;
         void StDec() { if (UsePend) ps++; else { il.Emit(OpCodes.Ldloc, st); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Sub); il.Emit(OpCodes.Stloc, st); } }
         void LdCyc() { il.Emit(OpCodes.Ldloc, cyc); if (pc != 0) { il.Emit(OpCodes.Ldc_I8, pc); il.Emit(OpCodes.Add); } }
-        void ClkSync() { System.Threading.Interlocked.Increment(ref ClkSites); Ld0(); LdCyc(); if (ClkMut == 4) { il.Emit(OpCodes.Ldc_I8, 1L); il.Emit(OpCodes.Sub); } il.Emit(OpCodes.Stfld, FCycle); }
+        void ClkSync() { System.Threading.Interlocked.Increment(ref ClkSites); Ld0(); LdCyc(); if (ClkMut == 4) { il.Emit(OpCodes.Ldc_I8, 1L); il.Emit(OpCodes.Sub); } if (ClkCount) il.Emit(OpCodes.Call, MClkBegin); else il.Emit(OpCodes.Stfld, FCycle); }
         void LdSt() { il.Emit(OpCodes.Ldloc, st); if (ps != 0) { il.Emit(OpCodes.Ldc_I4, ps); il.Emit(OpCodes.Sub); } }
         void Adj(long tc, int ts)
         {   // the locals as instruction code expecting pending (tc, ts) wants them (runtime only: pc / ps stay)
