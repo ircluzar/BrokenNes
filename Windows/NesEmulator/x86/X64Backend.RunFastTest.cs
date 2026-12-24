@@ -73,7 +73,10 @@ public sealed unsafe partial class I386
                         if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s]))
                         { want = false; why = !cpu.JSegOk(s) ? 0 : cpu.SegBase[s] != sp.Base[s] ? 1 : cpu.JSegSpan(s) != sp.Span[s] ? 2 : 3; }
                     if (want && cpu._spm != sp.Spm) { want = false; why = 4; }
-                    bool got = RfSpecGo(cpu, h, sp); cmp++; if (want) yes++; else noBy[why]++;
+                    bool got;
+                    if (RfFlat) { var rf = new uint[RfE0]; RfSpecFill(rf, sp); got = RfSpecGoFlat(cpu, h, rf); }   // (part flat: the same test on the flat record's copy)
+                    else got = RfSpecGo(cpu, h, sp);
+                    cmp++; if (want) yes++; else noBy[why]++;
                     if (got != want && bad++ < 4) Console.Error.WriteLine($"x64 runfast self-test: step {i}: the test on the record says {got} (mask {sp.Mask:X2}), JSSameLive and the stack mask say {want} (first cause {why})");
                 }
                 if ((i & 7) == 0)
@@ -90,7 +93,7 @@ public sealed unsafe partial class I386
                 }
             }
             bool pass = bad == 0 && tagBad == 0;
-            Console.Error.WriteLine($"x64 runfast self-test: {RunFastTestN} steps, {real} real segment changes; segment-test compares {cmp} ({yes} 'holds'; 'no' by first cause: ok bit {noBy[0]}, base {noBy[1]}, span {noBy[2]}, lo {noBy[3]}, stack mask {noBy[4]}), differences {bad}; tag-test compares {tagCmp} ({tagYes} 'held'), differences {tagBad}; RUNMUT={RfMut}: {(pass ? "PASS" : "FAIL")}");
+            Console.Error.WriteLine($"x64 runfast self-test: {RunFastTestN} steps, {real} real segment changes; segment-test compares {cmp} ({yes} 'holds'; 'no' by first cause: ok bit {noBy[0]}, base {noBy[1]}, span {noBy[2]}, lo {noBy[3]}, stack mask {noBy[4]}), differences {bad}; tag-test compares {tagCmp} ({tagYes} 'held'), differences {tagBad}; part flat {(RfFlat ? "on (the flat record's copy is tested)" : "off")}; RUNMUT={RfMut}: {(pass ? "PASS" : "FAIL")}");
             Console.Out.WriteLine($"x64 runfast self-test: {(pass ? "PASS" : "FAIL")} (segment-test differences {bad}, tag-test differences {tagBad})");
             Environment.Exit(pass ? 0 : 3);
         }

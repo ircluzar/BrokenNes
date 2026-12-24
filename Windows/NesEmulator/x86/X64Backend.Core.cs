@@ -272,6 +272,8 @@ public sealed unsafe partial class I386
             public JitRegion R = null!;
             public SegSpec? Spec;
             public int Slot;
+            /// <summary>RUN200 part flat (X86_X64RUNFAST=flat): everything Run's prologue reads of this block, in ONE array (made on the first run; see RfBuild).</summary>
+            public uint[]? Rf;
             public byte[]? S1Rem; public int[]? S1Pre, S1Head; public BlockInfo? S1Twin;   // W3-S1 (X86_X64RUNS: per entry, the native instructions left in its run / lane Flow's chain entry)
             public DEntry Ins(int k) => R.Ins[k];
             public uint Pa(int k) => R.Pas[k];
@@ -948,8 +950,14 @@ public sealed unsafe partial class I386
         //     fc:   FlowChainEnter's work with three reads / writes less: the chain table from the CPU's link state instead of the weak
         //           GC handle, no store of the same JitCode into the table's Codes slot, and no JCross call when the read tag of the
         //           entry's page is already set (JCross would write the same tag again or do nothing).
+        //     flat: (needs spec) what the prologue reads of a block comes from one array per block (BlockInfo.Rf: the region's start and
+        //           paging mode, the specialisation's mask / stack mask / base, span, lo per segment, and per entry its native offset,
+        //           IpRel and physical address) instead of nine objects (BlockInfo.Entry / IpRel, SegSpec and its three arrays,
+        //           JitRegion and its Pas). Copies of values that never change after Compile; made on the block's first run.
+        //     2 = spec + fc + flat; check = all three + every fast answer compared with the old one.
         // X86_X64RUNMUT=<n> (TEST ONLY): PLANTED ERRORS of this lane: 1 the ok bit not tested, 2 base, 3 span, 4 lo, 5 the stack mask,
-        //     6 the record is not made current before the test, 7 fc: JCross skipped on the first tag alone, 8 fc: Codes slot never written.
+        //     6 the record is not made current before the test, 7 fc: JCross skipped on the first tag alone, 8 fc: Codes slot never written,
+        //     9 flat: every entry gets entry 0's physical address, 10 flat: IpRel of entries above 0 is one too high, 11 flat: the stack mask is copied as FFFFFFFF.
         internal static readonly bool RpOn = RpSay();
         private static bool RpSay()
         {
@@ -1006,14 +1014,14 @@ public sealed unsafe partial class I386
 
         internal static readonly int RfMut = int.TryParse(Environment.GetEnvironmentVariable("X86_X64RUNMUT"), out int rfm) ? rfm : 0;
         internal static readonly int RfParts = RfSay();
-        internal const int RfSpecBit = 1, RfFcBit = 2, RfCheckBit = 256;
+        internal const int RfSpecBit = 1, RfFcBit = 2, RfFlatBit = 4, RfCheckBit = 256;
         private static int RfSay()
         {
             string? v = Environment.GetEnvironmentVariable("X86_X64RUNFAST");
             if (v is null or "" or "0") { if (RfMut != 0) throw new InvalidOperationException("X86_X64RUNMUT needs X86_X64RUNFAST"); return 0; }
             int m = 0;
             foreach (string p in v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                m |= p switch { "1" or "all" => RfSpecBit | RfFcBit, "spec" => RfSpecBit, "fc" => RfFcBit, "check" => RfSpecBit | RfFcBit | RfCheckBit, _ => throw new InvalidOperationException($"X86_X64RUNFAST: unknown part '{p}' (1, all, spec, fc, check)") };
+                m |= p switch { "1" or "all" => RfSpecBit | RfFcBit, "spec" => RfSpecBit, "fc" => RfFcBit, "flat" => RfSpecBit | RfFlatBit, "2" => RfSpecBit | RfFcBit | RfFlatBit, "check" => RfSpecBit | RfFcBit | RfFlatBit | RfCheckBit, "check1" => RfSpecBit | RfFcBit | RfCheckBit, _ => throw new InvalidOperationException($"X86_X64RUNFAST: unknown part '{p}' (1, all, 2, spec, fc, flat, check, check1)") };
             // (the environment is read here, not the other files' static fields: across partial files the order of static
             // initializers is not fixed, and a field of another file may still be false when this runs. Run tests the fields too.
             // Nor LinkCfg: touching it here would run ITS initializers before X86_X64CHAIN is read, and `run` / `exit` / `fall`
@@ -1023,15 +1031,67 @@ public sealed unsafe partial class I386
             if ((m & RfSpecBit) != 0 && !liveSeg) { m &= ~RfSpecBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part spec is OFF, it needs X86_X64LIVESEG=1 (the old segment test runs)"); }
             if ((m & RfSpecBit) != 0 && census) { m &= ~RfSpecBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part spec is OFF under the census (JSSameLive is counted there)"); }
             if ((m & RfFcBit) != 0 && (!chain || anySpec)) { m &= ~RfFcBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part fc is OFF, it needs X86_X64CHAIN and no X86_X64LINK=anyspec (the old FlowChainEnter runs)"); }
-            Console.Error.WriteLine($"x86 x64 backend: X86_X64RUNFAST={v}: parts{((m & RfSpecBit) != 0 ? " spec" : "")}{((m & RfFcBit) != 0 ? " fc" : "")}{((m & RfCheckBit) != 0 ? "; CHECK MODE: every fast answer is compared with the old one (slower)" : "")} (RUN200, S200 row 6)");
+            if ((m & RfFlatBit) != 0 && (m & RfSpecBit) == 0) { m &= ~RfFlatBit; Console.Error.WriteLine("x86 x64 backend: X86_X64RUNFAST: part flat is OFF, it needs part spec"); }
+            Console.Error.WriteLine($"x86 x64 backend: X86_X64RUNFAST={v}: parts{((m & RfSpecBit) != 0 ? " spec" : "")}{((m & RfFcBit) != 0 ? " fc" : "")}{((m & RfFlatBit) != 0 ? " flat" : "")}{((m & RfCheckBit) != 0 ? "; CHECK MODE: every fast answer is compared with the old one (slower)" : "")} (RUN200, S200 row 6)");
             if (RfMut != 0) Console.Error.WriteLine($"*** x86 x64 backend: X86_X64RUNMUT={RfMut}: a PLANTED ERROR is active in RUN200's prologue (test only): results may be WRONG by design ***");
             AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(RfSummary());
             return m;
         }
-        internal static readonly bool RfSpec = (RfParts & RfSpecBit) != 0, RfFc = (RfParts & RfFcBit) != 0, RfCheck = (RfParts & RfCheckBit) != 0;
+        internal static readonly bool RfSpec = (RfParts & RfSpecBit) != 0, RfFc = (RfParts & RfFcBit) != 0, RfFlat = (RfParts & RfFlatBit) != 0, RfCheck = (RfParts & RfCheckBit) != 0;
+        /// <summary>Part flat: records made / check compares / check differences.</summary>
+        internal static long RfFlatMade, RfFlatChecks, RfFlatBad;
+        // BlockInfo.Rf: [0] the region's start, [1] bit 0 = compiled for paging on, [2] entries, [3] the specialisation's segment mask (0: none),
+        // [4] its stack mask, [5 + 3 s ..] base / span / lo of segment s, [RfE0 + 3 k ..] entry k: native offset, IpRel, physical address.
+        internal const int RfE0 = 23;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static uint[] RfBuild(BlockInfo bi)
+        {
+            int n = bi.Entry.Length; var rf = new uint[RfE0 + 3 * n]; var r = bi.R; var sp = bi.Spec;
+            rf[0] = r.Start; rf[1] = r.Pg ? 1u : 0u; rf[2] = (uint)n;
+            if (sp != null) RfSpecFill(rf, sp);
+            for (int k = 0; k < n; k++) { rf[RfE0 + 3 * k] = (uint)bi.Entry[k]; rf[RfE0 + 3 * k + 1] = bi.IpRel[k] + (RfMut == 10 && k > 0 ? 1u : 0u); rf[RfE0 + 3 * k + 2] = r.Pas[RfMut == 9 ? 0 : k]; }
+            Interlocked.Increment(ref RfFlatMade);
+            return bi.Rf = rf;
+        }
+        internal static void RfSpecFill(uint[] rf, SegSpec sp)
+        {
+            rf[3] = (uint)(sp.Mask & 63); rf[4] = RfMut == 11 ? 0xffffffffu : sp.Spm;
+            for (int s = 0; s < 6; s++) { rf[5 + 3 * s] = sp.Base[s]; rf[6 + 3 * s] = sp.Span[s]; rf[7 + 3 * s] = sp.Lo[s]; }
+        }
+        /// <summary>Part spec on the flat record (as RfSpecOk; the same planted errors).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool RfSpecOkFlat(I386 cpu, byte* h, uint[] rf)
+        {
+            byte* r = *(byte**)(h + XSeg);
+            uint m = rf[3], ok = *(uint*)(r + SrOk);
+            if ((ok & m) != m && RfMut != 1) return false;
+            uint bad = 0;
+            ref uint q = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(rf), 5);   // (rf holds at least RfE0 = 23 words: 5 + 18)
+            for (int s = 0; m != 0; s++, m >>= 1)
+                if ((m & 1) != 0) bad |= (RfMut == 2 ? 0 : *(uint*)(r + SrBase + 4 * s) ^ Unsafe.Add(ref q, 3 * s)) | (RfMut == 3 ? 0 : *(uint*)(r + SrSpan + 4 * s) ^ Unsafe.Add(ref q, 3 * s + 1)) | (RfMut == 4 ? 0 : *(uint*)(r + SrLo + 4 * s) ^ Unsafe.Add(ref q, 3 * s + 2));
+            return bad == 0 && (cpu._spm == rf[4] || RfMut == 5);
+        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool RfSpecGoFlat(I386 cpu, byte* h, uint[] rf)
+        {
+            if (RfMut != 6) ReachSync(cpu, h); else if (*(nint*)(h + XSeg) == 0) ReachSync(cpu, h);
+            return RfSpecOkFlat(cpu, h, rf);
+        }
+        /// <summary>Check mode of part flat: the record against what it was copied from. False: it differs (counted, LOUD; the caller then reads the old objects).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool RfFlatCheck(BlockInfo bi, int entry, uint[] rf)
+        {
+            RfFlatChecks++;
+            var r = bi.R; var sp = bi.Spec;
+            bool same = rf.Length == RfE0 + 3 * bi.Entry.Length && rf[0] == r.Start && rf[1] == (r.Pg ? 1u : 0u) && rf[2] == (uint)bi.Entry.Length && rf[3] == (uint)(sp?.Mask & 63 ?? 0)
+                && rf[RfE0 + 3 * entry] == (uint)bi.Entry[entry] && rf[RfE0 + 3 * entry + 1] == bi.IpRel[entry] && rf[RfE0 + 3 * entry + 2] == r.Pas[entry];
+            if (same && sp != null) { same = rf[4] == sp.Spm; for (int s = 0; s < 6 && same; s++) same = rf[5 + 3 * s] == sp.Base[s] && rf[6 + 3 * s] == sp.Span[s] && rf[7 + 3 * s] == sp.Lo[s]; }
+            if (!same && RfFlatBad++ < 8) Console.Error.WriteLine($"*** x86 x64 runfast CHECK: the flat record of block {r.Start:X8} entry {entry} DIFFERS from the block's own objects: the old objects are read ***");
+            return same;
+        }
         /// <summary>Fast segment tests / of them "no" / check compares / check differences; fast chain enters / sent to the old one / Codes stores saved / JCross calls saved / made; check differences of fc.</summary>
         internal static long RfSpecN, RfSpecNo, RfSpecChecks, RfSpecBad, RfFcN, RfFcOld, RfFcCodeSame, RfFcTagSet, RfFcCross, RfFcBad;
-        internal static string RfSummary() => $"x86 x64 runfast (X86_X64RUNFAST, parts {RfParts & 255}{(RfCheck ? " check" : "")}): segment tests on the record {RfSpecN} ({RfSpecNo} said no); check compares {RfSpecChecks}, DIFFERENCES {RfSpecBad}; chain enters {RfFcN} (+ {RfFcOld} by the old routine), Codes stores saved {RfFcCodeSame}, JCross calls saved {RfFcTagSet}, made {RfFcCross}; check DIFFERENCES fc {RfFcBad}";
+        internal static string RfSummary() => $"x86 x64 runfast (X86_X64RUNFAST, parts {RfParts & 255}{(RfCheck ? " check" : "")}): segment tests on the record {RfSpecN} ({RfSpecNo} said no); check compares {RfSpecChecks}, DIFFERENCES {RfSpecBad}; chain enters {RfFcN} (+ {RfFcOld} by the old routine), Codes stores saved {RfFcCodeSame}, JCross calls saved {RfFcTagSet}, made {RfFcCross}; check DIFFERENCES fc {RfFcBad}; flat records made {RfFlatMade}, check compares {RfFlatChecks}, DIFFERENCES {RfFlatBad}";
 
         /// <summary>Part spec: Run's segment test on the live-segment record (current: the caller has run ReachSync).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1069,9 +1129,9 @@ public sealed unsafe partial class I386
         /// <summary>Check mode of part fc: the fast routine, then the old one over it; what the old one left must be what the fast one left
         /// (the X-record's chain fields, the table entry, its two object slots, both read tags of the entry's page).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void RfChainCheck(I386 cpu, BlockInfo bi, int entry, byte* h, nint at)
+        private void RfChainCheck(I386 cpu, BlockInfo bi, int entry, byte* h, nint at, uint[]? rf)
         {
-            RfChainEnter(cpu, bi, entry, h, at);
+            RfChainEnter(cpu, bi, entry, h, at, rf);
             if (*(nint*)(h + XChainObj) == 0 || GCHandle.FromIntPtr(*(nint*)(h + XChainObj)).Target is not FlowCpu fc) { FlowChainEnter(cpu, bi, entry, h, at); return; }
             int idx = FlowHash(bi.R.Pas[entry]); byte* e = fc.Tab + idx * 32;
             uint la = cpu.SegBase[SEG_CS] + cpu.Ip, lp = la >> 12; int tg = (cpu.Cpl == 3 ? 2 * TlbSize : 0) + TlbIdx(lp);
@@ -1088,7 +1148,7 @@ public sealed unsafe partial class I386
         /// TO THE JOIN: this is a copy of FlowChainEnter's body; if lane GATE200 changes the table entry, fold the three changes into
         /// FlowChainEnter itself and delete this.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void RfChainEnter(I386 cpu, BlockInfo bi, int entry, byte* h, nint at)
+        private void RfChainEnter(I386 cpu, BlockInfo bi, int entry, byte* h, nint at, uint[]? rf)
         {
             FlowCpu? fc = cpu._linkCpu is LinkCpu lc ? lc.Fc : null;
             if (fc == null || *(nint*)(h + XChainObj) == 0) { RfFcOld++; FlowChainEnter(cpu, bi, entry, h, at); return; }   // (no table yet, or the link state has not seen it: the old routine makes both)
@@ -1097,8 +1157,8 @@ public sealed unsafe partial class I386
             *(ulong*)(h + XGwGen) = gen; *(nint*)(h + XBlk) = 0; fc.LastP = 0;
             if (cpu.SegLimit[SEG_CS] == 0xffffffffu) *(nint*)(h + XChain) = (nint)fc.Tab; else { *(nint*)(h + XChain) = 0; FlowChainLimitRuns++; }
             var code = cpu._jitCur;
-            if (code == null || code.Start != bi.R.Start) { FlowChainNoPublish++; return; }
-            uint pa = bi.R.Pas[entry];
+            if (code == null || code.Start != (rf != null ? rf[0] : bi.R.Start)) { FlowChainNoPublish++; return; }
+            uint pa = rf != null ? rf[RfE0 + 3 * entry + 2] : bi.R.Pas[entry];
             int idx = FlowHash(pa);
             byte* e = fc.Tab + idx * 32;
             if (!ReferenceEquals(fc.Infos[idx], bi) || *(nint*)(e + 16) != at)
@@ -1109,7 +1169,7 @@ public sealed unsafe partial class I386
             }
             if (!ReferenceEquals(fc.Codes[idx], code)) { if (RfMut != 8) fc.Codes[idx] = code; } else RfFcCodeSame++;
             *(ulong*)(e + 8) = gen;
-            if (FlowChain >= 2 && bi.R.Pg)
+            if (FlowChain >= 2 && (rf != null ? rf[1] != 0 : bi.R.Pg))
             {
                 uint la = cpu.SegBase[SEG_CS] + cpu.Ip, lp = la >> 12; int tg = (cpu.Cpl == 3 ? 2 * TlbSize : 0) + TlbIdx(lp);
                 if (RfTagHeld(cpu._tlbTag, tg, lp)) RfFcTagSet++;   // (JCross: nothing, or TagSet of the very same values)
@@ -1127,7 +1187,9 @@ public sealed unsafe partial class I386
             if (HardFlushDue && cpu != null) HardFlush(cpu, entry);   // W3-S6 (X86_X64FULL=flush; off: a constant false; never on a compiler thread's entry -1)
             var blocks = _blocks; int slot = (int)code.Handle;
             BlockInfo? bi = (uint)slot < (uint)blocks.Length ? blocks[slot] : null;
-            if (bi == null || bi.Native != code.Native || (uint)entry >= (uint)bi.Entry.Length)   // (Native: the slot was given to another block since)
+            uint[]? rf = null;   // RUN200 part flat (off: stays null)
+            if (RfFlat && bi != null && bi.Native == code.Native) rf = bi.Rf ?? RfBuild(bi);
+            if (bi == null || bi.Native != code.Native || (uint)entry >= (rf != null ? rf[2] : (uint)bi.Entry.Length))   // (Native: the slot was given to another block since)
             {
                 if (HardFull != 0 && HardDeclineRun(in code, entry)) { if (T0Probe && cpu != null) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }   // W3-S6 (a region that did not fit: interpreted, counted)
                 if (entry != -1) { RunsBadEntry++; X64Rt.Count("run-bad-entry"); }   // (-1 = "compile only" for the IL backend: nothing to do here)
@@ -1136,10 +1198,11 @@ public sealed unsafe partial class I386
             }
             if (cpu == null) return RunBare(bi, entry);
             if (RpOn) RpMark(RpP + 5 * RpKind);   // RUN200 probe
+            if (rf != null && RfCheck && !RfFlatCheck(bi, entry, rf)) rf = null;
             var sp = bi.Spec;
             if (sp != null && RfSpec && LiveSegOn)
             {   // RUN200 part spec: the same test on the live-segment record (made current here instead of further down)
-                bool okf = RfSpecGo(cpu, (byte*)cpu._hAddr, sp); RfSpecN++;
+                bool okf = rf != null ? RfSpecGoFlat(cpu, (byte*)cpu._hAddr, rf) : RfSpecGo(cpu, (byte*)cpu._hAddr, sp); RfSpecN++;
                 if (RfCheck) okf = RfSpecCheck(cpu, sp, okf);
                 if (!okf) { RfSpecNo++; RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; if (T0Probe) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }
             }
@@ -1153,7 +1216,7 @@ public sealed unsafe partial class I386
             if (RpOn) RpMark(RpP + 1 + 5 * RpKind);   // RUN200 probe
             byte* h = (byte*)cpu._hAddr;
             if (*(nint*)(h + XTlbX) == 0) FirstEntry(cpu, h);
-            uint ipd = cpu.Ip - bi.IpRel[entry];
+            uint ipd = cpu.Ip - (rf != null ? rf[RfE0 + 3 * entry + 1] : bi.IpRel[entry]);
             long cyc0 = cpu.Cycle; int st0 = cpu._steps;
             *(uint*)(h + XIpD) = ipd; *(long*)(h + XCycle) = cyc0; *(int*)(h + XSteps) = st0;
             if (RunsOn && bi.S1Rem != null)   // W3-S1: the head's work for this entry (K = Cycle + steps in the XCycle slot), or the budget tail
@@ -1162,11 +1225,11 @@ public sealed unsafe partial class I386
             if (RpOn) RpMark(RpP + 2 + 5 * RpKind);   // RUN200 probe
             if ((LiveSegOn || ReachRec) && !(RfSpec && LiveSegOn && sp != null && RfMut != 6)) ReachSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: the live-segment record, X86_X64LIVESEG; + this lane's fields)   // RUN200 part spec: done before the segment test
             if (RpOn) RpMark(RpP + 3 + 5 * RpKind);   // RUN200 probe
-            nint at = bi.Native + bi.Entry[entry];
+            nint at = bi.Native + (rf != null ? (int)rf[RfE0 + 3 * entry] : bi.Entry[entry]);
             var rt = _rt!;
             X64ExitRec rec = default;
             RunEntries++; if (LinkCfg.Exit) cpu._linkRun++;   // W3-S4-link (X86_X64LINK=exit: the CPU's own run number)
-            if (RfFc && FlowChain != 0 && !LinkCfg.AnySpec) { if (RfCheck) RfChainCheck(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at); else RfChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at); }   // RUN200 part fc (off: a constant false)
+            if (RfFc && FlowChain != 0 && !LinkCfg.AnySpec) { if (RfCheck) RfChainCheck(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at, rf); else RfChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at, rf); }   // RUN200 part fc (off: a constant false)
             else
             if (FlowChain != 0) FlowChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at /* W3-S1 */);   // lane Flow (X86_X64CHAIN): publish this entry, start the run's chain state
             if (RpOn) RpMark(RpP + 4 + 5 * RpKind);   // RUN200 probe
