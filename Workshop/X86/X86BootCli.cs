@@ -689,6 +689,7 @@ internal static class X86BootCli
         ulong h = 14695981039346656037UL; var f = v.Frame; for (int i = 0; i < px; i++) { h ^= (uint)f[i]; h *= 1099511628211UL; }
         long cyc = m.Cpu.Cycle, d = _flCycle < 0 ? 0 : cyc - _flCycle; _flCycle = cyc;
         if (BrokenNes.CogRig.CogPlant.Active) { double pm = BrokenNes.CogRig.CogPlant.PlantMs; _frameLog?.WriteLine($"{_flIdx} {_frameMs[^1]:F3} {d} {h:X16} {v.Width} {v.Height} {pm - _flPlant:F4}"); _flPlant = pm; }   // planted run: a 7th column, the ms the plant burned inside this frame (tools/cogrig/runners/x86.py sums it over the timed window as plant_ms)
+        else if (PacePct > 0) _frameLog?.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{_flIdx} {_frameMs[^1]:F3} {d} {h:X16} {v.Width} {v.Height} {_paceLate:F3} {_paceResync}"));   // QV200: 7th column late_ms, 8th resyncs so far
         else
         _frameLog?.WriteLine($"{_flIdx} {_frameMs[^1]:F3} {d} {h:X16} {v.Width} {v.Height}");
         if (_frameShots != null && (_frameShotList == null || _frameShotList.Contains(_flIdx))) X86Shots.SavePng(v, Path.Combine(_frameShots, $"f{_flIdx:D5}.png"));
@@ -809,10 +810,29 @@ internal static class X86BootCli
         if (!_censusSnap.ContainsKey(w[2])) Win(_censusSnap.ContainsKey(w[1]) ? w[1] : w[0], _frameMs.Count);   // (a shorter run: what there is)
     }
 
+    // ---- QV200 (x64 megasprint, reports/QV200.md): X86_PACE=PERCENT, tool only, default off. The frame loop is held to PERCENT of real
+    // time (100 = 70 guest frames a second) the way a player's window is: frame n may start at t0 + n * period; a frame that is ready after
+    // the end of its slot is late by that much (framelog column 7). More than 100 ms behind: the schedule starts again (column 8 counts).
+    private static readonly double PacePct = double.TryParse(Environment.GetEnvironmentVariable("X86_PACE"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double pp) && pp > 0 ? pp : 0;
+    private static double PacePeriodMs => 1000.0 * Vga.FrameTicks / Pit8254.Freq * 100.0 / PacePct;
+    private static long _paceT0, _paceDue; private static int _paceN, _paceResync; private static double _paceLate;
+    [System.Runtime.InteropServices.DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
+    private static void PaceWait()
+    {
+        double per = PacePeriodMs * Stopwatch.Frequency / 1000.0;
+        long now = Stopwatch.GetTimestamp();
+        if (_paceT0 == 0) { try { timeBeginPeriod(1); } catch { } _paceT0 = now; }
+        long due = _paceT0 + (long)(_paceN * per);
+        if (now - due > Stopwatch.Frequency / 10) { _paceT0 = now - (long)(_paceN * per); due = now; _paceResync++; }
+        while ((now = Stopwatch.GetTimestamp()) < due) { if (due - now > Stopwatch.Frequency / 400) System.Threading.Thread.Sleep(1); else System.Threading.Thread.SpinWait(40); }
+        _paceDue = due; _paceN++;
+    }
+
     private static bool Frame(PcMachine m)
     {
         if (NesEmulator.X86.PcProbe.On || NesEmulator.X86.PcProbe.On2D) ProbeMark(m, false);
         if (NesEmulator.X86.I386.Census && Array.IndexOf(CensusWin, _frameMs.Count) >= 0) _censusSnap[_frameMs.Count] = m.Cpu.CensusSnapshot();
+        if (PacePct > 0) PaceWait();   // QV200 (X86_PACE, tool only, default off)
         _frameSw.Restart();
         bool r = m.RunFrame();
         if (SessionWork) SessionFrame(m);
@@ -821,6 +841,7 @@ internal static class X86BootCli
         if (_partner != null && m != _partner) _partner.RunFrame();
         if (_capEvery > 0 && ++_capFrame % _capEvery == 0) CaptureTick(m);
         _frameMs.Add(_frameSw.Elapsed.TotalMilliseconds);
+        if (PacePct > 0) _paceLate = (Stopwatch.GetTimestamp() - _paceDue) * 1000.0 / Stopwatch.Frequency - PacePeriodMs;   // QV200: how long after its slot's end the frame was ready (negative = in time)
         if (SlowMs > 0) SlowFrame(m, _frameMs[^1]);
         if (_frameLog != null || _frameShots != null) FrameRecord(m);
         if (_cdWav != null && m.Ata != null)
