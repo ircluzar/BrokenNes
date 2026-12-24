@@ -54,7 +54,7 @@ internal static partial class X86ArmFuzzCli
     private static readonly string[] NetTemplateKeys =
     {
         "X86_ARMFUZZ_FLOW", "X86_ARMFUZZ_FLOWPCT", "X86_ARMFUZZ_FLOWONLY", "X86_ARMFUZZ_FLOWLIM", "X86_ARMFUZZ_FLOWFAR", "X86_ARMFUZZ_REACH", "X86_ARMFUZZ_REACHPCT", "X86_ARMFUZZ_REACHONLY",
-        "X86_ARMFUZZ_REVS3", "X86_ARMFUZZ_REVS3PCT", "X86_ARMFUZZ_REVS3ONLY", "X86_ARMFUZZ_FLAGS", "X86_ARMFUZZ_FLAGSPCT", "X86_ARMFUZZ_REVS1", "REVS1", "X86_ARMFUZZ_REVS2", "X86_REVGEN",
+        "X86_ARMFUZZ_REVS3", "X86_ARMFUZZ_REVS3PCT", "X86_ARMFUZZ_REVS3ONLY", "X86_ARMFUZZ_FLAGS", "X86_ARMFUZZ_FLAGSPCT", "X86_ARMFUZZ_REVS1", "REVS1", "X86_ARMFUZZ_REVS2", "X86_REVGEN", "X86_ARMFUZZ_T1", "X86_ARMFUZZ_T1PCT", "X86_ARMFUZZ_T1ONLY",
         "X86_ARMFUZZ_TAPSEED", "X86_ARMFUZZ_TAPAT", "X86_ARMFUZZ_TAPFINE", "X86_ARMFUZZ_TAPMEM", "X86_ARMFUZZ_TAPFINEAT",
     };
 
@@ -75,6 +75,7 @@ internal static partial class X86ArmFuzzCli
         new("flags", new[] { ("X86_ARMFUZZ_FLAGS", "1") }, 512, 4096, false, 48, "lane S2-flags templates"),
         new("revs2", new[] { ("X86_ARMFUZZ_REVS2", "1") }, 512, 4096, false, 48, "review of S2: stretches entered in the middle"),
         new("revs1", new[] { ("X86_ARMFUZZ_REVS1", "31") }, 512, 2048, false, 0, "review of S1: spin, long stretches, SMC, segments / paging, CLI / STI / HLT"),
+        new("t1", new[] { ("X86_ARMFUZZ_T1", "1") }, 512, 4096, false, 64, "T1-tests: POP ESP, segment reload in a stretch, PTE dirty / read-only, past the end of RAM, x87 ties and m32int"),
         new("mix", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_REACH", "1"), ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS2", "1"), ("X86_ARMFUZZ_REVS1", "29") }, 512, 4096, true, 96, "flow + reach + revs3 + revs2 + revs1 in one program"),
     };
 

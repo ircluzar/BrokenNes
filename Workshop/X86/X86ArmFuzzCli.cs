@@ -581,6 +581,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
     private static void Item(Gen g, Prog p, int f, int nf, uint[] fAt, bool[] fRet8, ref int loopVar)
     {
         // the directed templates (every one behind its own switch, default off: no random number is drawn and the stock generator is unchanged)
+        if (T1On && g.Rnd(100) < T1Pct && T1Item(g, p)) return;   // T1-tests: templates for the planted errors nothing else caught (X86_ARMFUZZ_T1)
         if (FlowOn && g.Rnd(100) < FlowPct && FlowItem(g, p, f, nf, fAt, fRet8)) return;   // L6 flow hook (X86_ARMFUZZ_FLOW)
         if (ReachOn && g.Rnd(100) < ReachPct && ReachItem(g, p)) return;   // S3 reach hook (X86_ARMFUZZ_REACH)
         if (RevOn && g.Rnd(100) < RevPct && RevItem(g, p)) return;   // review of S3 (X86_ARMFUZZ_REVS3)
