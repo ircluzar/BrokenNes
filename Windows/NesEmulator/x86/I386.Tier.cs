@@ -97,6 +97,8 @@ public sealed unsafe partial class I386
         if (TierStat && System.Threading.Interlocked.Exchange(ref _tierExitHook, 1) == 0) AppDomain.CurrentDomain.ProcessExit += (_, _) => TierReport();
     }
     private static int _tierExitHook;
+    /// <summary>The X86_TIERSTAT counters (index 1 = records run), for the directed tests (--x86tier, lane COLDI3).</summary>
+    public static long[] TierStats() => (long[])TierN.Clone();
     private static void TierReport()
     {
         for (int i = 0; i < TierNName.Length; i++) Console.Error.WriteLine($"tierstat: {TierN[i],14} {TierNName[i]}");
