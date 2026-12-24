@@ -82,7 +82,7 @@ internal static partial class X86ArmFuzzCli
     private sealed class NetLeg
     {
         public string Id = "", Gen = "", Arm = "", Kind = "fuzz"; public bool Fresh; public int Programs;
-        public int Equal, Different, Missing, Capped; public string Note = "", Fail = "", Skip = ""; public List<int> BadSeeds = new(); public double Secs; public string Ends = "";
+        public int Equal, Different, Missing, Capped, CapAlone; public List<int> CapSeeds = new(); public string Note = "", Fail = "", Skip = ""; public List<int> BadSeeds = new(); public double Secs; public string Ends = "";
         public bool Ok => Fail.Length == 0 && Skip.Length == 0;
     }
 
@@ -93,9 +93,11 @@ internal static partial class X86ArmFuzzCli
     {
         string level = args.Length > 1 ? args[1].ToLowerInvariant() : "";
         if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} (il {g.QuickIl,3}) full {g.Full,5} (il {g.Full / 8,4})  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test (S4-link, its review, B1-dos)\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
-        if (level is not ("quick" or "full")) { Console.WriteLine("--x86net quick|full|list [--sw \"K=V;K=V\"] [--arms il,x64,x64sw] [--only GEN,..] [--first S] [--scale F] [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill \"K=V\"] [--work DIR] [--out FILE]"); return 2; }
+        if (level is not ("quick" or "full")) { Console.WriteLine("--x86net quick|full|list [--sw \"K=V;K=V\"] [--arms il,x64,x64sw] [--only GEN,..] [--first S] [--scale F] [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill \"K=V\" [--killall]] [--work DIR] [--out FILE]"); return 2; }
         bool full = level == "full";
         var sw = NetParseEnv(Arg(args, "--sw"), "--sw"); var kill = NetParseEnv(Arg(args, "--kill"), "--kill"); bool killMode = kill.Length > 0;
+        // --killall (with --kill): do not stop at the first program that differs; run the whole level and COUNT the catching programs and legs (how solid a catch is)
+        bool killAll = killMode && args.Contains("--killall");
         var armSet = (Arg(args, "--arms") ?? (sw.Length > 0 ? "il,x64,x64sw" : "il,x64")).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var a in armSet) if (a is not ("il" or "x64" or "x64sw")) throw new ArgumentException("--arms: il, x64, x64sw");
         if (armSet.Contains("x64sw") && sw.Length == 0) throw new ArgumentException("--arms x64sw needs --sw");
@@ -214,7 +216,7 @@ internal static partial class X86ArmFuzzCli
                         var (rc, o, secs) = Self(la, (a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(kill), full ? 3600 : 600);
                         var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                         leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x86link")) ?? lines.LastOrDefault() ?? "";
-                        if (rc != 0) { leg.Fail = $"rc {rc}"; leg.Different = lines.Count(l => l.StartsWith("<") || l.Contains(" != ")); if (killMode) cts.Cancel(); }
+                        if (rc != 0) { leg.Fail = $"rc {rc}"; leg.Different = lines.Count(l => l.StartsWith("<") || l.Contains(" != ")); if (killMode && !killAll) cts.Cancel(); }
                     }));
                 }
         }
@@ -248,7 +250,7 @@ internal static partial class X86ArmFuzzCli
                         pcState[tag] = sha; leg.Note = "state " + sha;
                         if (rc != 0) leg.Fail = $"rc {rc}";
                         else if (sha != gold) leg.Fail = $"end state {sha}, recorded {gold}";
-                        if (leg.Fail.Length > 0) { leg.Different = 1; if (killMode) cts.Cancel(); } else leg.Equal = 1;
+                        if (leg.Fail.Length > 0) { leg.Different = 1; if (killMode && !killAll) cts.Cancel(); } else leg.Equal = 1;
                     }));
                 }
             }
@@ -270,20 +272,23 @@ internal static partial class X86ArmFuzzCli
         var ordered = tasks.OrderBy(t => t.order).ToList();
         try
         {
-            Parallel.ForEach(ordered, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, jobs), CancellationToken = cts.Token }, t => { if (cts.IsCancellationRequested) return; t.run(); if (killMode) CheckKill(); });
+            Parallel.ForEach(ordered, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, jobs), CancellationToken = cts.Token }, t => { if (cts.IsCancellationRequested) return; t.run(); if (killMode && !killAll) CheckKill(); });
         }
         catch (OperationCanceledException) { }
 
         if (refCache != null) Say($"x86net: interpreter reference: {cacheHits} shards read from --refcache {refCache} (written by this exe: {exeInfo.Name} {exeInfo.Length} bytes, {exeInfo.LastWriteTimeUtc:u})");
         // ---------------- compare and judge
-        long totalPrograms = 0, totalDiff = 0, totalMissing = 0, totalCapped = 0; int invalid = 0;
+        long totalPrograms = 0, totalDiff = 0, totalMissing = 0, totalCapped = 0, totalCapAlone = 0; int invalid = 0;
         foreach (var leg in legs.Where(l => l.Kind == "fuzz"))
         {
             var ra = runs[leg.Gen + "|" + leg.Arm]; var rb = runs[leg.Gen + "|interp"]; string arm = leg.Arm.StartsWith("il") ? "il" : "x64";
             for (int s = first; s < first + leg.Programs; s++)
             {
                 bool ha = ra.Lines.TryGetValue(s, out var la), hb = rb.Lines.TryGetValue(s, out var lb);
-                if (IsCap(la) || IsCap(lb)) { leg.Capped++; continue; }
+                if (IsCap(lb)) { leg.Capped++; continue; }   // (the interpreter itself hit the cap: nothing to compare with)
+                // (fix pass, review T1: the arm hit the time cap and the interpreter FINISHED the same program = the arm hangs or crawls where the
+                //  reference does not. That is a difference, in the verdict as in the planted-error mode; it is never "just capped".)
+                if (IsCap(la)) { leg.Capped++; if (hb) { leg.CapAlone++; leg.CapSeeds.Add(s); } continue; }
                 if (!ha || !hb) { leg.Missing++; continue; }
                 if (la == lb) leg.Equal++; else { leg.Different++; leg.BadSeeds.Add(s); }
             }
@@ -299,12 +304,13 @@ internal static partial class X86ArmFuzzCli
             if (!cts.IsCancellationRequested)
             {
                 if (leg.Different > 0) leg.Fail = $"{leg.Different} different (seeds {string.Join(",", leg.BadSeeds.Take(8))}{(leg.BadSeeds.Count > 8 ? ",..." : "")})";
+                else if (leg.CapAlone > 0) leg.Fail = $"{leg.CapAlone} programs hit the time cap on the arm ALONE, the interpreter finished them (seeds {string.Join(",", leg.CapSeeds.Take(8))}{(leg.CapSeeds.Count > 8 ? ",..." : "")})";
                 else if (leg.Missing > 0) leg.Fail = $"{leg.Missing} programs without a result";
                 else if (ra.Err.Length + rb.Err.Length > 0) leg.Fail = "a child failed: " + (ra.Err + rb.Err).Trim();
                 else if (invalidWhy != null && arm == "x64") { leg.Fail = "INVALID as an x64 run: " + invalidWhy; invalid++; }
                 else if (leg.Capped * 100 > leg.Programs) leg.Fail = $"{leg.Capped} of {leg.Programs} programs hit the time cap (over 1%)";
             }
-            totalPrograms += leg.Equal + leg.Different; totalDiff += leg.Different; totalMissing += leg.Missing; totalCapped += leg.Capped;
+            totalPrograms += leg.Equal + leg.Different; totalDiff += leg.Different; totalMissing += leg.Missing; totalCapped += leg.Capped; totalCapAlone += leg.CapAlone;
         }
         foreach (var leg in legs.Where(l => l.Kind != "fuzz")) { totalDiff += leg.Fail.Length > 0 ? 1 : 0; }
 
@@ -312,6 +318,18 @@ internal static partial class X86ArmFuzzCli
         {
             if (killHit == null) { var f = legs.FirstOrDefault(l => l.Kind != "fuzz" && l.Fail.Length > 0); if (f != null) killHit = $"{f.Id}: {f.Fail}"; }
             if (killHit == null) { var f = legs.FirstOrDefault(l => l.Kind == "fuzz" && (l.Different > 0)); if (f != null) killHit = $"{f.Id} seed {f.BadSeeds.FirstOrDefault()}"; }
+            if (killHit == null) { var f = legs.FirstOrDefault(l => l.Kind == "fuzz" && l.CapAlone > 0); if (f != null) killHit = $"{f.Id} seed {f.CapSeeds[0]} (the arm hit the time cap alone)"; }
+            if (killAll)
+            {   // the count: how many programs, on how many legs, show the planted error (a catch by ONE seed on ONE leg is a lucky catch)
+                var cf = legs.Where(l => l.Kind == "fuzz" && l.Different + l.CapAlone > 0).ToList(); var co = legs.Where(l => l.Kind != "fuzz" && l.Fail.Length > 0).ToList();
+                var ce = legs.Where(l => l.Kind == "fuzz" && l.Different + l.CapAlone == 0 && l.Fail.Length > 0).ToList();   // (a crashed child, a leg that is not an x64 run: a catch, but not a compare)
+                long progs = cf.Sum(l => (long)l.Different), caps = cf.Sum(l => (long)l.CapAlone); int nf = legs.Count(l => l.Kind == "fuzz");
+                string how = progs + caps + co.Count + ce.Count == 0 ? "SURVIVED" : progs > 0 ? "CAUGHT" : co.Count > 0 ? "CAUGHT-OTHER" : caps > 0 ? "CAUGHT-CAP" : "CAUGHT-CRASH";
+                Say($"x86net: KILLALL {killText}: {how} at level {level}: {progs} programs differ and {caps} hit the cap on the arm alone, on {cf.Count} of {nf} fuzz legs [{string.Join(" ", cf.OrderByDescending(l => l.Different + l.CapAlone).Select(l => $"{l.Id}:{l.Different + l.CapAlone}"))}]; other legs failing {co.Count} [{string.Join(" ", co.Select(l => l.Id))}]; fuzz legs failing without a compare {ce.Count} [{string.Join(" ", ce.Select(l => l.Id + ": " + (l.Fail.Length > 60 ? l.Fail[..60] : l.Fail)))}]; {totalPrograms} programs compared; {swAll.Elapsed.TotalSeconds:F0} s");
+                try { Directory.Delete(dir, true); } catch { }
+                if (Arg(args, "--out") is string kap) File.WriteAllText(kap, report.ToString());
+                return how == "SURVIVED" ? 1 : 0;
+            }
             foreach (var leg in legs.Where(l => l.Skip.Length > 0)) Say($"x86net:   SKIP {leg.Id,-22} {leg.Skip}");
             Say(killHit != null
                 ? $"x86net: KILL {killText}: CAUGHT at level {level} by {killHit}; {swAll.Elapsed.TotalSeconds:F0} s"
@@ -324,7 +342,7 @@ internal static partial class X86ArmFuzzCli
         foreach (var leg in legs)
         {
             string st = leg.Skip.Length > 0 ? "SKIP" : leg.Fail.Length > 0 ? "FAIL" : "pass";
-            if (leg.Kind == "fuzz") Say($"x86net:   {st} {leg.Id,-22} {leg.Equal,5} of {leg.Programs,5} equal, {leg.Different} different, {leg.Missing} missing, {leg.Capped} capped; {leg.Secs,5:F0} s; ends: {leg.Ends}; {leg.Note}{(leg.Fail.Length > 0 ? "  *** " + leg.Fail + " ***" : "")}");
+            if (leg.Kind == "fuzz") Say($"x86net:   {st} {leg.Id,-22} {leg.Equal,5} of {leg.Programs,5} equal, {leg.Different} different, {leg.Missing} missing, {leg.Capped} capped ({leg.CapAlone} arm alone); {leg.Secs,5:F0} s; ends: {leg.Ends}; {leg.Note}{(leg.Fail.Length > 0 ? "  *** " + leg.Fail + " ***" : "")}");
             else Say($"x86net:   {st} {leg.Id,-22} {leg.Secs,5:F0} s; {leg.Note}{(leg.Skip.Length > 0 ? "  (" + leg.Skip + ")" : "")}{(leg.Fail.Length > 0 ? "  *** " + leg.Fail + " ***" : "")}");
         }
         foreach (var leg in legs.Where(l => l.Kind == "fuzz" && l.Different > 0).Take(6))
@@ -335,7 +353,7 @@ internal static partial class X86ArmFuzzCli
         Say($"x86net:   the interpreter's own runs: {runs.Where(kv => kv.Key.EndsWith("|interp")).Sum(kv => kv.Value.Stats.Sum(l => { var tk = l.Split(' '); int i = Array.IndexOf(tk, "secs"); return i >= 0 ? double.Parse(tk[i + 1], System.Globalization.CultureInfo.InvariantCulture) : 0; })):F0} s in all (each generator once; every leg is compared with it)");
         int nFail = legs.Count(l => l.Fail.Length > 0), nSkip = legs.Count(l => l.Skip.Length > 0), nPass = legs.Count - nFail - nSkip;
         bool pass = nFail == 0;
-        Say($"x86net: VERDICT {(pass ? "PASS" : "FAIL")} level {level}{(sw.Length > 0 ? " sw [" + swText + "]" : "")}: legs {nPass} pass, {nFail} FAIL, {nSkip} skipped; {totalPrograms} programs compared, {totalDiff} different, {totalMissing} missing, {totalCapped} capped, {invalid} invalid x64 legs; {swAll.Elapsed.TotalSeconds:F0} s{(nFail > 0 ? "; failed: " + string.Join(", ", legs.Where(l => l.Fail.Length > 0).Take(12).Select(l => l.Id)) : "")}{(nSkip > 0 ? "; skipped: " + string.Join(", ", legs.Where(l => l.Skip.Length > 0).Select(l => l.Id).Take(6)) : "")}");
+        Say($"x86net: VERDICT {(pass ? "PASS" : "FAIL")} level {level}{(sw.Length > 0 ? " sw [" + swText + "]" : "")}: legs {nPass} pass, {nFail} FAIL, {nSkip} skipped; {totalPrograms} programs compared, {totalDiff} different, {totalMissing} missing, {totalCapped} capped ({totalCapAlone} on the arm alone = FAIL), {invalid} invalid x64 legs; {swAll.Elapsed.TotalSeconds:F0} s{(nFail > 0 ? "; failed: " + string.Join(", ", legs.Where(l => l.Fail.Length > 0).Take(12).Select(l => l.Id)) : "")}{(nSkip > 0 ? "; skipped: " + string.Join(", ", legs.Where(l => l.Skip.Length > 0).Select(l => l.Id).Take(6)) : "")}");
         try { Directory.Delete(dir, true); } catch { }
         if (Arg(args, "--out") is string op) File.WriteAllText(op, report.ToString());
         return pass ? 0 : 1;

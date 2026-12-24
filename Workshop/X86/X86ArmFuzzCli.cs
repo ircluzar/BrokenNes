@@ -33,7 +33,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
 {
     private const int MemSize = 0x400000;
     /// <summary>Bumped whenever the generator changes what a seed means (a report names it with its seeds).</summary>
-    private const int GenVersion = 3;
+    private const int GenVersion = 4;   // (4: T1 templates 8, 9, 10 exist behind X86_ARMFUZZ_T1; bins t6 / t7 still print 3)
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Low16 = 0x6400, XdLimit = 0x63FF, Sys = 0x7000, Cnt = 0x7100, Vars = 0x7200, Zero = 0x7300,
         Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000, Code = 0x100000, Data = 0x200000, Table = Data + 0xF000, Unmapped = 0x3FE000, Far = 0x300000;
 
@@ -838,6 +838,9 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
             if (int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPSEED"), out int tsd) && tsd == s)
                 rtap = new Tap { W = new StreamWriter(outPath + ".tap") { AutoFlush = true }, At = int.Parse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPAT") ?? "-1"), Fine = int.Parse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPFINE") ?? "-1"), MemOut = Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPMEM") is string tm ? outPath + tm : null };
             cap.Start(s);
+            // (T1 fix pass) X86_ARMFUZZ_CAPTEST=n: a planted error in the NET ITSELF, never in use: every arm but the interpreter reports seed n as capped,
+            // exactly as CapWatch does. "--x86net" must then FAIL that leg (the arm capped alone), and "--kill" must call it caught.
+            if (arm != "interp" && int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_CAPTEST"), out int capt) && capt == s) { w.WriteLine($"{s} cap"); w.WriteLine($"#capped {s} by X86_ARMFUZZ_CAPTEST"); w.Flush(); Environment.Exit(RcCapped); }
             var (h, pts, ins, end, applied) = RunCase(rig, p, passes, mut, rtap);
             rtap?.W?.Dispose();
             points += pts; instr += ins; if (mut != null && !applied) na++;

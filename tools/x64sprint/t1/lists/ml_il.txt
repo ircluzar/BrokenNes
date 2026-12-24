@@ -1,0 +1,35 @@
+# T1 fix pass: the planted errors of the base tree that are NOT X86_X64* switches (review T1: "not every existing mutant switch").
+# X86_TWINMUT (I386.Jit.cs 561: faults in the COMPILED code's device-memory access; 11 acts on any compiled arm through M8RamPg) and X86_M7LOMUT=1 (TLB tags).
+# Each on the il arm AND on the x64 arm: where an error does not act on an arm, the line must say SURVIVED (and the report says why).
+CONTROL|||il
+TWIN|X86_TWINMUT=1||il
+TWIN|X86_TWINMUT=2||il
+TWIN|X86_TWINMUT=3||il
+TWIN|X86_TWINMUT=4||il
+TWIN|X86_TWINMUT=5||il
+TWIN|X86_TWINMUT=6||il
+TWIN|X86_TWINMUT=7||il
+TWIN|X86_TWINMUT=8||il
+TWIN|X86_TWINMUT=9||il
+TWIN|X86_TWINMUT=10||il
+TWIN|X86_TWINMUT=11||il
+TWIN|X86_TWINMUT=12||il
+TWIN|X86_TWINMUT=13||il
+TLB|X86_M7LOMUT=1||il
+CONTROL|||x64
+TWIN|X86_TWINMUT=1||x64
+TWIN|X86_TWINMUT=2||x64
+TWIN|X86_TWINMUT=3||x64
+TWIN|X86_TWINMUT=4||x64
+TWIN|X86_TWINMUT=5||x64
+TWIN|X86_TWINMUT=6||x64
+TWIN|X86_TWINMUT=7||x64
+TWIN|X86_TWINMUT=8||x64
+TWIN|X86_TWINMUT=9||x64
+TWIN|X86_TWINMUT=10||x64
+TWIN|X86_TWINMUT=11||x64
+TWIN|X86_TWINMUT=12||x64
+TWIN|X86_TWINMUT=13||x64
+TLB|X86_M7LOMUT=1||x64
+# the net's own planted error (X86_ARMFUZZ_CAPTEST: the arm reports one program as capped, the interpreter finishes it): must be CAUGHT
+NET|X86_ARMFUZZ_CAPTEST=5||x64
