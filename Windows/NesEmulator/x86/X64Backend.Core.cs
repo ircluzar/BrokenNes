@@ -751,7 +751,7 @@ public sealed unsafe partial class I386
                 foreach (var cs in Cold)
                 {
                     A.Bind(cs.Label);
-                    if (cs.Kind == 0 && FormsSlowStub(cs.K, cs.Why)) continue;   // W3-B2 (X86_X64SLOWH: a helper exit instead of the interpreter step)
+                    if (cs.Kind == 0 && FormsSlowStub(cs.K, cs.Why, cs.Label)) continue;   // W3-B2 (X86_X64SLOWH: a helper exit instead of the interpreter step)
                     A.MovRI(4, X64Map.ExitArg0, r.Pas[cs.K] + D[cs.K]);
                     if (cs.Kind == 0) { A.MovRI(4, X64Map.ExitArg1, cs.K | (int)cs.Why << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); }
                     else { A.MovRI(4, X64Map.ExitArg1, cs.NextRel); A.MovRI(4, X64Map.ExitCode, XC_LEAVE); }

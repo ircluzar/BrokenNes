@@ -14,7 +14,8 @@
 // miss or a split); 4 a ring-3 excursion with STI / PAUSE in a loop (IOPL 3) that ends with STI at IOPL 0 (#GP) or a fault;
 // 5 (FORMS=2) PUSHFD, PUSH imm32, POPFD with any IOPL / IF / AC / ID / VM / RF image (never TF, DF, NT), the result read back with
 // PUSHFD / POP r and a SETcc, then the saved flags popped again (in ring 0, and in ring 3 with IOPL 0 or 3 inside template 4);
-// 6 (FORMS=3, which also has 5) a flag producer, 0-2 instructions that keep the flags, 1-2 consumers (Jcc, SETcc, CMOVcc, ADC, SBB).
+// 6 (FORMS=3, which also has 5) a flag producer, 0-2 instructions that keep the flags (also a MOV on the device window), 1-2 consumers
+// (Jcc, SETcc, CMOVcc, ADC, SBB); 7 (FORMS=3) a loop of a logic producer, a device-window MOV and a consumer.
 
 namespace BrokenNes.Workshop.X86;
 
@@ -34,7 +35,7 @@ internal static partial class X86ArmFuzzCli
     private static readonly bool FormsEc = Environment.GetEnvironmentVariable("X86_ARMFUZZ_FORMS") == "3";
     /// <summary>Template 6: a flag producer, up to two instructions that leave the flags alone, then one or two consumers (the batch
     /// lengths are random, so a batch also ends between them and the next run starts at the consumer: X86_X64ECOPY's entry).</summary>
-    private static void FormsEcItem(Gen g)
+    private static void FormsEcItem(Gen g, Prog p)
     {
         int a = g.DReg(), b = g.AnyReg();
         switch (g.Rnd(7))
@@ -49,8 +50,10 @@ internal static partial class X86ArmFuzzCli
         }
         int n = g.Rnd(3);
         for (int i = 0; i < n; i++)
-            switch (g.Rnd(3))
+            switch (g.RegOnly ? g.Rnd(3) : g.Rnd(5))
             {
+                case 3: g.Ins(2, FormsMem(g, p), g.AnyReg(), 0, 0x89); break;   // mov [m], r32 (the device window: the slow memory path)
+                case 4: g.Ins(2, FormsMem(g, p), g.DReg(), 0, 0x8B); break;     // mov r32, [m]
                 case 0: g.Db(0x89, 0xC0 | g.AnyReg() << 3 | g.DReg()); break;   // mov r, r
                 case 1: { int r = g.DReg(); g.Db(0x8D, 0x40 | r << 3 | r, g.Rnd(256)); break; }   // lea r, [r + disp8]
                 default: g.Db(0x90); break;
@@ -87,7 +90,7 @@ internal static partial class X86ArmFuzzCli
     {
         int k = g.Rnd(4);
         if (FormsPopf && g.One(4)) k = 5;
-        if (FormsEc && g.One(2)) k = 6;
+        if (FormsEc && g.One(2)) k = g.One(3) && !g.RegOnly ? 7 : 6;
         if (g.One(60)) k = 4;                                                   // (ends the program: seldom)
         if (FormsOnly >= 0) k = FormsOnly;
         switch (k)
@@ -129,7 +132,24 @@ internal static partial class X86ArmFuzzCli
                 return true;
             }
             case 5: FormsPopfItem(g); return true;
-            case 6: FormsEcItem(g); return true;
+            case 6: FormsEcItem(g, p); return true;
+            case 7:
+            {   // a loop: a logic producer, a MOV on the device window (slow memory), a consumer. A batch that ends before the MOV with
+                // an interrupt raised (the handler's INC rewrites the record's fields, IRETD restores the flags) starts the next run
+                // at the MOV's entry copy: its slow path must not go on in the hot consumer.
+                if (g.RegOnly) return false;
+                int a = g.DReg(); if (a == 1) a = g.DReg(); if (a == 1) return false;   // (not ECX: the loop's counter)
+                int t = (g.Avoid >> 2 & 1) == 0 ? 2 : a;                         // EDX when the generator does not need it
+                g.Db(0x51, 0xB9).D32((uint)(16 + g.Rnd(48)));                    // push ecx; mov ecx, n
+                uint top = g.Here;
+                if (g.One(2)) g.Db(0x31, 0xC0 | a << 3 | a); else g.Db(0x85, 0xC0 | a << 3 | a);   // xor a, a / test a, a
+                var m = FormsMem(g, p);
+                if (g.One(2)) g.Ins(2, m, g.AnyReg(), 0, 0x89); else g.Ins(2, m, a, 0, 0x8B);   // mov [m], r32 / mov r32, [m]
+                if (g.One(2)) g.Db(0x0F, 0x90 | g.Rnd(16), 0xC0 | t); else g.Db(0x70 | g.Rnd(16), 0x01, 0x40 | t);   // setcc t8 / jcc +1; inc t
+                g.Db(0x49, 0x75, (int)(top - (g.Here + 3)) & 0xff);              // dec ecx; jnz top
+                g.Db(0x59);                                                      // pop ecx
+                return true;
+            }
             case 3:
             {
                 if (g.RegOnly) return false;

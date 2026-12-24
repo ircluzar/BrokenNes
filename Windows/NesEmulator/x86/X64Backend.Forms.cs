@@ -55,7 +55,8 @@
 //                   the pending-interrupt test, 11 POPF at CPL > 0 takes the popped IOPL, 12 POPF with IOPL < CPL takes the
 //                   popped IF, 13 POPF leaves the lazy-flag mask, 14 POPF without the VM test, 15 POPF keeps the old VM bit out
 //                   (takes the popped one), 16 the entry copy is compiled as if a logic operation had made the record,
-//                   17 the entry copy of a decoder-only form with a memory operand counts the memory cost twice.
+//                   17 the entry copy of a decoder-only form with a memory operand counts the memory cost twice,
+//                   18 a slow-memory restart of an entry copy takes the helper stub (and goes on in the hot code).
 //
 // X86_X64COUNT=1 prints the lane's line: compile-time sites and run-time helper calls ("x86 x64 forms (B2):").
 
@@ -295,6 +296,7 @@ public sealed unsafe partial class I386
             /// that one has the same problem, else its hot code, which by the core's marking uses nothing from before it).
             /// False: nothing emitted (the core adds the interpreter-step stub as before).
             /// </summary>
+            private HashSet<int>? _formsCopyCold;
             internal bool FormsEntryCopy(int k, int[] entryStub)
             {
                 if (!FormsEcopyOn || Cpu == null) return false;
@@ -308,11 +310,16 @@ public sealed unsafe partial class I386
                 // emitted again from the value that ends at the hot one. Anything else: the interpreter step stays.
                 int hot = Cost[k];
                 bool ok = false;
+                // The copy gets restart stubs of its own (not the hot code's, which the walk cached): a stub of the hot code may go
+                // on in the hot code of instruction k + 1 (X86_X64SLOWH's helper stub does), and that is not allowed after a copy.
+                foreach (var key in _restart.Keys.Where(q => q.Item1 == k).ToArray()) _restart.Remove(key);
+                int coldAt = Cold.Count;
                 for (int pass = 0; pass < 2; pass++)
                 {
                     Known = FormsMut == 16 ? Kn.Logic : Kn.None; if (FormsMut == 16) KnownBits = 32;
                     Ended = false; Fell = false; _interpWhy = X64Why.None; MemWhy = X64Why.MemShape; _usedKnown = false; _stubExit = false;
                     var mk = A.Mark(); int coldMk = Cold.Count;
+                    coldAt = coldMk;
                     ok = Be._emit[kind]!(this) && !_stubExit;
                     if (ok && !Ended) Edge(Pe, true);
                     int moved = Cost[k] - hot;
@@ -323,8 +330,10 @@ public sealed unsafe partial class I386
                     Cost[k] = hot - moved;
                 }
                 Cost[k] = hot;
+                foreach (var key in _restart.Keys.Where(q => q.Item1 == k).ToArray()) _restart.Remove(key);
                 if (ok)
                 {
+                    if (FormsMut != 18) for (int i = coldAt; i < Cold.Count; i++) if (Cold[i].Kind == 0) (_formsCopyCold ??= new()).Add(Cold[i].Label);
                     if (Fell) A.Jmp(EntryStub[k + 1] ? entryStub[k + 1] : B[k + 1]);
                     Interlocked.Increment(ref FormsSites[8]);
                 }
@@ -343,8 +352,9 @@ public sealed unsafe partial class I386
             /// instruction of the region, or out). The guards come before the instruction's first write (contract 2), so the state is
             /// the one at its start, which is what a whole-instruction helper needs. False: nothing emitted.
             /// </summary>
-            internal bool FormsSlowStub(int k, X64Why why)
+            internal bool FormsSlowStub(int k, X64Why why, int label)
             {
+                if (_formsCopyCold != null && _formsCopyCold.Contains(label)) return false;   // (a restart of an entry copy: the step, then lane S3's resume through the entry table)
                 if (!FormsSlowOn || why != X64Why.MemSlow || Cpu == null || Cpu._old || Cpu._sx) return false;
                 var e = R.Ins[k];
                 int id, site;
