@@ -317,6 +317,7 @@ public sealed unsafe partial class I386
             Func<string> core = FormSummary;
             X64Rt.Extra = () => core() + Environment.NewLine + StrSummary() + Environment.NewLine + FpuSummary() + ReachSummary() + (CountOn ? Environment.NewLine + $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "") + Environment.NewLine + HardSummary() + Environment.NewLine + S1Summary() + T0Summary();   // W3-S1 (+ S1Summary)   // W3-S6 (+ HardSummary)   // W3-S3 (ReachSummary: "" without X86_X64COUNT)
             if (rt != null && HardFull == 2) rt.Arena.Fit = true;   // W3-S6
+            if (SegPartTestN != 0) SegPartSelfTest();   // P200 (X86_X64SEGPARTTEST: the directed test of X86_X64SEGPART, then the process exits)
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file
