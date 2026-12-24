@@ -323,6 +323,7 @@ public sealed unsafe partial class I386
             X64Rt.AddSummary("w3join", () => CountOn ? $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "");
             X64Rt.AddSummary("hard", HardSummary); X64Rt.AddSummary("s1", S1Summary);   // W3-S6, W3-S1
             if (rt != null && HardFull == 2) rt.Arena.Fit = true;   // W3-S6
+            if (SegPartTestN != 0) SegPartSelfTest();   // P200 (X86_X64SEGPARTTEST: the directed test of X86_X64SEGPART, then the process exits)
         }
 
         // the emitter lanes' hooks: each registers its Kinds with Register(kind, handler) in its own file
