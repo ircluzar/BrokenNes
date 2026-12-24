@@ -322,6 +322,7 @@ public sealed unsafe partial class I386
             X64Rt.AddSummary("reach", () => ReachSummary().TrimStart('\r', '\n'));   // W3-S3 ("" without X86_X64COUNT)
             X64Rt.AddSummary("w3join", () => CountOn ? $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "");
             X64Rt.AddSummary("hard", HardSummary); X64Rt.AddSummary("s1", S1Summary);   // W3-S6, W3-S1
+            X64Rt.AddSummary("t0", () => T0Summary().TrimStart('\r', '\n'));   // P200 T0 probe ("" without X86_X64T0PROBE; came in with join W5's merge of x64-COLDI3)
             if (rt != null && HardFull == 2) rt.Arena.Fit = true;   // W3-S6
             if (SegPartTestN != 0) SegPartSelfTest();   // P200 (X86_X64SEGPARTTEST: the directed test of X86_X64SEGPART, then the process exits)
         }
@@ -886,19 +887,94 @@ public sealed unsafe partial class I386
         /// <summary>(X86_X64W3MUT only) the sync after S4's resume after a step is left out: <paramref name="fall0"/> = LinkN[LnStepFall] before LinkAfterStep (it moves when the resume was in the same block).</summary>
         private static bool W3MutSkip(long fall0) => W3Mut == 1 || W3Mut == 5 && LinkN[LnStepFall] == fall0 || W3Mut == 6 && LinkN[LnStepFall] != fall0;
 
+        // ---- P200 test T0 (X86_X64T0PROBE=1, diagnostics, default off = a constant false: no load, no branch): the time between
+        // two marks goes to ONE bucket, so the buckets add up to the whole wall time between the first and the last mark. One mark =
+        // one RDTSC (a 9-byte routine in the arena, called without a GC transition; Stopwatch when it cannot be installed, said loudly).
+        // Buckets: what Run does for each cause of a native enter, apart from the native code, the interpreter step and the helper body.
+        internal static readonly bool T0Probe = T0Say();
+        private static bool T0Say() { if (Environment.GetEnvironmentVariable("X86_X64T0PROBE") != "1") return false; Console.Error.WriteLine("x86 x64 backend: X86_X64T0PROBE=1: time marks in the dispatcher (P200 test T0, diagnostics: this run is SLOWER, its hashes are unchanged)"); return true; }
+        internal const int T0GapSame = 0, T0GapStep = 1, T0GapLong = 2, T0Pro = 3, T0ProNo = 4, T0Native = 5, T0LeaveRet = 6, T0Relink = 7, T0StepPre = 8, T0StepBody = 9, T0StepGo = 10, T0StepRet = 11,
+            T0HelpPre = 12, T0HelpGo = 13, T0HelpRet = 14, T0Other = 15, T0Cal = 16, T0Help0 = 32, T0Size = T0Help0 + 256;
+        internal static readonly string[] T0Names = { "gap: Run return to the next Run call, no guest instruction between (Exec1 + JitTry)", "gap: with interpreter work between (not dispatcher)", "gap: longer than 20 us (machine loop, devices; not dispatcher)",
+            "Run prologue up to the first enter", "Run prologue that declined", "native code (enter stub + code + exit stub)", "leave: exit to Run's return", "leave re-dispatched: exit to the next enter (LinkLeave)", "step: exit to the interpreter call",
+            "step: the interpreter (JInterp)", "step: after it to the next enter (LinkAfterStep / ReachResume)", "step: after it to Run's return", "helper: exit to the helper call", "helper: after it to the next enter", "helper: after it to Run's return", "other returns (budget tail, legacy)" };
+        internal static readonly long[] T0T = new long[T0Size], T0C = new long[T0Size];
+        internal static long T0Last, T0Tsc0, T0Sw0; internal static int T0Cur; internal static long T0RunCyc = long.MinValue;
+        internal static delegate* unmanaged[SuppressGCTransition]<long> T0Rd; private static X64Runtime? T0Rt;
+        /// <summary>MemSegSync's recompute (lane Mem's hunk): ticks and count, by the bucket the dispatcher was in (T0Cur).</summary>
+        internal static readonly long[] T0SegT = new long[T0Size], T0SegC = new long[T0Size];
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal static long T0Now() => T0Rd != null ? T0Rd() : System.Diagnostics.Stopwatch.GetTimestamp();
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal static void T0Mark(int b) { long now = T0Now(); T0T[b] += now - T0Last; T0C[b]++; T0Last = now; }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void T0Start()
+        {
+            var a = new X64Asm(); a.Byte(0x0F); a.Byte(0x31); a.Byte(0x48); a.Byte(0xC1); a.Byte(0xE2); a.Byte(0x20); a.Byte(0x48); a.Byte(0x09); a.Byte(0xD0); a.Ret();   // rdtsc; shl rdx, 32; or rax, rdx; ret
+            T0Rt = _rt; nint at = _rt!.Install(a, out string? err);
+            if (at != 0) T0Rd = (delegate* unmanaged[SuppressGCTransition]<long>)at; else Console.Error.WriteLine($"x86 x64 backend: X86_X64T0PROBE: the RDTSC routine could not be installed ({err}): marks use Stopwatch (dearer)");
+            T0Sw0 = System.Diagnostics.Stopwatch.GetTimestamp(); T0Tsc0 = T0Last = T0Now();
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void T0Enter(I386 cpu)
+        {
+            if (T0Last == 0) { T0Start(); T0RunCyc = long.MinValue; return; }
+            long now = T0Now(), d = now - T0Last; T0Last = now;
+            int b = d > T0LongTicks ? T0GapLong : cpu.Cycle == T0RunCyc ? T0GapSame : T0GapStep;
+            T0T[b] += d; T0C[b]++;
+        }
+        internal const long T0LongTicks = 60000;   // (about 18 us of RDTSC ticks at 3.4 GHz)
+        [MethodImpl(MethodImplOptions.NoInlining)] private static void T0Ret(I386? cpu, int b) { T0Mark(b); T0RunCyc = cpu != null ? cpu.Cycle : long.MinValue; }
+        internal static string T0Summary()
+        {
+            if (!T0Probe || T0Last == 0 || T0Rt == null) return ""; var _rt = T0Rt;
+            long sw1 = System.Diagnostics.Stopwatch.GetTimestamp(), tsc1 = T0Now();
+            double ns = (sw1 - T0Sw0) * 1e9 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, tsc1 - T0Tsc0);   // ns per tick of the marks
+            // what one mark adds to the interval it closes (a tight loop: the least it can be), and an empty native round trip (enter stub + exit stub)
+            const int QN = 4_000_000; long keepLast = T0Last;
+            long q0 = T0Now(); T0Last = q0; for (int i = 0; i < QN; i++) T0Mark(T0Cal); long q1 = T0Now();
+            double markNs = (q1 - q0) * ns / QN; T0Last = keepLast;
+            double stubNs = 0;
+            var e = new X64Asm(); e.MovRI(4, X64Map.ExitCode, 1); e.JmpTo(_rt.ExitStub); nint blk = _rt.Install(e, out _);
+            if (blk != 0)
+            {
+                byte* st = (byte*)NativeMemory.AllocZeroed((nuint)HotState.Size); X64ExitRec rec = default;
+                for (int i = 0; i < 100000; i++) _rt.EnterFast(st, blk, &rec);
+                long r0 = T0Now(); for (int i = 0; i < QN; i++) _rt.EnterFast(st, blk, &rec); long r1 = T0Now();
+                stubNs = (r1 - r0) * ns / QN; NativeMemory.Free(st); _rt.Free(blk, e.Length);
+            }
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine(); sb.Append($"x86 x64 t0probe: clock {(T0Rd != null ? "rdtsc" : "Stopwatch")}, {ns:F4} ns per tick; one mark adds {markNs:F1} ns to its interval (tight loop); an empty native round trip (enter stub + exit stub) {stubNs:F1} ns; wall between first and last mark {(tsc1 - T0Tsc0) * ns / 1e6:F1} ms");
+            long tot = 0; for (int i = 0; i < T0Size; i++) if (i != T0Cal) tot += T0T[i];
+            sb.AppendLine(); sb.Append("x86 x64 t0probe buckets: name | count | raw ms | raw ns each | ns each less one mark | segsync recomputes inside: count, ms");
+            void Line(int i, string name)
+            {
+                if (T0C[i] == 0) return;
+                double ms = T0T[i] * ns / 1e6, each = T0T[i] * ns / T0C[i];
+                sb.AppendLine(); sb.Append($"x86 x64 t0probe  {name} | {T0C[i]} | {ms:F1} | {each:F1} | {each - markNs:F1} | {T0SegC[i]}, {T0SegT[i] * ns / 1e6:F1}");
+            }
+            for (int i = 0; i < T0Cal; i++) Line(i, T0Names[i]);
+            long hT = 0, hC = 0; for (int i = T0Help0; i < T0Size; i++) { hT += T0T[i]; hC += T0C[i]; }
+            sb.AppendLine(); sb.Append($"x86 x64 t0probe  helper bodies, all | {hC} | {hT * ns / 1e6:F1} | {(hC > 0 ? hT * ns / hC : 0):F1} | {(hC > 0 ? hT * ns / hC - markNs : 0):F1} | -");
+            for (int i = T0Help0; i < T0Size; i++) Line(i, $"helper body h{i - T0Help0}");
+            long sT = 0, sC = 0; for (int i = 0; i < T0Size; i++) { sT += T0SegT[i]; sC += T0SegC[i]; }
+            sb.AppendLine(); sb.Append($"x86 x64 t0probe segsync: recomputes {sC}, {sT * ns / 1e6:F1} ms, {(sC > 0 ? sT * ns / sC : 0):F1} ns each raw (its own pair of marks is inside the enclosing bucket: about {markNs:F1} ns more there per recompute); sum of all buckets {tot * ns / 1e6:F1} ms");
+            return sb.ToString();
+        }
+
         /// <summary>
         /// The dispatcher: the entry prologue (what the IL block's prologue checks: the specialised segments still hold), the X-record,
         /// the native code, and what its exit asks for. Returns what a JitFn returns, with Ip / NextIp / Cycle / _steps as Exec1 expects.
         /// </summary>
         public int Run(I386 cpu, in JitBlockCode code, int entry)
         {
+            if (T0Probe && cpu != null) T0Enter(cpu);   // P200 T0
             if (HardFlushDue && cpu != null) HardFlush(cpu, entry);   // W3-S6 (X86_X64FULL=flush; off: a constant false; never on a compiler thread's entry -1)
             var blocks = _blocks; int slot = (int)code.Handle;
             BlockInfo? bi = (uint)slot < (uint)blocks.Length ? blocks[slot] : null;
             if (bi == null || bi.Native != code.Native || (uint)entry >= (uint)bi.Entry.Length)   // (Native: the slot was given to another block since)
             {
-                if (HardFull != 0 && HardDeclineRun(in code, entry)) return JIT_DECLINE;   // W3-S6 (a region that did not fit: interpreted, counted)
+                if (HardFull != 0 && HardDeclineRun(in code, entry)) { if (T0Probe && cpu != null) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }   // W3-S6 (a region that did not fit: interpreted, counted)
                 if (entry != -1) { RunsBadEntry++; X64Rt.Count("run-bad-entry"); }   // (-1 = "compile only" for the IL backend: nothing to do here)
+                if (T0Probe && cpu != null) T0Ret(cpu, T0ProNo);
                 return JIT_DECLINE;
             }
             if (cpu == null) return RunBare(bi, entry);
@@ -906,17 +982,17 @@ public sealed unsafe partial class I386
             if (sp != null)
             {   // segment specialisation, as the IL prologue (per specialised segment: usable, same base / span / lo; and the stack mask)
                 for (int s = 0; s < 6; s++)
-                    if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; return JIT_DECLINE; }
-                if (cpu._spm != sp.Spm) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; return JIT_DECLINE; }
+                    if ((sp.Mask >> s & 1) != 0 && !cpu.JSSameLive(s, sp.Base[s], sp.Span[s], sp.Lo[s])) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; if (T0Probe) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }
+                if (cpu._spm != sp.Spm) { RunSpecFails++; cpu.JSpecFail(entry); cpu._declWhy = 40; if (T0Probe) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }
             }
-            if (HardC16 && bi.C16 && !HardC16Entry(cpu, bi, entry)) return JIT_DECLINE;   // W3-S6 (16-bit block: all its Ips inside 64 KB in this run; HardC16 off = a constant false: no load, no branch)
+            if (HardC16 && bi.C16 && !HardC16Entry(cpu, bi, entry)) { if (T0Probe) T0Ret(cpu, T0ProNo); return JIT_DECLINE; }   // W3-S6 (16-bit block: all its Ips inside 64 KB in this run; HardC16 off = a constant false: no load, no branch)
             byte* h = (byte*)cpu._hAddr;
             if (*(nint*)(h + XTlbX) == 0) FirstEntry(cpu, h);
             uint ipd = cpu.Ip - bi.IpRel[entry];
             long cyc0 = cpu.Cycle; int st0 = cpu._steps;
             *(uint*)(h + XIpD) = ipd; *(long*)(h + XCycle) = cyc0; *(int*)(h + XSteps) = st0;
             if (RunsOn && bi.S1Rem != null)   // W3-S1: the head's work for this entry (K = Cycle + steps in the XCycle slot), or the budget tail
-            { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) { if (bi.S1Twin == null) return S1Tail(cpu, bi, entry, cpu.Ip, cyc0, st0, true); S1TwinRuns++; bi = bi.S1Twin; } else { *(long*)(h + XCycle) = cyc0 + st0 - bi.S1Pre![entry]; *(int*)(h + XSteps) = st0 - rem; } }
+            { int rem = bi.S1Rem[entry]; if (S1Mut == 6 ? st0 < rem : st0 <= rem) { if (bi.S1Twin == null) { if (T0Probe) T0Ret(cpu, T0Other); return S1Tail(cpu, bi, entry, cpu.Ip, cyc0, st0, true); } S1TwinRuns++; bi = bi.S1Twin; } else { *(long*)(h + XCycle) = cyc0 + st0 - bi.S1Pre![entry]; *(int*)(h + XSteps) = st0 - rem; } }
             *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
             if (LiveSegOn || ReachRec) ReachSync(cpu, h);   // W3-S3 (lane L5's core_liveseg.patch: the live-segment record, X86_X64LIVESEG; + this lane's fields)
             nint at = bi.Native + bi.Entry[entry];
@@ -924,30 +1000,36 @@ public sealed unsafe partial class I386
             X64ExitRec rec = default;
             RunEntries++; if (LinkCfg.Exit) cpu._linkRun++;   // W3-S4-link (X86_X64LINK=exit: the CPU's own run number)
             if (FlowChain != 0) FlowChainEnter(cpu, bi, entry, h, bi.S1Head != null ? bi.Native + bi.S1Head[entry] : at /* W3-S1 */);   // lane Flow (X86_X64CHAIN): publish this entry, start the run's chain state
+            if (T0Probe) T0Cur = T0Pro;
             for (;;)
             {
+                if (T0Probe) T0Mark(T0Cur);
                 int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
+                if (T0Probe) T0Mark(T0Native);
                 if (FlowChain != 0) bi = LinkCfg.Exit ? LinkExit(cpu, h, bi, ref ipd) : FlowChainExit(cpu, h, bi, ref ipd);   // W3-S4-link (X86_X64LINK=exit);   // lane Flow: the block this exit came from (a chain may have changed it)
                 if (RunsOn && (bi.S1Rem != null || S1Mut == 9)) *(long*)(h + XCycle) -= *(int*)(h + XSteps);   // W3-S1: K -> Cycle (a twin keeps the plain clock)
                 switch (rc)
                 {
                     case XC_LEAVE:
                         RunLeaves++;
-                        if (LinkCfg.Run && LinkLeave(cpu, h, ref bi, ref ipd, ipd + (uint)rec.Arg1, ref at)) { if (W3LeaveSync && (LiveSegOn || ReachRec)) ReachSync(cpu, h); continue; }   // W3 join: S3's record sync (X86_X64W3LEAVESYNC=0 takes it out; not proven safe)   // W3-S4-link: X86_X64LINK=run
+                        if (LinkCfg.Run && LinkLeave(cpu, h, ref bi, ref ipd, ipd + (uint)rec.Arg1, ref at)) { if (T0Probe) T0Cur = T0Relink; if (W3LeaveSync && (LiveSegOn || ReachRec)) ReachSync(cpu, h); continue; }   // W3 join: S3's record sync (X86_X64W3LEAVESYNC=0 takes it out; not proven safe)   // W3-S4-link: X86_X64LINK=run
                         cpu.Ip = ipd + (uint)rec.Arg0; cpu.NextIp = ipd + (uint)rec.Arg1; cpu.Cycle = *(long*)(h + XCycle); cpu._steps = *(int*)(h + XSteps) + 1;
+                        if (T0Probe) T0Ret(cpu, T0LeaveRet);
                         return OK;
                     case XC_LEAVE_IP:
                         RunLeaves++;
-                        if (LinkCfg.Run && LinkLeave(cpu, h, ref bi, ref ipd, (uint)rec.Arg1, ref at)) { if (W3LeaveSync && (LiveSegOn || ReachRec)) ReachSync(cpu, h); continue; }   // W3 join: S3's record sync (X86_X64W3LEAVESYNC=0 takes it out; not proven safe)   // W3-S4-link: X86_X64LINK=run
+                        if (LinkCfg.Run && LinkLeave(cpu, h, ref bi, ref ipd, (uint)rec.Arg1, ref at)) { if (T0Probe) T0Cur = T0Relink; if (W3LeaveSync && (LiveSegOn || ReachRec)) ReachSync(cpu, h); continue; }   // W3 join: S3's record sync (X86_X64W3LEAVESYNC=0 takes it out; not proven safe)   // W3-S4-link: X86_X64LINK=run
                         cpu.Ip = ipd + (uint)rec.Arg0; cpu.NextIp = (uint)rec.Arg1; cpu.Cycle = *(long*)(h + XCycle); cpu._steps = *(int*)(h + XSteps) + 1;
+                        if (T0Probe) T0Ret(cpu, T0LeaveRet);
                         return OK;
                     case XC_STEP:
                     {
                         int k = (int)(rec.Arg1 & 0xffff), w = (int)(rec.Arg1 >> 16) & 0xff;
                         if (w == (int)X64Why.Budget)   // W3-S1: the budget ends inside the run that starts at k: the twin from k on, or the interpreter
                         {
-                            if (bi.S1Twin == null) return S1Tail(cpu, bi, k, ipd + (uint)rec.Arg0, *(long*)(h + XCycle), *(int*)(h + XSteps), false);
+                            if (bi.S1Twin == null) { if (T0Probe) T0Ret(cpu, T0Other); return S1Tail(cpu, bi, k, ipd + (uint)rec.Arg0, *(long*)(h + XCycle), *(int*)(h + XSteps), false); }
                             S1TwinHeads++; bi = bi.S1Twin; at = bi.Native + bi.Entry[k];
+                            if (T0Probe) T0Cur = T0Other;
                             continue;
                         }
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
@@ -955,13 +1037,16 @@ public sealed unsafe partial class I386
                         long cyc = *(long*)(h + XCycle); int st = *(int*)(h + XSteps);
                         if (cyc == cyc0 && st == st0) RunStepsAtEntry++;
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
+                        if (T0Probe) T0Mark(T0StepPre);
                         int r = HardDevMut != 0 ? HardDevStep(cpu, ipd + (uint)rec.Arg0, cyc, st) /* W3-S6 */ : cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
+                        if (T0Probe) { T0Mark(T0StepBody); T0Cur = T0StepGo; }
                         // W3 join (S3 x S4): both lanes go on natively after an interpreter step. S4's first (it also finds another block), then S3's. When S4 says no, the
                         // X-record, bi, ipd and at are as before; on two of its "no" exits it has already set cpu._c16 = false and cpu._spm = cpu.SpMask (what Step1 does at its
                         // start): harmless, S3's ReachResume (JStill) and the interpreter's Step1 set both again before they are read (review REV-W3, section 1).
                         long w3f = W3Mut != 0 ? LinkN[LnStepFall] : 0;   // (test only: X86_X64W3MUT 5 / 6)
                         if (LinkCfg.Step && r == OK && LinkAfterStep(cpu, h, ref bi, k, ref ipd, ref at)) { if ((LiveSegOn || ReachRec) && !(W3Mut != 0 && W3MutSkip(w3f))) ReachSync(cpu, h); W3N[0]++; continue; }   // W3-S4-link: X86_X64LINK=step; W3 join: + S3's record sync on S4's resume path
                         if (r == OK && ReachResumeOn && ReachResume(cpu, bi, k, h, ipd, ref at)) { W3N[1]++; continue; }   // W3-S3 (X86_X64RESUME: on at instruction k + 1)
+                        if (T0Probe) T0Ret(cpu, T0StepRet);
                         return r == OK ? OK : r == FAIL ? FAIL : JIT_END;
                     }
                     case XC_HELPER:
@@ -970,13 +1055,16 @@ public sealed unsafe partial class I386
                         RunHelpers++;
                         if (CountOn) ReachHelp(cpu, bi, k, id);   // W3-S3
                         long cyc = *(long*)(h + XCycle) + bi.Cost[k]; int st = *(int*)(h + XSteps);
+                        if (T0Probe) T0Mark(T0HelpPre);
                         int r = HardDevMut != 0 ? HardDevHelper(_helpers[id], cpu, bi, k, ref cyc) /* W3-S6 */ : ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc);
-                        if (r == HFail) { RunHelperFails++; cpu.Ip = ipd + bi.IpRel[k]; cpu.Cycle = cyc; cpu._steps = st; return FAIL; }   // (JExitFail)
+                        if (T0Probe) { T0Mark(T0Help0 + (id & 255)); T0Cur = T0HelpGo; }
+                        if (r == HFail) { RunHelperFails++; cpu.Ip = ipd + bi.IpRel[k]; cpu.Cycle = cyc; cpu._steps = st; if (T0Probe) T0Ret(cpu, T0HelpRet); return FAIL; }   // (JExitFail)
                         st--;
                         if (r != HOk || st <= 0)
                         {
                             if (r != HOk) RunHelperLeaves++;
                             cpu.Ip = ipd + bi.IpRel[k]; cpu.NextIp = ipd + bi.NextRel[k]; cpu.Cycle = cyc; cpu._steps = st + 1;
+                            if (T0Probe) T0Ret(cpu, T0HelpRet);
                             return OK;
                         }
                         *(long*)(h + XCycle) = RunsOn && bi.S1Rem != null ? cyc + st : cyc /* W3-S1 */; *(int*)(h + XSteps) = st;
@@ -989,6 +1077,7 @@ public sealed unsafe partial class I386
                     default:
                         RunLegacy++;
                         if ((uint)rc > 15) throw new InvalidOperationException($"x64: native code left with exit code {rc}, which the dispatcher does not know (a backend bug)");
+                        if (T0Probe) T0Ret(cpu, T0Other);
                         return rc;
                 }
             }

@@ -159,6 +159,7 @@ public sealed unsafe partial class I386
             uint mode = ((cpu._h.Flags >> 16) & 2) | (cpu.Cr0 & 1);
             if (*(uint*)(r + SrValid) != 0 && *(uint*)(r + SrGen) == cpu.SegGen && *(uint*)(r + SrMode) == mode) return;
             SegSyncFills++;
+            long t0p = T0Probe ? T0Now() : 0;   // P200 T0: the recompute alone
             uint ok = 0, rd = 0;
             if (SegPart != 0)
             {   // S200 row 2 step A0 (see SegPart)
@@ -184,7 +185,47 @@ public sealed unsafe partial class I386
                 *(uint*)(r + SrBase + 4 * s) = cpu.SegBase[s]; *(uint*)(r + SrSpan + 4 * s) = cpu.JSegSpan(s); *(uint*)(r + SrLo + 4 * s) = cpu.JSegLo(s);
             }
             *(uint*)(r + SrOk) = ok; *(uint*)(r + SrRd) = rd; *(uint*)(r + SrGen) = cpu.SegGen; *(uint*)(r + SrMode) = mode; *(uint*)(r + SrValid) = 1;
+            if (T0Probe) { T0SegT[T0Cur] += T0Now() - t0p; T0SegC[T0Cur]++; }
         }
+
+        // ---- P200 codegen probes (X86_X64MEMPROBE=a,b,..., diagnostics, default off; with paging on only). Every one is exact: guards
+        // that already pass are emitted again, or counters in the probe's own native memory are updated; no guest state, no exit changes.
+        //   xl2   the read translation's 9 instructions twice, on the address's own dependency chain (the second XOR with the table
+        //         word gives the linear address back, then the real sequence follows): what all translation work costs at most
+        //   xl2f  the same, off the chain (the table word is loaded and dropped): the part that is not latency
+        //   sg2   the store guards twice (PTE dirty bit: 4 instructions; the code-line marks: 9)
+        //   pg    count only: per base register, how often an access is on the page of the previous access through that register
+        internal static readonly string MemProbe = MemProbeSay();
+        internal static readonly bool MpXl2 = MpHas("xl2"), MpXl2f = MpHas("xl2f"), MpSg2 = MpHas("sg2"), MpPg = MpHas("pg");
+        private static bool MpHas(string t) => Array.IndexOf(MemProbe.Split(','), t) >= 0;
+        internal const int MpClasses = 12, MpLast = 0, MpTot = 128, MpHit = MpTot + 2 * MpClasses * 8;
+        internal static readonly byte* MpStat = (byte*)NativeMemory.AllocZeroed(1024);
+        private static string MemProbeSay()
+        {
+            string v = Environment.GetEnvironmentVariable("X86_X64MEMPROBE") ?? "";
+            if (v == "") return v;
+            foreach (string t in v.Split(',')) if (t is not ("xl2" or "xl2f" or "sg2" or "pg")) throw new InvalidOperationException($"X86_X64MEMPROBE: unknown probe '{t}' (xl2, xl2f, sg2, pg)");
+            Console.Error.WriteLine($"x86 x64 backend: X86_X64MEMPROBE={v}: P200 codegen probes in every native memory operand (diagnostics: this run is SLOWER, its hashes are unchanged)");
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(MemProbeSummary());
+            return v;
+        }
+        internal static string MemProbeSummary()
+        {
+            var sb = new System.Text.StringBuilder($"x86 x64 memprobe ({MemProbe}): operand sites with xl2 {Interlocked.Read(ref MpSites[0])}, xl2f {Interlocked.Read(ref MpSites[1])}, sg2 {Interlocked.Read(ref MpSites[2])}, pg {Interlocked.Read(ref MpSites[3])}");
+            if (!MpPg) return sb.ToString();
+            string[] nm = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "indexed", "absolute", "stack-form", "other" };
+            long[] sum = new long[4];
+            for (int c = 0; c < MpClasses; c++)
+            {
+                long rt = *(long*)(MpStat + MpTot + 16 * c), wt = *(long*)(MpStat + MpTot + 16 * c + 8), rh = *(long*)(MpStat + MpHit + 16 * c), wh = *(long*)(MpStat + MpHit + 16 * c + 8);
+                sum[0] += rt; sum[1] += wt; sum[2] += rh; sum[3] += wh;
+                if (rt + wt == 0) continue;
+                sb.AppendLine(); sb.Append($"x86 x64 memprobe pg  {nm[c]}: reads {rt} same-page {rh} ({(rt > 0 ? 100.0 * rh / rt : 0):F2}%), writes {wt} same-page {wh} ({(wt > 0 ? 100.0 * wh / wt : 0):F2}%)");
+            }
+            sb.AppendLine(); sb.Append($"x86 x64 memprobe pg  ALL: reads {sum[0]} same-page {sum[2]} ({(sum[0] > 0 ? 100.0 * sum[2] / sum[0] : 0):F2}%), writes {sum[1]} same-page {sum[3]} ({(sum[1] > 0 ? 100.0 * sum[3] / sum[1] : 0):F2}%) (stack-form shares ESP's last page; paging-on operands only; a block left in the middle of an instruction and run again by the interpreter is counted as it ran natively)");
+            return sb.ToString();
+        }
+        internal static readonly long[] MpSites = new long[4];
 
         private static int _memExitHook;
         /// <summary>X86_X64MEMMUT=n (TEST ONLY, default 0 = none): one planted error in this file's code, to show that the lane's tests
@@ -248,6 +289,7 @@ public sealed unsafe partial class I386
                 int no = MemNoOf(E.Seg, out _);
                 if (no >= 0) { if (MemNoCount(no)) Interlocked.Increment(ref MemModrmNo); return false; }   // (counted here: MemAt is not reached)
                 Ea(T3);
+                _mpCls = E.Index < 8 ? 8 : E.Base < 8 ? E.Base : 9;   // P200 probe pg (a field nobody else reads)
                 return MemAt(T3, E.Seg, bytes, write, out m);
             }
 
@@ -289,6 +331,7 @@ public sealed unsafe partial class I386
                 m = default;
                 var sp = R.Spec;
                 if (sp != null && sp.Spm != 0xffffffffu) { MemNoCount((int)MemNo.Stack16); MemWhy = X64Why.Declined; return false; }
+                _mpCls = 10;   // P200 probe pg
                 return MemAtCore(ea, SEG_SS, bytes, write, true, out m);
             }
 
@@ -298,9 +341,11 @@ public sealed unsafe partial class I386
             /// </summary>
             public bool MemAt(X64R ea, int seg, int bytes, bool write, out X64M m) => MemAtCore(ea, seg, bytes, write, false, out m);
 
+            private int _mpCls = 11;
             private bool MemAtCore(X64R ea, int seg, int bytes, bool write, bool stack, out X64M m)
             {
                 m = default;
+                int mpCls = _mpCls; _mpCls = 11;
                 if (ea != T3) throw new ArgumentException("x64: MemAt's offset register is T3");
                 if (bytes < 1 || bytes > 64) throw new ArgumentException("x64: MemAt bytes (1..64)");
                 int no = MemNoOf(seg, out bool live);
@@ -343,6 +388,29 @@ public sealed unsafe partial class I386
                 if (pg)
                 {
                     int tagDisp = ((write && MemMut != 9 ? 1 : 0) + (hi ? 4 : 0)) * TlbSize * 4;                     // [(user * 2 + write) * TlbSize + slot]; + 4 * TlbSize: 64 KB and up
+                    if (MpPg)
+                    {   // P200 probe pg: same page as the previous access through this base register? (ea = the linear address here)
+                        Interlocked.Increment(ref MpSites[3]);
+                        int li = mpCls == 10 ? 4 : mpCls, ci = 16 * mpCls + (write ? 8 : 0);
+                        A.MovRI64(T2, (long)(nint)MpStat);
+                        A.MovRR(4, T1, ea); A.ShiftRI(X64Sh.Shr, 4, T1, 12); A.AluRI(X64Alu.Add, 4, T1, 1);   // (page + 1: the zeroed block never matches page 0)
+                        A.AluRM(X64Alu.Cmp, 4, T1, new X64M(T2, MpLast + 4 * li)); A.MovMR(4, new X64M(T2, MpLast + 4 * li), T1);
+                        A.SetccR(X64Cc.E, T1); A.MovzxRR(4, T1, 1, T1);
+                        A.AluMR(X64Alu.Add, 8, new X64M(T2, MpHit + ci), T1); A.AluMI(X64Alu.Add, 8, new X64M(T2, MpTot + ci), 1);
+                    }
+                    if (MpXl2 || MpXl2f)
+                    {   // P200 probe xl2 / xl2f: the translation once more before the real one (same guard; ea is the linear address again after it)
+                        Interlocked.Increment(ref MpSites[MpXl2 ? 0 : 1]);
+                        A.MovRR(4, T2, ea); A.ShiftRI(X64Sh.Shr, 4, T2, 12);
+                        if (bytes > 1 && MemMut != 12) { A.Lea(4, T1, new X64M(ea, bytes - 1)); A.ShiftRI(X64Sh.Shr, 4, T1, 12); }
+                        else A.MovRR(4, T1, T2);
+                        A.AluRI(X64Alu.And, 4, T2, TlbSize - 1);
+                        A.AluRM(X64Alu.Cmp, 4, T1, new X64M(X64Map.Tlb, T2, 4, tagDisp));
+                        GuardJcc(X64Cc.NE, X64Why.MemSlow);
+                        A.MovRM(8, T1, St(XTlbX));
+                        if (MpXl2) { A.AluRM(X64Alu.Xor, 4, ea, new X64M(T1, T2, 4)); A.AluRM(X64Alu.Xor, 4, ea, new X64M(T1, T2, 4)); }
+                        else A.MovRM(4, T1, new X64M(T1, T2, 4));
+                    }
                     A.MovRR(4, T2, ea); A.ShiftRI(X64Sh.Shr, 4, T2, 12);                              // the first byte's page
                     if (bytes > 1 && MemMut != 12) { A.Lea(4, T1, new X64M(ea, bytes - 1)); A.ShiftRI(X64Sh.Shr, 4, T1, 12); }   // the last byte's page (32-bit wrap)
                     else A.MovRR(4, T1, T2);
@@ -351,6 +419,7 @@ public sealed unsafe partial class I386
                     GuardJcc(X64Cc.NE, X64Why.MemSlow);
                     A.MovRM(8, T1, St(XTlbX));
                     A.AluRM(X64Alu.Xor, 4, ea, new X64M(T1, T2, 4));                                  // the physical address (upper half 0)
+                    for (int mp = MpSg2 ? 0 : 1; mp < 2; mp++)   // (P200 probe sg2: twice; T2 = the slot both times)
                     if (write && PteDirtyOn && MemMut != 18 && Cpu != null)
                     {   // the PTE's dirty bit is still set (the interpreter sets it on every write translation): else the interpreter.
                         // T2 = the slot; the PTE is inside RAM (TlbRefill reads it through PRead32Safe)
@@ -360,6 +429,7 @@ public sealed unsafe partial class I386
                         A.MovRM(4, T1, new X64M(T1, T2, 4));                                            // _tlbPpte[slot] (zero-extended)
                         A.TestMI(1, new X64M(X64Map.Mem, T1, 1), 0x40);
                         GuardJcc(X64Cc.E, X64Why.MemSlow);
+                        if (mp == 0) { Interlocked.Decrement(ref PteDirtySites); Interlocked.Increment(ref MpSites[2]); }   // (T1 is loaded again; T2 is not touched)
                     }
                 }
                 else
@@ -377,6 +447,7 @@ public sealed unsafe partial class I386
                         GuardJcc(X64Cc.B, X64Why.MemSlow);
                     }
                 }
+                for (int mp = MpSg2 && pg ? 0 : 1; mp < 2; mp++)   // (P200 probe sg2: twice; both tests only read)
                 if (write && !(pg && M7Cpg) && MemMut != 8)
                 {   // no compiled code on the lines the store touches (CodeWr): else the interpreter does it, with CodeWrite
                     // (X86_M7CPG with paging on: a page that ever held code has no write tag, so the hit already says so)

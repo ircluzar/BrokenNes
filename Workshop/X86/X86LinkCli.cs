@@ -113,6 +113,11 @@ internal static class X86LinkCli
         string mode = args.Length > 1 ? args[1].ToLowerInvariant() : "";
         if (mode == "bench") return Bench(args);
         if (mode == "test") return Test(args);
+        if (mode == "gatetest")   // GATE200 (S200 row 3): the directed test of the spec gates, X86_X64GATE=1
+        {
+            int grc = X86Arms.Apply("x86link", "x64", 2, false); if (grc != 0) return grc;
+            return I386.GateSelfTest(args.Length > 2 && long.TryParse(args[2], out long gsteps) ? gsteps : 3000000);
+        }
         Console.Error.WriteLine("--x86link bench --arm il|x64|interp [--only name] [--calls N]   |   --x86link test --arm interp,x64 [--only name] [--seeds N]");
         return 2;
     }
@@ -204,7 +209,7 @@ internal static class X86LinkCli
         "rv-collide", "rv-ss16", "rv-intn", "rv-pfmid", "rv-lds", "rv-cslim", "rv-ring3", "rv-invself", "rv-cr3self", "rv-cslim2",   // REV-S4 (the review's programs, taken in the fix pass)
         "ssflip",
         "tab-cs", "tab-ring", "tab-seg", "tab-fp",
-        "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon" };   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm" };   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -1154,6 +1159,54 @@ internal static class X86LinkCli
                     x.B(0x01, 0x05 | rm << 3).D(Acc);                                                // add [Acc], rm
                 }
                 x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "gate-ro":
+            {   // GATE200: main JMPs to t1, t1 JMPs through memory (a computed target: never one region with it; t1 uses DS only) to t2 on another page, which reads and WRITES
+                // through FS. Round 1: FS = 10h (flat, writable): t2 becomes hot, specialised on FS, and published. Then FS = 38h: the
+                // same base and limit, READ-ONLY. In round 2 the write through FS is a #GP (the image's handler halts). A chain t1 -> t2
+                // that does not test "FS is usable for a write" (planted error X86_X64GATEMUT=ok) runs t2's native store instead.
+                Put8(m, Gdt + 0x38, 0xFF, 0xFF, 0, 0, 0, 0x91, 0xCF, 0);
+                P32(m, Sys, 0x67 | Gdt << 16);
+                P32(m, Tmp, 5);
+                var t1 = new Asm(m, FarA + off); var t2 = new Asm(m, FarB + off);
+                x.MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.Jmp(t1.At);
+                uint back = x.At;
+                P32(m, Slot, t2.At);
+                t1.B(0x40); t1.JmpMem(Slot);                                               // inc eax; jmp [Slot] (= t2)
+                t2.B(0x64, 0x8B, 0x15).D(Tmp); t2.B(0x64, 0x01, 0x15).D(Acc); t2.Jmp(back);   // mov edx, fs:[Tmp]; add fs:[Acc], edx; jmp back
+                x.B(0x43);                                                                 // inc ebx
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0x89, 0xC6).MovEaxImm(0x38).B(0x8E, 0xE0, 0x89, 0xF0);                  // mov esi, eax; mov eax, 38h; mov fs, ax; mov eax, esi
+                break;
+            }
+            case "gate-spm":
+            {   // GATE200: as ssflip, but the stack user is t2, reached by a chain from t1 (registers only: no specialisation). ONE LSS
+                // site loads a 32-bit stack segment in one round and a 16-bit one (same base and limit) in the next. t2 is compiled
+                // and published under the 32-bit stack. Under the 16-bit one a chain t1 -> t2 that does not test the stack size
+                // (planted error X86_X64GATEMUT=spm) pushes through ESP (31F004h) where the CPU pushes through SP (0F004h).
+                Put8(m, Gdt + 0x38, 0xFF, 0xFF, 0, 0, 0, 0x93, 0x8F, 0);
+                P32(m, Sys, 0x67 | Gdt << 16);
+                const uint PS2 = Data + 0x90;
+                P32(m, PS2, 0x0031F008); m[PS2 + 4] = 0x10;
+                var t1 = new Asm(m, FarA + off); var t2 = new Asm(m, FarB + off);
+                x.MovMemImm(Inner, (uint)inner * 2);
+                x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x0F, 0xB2, 0x25).D(PS2);                                              // lss esp, [PS2]
+                x.Jmp(t1.At);
+                uint back = x.At;
+                t1.B(0x40); t1.Jmp(t2.At);                                                 // inc eax; jmp t2
+                t2.B(0x50, 0x5A, 0x53); t2.Jmp(back);                                      // push eax; pop edx; push ebx (stays on the stack); jmp back
+                x.B(0x01, 0x15).D(Acc + 4);                                                // add [Acc + 4], edx
+                x.B(0x8B, 0x0D).D(0x31F004); x.B(0x01, 0x0D).D(Acc + 8);                   // mov ecx, [31F004h]; add [Acc + 8], ecx
+                x.B(0x8B, 0x0D).D(0x00F004); x.B(0x01, 0x0D).D(Acc + 12);                  // mov ecx, [0F004h]; add [Acc + 12], ecx
+                x.B(0x43, 0x43);                                                           // inc ebx; inc ebx
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0x80, 0x35).D(PS2 + 4).B(0x28);                                        // xor byte [PS2 + 4], 28h: selector 10h <-> 38h
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);

@@ -204,6 +204,7 @@ public sealed unsafe partial class I386
                 *(ulong*)(e + 8) = ulong.MaxValue;                   // (not valid while it is rewritten; only this thread reads it)
                 *(ulong*)e = FlowKey(pa, bi.R.Pg, FlowSpecId(bi.R.Spec)); *(nint*)(e + 16) = at; *(uint*)(e + 24) = bi.IpRel[entry];
                 fc.Infos[idx] = bi; FlowChainPublished++;
+                if (GateCfg.On) GateEnsure(bi.R.Spec, FlowSpecId(bi.R.Spec));   // GATE200 (X86_X64GATE: the gate of this block's specialisation exists before a chain can find the entry)
             }
             fc.Codes[idx] = code;
             *(ulong*)(e + 8) = gen;
@@ -311,15 +312,18 @@ public sealed unsafe partial class I386
             /// </summary>
             private void FlowChainStatic(uint targetPa)
             {
-                int leave = A.NewLabel(), kmiss = CountOn ? A.NewLabel() : leave, gmiss = CountOn ? A.NewLabel() : leave;
+                bool gate = GateCfg.On;   // GATE200
+                int leave = A.NewLabel(), kmiss = CountOn || gate ? A.NewLabel() : leave, gmiss = CountOn ? A.NewLabel() : leave, go = A.NewLabel();
                 if (FlowMut != "chainbud") A.Jcc(X64Cc.LE, leave);
                 A.MovRM(8, T1, St(XChain)); A.TestRR(8, T1, T1); A.Jcc(X64Cc.E, leave);                  // (0: the dispatcher has no hooks)
                 A.Lea(8, T1, new X64M(T1, FlowHash(targetPa) * 32));
                 A.MovRI64(T2, unchecked((long)FlowKey(targetPa, R.Pg, FlowSpecId(R.Spec)))); A.AluMR(X64Alu.Cmp, 8, new X64M(T1), T2); A.Jcc(X64Cc.NE, kmiss);
                 A.MovRM(8, T2, St(XGwGen)); A.AluMR(X64Alu.Cmp, 8, new X64M(T1, 8), T2); if (FlowMut != "chaingen") A.Jcc(X64Cc.NE, gmiss);
+                A.Bind(go);
                 A.MovRM(4, T2, St(XIpD)); A.AluRI(X64Alu.Add, 4, T2, unchecked((int)(targetPa + D[K]) + (FlowMut == "chainip" ? 1 : 0))); A.AluRM(X64Alu.Sub, 4, T2, new X64M(T1, 24));   // the target's Ip - its IpRel
                 FlowChainGo(6);
-                if (CountOn) { A.Bind(kmiss); FlowKeyMiss(T2); A.Jmp(leave); A.Bind(gmiss); FlowCount(11); }
+                if (gate) { A.Bind(kmiss); GateMiss(T2, go); if (CountOn) { A.Jmp(leave); A.Bind(gmiss); FlowCount(11); } }   // GATE200 (X86_X64GATE: a block there of another specialisation that holds: chain)
+                else if (CountOn) { A.Bind(kmiss); FlowKeyMiss(T2); A.Jmp(leave); A.Bind(gmiss); FlowCount(11); }
                 A.Bind(leave);
                 LeaveCode(targetPa + D[K]);
             }
@@ -359,7 +363,8 @@ public sealed unsafe partial class I386
                 bool chain = FlowChain != 0 && !Denied("flow-chain-dyn");
                 if ((sites == null || sites.Count == 0) && !chain) { FlowCount(leftCounter); LeaveDyn(nextIp); return; }
                 Commit();                                                                       // (host flags: LE = the budget is used up)
-                int dyn = A.NewLabel(), kmiss = CountOn ? A.NewLabel() : dyn, gmiss = CountOn ? A.NewLabel() : dyn, tmiss = CountOn ? A.NewLabel() : dyn;
+                bool gate = chain && GateCfg.On;   // GATE200
+                int dyn = A.NewLabel(), kmiss = CountOn || gate ? A.NewLabel() : dyn, gmiss = CountOn ? A.NewLabel() : dyn, tmiss = CountOn ? A.NewLabel() : dyn, go = A.NewLabel();
                 int lmiss = CountOn && DosCfg.Lim ? A.NewLabel() : dyn;   // W3B-B1-dos
                 if (!mutNoBudget && FlowMut != "chainbud") A.Jcc(X64Cc.LE, dyn);
                 if (sites != null && sites.Count > 0)
@@ -400,9 +405,11 @@ public sealed unsafe partial class I386
                     A.MovRI64(T3, unchecked((long)FlowKey(0, R.Pg, FlowSpecId(R.Spec)))); A.AluRR(X64Alu.Or, 8, T3, T2);
                     A.AluMR(X64Alu.Cmp, 8, new X64M(T1), T3); if (FlowMut != "chainkey") A.Jcc(X64Cc.NE, kmiss);
                     A.MovRM(8, T3, St(XGwGen)); A.AluMR(X64Alu.Cmp, 8, new X64M(T1, 8), T3); if (FlowMut != "chaingen") A.Jcc(X64Cc.NE, gmiss);
+                    A.Bind(go);
                     A.MovRR(4, T2, nextIp); A.AluRM(X64Alu.Sub, 4, T2, new X64M(T1, 24));       // the target's Ip - its IpRel
                     FlowChainGo(chainCounter);
-                    if (CountOn) { A.Bind(kmiss); FlowKeyMiss(T3); A.Jmp(dyn); A.Bind(gmiss); FlowCount(11); A.Jmp(dyn); A.Bind(tmiss); FlowCount(12); if (DosCfg.Lim) { A.Jmp(dyn); A.Bind(lmiss); FlowCount(14); } /* W3B-B1-dos */ }
+                    if (gate) { A.Bind(kmiss); GateMiss(T3, go); if (CountOn) { A.Jmp(dyn); A.Bind(gmiss); FlowCount(11); A.Jmp(dyn); A.Bind(tmiss); FlowCount(12); if (DosCfg.Lim) { A.Jmp(dyn); A.Bind(lmiss); FlowCount(14); } /* W3B-B1-dos */ } }   // GATE200 (X86_X64GATE)
+                    else if (CountOn) { A.Bind(kmiss); FlowKeyMiss(T3); A.Jmp(dyn); A.Bind(gmiss); FlowCount(11); A.Jmp(dyn); A.Bind(tmiss); FlowCount(12); if (DosCfg.Lim) { A.Jmp(dyn); A.Bind(lmiss); FlowCount(14); } /* W3B-B1-dos */ }
                 }
                 A.Bind(dyn);
                 FlowCount(leftCounter);
