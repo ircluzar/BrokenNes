@@ -271,11 +271,12 @@ internal static partial class X86ArmFuzzCli
                 setups.Add(("bg", new[] { ("X86_ARMFUZZ_BG", (string?)"1") }, false));   // (join W6, REV-HUNT200: h-aba / h-aba16 with the BACKGROUND compiler: a compiler that reads guest RAM; planted errors X86_JITPUBMUT=shd, cost)
                 foreach (var (tag, more, fresh) in setups)
                 {
-                    var leg = new NetLeg { Id = $"link/{a}-{tag}", Gen = "link", Arm = a, Kind = "link", Fresh = fresh, Programs = seeds };
+                    int nseeds = tag == "bg" ? Math.Max(200, seeds * 2) : seeds;   // (join W6: the bg leg runs two programs only: at 40 seeds on a loaded machine they were over before the background compiler had delivered its first region = INVALID, no native block ran)
+                    var leg = new NetLeg { Id = $"link/{a}-{tag}", Gen = "link", Arm = a, Kind = "link", Fresh = fresh, Programs = nseeds };
                     legs.Add(leg);
                     tasks.Add((1, () =>
                     {
-                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", seeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh"); if (tag == "bg") { la.Add("--only"); la.Add("h-aba,h-aba16"); }
+                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", nseeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh"); if (tag == "bg") { la.Add("--only"); la.Add("h-aba,h-aba16"); }
                         var (rc, o, secs) = Self(la, new[] { ("X86_X64ARENA", (string?)"1024") }.Concat(a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(more).Concat(kill), full ? 3600 : 600);
                         var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                         leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x86link: ARMS")) ?? lines.LastOrDefault(l => l.StartsWith("x86link")) ?? lines.LastOrDefault() ?? "";
