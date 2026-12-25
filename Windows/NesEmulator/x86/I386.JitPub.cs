@@ -28,6 +28,8 @@ namespace NesEmulator.X86;
 //                          CPU's live mode / segments / registers OVERWRITTEN with other values for exactly the time of the compile, then put back.
 //                          A compiler that reads only what it was handed makes the same code; one that reads live state (what a guest that changes its
 //                          code during a background compile does once in many runs) goes wrong in EVERY run. No seed, no load, one run answers.
+//                          =N (2, 3, ...): only about half of the bytes, only their low three bits, chosen by N: the changed code still looks like
+//                          code of the same form (a compiler that decodes live bytes again then takes a wrong operand instead of refusing).
 //   X86_JITPUBMUT=cost,shd (planted errors, test only) the two live reads this found, put back: the clock costs / x64's native SHLD form. With
 //                          cost, every instruction whose live bytes gave another cost than the region's copy is counted and the first 20 written out.
 // One line on stderr at exit ("hunt: ...") with the counts, so a run can be checked. Step numbers count Step calls that reach the drain
@@ -50,7 +52,8 @@ public sealed partial class I386
     private static readonly long[] PubDelayHist = new long[40];   // log2 buckets of (publish Step - request Step)
     private static Dictionary<int, (long step, int seq, uint start)>? _pubPlan;   // replay: request number -> where
     private static bool _pubInit;
-    private static readonly bool PubPoison = Environment.GetEnvironmentVariable("X86_JITPUBPOISON") == "1" && JitAsync;
+    private static readonly int PubPoisonN = int.TryParse(Environment.GetEnvironmentVariable("X86_JITPUBPOISON"), out int pn) ? pn : 0;
+    private static readonly bool PubPoison = PubPoisonN > 0 && JitAsync;
     private static readonly string PubMut = Environment.GetEnvironmentVariable("X86_JITPUBMUT") ?? "";
     private static readonly bool PubMutCost = PubMut.Split(',').Contains("cost"), PubMutShd = PubMut.Split(',').Contains("shd");
     private static long PubPoisoned, PubLiveDiff;
@@ -58,11 +61,11 @@ public sealed partial class I386
     private void JitPubPoison(JitCode code, Action work)
     {
         if (PubPoisoned++ == 0) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"hunt: X86_JITPUBPOISON: {PubPoisoned} regions compiled while their code bytes and the live CPU state held other values");
-        int[] ro = code.RunAt, rl = code.RunLen; var keep = new byte[ro.Length][]; ulong r = PubMix(code.Start);
+        int[] ro = code.RunAt, rl = code.RunLen; var keep = new byte[ro.Length][]; ulong r = PubMix(code.Start + ((ulong)PubPoisonN << 32));
         for (int i = 0; i < ro.Length; i++)
         {   // (straight into RAM: no code-line mark, no generation moves; every byte becomes another one)
             var s = Mem.AsSpan(ro[i], rl[i]); keep[i] = s.ToArray();
-            for (int k = 0; k < s.Length; k++) { r = PubMix(r); s[k] ^= (byte)((r & 0xff) | 1); }
+            for (int k = 0; k < s.Length; k++) { r = PubMix(r); if (PubPoisonN == 1) s[k] ^= (byte)((r & 0xff) | 1); else if ((r & 0x100) != 0) s[k] ^= (byte)((r & 7) | 1); }
         }
         uint[] sel = (uint[])SegSel.Clone(), bas = (uint[])SegBase.Clone(), lim = (uint[])SegLimit.Clone(), flg = (uint[])SegFlags.Clone();
         bool c16 = _c16; var cpl = Cpl; uint cr0 = Cr0, ip = Ip, spm = _spm, fl = _h.Flags;
