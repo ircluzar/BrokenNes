@@ -26,7 +26,7 @@
 // instruction that crosses the page end, 2 an instruction in the last 16 bytes folds with the JZ / JNZ after it (also one read from
 // the next physical page), 3 the lookup does not test that the page is the cached fetch page, 4 the lookup does not test the CS limit,
 // 5 (lane PEFIX) LinkFind takes a target in the last 16 bytes of the cached fetch page from the TLB (the old test; caught by rvpe-stale), 6 LinkFind without
-// the CS-limit tests (EdgeLinkOk: proven equal, must stay IDENTICAL).
+// the CS-limit tests (EdgeLinkOk: proven equal, must stay IDENTICAL), 7 (lane PEFIX2) EdgeTry takes the last 16 bytes under A0000h (caught by rvpf-9f).
 
 using System.Runtime.CompilerServices;
 
@@ -58,6 +58,10 @@ public sealed unsafe partial class I386
         if (!JitOn || _interp) return JIT_DECLINE;
         if ((LimNear(Ip) || LimPage(Ip, laddr)) && EdgeMut != 4) { if (EdgeStat) EdgeN[13]++; return JIT_DECLINE; }
         uint paddr = _ifXaddr ^ laddr;
+        // Peek8 never caches the fetch page FROM such an address (pa + 16 is device memory: the last 16 bytes under A0000h), only from the page's first 4080
+        // bytes. A block entered here would be published, and a native chain from another page would then enter it and make this page the fetch page, which
+        // the interpreter does not do. Every published entry in the last 16 bytes comes through here, so refusing it here keeps all chains out (rvpf-9f).
+        if (InIoMem(paddr + 16) && EdgeMut != 7) return JIT_DECLINE;
         if (EdgeMut == 3 && paddr + 32 >= MemSize) return JIT_DECLINE;
         if (EdgeStat) EdgeN[5]++;
         _seqArm = false;
@@ -105,8 +109,16 @@ public sealed unsafe partial class I386
     /// <summary>Lane PEFIX, a second finding (NOT part of X86_JITEDGE, any page offset): X86_X64ABAFIX=1. A native run that chains from linear page A to B
     /// and back to A leaves with the fetch page still cached as A, so FlowChainExitSlow / LinkExitSlow keep its OLD physical page; when the TLB entry
     /// of A changed under the running code (a PTE written and not flushed, its TLB entry pushed out and read again), the interpreter, which cached B
-    /// in between, takes A from the TLB. With the switch the physical page is compared too. Program pf-aba.</summary>
+    /// in between, takes A from the TLB. With the switch the physical page is compared too. Program pf-aba.
+    /// Lane PEFIX2 (review REV-PEFIX issue 2), the same switch: those exits do their work once per table entry (LastP; LinkExit's CurP), but an entry is keyed
+    /// by the PHYSICAL address: the same block at another linear page of the same frame is the same entry. So 'already done' now means the same entry AND the
+    /// same XIpD. Those two give the linear address: la = CS base + XIpD + the entry's IpRel, and the CS base changes only in an interpreter step, after
+    /// which LinkFind sets all four fields (or the run goes on at the same linear address, or ends). Program rvpf-alias.
+    /// X86_X64ABAMUT=n (planted errors, tests only): 1 LinkExit does not compare XIpD, 2 the two slow exits do not, 3 they do not compare the physical page,
+    /// 4 LinkFind does not note the XIpD, 5 the slow exits do not note it.</summary>
     internal static readonly bool AbaFix = Environment.GetEnvironmentVariable("X86_X64ABAFIX") == "1";
+    internal static readonly int AbaMut = int.TryParse(Environment.GetEnvironmentVariable("X86_X64ABAMUT"), out var amu) ? AbaMutSay(amu) : 0;
+    private static int AbaMutSay(int m) { if (m != 0) Console.Error.WriteLine($"x86 x64: X86_X64ABAMUT={m}: the chain exits' fetch-page rule is WRONG ON PURPOSE in this process (a planted error)"); return m; }
 
     // ---- counters and probe (no guest state)
     [MethodImpl(MethodImplOptions.NoInlining)]

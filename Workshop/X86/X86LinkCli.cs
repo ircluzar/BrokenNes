@@ -211,7 +211,7 @@ internal static class X86LinkCli
         "tab-cs", "tab-ring", "tab-seg", "tab-fp",
         "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm", "rg-base", "rg-lim", "rg-ed", "rg-null", "rg-inl", "rg-smc", "rg-remap", "rg-pgoff", "rg-ptea", "rg-ss",
         "pe-loop", "pe-end", "pe-jcc", "pe-lim",
-        "rvpe-remap", "rvpe-invlpg", "rvpe-ptwrite", "rvpe-pgoff", "rvpe-smc", "rvpe-stale", "rvpe-mix", "rvpe-spin", "rvpe-abit", "rvpe-desc", "rvpe-tf", "rvpe-c16", "rvpe-limfall", "pf-aba" };   // REV-PE200 (the review's programs)   // PE200 (X86_JITEDGE: code in the last 16 bytes of a page), after the others   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "rvpe-remap", "rvpe-invlpg", "rvpe-ptwrite", "rvpe-pgoff", "rvpe-smc", "rvpe-stale", "rvpe-mix", "rvpe-spin", "rvpe-abit", "rvpe-desc", "rvpe-tf", "rvpe-c16", "rvpe-limfall", "pf-aba", "rvpf-soup", "rvpf-soup9f", "rvpf-9f", "rvpf-alias", "pf-find" };   // REV-PE200 (the review's programs)   // PE200 (X86_JITEDGE: code in the last 16 bytes of a page), after the others   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -1564,6 +1564,173 @@ internal static class X86LinkCli
                 var hd = new Asm(m, Hnd);
                 hd.AddMemImm(Acc, 0x10000).B(0x8B, 0x25).D(SaveEsp).B(0x68).D(0x202).B(0x9D).B(0x6A, 0x08).B(0x68).D(ret).B(0xCB);
                 SetGate(m, 13, Hnd, 0x8E);
+                break;
+            }
+            case "rvpf-soup": case "rvpf-soup9f":
+            {   // REV-PEFIX. Random walks over the state "which physical page is linear page L: in the cached fetch page, in the TLB, in the PTE".
+                // Four linear pages (Lin ..) are mapped to any of the frames; every frame holds the same small stubs at the same offsets, each
+                // with its own constant in an order-sensitive hash (edi = 5 edi + K). A stub takes its operands and the next address from a
+                // script (esi). Stubs: plain, leaving native code in the middle (CLI / STI), dword write (PTE or a stub's constant), read,
+                // INVLPG, CR3 reload, "write a PTE, push the TLB entry out, read it again", and one in the last 16 bytes of the page (nine
+                // forms; one falls off the page end). -soup9f: one frame is 9F000h, whose last 16 bytes Peek8 never caches (InIoMem(pa + 16)).
+                bool f9 = name == "rvpf-soup9f"; kind = 0; jb = false;
+                uint[] fr = f9 ? new[] { FarA, FarB, 0x9F000u } : new[] { FarA, FarB, FarC, FarD };
+                const uint Scr = Data + 0x1000;
+                P32(m, Pd + 4 * 4, Pt | 7);
+                uint PteOf(int pg) => Pt + ((Lin >> 12) + (uint)pg) * 4;
+                int np = 2 + rng.Next(3);
+                for (int i = 0; i < np; i++) P32(m, PteOf(i), fr[rng.Next(fr.Length)] | 0x67);
+                P32(m, PteOf(np), fr[0] | 0x67);
+                int endForm = rng.Next(9);
+                int[] ty = { 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 6, 7 };                         // the types of the stubs before the page end
+                uint[] at = new uint[ty.Length + 1];
+                for (int i = 1; i < ty.Length; i++) at[i] = (uint)(i * 0x100 + rng.Next(0xC0));
+                at[^1] = endForm switch { 0 => 0xFF0u + (uint)rng.Next(5), 1 => 0xFF0u + (uint)rng.Next(2), 2 => 0xFF9, 3 => 0xFF0u + (uint)rng.Next(2), 4 => 0xFE8, 5 => 0xFF0u + (uint)rng.Next(2), 6 => 0xFF0u + (uint)rng.Next(7), 7 => 0xFF7, _ => 0xFF0u + (uint)rng.Next(2) };
+                int endTy = endForm switch { 0 => 0, 1 => 1, 2 => 10, 3 => 2, 4 => 8, 5 => 3, 6 => 9, 7 => 11, _ => 4 };
+                int TyOf(int i) => i < ty.Length ? ty[i] : endTy;
+                var immAt = new List<uint>();
+                foreach (uint f in fr)
+                    for (int i = 0; i < at.Length; i++)
+                    {
+                        var a = new Asm(m, f + at[i]); int t = TyOf(i);
+                        void K() { a.B(0x8D, 0xBC, 0xBF); immAt.Add(a.At); a.D((uint)rng.Next()); }   // lea edi, [edi + 4 edi + K]
+                        void Go() { a.B(0xAD, 0xFF, 0xE0); }                                    // lodsd; jmp eax
+                        void W3() { a.B(0x89, 0x11, 0x8B, 0x03, 0x8B, 0x45, 0x00); }            // mov [ecx], edx; mov eax, [ebx]; mov eax, [ebp]
+                        switch (t)
+                        {
+                            case 0: K(); Go(); break;
+                            case 1: K(); a.B(0xFA, 0xFB, 0x83, 0xC7, rng.Next(1, 127)); Go(); break;
+                            case 2: K(); a.B(0xAD, 0x93, 0xAD, 0x89, 0x03); Go(); break;         // write [op1] = op2
+                            case 3: K(); a.B(0xAD, 0x8B, 0x00); Go(); break;                     // read [op1]
+                            case 4: K(); a.B(0xAD, 0x0F, 0x01, 0x38); Go(); break;               // invlpg [op1]
+                            case 5: K(); a.B(0x0F, 0x20, 0xD8, 0x0F, 0x22, 0xD8); K(); Go(); break;
+                            case 6: K(); a.B(0xAD, 0x91, 0xAD, 0x92, 0xAD, 0x93, 0xAD, 0x95); W3(); K(); Go(); break;   // ecx edx ebx ebp from the script, then W3
+                            case 7: K(); a.B(0xAD, 0x91, 0xAD, 0x92, 0xAD, 0x93, 0xAD, 0x95); Go(); break;              // the registers only (W3 is done by form 6 of the page end)
+                            case 8: K(); K(); Go(); break;                                       // starts before the last 16 bytes, runs into them
+                            case 9: W3(); Go(); break;                                           // 10 bytes: the W3 itself in the last 16 bytes
+                            case 10: K(); break;                                                 // ends on the page's last byte: falls onto the next linear page
+                            default: a.B(0xFA, 0xFB); K(); break;                                // CLI, STI, then the same
+                        }
+                    }
+                var sc = new List<uint>(); int steps = 16 + rng.Next(40), cur = 0;
+                int regPg = 0; bool regs = false;
+                void Ops(int t)
+                {
+                    int pg = rng.Next(3) == 0 ? rng.Next(np) : cur;                              // most changes hit the page the code runs on
+                    uint fv = fr[rng.Next(fr.Length)] | 0x67, l = Lin + (uint)pg * 0x1000;
+                    switch (t)
+                    {
+                        case 2: if (rng.Next(3) == 0) { sc.Add(immAt[rng.Next(immAt.Count)]); sc.Add((uint)rng.Next()); } else { sc.Add(PteOf(pg)); sc.Add(fv); } break;
+                        case 3: sc.Add(l + (rng.Next(2) == 0 ? 0x01000000u : 0u) + (uint)rng.Next(0x3f0) * 4); break;
+                        case 4: sc.Add(l + (uint)rng.Next(0x1000)); break;
+                        case 6: case 7: sc.Add(PteOf(pg)); sc.Add(fv); sc.Add(l + 0x01000000); sc.Add(l); regs = true; regPg = pg; break;
+                    }
+                }
+                P32(m, Data + 0x900, 0);
+                for (int i = 0; i < steps; i++)
+                {
+                    int s = rng.Next(3) == 0 ? at.Length - 1 : rng.Next(at.Length), pg = rng.Next(3) == 0 ? cur : rng.Next(np);
+                    if (TyOf(s) == 9 && !regs) s = 9;                                            // (form 9 needs the registers: ty[9] is a 6)
+                    cur = pg; sc.Add(Lin + (uint)pg * 0x1000 + at[s]); Ops(TyOf(s));
+                    if (TyOf(s) >= 10) cur = Math.Min(pg + 1, np - 1);
+                }
+                _ = regPg;
+                x.MovMemImm(Inner, (uint)inner); x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0xBE).D(Scr).B(0xAD, 0xFF, 0xE0);                                            // mov esi, script; lodsd; jmp eax
+                sc.Add(x.At);
+                for (int i = 0; i < sc.Count; i++) P32(m, Scr + (uint)i * 4, sc[i]);
+                x.B(0x01, 0x3D).D(Acc).B(0x31, 0x35).D(Acc + 4);
+                x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "rvpf-9f":
+            {   // REV-PEFIX, issue 1. Physical page 9F000h: Peek8 caches it as the fetch page from its first 4080 bytes, never from its last 16
+                // (InIoMem(pa + 16)). A function in those 16 bytes, entered from page Lin, writes Lin's PTE (FarB), pushes Lin's TLB entry out,
+                // reads Lin again, and jumps back to Lin + t: the interpreter still has Lin / FarA as its cached fetch page (+1).
+                // Native code that chained through 9F's block takes Lin from the TLB (FarB, +100h).
+                kind = 0; jb = false;
+                uint pteL = Pt + (Lin >> 12) * 4, t = 0x500 + (uint)rng.Next(0x600), wo = 0x300 + (uint)rng.Next(0x100), lo = 0x100 + (uint)rng.Next(0xC00), eo = 0xFF0 + (uint)rng.Next(7), F9 = Lin + 0x2000;
+                P32(m, Pd + 4 * 4, Pt | 7);
+                P32(m, pteL, FarA | 0x67); P32(m, pteL + 4, FarB | 0x67); P32(m, pteL + 8, 0x9F000 | 0x67);
+                new Asm(m, FarA + t).AddMemImm(Acc, 1).B(0xC3); new Asm(m, FarB + t).AddMemImm(Acc, 0x100).B(0xC3);
+                new Asm(m, FarA + wo).B(0xFF, 0xE1);                                             // jmp ecx
+                new Asm(m, 0x9F000 + lo).B(0xFF, 0xE1);                                          // jmp ecx (caches 9F as the fetch page)
+                new Asm(m, 0x9F000 + eo).B(0x89, 0x16, 0x8B, 0x07, 0x8B, 0x45, 0x00, 0xFF, 0xE3);   // mov [esi], edx; mov eax, [edi]; mov eax, [ebp]; jmp ebx
+                void Regs(uint fr2, uint to) => x.B(0xBE).D(pteL).B(0xBA).D(fr2 | 0x67).B(0xBF).D(0x01000000 + Lin).B(0xBD).D(Lin).B(0xB9).D(F9 + eo).B(0xBB).D(to);
+                Regs(FarA, Lin + 0x1000 + t); Loop(x, F9 + lo);                                  // 9F's page-end function and FarB's function are hot
+                Regs(FarA, Lin + t); Loop(x, F9 + lo);                                           // FarA's too
+                Regs(FarA, Lin + t); Loop(x, Lin + wo);                                          // and the way in from Lin
+                Regs(FarB, Lin + t); x.Call(Lin + wo);
+                x.MovMemImm(pteL, FarA | 0x67); x.ReloadCr3();
+                break;
+            }
+            case "rvpf-alias":
+            {   // REV-PEFIX, issue 2. One frame (FarA) at two linear pages, L1 and L2: a block of it is ONE table entry (keyed by the physical address).
+                // P at L1 writes L1's PTE (FarB), pushes L1's TLB entry out (an interpreter step: the exit notes P, fetch page L1 / FarA) and reads
+                // L1 again. Then a chain through FarD to P at L2 (harmless operands, all native), then a jump to L1 + t, code that never ran:
+                // native code leaves. The exit sees the same entry P and keeps the fetch page L1 / FarA (+1); the interpreter, which cached
+                // L2 in between, takes L1 from the TLB: FarB (+100h).
+                kind = 0; jb = false;
+                uint L1 = Lin, L2 = Lin + 0x1000, ptB = Pt + (Lin >> 12) * 4;
+                uint po = 0x100 + (uint)rng.Next(0x700), t = 0x900 + (uint)rng.Next(0x500), qo = 0x100 + (uint)rng.Next(0xD00);
+                P32(m, Pd + 4 * 4, Pt | 7); P32(m, ptB, FarA | 0x67); P32(m, ptB + 4, FarA | 0x67);
+                new Asm(m, FarA + po).B(0xAD, 0x91, 0xAD, 0x92, 0xAD, 0x93, 0xAD, 0x95, 0x89, 0x11, 0x8B, 0x03, 0x8B, 0x45, 0x00, 0xAD, 0xFF, 0xE0);   // ecx edx ebx ebp from the script; mov [ecx], edx; mov eax, [ebx]; mov eax, [ebp]; lodsd; jmp eax
+                for (uint r = 0; r < 8; r++) { new Asm(m, FarA + t + r * 0x20).AddMemImm(Acc, 1).B(0xAD, 0xFF, 0xE0); new Asm(m, FarB + t + r * 0x20).AddMemImm(Acc, 0x100).B(0xAD, 0xFF, 0xE0); }
+                new Asm(m, FarD + qo).B(0xAD, 0xFF, 0xE0);
+                uint sp = Data + 0x1000;
+                x.B(0xA1).D(Rounds).B(0xC1, 0xE0, 0x05, 0x05).D(L1 + t).B(0xA3).D(Data + 0x900);   // the cold target of this round: L1 + t + 20h * Rounds
+                void Pass(uint fr2, int n2, bool cold)
+                {
+                    uint s0 = sp; void S(params uint[] v) { foreach (uint q in v) { P32(m, sp, q); sp += 4; } }
+                    void Harm() => S(Data + 0x800, 0, Data + 0x800, Data + 0x800);
+                    x.MovMemImm(Inner, (uint)n2); x.B(0xEB, 0x00);
+                    uint it = x.At; x.B(0xBE).D(s0).B(0xAD, 0xFF, 0xE0);
+                    S(FarD + qo, L1 + po, ptB, fr2 | 0x67, 0x01000000 + L1, L1, FarD + qo, L2 + po); Harm();
+                    if (cold) S(0);                                                              // (the cold target: written by main)
+                    S(x.At);
+                    x.DecMem(Inner); x.Jnz(it);
+                }
+                Pass(FarA, inner, false);
+                {   // the slot of the cold target in the second script is filled at run time
+                    uint s1 = sp, slotAt = s1 + 12 * 4;
+                    x.B(0xA1).D(Data + 0x900).B(0xA3).D(slotAt);
+                    Pass(FarB, 1, true);
+                }
+                x.MovMemImm(ptB, FarA | 0x67); x.ReloadCr3();
+                break;
+            }
+            case "pf-find":
+            {   // PEFIX2 (planted error X86_X64ABAMUT=4: LinkFind does not note the linear side). As rvpf-alias (frame FarA at L1 and L2, so P is one table entry),
+                // but P@L2 is reached by a far return out of P@L1 (an interpreter step, then LinkFind): the entry stays the same and only the noted XIpD tells
+                // L1 from L2. L1's PTE was written before (FarB; the TLB still holds FarA). Then P@L2 -> FarD -> P@L1 with no exit; P@L1 pushes L1's TLB entry out and
+                // reads L1 again with two MOV ES, [mem]: HELPER exits, which do not fetch (an interpreter step would set the fetch page right by itself), and
+                // jumps to cold code on L1. The interpreter still has L1 / FarA cached (+1); an exit that takes L1 for noted keeps L2 as the fetch page, and L1
+                // comes from the TLB: FarB (+100h). P's fourth script word says how it goes on: 0 JMP ECX, 1 PUSH CS / PUSH ECX / RETF, 80000000h the two reads, JMP ECX.
+                kind = 0; jb = false;
+                uint L1 = Lin, L2 = Lin + 0x1000, ptB = Pt + (Lin >> 12) * 4;
+                uint po = 0x100 + (uint)rng.Next(0x700), t = 0x900 + (uint)rng.Next(0x500), qo = 0x100 + (uint)rng.Next(0xD00);
+                P32(m, Pd + 4 * 4, Pt | 7); P32(m, ptB, FarA | 0x67); P32(m, ptB + 4, FarA | 0x67);
+                foreach (uint f in new[] { FarA, FarB }) new Asm(m, f + po).B(0xAD, 0x93, 0xAD, 0x95, 0xAD, 0x91, 0xAD, 0x0B, 0xC0, 0x74, 0x0A, 0x78, 0x03, 0x0E, 0x51, 0xCB, 0x8E, 0x03, 0x8E, 0x45, 0x00, 0xFF, 0xE1);
+                for (uint r = 0; r < 8; r++) { new Asm(m, FarA + t + r * 0x20).AddMemImm(Acc, 1).B(0xAD, 0xFF, 0xE0); new Asm(m, FarB + t + r * 0x20).AddMemImm(Acc, 0x100).B(0xAD, 0xFF, 0xE0); }
+                new Asm(m, FarD + qo).B(0xAD, 0xFF, 0xE0); new Asm(m, FarD + qo + 0x40).B(0xAD, 0x91, 0xAD, 0x89, 0x01, 0xAD, 0xFF, 0xE0);   // (+40h: write [op1] = op2)
+                uint sp = Data + 0x1000;
+                x.B(0xA1).D(Rounds).B(0xC1, 0xE0, 0x05, 0x05).D(L1 + t).B(0xA3).D(Data + 0x900);   // the cold target of this round: L1 + t + 20h * Rounds
+                void Pass(uint fr2, int n2, bool cold)
+                {
+                    uint s0 = sp; void S(params uint[] v) { foreach (uint q in v) { P32(m, sp, q); sp += 4; } }
+                    void P(uint to, uint how) => S(Data + 0x800, Data + 0x800, to, how);
+                    x.MovMemImm(Inner, (uint)n2); x.B(0xEB, 0x00);
+                    uint it = x.At; x.B(0xBE).D(s0).B(0xAD, 0xFF, 0xE0);
+                    S(FarD + qo + 0x40, ptB, fr2 | 0x67, L1 + po); P(L2 + po, 1); P(FarD + qo, 0); S(L1 + po, 0x01000000 + L1, L1);
+                    if (cold) S(0, 0x80000000, x.At); else S(x.At, 0x80000000);                  // (cold: word 15 is written by main)
+                    x.DecMem(Inner); x.Jnz(it);
+                }
+                Pass(FarA, inner, false);
+                uint slotAt = sp + 15 * 4;
+                x.B(0xA1).D(Data + 0x900).B(0xA3).D(slotAt);
+                Pass(FarB, 1, true);
+                x.MovMemImm(ptB, FarA | 0x67); x.ReloadCr3();
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);

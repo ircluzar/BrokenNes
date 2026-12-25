@@ -185,7 +185,7 @@ public sealed unsafe partial class I386
             public uint[]? PartIn; public readonly ulong[] PartIds = new ulong[6];
             public SegSpec? LastSpec; public int LastId;
             /// <summary>`exit`: the table entry the last exit of run number CurRun (the CPU's own _linkRun) came from, and its block.</summary>
-            public nint CurP; public long CurRun; public BlockInfo? CurBi;
+            public nint CurP; public uint CurIpd; public long CurRun; public BlockInfo? CurBi;
             /// <summary>`anyspec`: the number (already shifted by 40) of the segment values of now, what it was computed from
             /// (SegGen, PE / VM, the stack mask), and a direct-mapped cache of value sets (26 values each) with their numbers.</summary>
             public ulong SegId; public uint SkGen = 0xffffffffu, SkMode = 0xffffffffu, SkSpm;
@@ -382,6 +382,7 @@ public sealed unsafe partial class I386
             bi = b2; if (!LinkCfg.MRunJitCur) cpu._jitCur = fc.Codes[idx];
             ipd = nextIp - *(uint*)(e + 24); *(uint*)(h + XIpD) = ipd;
             *(nint*)(h + XBlk) = (nint)e; fc.LastP = (nint)e;                             // (lane Flow's FlowChainExit: "the block the last exit came from")
+            if (AbaMut != 4) fc.LastIpd = lc.CurIpd = ipd;                                  // (PEFIX2: and at which linear address, see AbaFix)
             lc.CurP = (nint)e; lc.CurRun = cpu._linkRun; lc.CurBi = b2;                      // (`exit`: the same answer, remembered)
             if (cross) { cpu._ifLaddr = la & ~4095ul; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; }   // (as FlowChainExitSlow: what Peek8 does on a TLB hit)
             cpu._seqArm = false;                                                           // (as JitTry before it runs a block)
@@ -401,7 +402,7 @@ public sealed unsafe partial class I386
             if (p == 0) return bi;
             ipd = *(uint*)(h + XIpD);
             var lc = LinkOf(cpu);
-            if ((p == lc.CurP || LinkCfg.MExitStale && lc.CurBi != null) && (lc.CurRun == cpu._linkRun || LinkCfg.MExitRun && lc.CurBi != null)) { LinkN[LnExitFast]++; return lc.CurBi!; }
+            if ((p == lc.CurP && (!AbaFix || ipd == lc.CurIpd || AbaMut == 1) || LinkCfg.MExitStale && lc.CurBi != null) && (lc.CurRun == cpu._linkRun || LinkCfg.MExitRun && lc.CurBi != null)) { LinkN[LnExitFast]++; return lc.CurBi!; }
             return LinkExitSlow(cpu, h, p, lc, ipd);
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -411,15 +412,15 @@ public sealed unsafe partial class I386
             int idx = (int)(((byte*)p - fc.Tab) >> 5);
             cpu._jitCur = fc.Codes[idx];
             FlowChainedExits++; LinkN[LnExitSlow]++;
-            if (FlowChain >= 2 && p != fc.LastP)
+            if (FlowChain >= 2 && (p != fc.LastP || AbaFix && ipd != fc.LastIpd && AbaMut != 2 /* PEFIX2, see AbaFix */))
             {   // (lane Flow's FlowChainExitSlow, unchanged: the fetch page becomes the page of the last chained entry)
-                fc.LastP = p;
+                fc.LastP = p; if (AbaMut != 5) fc.LastIpd = ipd;
                 byte* e = (byte*)p;
                 uint la = cpu.SegBase[SEG_CS] + ipd + *(uint*)(e + 24), pa = (uint)*(ulong*)e;
                 ulong lpage = la & ~4095ul;
-                if (cpu._ifLaddr != lpage || AbaFix && cpu._ifXaddr != (pa ^ la) /* PEFIX, see AbaFix */) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
+                if (cpu._ifLaddr != lpage || AbaFix && cpu._ifXaddr != (pa ^ la) && AbaMut != 3 /* PEFIX, see AbaFix */) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
             }
-            lc.CurP = p; lc.CurRun = cpu._linkRun;
+            lc.CurP = p; if (AbaMut != 5) lc.CurIpd = ipd; lc.CurRun = cpu._linkRun;
             return lc.CurBi = fc.Infos[idx]!;
         }
 
