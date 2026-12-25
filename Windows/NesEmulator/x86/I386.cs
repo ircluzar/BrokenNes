@@ -223,13 +223,51 @@ public sealed unsafe partial class I386
     /// LAST byte; the slot is the first byte's, and adjacent pages never share a slot without X86_TLBHASH).</summary>
     internal static readonly bool M8Spl = Environment.GetEnvironmentVariable("X86_M8SPL") != "0" && !TlbHash;
     private bool M8RamPg(uint pa) => pa < MemSize && (TwinMut == 11 && !_interp || !(_ioMem && pa - 0xa0000u < 0x20000u));
-    internal static readonly bool M7Cpg = Environment.GetEnvironmentVariable("X86_M7CPG") == "1";
+    /// <summary>X86_M7CPG: 0 off (default), 1 = stage M7-1 as it always was, 2 = lane CPG200 (reports/CPG200.md; "2,count" counts too):
+    /// as 1, and a TLB entry that maps a code page keeps its write permission in the SAME write-tag slot as the value page | CpgCode.
+    /// No reader of the tags can take that for a hit (they compare with a page number, at most FFFFFh, and empty is FFFFFFFFh), so the
+    /// interpreter, the IL compiler and the tier see exactly what 1 shows them. Only the x64 back end's store miss stub (X64Backend.Mem.cs
+    /// CpgCold) tests for it: such a store runs the code-line tests natively instead of leaving for the interpreter.</summary>
+    internal static readonly int M7CpgMode = CpgModeOf(Environment.GetEnvironmentVariable("X86_M7CPG") ?? "");
+    private static int CpgModeOf(string v) => v == "1" ? 1 : v.Split(',')[0] == "2" ? 2 : 0;
+    internal static readonly bool M7Cpg = M7CpgMode != 0, M7Cpg2 = M7CpgMode == 2;
+    /// <summary>The mark in a write tag of X86_M7CPG=2: "write allowed at this level, and the page holds compiled code".</summary>
+    internal const uint CpgCode = 0x40000000;
+    /// <summary>X86_M7CPGMUT=n (TEST ONLY, lane CPG200; numbers as lane WTAG200's where the guard is the same): one planted error.
+    /// 33 CodePageNew leaves the write tags as they are (modes 1 and 2), 34 a code page gets a plain write tag (1 and 2), 41 CodePageNew
+    /// stops at the first TLB entry that maps the page (1 and 2). Mode 2 only: 35 the marked tag is set by a READ translation, 36 a
+    /// supervisor write sets the USER half's marked tag, 37 (emitter) the miss stub has no dirty-bit test, 38 (emitter) the miss stub
+    /// compares the FIRST byte's page, 39 (emitter) the miss stub has no code-line tests, 40 (emitter) the miss stub of a 64 KB-and-up
+    /// site tests the all-pages half, 43 CodePageNew marks every half of the entry, also one that held no write tag.</summary>
+    internal static readonly int CpgMut = int.TryParse(Environment.GetEnvironmentVariable("X86_M7CPGMUT"), out int cpm) ? cpm : 0;
+    /// <summary>X86_M7CPG=2 counters (per process): pages that became code pages, write tags marked by that, marked tags set by a write translation.</summary>
+    internal static long CpgPages, CpgMarks, CpgSets;
+    /// <summary>X86_M7CPG=2: the write tag of a code page (tg = the write half's index of the entry at this privilege level).</summary>
+    private void CpgTagSet(int tg, uint lp)
+    {
+        if (CpgMut == 36) tg |= 2 * TlbSize;
+        _tlbTag[tg] = lp | CpgCode; if (lp >= LoPages) _tlbTag[tg + 4 * TlbSize] = lp | CpgCode;
+        CpgSets++;
+    }
     /// <summary>A physical page became a code page: no TLB entry may keep a write tag for it.</summary>
     private void CodePageNew(uint pg)
     {
         _pgCode[pg] = 1;
+        if (M7Cpg2) CpgPages++;
         for (int e = 0; e < TlbSize; e++)
-            if (_tlbLpgno[e] != 0xffffffff && ((_tlbXaddr[e] ^ (_tlbLpgno[e] << 12)) >> 12) == pg) _tlbTag[e + TlbSize] = _tlbTag[e + 3 * TlbSize] = _tlbTag[e + 5 * TlbSize] = _tlbTag[e + 7 * TlbSize] = 0xffffffff;
+            if (_tlbLpgno[e] != 0xffffffff && ((_tlbXaddr[e] ^ (_tlbLpgno[e] << 12)) >> 12) == pg)
+            {
+                if (CpgMut == 33) continue;   // (planted error 33, TEST ONLY)
+                if (!M7Cpg2) _tlbTag[e + TlbSize] = _tlbTag[e + 3 * TlbSize] = _tlbTag[e + 5 * TlbSize] = _tlbTag[e + 7 * TlbSize] = 0xffffffff;
+                else
+                    for (int h = 1; h < 8; h += 2)
+                    {   // X86_M7CPG=2: a write tag that is set stays as "page | CpgCode" (the same permission, now with the code mark)
+                        ref uint t = ref _tlbTag[e + h * TlbSize];
+                        if (CpgMut == 43 && (h < 4 || _tlbLpgno[e] >= LoPages)) t = _tlbLpgno[e] | CpgCode;   // (planted error 43, TEST ONLY)
+                        else if (t != 0xffffffff) { if ((t & CpgCode) == 0) CpgMarks++; t |= CpgCode; }
+                    }
+                if (CpgMut == 41) break;   // (planted error 41, TEST ONLY)
+            }
     }
     // (_memEpoch: in the pinned hot-state block, I386.Hot.cs)
     /// <summary>Memory was written by something other than the CPU's own stores (the BIOS, DMA, a disk load, a tool): compiled blocks check their bytes.</summary>
@@ -444,7 +482,8 @@ public sealed unsafe partial class I386
         int tg = (cpl == 3 ? 2 * TlbSize : 0) + e;
         bool m8ok = !M8Ram || M8RamPg(paddr);   // (X86_M8RAM: only plain-RAM pages get compiled-code tags: a hit then needs no RAM test)
         if (m8ok) TagSet(tg, lpgno);
-        if ((rwm & 2) != 0) { if (!PteDCache || !_tlbD[e] /* W3-S6: X86_PTEDCACHE */) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (PteDCache) _tlbD[e] = true; } if (m8ok && (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0)) TagSet(tg + TlbSize, lpgno); } // dirty (M7-1: never on a code page)
+        if ((rwm & 2) != 0) { if (!PteDCache || !_tlbD[e] /* W3-S6: X86_PTEDCACHE */) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (PteDCache) _tlbD[e] = true; } if (m8ok) { if (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0 || CpgMut == 34) TagSet(tg + TlbSize, lpgno); else if (M7Cpg2) CpgTagSet(tg + TlbSize, lpgno); } } // dirty (M7-1: never a plain write tag on a code page; CPG200 hook: X86_M7CPG=2 sets the marked one)
+        else if (CpgMut == 35 && M7Cpg2 && m8ok && paddr < MemSize && _pgCode[paddr >> 12] != 0) CpgTagSet(tg + TlbSize, lpgno);   // (planted error 35, TEST ONLY)
         return true;
     }
 

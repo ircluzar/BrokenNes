@@ -790,6 +790,7 @@ public sealed unsafe partial class I386
                     A.JmpTo(Rt.ExitStub);
                 }
                 S1ColdEnd();   // W3-S1
+                CpgCold();   // CPG200 hook (X86_M7CPG=2: the store sites' miss stubs; X64Backend.Mem.cs)
                 A.Align(16);
                 for (int k = 0; k < N; k++) A.Set32(4 + 4 * k, A.LabelPos(EntryStub[k] ? entryStub[k] : B[k]));
                 S1Entries();   // W3-S1

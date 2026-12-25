@@ -88,6 +88,19 @@ public sealed unsafe partial class I386
         /// <summary>X86_X64COUNT only (lane C1-core): how many times native code RAN the dirty-bit test (native memory: blocks increment it).</summary>
         internal static readonly long* PteDirtyRun = (long*)NativeMemory.AllocZeroed(sizeof(long));
 
+        // ---- CPG200 (X86_M7CPG=2, default off; I386.cs M7Cpg2 / CpgTagSet / CodePageNew; reports/CPG200.md): with X86_M7CPG a store's
+        // write-tag hit says "no code on this page" and the code-line tests are left out (as =1). With =2 a store that misses the tag
+        // goes to an out-of-line stub (CpgCold): if the slot holds page | CpgCode (write allowed at this level, the page holds code) the
+        // stub translates, tests the dirty bit and the code lines and comes back; else the interpreter, as with =1.
+        internal static readonly bool Cpg2On = M7Cpg2;
+        /// <summary>X86_M7CPG=2,count: [0] write-tag hits, [1] misses that found the marked tag (a writable code page), [2] of them stayed native (native memory).</summary>
+        internal static readonly bool CpgCount = M7Cpg2 && (Environment.GetEnvironmentVariable("X86_M7CPG") ?? "").Contains("count");
+        internal static readonly long* CpgRun = (long*)NativeMemory.AllocZeroed(3 * sizeof(long));
+        internal static long CpgSites; private static int _cpgExitHook;
+        internal static string CpgSummary() => !M7Cpg ? "" :
+            $"; X86_M7CPG={M7CpgMode}" + (!M7Cpg2 ? "" : $": {(GuardForce || RunsOn ? "NO MISS STUBS (X86_X64GUARD=force or X86_X64RUNS is set: compiled as X86_M7CPG=1), " : "")}{Interlocked.Read(ref CpgSites)} store sites with a miss stub, pages that became code pages {CpgPages}, write tags marked by them {CpgMarks}, marked tags set {CpgSets}" +
+            (CpgCount ? $", hits {CpgRun[0]}, misses on a writable code page {CpgRun[1]} (stayed native {CpgRun[2]}, to the interpreter by a marked code line or a clear dirty bit {CpgRun[1] - CpgRun[2]})" : "")) + (CpgMut != 0 ? $", PLANTED ERROR {CpgMut}" : "");
+
         // ---- live segments (X86_X64LIVESEG=1, default off): a segment that is NOT specialised in the region (the region has no
         // specialisation at all after its check failed once, or the segment was not usable when the region was built) is tested at
         // run time against a per-CPU record of what the IL's JSegLoad computes: usable for writing / for reading, base, span, lo, and
@@ -253,6 +266,7 @@ public sealed unsafe partial class I386
             if (!any) sb.Append(" none");
             sb.Append($" (ModRM operands {Interlocked.Read(ref MemModrmNo)} of them)");
             sb.Append($"; PTE dirty-bit test (X86_X64PTED): {(PteDirtyOn ? "on" : "OFF")}, {Interlocked.Read(ref PteDirtySites)} store sites{(CountOn ? $", the test ran {*PteDirtyRun} times" : "")}");
+            sb.Append(CpgSummary());
             sb.Append($"; native operands by shape (read/write): flat {Interlocked.Read(ref MemShapes[0])}/{Interlocked.Read(ref MemShapes[5])}, hi-tags {Interlocked.Read(ref MemShapes[1])}/{Interlocked.Read(ref MemShapes[6])}, limit-test {Interlocked.Read(ref MemShapes[2])}/{Interlocked.Read(ref MemShapes[7])}, paging-off {Interlocked.Read(ref MemShapes[3])}/{Interlocked.Read(ref MemShapes[8])}, live-segment {Interlocked.Read(ref MemShapes[4])}/{Interlocked.Read(ref MemShapes[9])}");
             if (LiveSegOn) sb.Append($"; X86_X64LIVESEG: record syncs {SegSyncs} (recomputed {SegSyncFills}){(SegSyncs == 0 ? " - THE DISPATCHER DOES NOT SYNC: every live operand restarts in the interpreter" : "")}");
             return sb.ToString();
@@ -350,7 +364,7 @@ public sealed unsafe partial class I386
                 if (bytes < 1 || bytes > 64) throw new ArgumentException("x64: MemAt bytes (1..64)");
                 int no = MemNoOf(seg, out bool live);
                 if (no >= 0) { MemNoCount(no); return false; }
-                var sp = R.Spec;
+                var sp = R.Spec; int cpJoin = -1;
                 uint bs = live ? 0 : sp!.Base[seg], span = live ? 0 : sp!.Span[seg], lo = live ? 0 : sp!.Lo[seg];
                 if (!live && span < (uint)(bytes - 1)) { MemNoCount((int)MemNo.Span); return false; }       // (the one-compare limit test would wrap)
                 bool pg = R.Pg;
@@ -416,6 +430,51 @@ public sealed unsafe partial class I386
                     else A.MovRR(4, T1, T2);
                     A.AluRI(X64Alu.And, 4, T2, TlbSize - 1);                                          // the slot
                     A.AluRM(X64Alu.Cmp, 4, T1, new X64M(X64Map.Tlb, T2, 4, tagDisp));
+                    if (write && Cpg2On && MemMut != 9 && !GuardForce && !RunsOn)
+                    {   // (not with X86_X64GUARD=force: nothing may complete natively; not with the per-run clock X86_X64RUNS: its cold-stub
+                        // rules were never proven for a stub that comes back. Both then compile exactly as X86_M7CPG=1, and CpgSummary says so)   // CPG200 (X86_M7CPG=2): a miss goes out of line (CpgCold) with ea = the linear address, T1 = the last byte's page,
+                        // T2 = the slot; the stub comes back to cpJoin with ea = the physical address and every test of a store passed
+                        Interlocked.Increment(ref CpgSites);
+                        int miss = A.NewLabel(), join = cpJoin = A.NewLabel(), rs = Restart(X64Why.MemSlow), rc = Restart(X64Why.CodeLine), k = K;
+                        nint ptes = PteDirtyOn && MemMut != 18 && Cpu != null ? PtePtr(Cpu) : 0; int missDisp = (1 + (hi && CpgMut != 40 ? 4 : 0)) * TlbSize * 4;
+                        A.Jcc(X64Cc.NE, miss);
+                        if (CpgCount && Interlocked.Exchange(ref _cpgExitHook, 1) == 0) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine("x86 x64 cpg" + CpgSummary());
+                        if (CpgCount) { A.MovRI64(T1, (long)CpgRun); A.IncM(8, new X64M(T1)); }   // (T1 is loaded again below)
+                        _cpgCold.Add((k, rs, () =>
+                        {
+                            A.Bind(miss);
+                            if (CpgMut == 38) { A.MovRR(4, T1, ea); A.ShiftRI(X64Sh.Shr, 4, T1, 12); }   // (planted error 38, TEST ONLY: the first byte's page)
+                            A.AluRI(X64Alu.Or, 4, T1, unchecked((int)CpgCode));
+                            A.AluRM(X64Alu.Cmp, 4, T1, new X64M(X64Map.Tlb, T2, 4, missDisp));           // the marked write tag: write allowed here, the page holds code
+                            A.Jcc(X64Cc.NE, rs);
+                            A.MovRM(8, T1, St(XTlbX));
+                            A.AluRM(X64Alu.Xor, 4, ea, new X64M(T1, T2, 4));                             // the physical address
+                            if (ptes != 0 && CpgMut != 37)
+                            {   // the PTE's dirty bit, as on the hit path
+                                A.MovRI(8, T1, ptes);
+                                A.MovRM(4, T1, new X64M(T1, T2, 4));
+                                A.TestMI(1, new X64M(X64Map.Mem, T1, 1), 0x40);
+                                A.Jcc(X64Cc.E, rs);
+                            }
+                            if (CpgCount) { A.MovRI64(T1, (long)(CpgRun + 1)); A.IncM(8, new X64M(T1)); }
+                            if (MemMut != 8 && CpgMut != 39)
+                            {   // no compiled code on the lines the store touches: else the interpreter does it, with CodeWrite
+                                A.MovRM(8, T1, St(HotState.OfsCodeMark));
+                                A.MovRR(4, T2, ea); A.ShiftRI(X64Sh.Shr, 4, T2, 6);
+                                A.AluMI(X64Alu.Cmp, 1, new X64M(T1, T2, 1), 0);
+                                A.Jcc(X64Cc.NE, rc);
+                                if (bytes > 1)
+                                {
+                                    A.Lea(4, T2, new X64M(ea, bytes - 1)); A.ShiftRI(X64Sh.Shr, 4, T2, 6);
+                                    A.AluMI(X64Alu.Cmp, 1, new X64M(T1, T2, 1), 0);
+                                    A.Jcc(X64Cc.NE, rc);
+                                }
+                            }
+                            if (CpgCount) { A.MovRI64(T1, (long)(CpgRun + 2)); A.IncM(8, new X64M(T1)); }
+                            A.Jmp(join);
+                        }));
+                    }
+                    else
                     GuardJcc(X64Cc.NE, X64Why.MemSlow);
                     A.MovRM(8, T1, St(XTlbX));
                     A.AluRM(X64Alu.Xor, 4, ea, new X64M(T1, T2, 4));                                  // the physical address (upper half 0)
@@ -462,8 +521,19 @@ public sealed unsafe partial class I386
                         GuardJcc(X64Cc.NE, X64Why.CodeLine);
                     }
                 }
+                if (cpJoin >= 0) A.Bind(cpJoin);   // CPG200: the miss stub comes back here
                 m = new X64M(X64Map.Mem, ea, 1);
                 return true;
+            }
+
+            // CPG200 (X86_M7CPG=2): the miss stubs of this region's store sites, emitted after the block's cold stubs (one line in
+            // X64Backend.Core.cs EmitRegion). A site whose instruction was given up after MemAt (its code rewound, its labels and
+            // restart labels dropped) is left out: the instruction no longer has that restart label.
+            private readonly List<(int K, int Rs, Action Emit)> _cpgCold = new();
+            internal void CpgCold()
+            {
+                foreach (var d in _cpgCold) if (_restart.TryGetValue((d.K, X64Why.MemSlow), out int l) && l == d.Rs) d.Emit();
+                _cpgCold.Clear();
             }
         }
 
