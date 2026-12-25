@@ -322,6 +322,7 @@ public sealed unsafe partial class I386
             X64Rt.AddSummary("reach", () => ReachSummary().TrimStart('\r', '\n'));   // W3-S3 ("" without X86_X64COUNT)
             X64Rt.AddSummary("w3join", () => CountOn ? $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "");
             X64Rt.AddSummary("hard", HardSummary); X64Rt.AddSummary("s1", S1Summary);   // W3-S6, W3-S1
+            X64Rt.AddSummary("refill", RefillSummary);   // lane REFILL
             X64Rt.AddSummary("t0", () => T0Summary().TrimStart('\r', '\n'));   // P200 T0 probe ("" without X86_X64T0PROBE; came in with join W5's merge of x64-COLDI3)
             if (rt != null && HardFull == 2) rt.Arena.Fit = true;   // W3-S6
         }
@@ -779,6 +780,7 @@ public sealed unsafe partial class I386
                 foreach (var cs in Cold)
                 {
                     A.Bind(cs.Label);
+                    if (cs.Kind >= 2) { RfCold(cs.K, cs.Kind, cs.NextRel); continue; }   // lane REFILL (a missing TLB tag)
                     if (RunsOn) S1ColdFix(cs.Label, cs.K);   // W3-S1
                     A.MovRI(4, X64Map.ExitArg0, r.Pas[cs.K] + D[cs.K]);
                     if (cs.Kind == 0) { A.MovRI(4, X64Map.ExitArg1, cs.K | (int)cs.Why << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); }
@@ -786,6 +788,7 @@ public sealed unsafe partial class I386
                     A.JmpTo(Rt.ExitStub);
                 }
                 S1ColdEnd();   // W3-S1
+                RfRoutines();   // lane REFILL (X86_X64LINEMARK)
                 CpgCold();   // CPG200 hook (X86_M7CPG=2: the store sites' miss stubs; X64Backend.Mem.cs)
                 A.Align(16);
                 for (int k = 0; k < N; k++) A.Set32(4 + 4 * k, A.LabelPos(EntryStub[k] ? entryStub[k] : B[k]));
@@ -824,7 +827,7 @@ public sealed unsafe partial class I386
                 }
                 var a = c.A;
                 int size = a.Length;
-                var bi = new BlockInfo { R = r, Spec = r.Spec != null && r.Spec.Mask != 0 ? r.Spec : null, Entry = new int[n], IpRel = new uint[n], NextRel = new uint[n], Cost = c.Cost, Bytes = size };
+                var bi = new BlockInfo { R = r, Spec = r.Spec != null && r.Spec.Mask != 0 ? r.Spec : null, Entry = new int[n], IpRel = new uint[n], NextRel = new uint[n], Cost = c.Cost, RfSlow = c.RfSlow, Bytes = size };
                 for (int k = 0; k < n; k++) { bi.IpRel[k] = r.Pas[k] + c.D[k]; bi.NextRel[k] = r.Pas[k] + r.Ins[k].Len + c.D[k]; }
                 if (r.C16) HardC16Block(bi);   // W3-S6
                 if (RunsOn) c.S1Info(bi);   // W3-S1
@@ -1257,6 +1260,18 @@ public sealed unsafe partial class I386
                             S1TwinHeads++; bi = bi.S1Twin; at = bi.Native + bi.Entry[k];
                             if (T0Probe) T0Cur = T0Other;
                             continue;
+                        }
+                        if (RefillOn && RfMutant == 17 && (uint)rec.Arg1 >> 24 != 0 && bi.RfDev is { } rm && rm[k] >= RfStopAt && k + 1 < bi.Entry.Length) { at = bi.Native + bi.Entry[k + 1]; continue; }   // (planted error, TEST ONLY)
+                        if (RfCount && (uint)rec.Arg1 >> 24 != 0 && bi.RfDev is { } rc0 && rc0[k] >= RfStopAt) RfStopped++;
+                        if (RefillOn && ((uint)rec.Arg1 >> 24) is uint rd && rd != 0 && (bi.RfDev is not { } rv || rv[k] < RfStopAt) && (RfCount ? RefillAsk(cpu, bi, k, ipd + (uint)rec.Arg0, (uint)(rec.Arg0 >> 32), rd) : RefillTry(cpu, bi, k, ipd + (uint)rec.Arg0, (uint)(rec.Arg0 >> 32), rd)))
+                        {   // lane REFILL (X86_X64REFILL): the TLB entry was filled: the same instruction again (nothing of it was done or counted)
+                            at = bi.Native + bi.Entry[RfMutant == 6 && k + 1 < bi.Entry.Length ? k + 1 : k]; if (T0Probe) T0Cur = T0StepGo;
+                            continue;
+                        }
+                        if ((uint)rec.Arg1 >> 24 != 0 && bi.RfSlow is { } sl && sl[k] != 0)
+                        {   // lane REFILL's seam for FORMS7: refused, or no longer asked: the slow-memory helper instead of the interpreter step
+                            rec.Arg0 = (ulong)(bi.Native + (nint)(uint)sl[k]); rec.Arg1 = (uint)k | (uint)(sl[k] >> 32) << 16;
+                            goto case XC_HELPER;
                         }
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
                         if (DosCfg.Sizes) DosStepCensus(cpu, bi, k);   // W3B-B1-dos (X86_X64DOS=sizes)

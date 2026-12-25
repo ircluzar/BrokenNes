@@ -359,7 +359,7 @@ public sealed unsafe partial class I386
             private bool MemAtCore(X64R ea, int seg, int bytes, bool write, bool stack, out X64M m)
             {
                 m = default;
-                int mpCls = _mpCls; _mpCls = 11;
+                int mpCls = _mpCls; _mpCls = 11; bool rf2 = RfSecond();   // (lane REFILL: the instruction's second access?)
                 if (ea != T3) throw new ArgumentException("x64: MemAt's offset register is T3");
                 if (bytes < 1 || bytes > 64) throw new ArgumentException("x64: MemAt bytes (1..64)");
                 int no = MemNoOf(seg, out bool live);
@@ -475,7 +475,7 @@ public sealed unsafe partial class I386
                         }));
                     }
                     else
-                    GuardJcc(X64Cc.NE, X64Why.MemSlow);
+                    cpJoin = RfMiss(bytes, write, hi, rf2);   // lane REFILL (both switches off: GuardJcc(NE, MemSlow) and -1)
                     A.MovRM(8, T1, St(XTlbX));
                     A.AluRM(X64Alu.Xor, 4, ea, new X64M(T1, T2, 4));                                  // the physical address (upper half 0)
                     for (int mp = MpSg2 ? 0 : 1; mp < 2; mp++)   // (P200 probe sg2: twice; T2 = the slot both times)
