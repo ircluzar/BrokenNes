@@ -1398,6 +1398,57 @@ public sealed unsafe partial class I386
         }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); Fn(img, 0x248800, 0x1A1A1A1A); },
         d => !wtc || d.WtNat >= 2500 ? null : $"stores through the limited ES to the code page that stayed native {d.WtNat} (want 2500)");
 
+        // V7. random programs (X86_REVRAND=first,count; default 1,16): four functions on four frames (90h..93h, at offset 800h), four
+        //     alias pages (A0h..A3h) that move between the frames (PTE + INVLPG, sometimes a CR3 load), stores of every width to the
+        //     frames through the identity pages and the aliases (lines without code, the functions' immediates, a store that begins
+        //     on the line before a function, a store that crosses a page end), calls through the identity pages and the aliases.
+        //     The fuzzer (--x86armfuzz) never stores to a code page with paging on; this is the review's fuzz for the switch.
+        {
+            string[] rr = (Environment.GetEnvironmentVariable("X86_REVRAND") ?? "1,16").Split(','); int r0 = int.Parse(rr[0]), rn = rr.Length > 1 ? int.Parse(rr[1]) : 16;
+            for (int seed = r0; seed < r0 + rn; seed++)
+            {
+                int sd = seed;
+                T4($"rev-rand-{sd}", a =>
+                {
+                    var g = new Random(sd); const int K = 4;
+                    uint Pg(bool alias, int i) => (uint)((alias ? 0xA0 : 0x90) + i) << 12;
+                    uint Off(int w) { uint o = g.Next(2) == 0 ? (uint)g.Next(0, 0x7BC) : (uint)g.Next(0x840, 0xFFC); return w == 4 && g.Next(4) != 0 ? o & ~3u : o; }
+                    a.Db(0xB9).D32((uint)(200 + g.Next(200)));
+                    uint top = a.Here; int nops = 12 + g.Next(28);
+                    for (int n = 0; n < nops; n++)
+                    {
+                        int i = g.Next(K); bool al = g.Next(2) == 0; uint pg = Pg(al, i);
+                        switch (g.Next(16))
+                        {
+                            case 0: case 1: case 2: CallAbs(a, Pg(false, i) + 0x800); a.Db(0x01, 0xC3); break;                       // call F (identity)
+                            case 3: CallAbs(a, Pg(true, i) + 0x800); a.Db(0x01, 0xC3); break;                                         // call through an alias
+                            case 4: case 5: a.Db(0x89, 0x0D).D32(pg + Off(4)); break;                                                 // mov [m], ecx
+                            case 6: a.Db(0x66, 0x89, 0x0D).D32(pg + Off(2)); break;                                                   // mov [m], cx
+                            case 7: a.Db(0x88, 0x0D).D32(pg + Off(1)); break;                                                         // mov [m], cl
+                            case 8: a.Db(0x01, 0x0D).D32(pg + Off(4)); break;                                                         // add [m], ecx
+                            case 9: if (g.Next(2) == 0) a.Db(0x89, 0x0D).D32(pg + 0x801); else a.Db(0x8D, 0x14, 0x49, 0x89, 0x15).D32(pg + 0x801); break;   // F's immediate
+                            case 10: a.Db(0x89, 0xCA, 0xC1, 0xE2, 0x10, 0x81, 0xCA).D32(0xB800u | (uint)g.Next(256)).Db(0x89, 0x15).D32(pg + 0x7FF); break;   // the line before F .. F + 2
+                            case 11: a.Db(0x03, 0x1D).D32(pg + (Off(4) & ~3u)); break;                                                // add ebx, [m]
+                            case 12: case 13:
+                            {   // the alias page i moves to frame j
+                                int j = g.Next(K);
+                                a.Db(0xC7, 0x05).D32(MtPt + 4 * (uint)(0xA0 + i)).D32(Pg(false, j) | 0x67);
+                                if (g.Next(5) == 0) a.Db(0x0F, 0x20, 0xD8, 0x0F, 0x22, 0xD8); else a.Db(0x0F, 0x01, 0x3D).D32(Pg(true, i));
+                                break;
+                            }
+                            case 14: if (i < K - 1) a.Db(0x89, 0x0D).D32(pg + 0xFFE); else a.Db(0x66, 0x89, 0x0D).D32(0xB0FFF); break;    // a store across a page end
+                            default: a.Db(0x89, 0x0D).D32(0xB0000 + Off(4)); break;                                                   // the data page
+                        }
+                    }
+                    for (int i = 0; i < K; i++) { CallAbs(a, Pg(false, i) + 0x800); a.Db(0x01, 0xC3); a.Db(0x03, 0x1D).D32(Pg(false, i) + 0x10 + 4 * (uint)i); }
+                    a.Loop(top);
+                }, (img, a) =>
+                {
+                    for (uint i = 0; i < 4; i++) { RvW32(img, MtPt + 4 * (0xA0 + i), (0x90 + i) << 12 | 0x67); Fn(img, (0x90 + i) << 12 | 0x800, 0x10101010 * (i + 1)); }
+                }, d => null);
+            }
+        }
+
         Console.WriteLine($"x64 mem self-test: {ran - fails} of {ran} passed, {fails} FAILED{(X64Backend.MemMut != 0 ? $" (with the planted error X86_X64MEMMUT={X64Backend.MemMut}: a failure is the expected result for the tests that cover it)" : "")}{(CpgMut != 0 ? $" (with the planted error X86_M7CPGMUT={CpgMut}: a failure is the expected result for the tests that cover it)" : "")}");
         Console.WriteLine(X64Backend.MemSummary());
         return fails;
