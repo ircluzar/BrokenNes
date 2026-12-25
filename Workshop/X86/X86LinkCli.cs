@@ -1299,8 +1299,9 @@ internal static class X86LinkCli
                 // helper). Then a read and a write through it in the same block and in a function on another page (a chain / a link into
                 // a region that may be specialised for the segment), and a read through a second segment register that never changes.
                 // #GP: the handler counts and skips the 7-byte instruction.
-                const uint Img = Data + 0x100, PtrV = Data + 0x120, SelW = Data + 0x94, LowA = 0x480;
-                int v = rng.Next(8), form = rng.Next(3), sr = new[] { 0, 4, 5 }[rng.Next(3)], sr2 = sr == 0 ? 4 : sr == 4 ? 5 : 0;
+                const uint Img = Data + 0x100, PtrV = Data + 0x120, SelW = Data + 0x94;
+                int v = rng.Next(9); uint LowA = v == 8 ? 0xF0480u : 0x480u;   // (8: the low word of the limit alone: F0482h, and the accesses are at its end)
+                int  form = rng.Next(3), sr = new[] { 0, 4, 5 }[rng.Next(3)], sr2 = sr == 0 ? 4 : sr == 4 ? 5 : 0;
                 int ovr = sr == 0 ? 0x26 : sr == 4 ? 0x64 : 0x65, ovr2 = sr2 == 0 ? 0x26 : sr2 == 4 ? 0x64 : 0x65;
                 bool every = rng.Next(2) == 0;
                 P32(m, Sys, 0x67 | Gdt << 16);
@@ -1315,6 +1316,7 @@ internal static class X86LinkCli
                     case 4: db[5] = 0x92; break;                                           // accessed bit clear
                     case 5: db[0] = 0xFE; break;                                           // limit FFFFEh
                     case 6: break;                                                         // (the selector alternates with null)
+                    case 8: db[0] = 0x82; db[1] = 0x04; break;                             // limit F0482h: the limit ALONE (flags, base, selector as they were)
                     default: db[6] = 0x0F; break;                                          // D bit clear
                 }
                 Put8(m, Img, da); Put8(m, Img + 8, db); Put8(m, Gdt + 0x58, da);
@@ -1369,7 +1371,7 @@ internal static class X86LinkCli
                 if (remap) P32(m, Pt + (LinN >> 12) * 4, FarA | 7);
                 new Asm(m, FarA + off).AddMemImm(Acc, 1).B(0xC3); new Asm(m, FarB + off).AddMemImm(Acc, 0x100).B(0xC3);
                 uint fI = f - cb, pageEnd = (f | 0xfff) - cb;
-                uint lim = rng.Next(6) switch { 0 => fI + 3, 1 => fI + 10, 2 => pageEnd, 3 => pageEnd + 0x2000, 4 => pageEnd - 1, _ => pageEnd + 1 };
+                uint lim = rng.Next(7) switch { 0 => fI + 3, 1 => fI + 10, 2 => pageEnd, 3 => pageEnd + 0x2000, 4 => pageEnd - 1, 5 => fI - 1, _ => pageEnd + 1 };
                 byte[] d = { (byte)lim, (byte)(lim >> 8), (byte)cb, (byte)(cb >> 8), (byte)(cb >> 16), 0x9B, (byte)(0x40 | lim >> 16 & 15), (byte)(cb >> 24) };
                 Array.Copy(d, 0, m, Gdt + 0x38, 8);
                 P32(m, Sys, 0x3f | Gdt << 16);
