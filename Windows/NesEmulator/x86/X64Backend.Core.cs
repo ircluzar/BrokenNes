@@ -1234,7 +1234,7 @@ public sealed unsafe partial class I386
                 if (T0Probe) T0Mark(T0Cur);
                 int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
                 if (T0Probe) T0Mark(T0Native);
-                if (SegLdOn) SegLdFold(cpu, h);   // K1 (X86_X64SEGLOAD): segment registers loaded natively, before anything here reads one
+                if (SegLdOn && !(SegLdMut == 53 && rc == XC_STEP)) SegLdFold(cpu, h);   // K1 (X86_X64SEGLOAD): segment registers loaded natively, before anything here reads one
                 if (FlowChain != 0) bi = LinkCfg.Exit ? LinkExit(cpu, h, bi, ref ipd) : FlowChainExit(cpu, h, bi, ref ipd);   // W3-S4-link (X86_X64LINK=exit);   // lane Flow: the block this exit came from (a chain may have changed it)
                 if (RunsOn && (bi.S1Rem != null || S1Mut == 9)) *(long*)(h + XCycle) -= *(int*)(h + XSteps);   // W3-S1: K -> Cycle (a twin keeps the plain clock)
                 switch (rc)
@@ -1268,7 +1268,7 @@ public sealed unsafe partial class I386
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
                         if (T0Probe) T0Mark(T0StepPre);
                         int r = HardDevMut != 0 ? HardDevStep(cpu, ipd + (uint)rec.Arg0, cyc, st) /* W3-S6 */ : cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
-                        if (SegLdOn && w == (int)X64Why.SegLd && r == OK) SegLdStepped(cpu, bi, k);   // SEGLOAD (X86_X64SEGLOAD): the load is kept for the next time
+                        if (SegLdOn && w == (int)X64Why.SegLd && (r == OK || SegLdMut == 54)) SegLdStepped(cpu, bi, k);   // SEGLOAD (X86_X64SEGLOAD): the load is kept for the next time
                         if (T0Probe) { T0Mark(T0StepBody); T0Cur = T0StepGo; }
                         // W3 join (S3 x S4): both lanes go on natively after an interpreter step. S4's first (it also finds another block), then S3's. When S4 says no, the
                         // X-record, bi, ipd and at are as before; on two of its "no" exits it has already set cpu._c16 = false and cpu._spm = cpu.SpMask (what Step1 does at its

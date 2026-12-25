@@ -35,7 +35,11 @@
 // compared, 14 the PDE is not, 15 CR3 is not, 16 CR0.WP is not, 17 the slot keeps the old page's other tags, 18 the slot is not written,
 // 19 the slot's PTE address is not written, 20 its permission is not. The forms: 21 MOV SS / POP SS without the extra step, 22 POP Sreg
 // leaves ESP, 23 POP Sreg moves ESP before the load is certain, 24 Lxx writes the register before the load is certain, 25 Lxx r16 writes 32 bits, 26 a
-// changed specialised segment does not leave the region, 27 nor does a changed stack mask, 28 a memory operand's clock unit is missing.
+// changed specialised segment does not leave the region, 27 nor does a changed stack mask, 28 a memory operand's clock unit is missing,
+// 29 no test of the mode (PE, VM). From the review (REV-SEGLOAD): 41 SS uses the data bank, 42 GS is not marked dirty, 43 SxSel not updated, 44 the slot
+// already holds the page, 45 a descriptor over a page end, 46 a walk kept without accessed bits, 47 the leave test without span / lo, 48 the fold loses the
+// limit, 50 the LDT's limit from the GDT, 51 the walk's PTE without its accessed bit, 52 a far pointer's selector not guarded, 53 no fold at a step exit,
+// 54 a step that failed is kept.
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -58,6 +62,8 @@ public sealed unsafe partial class I386
             string? v = Environment.GetEnvironmentVariable("X86_X64SEGLOAD");
             if (v is null or "" or "0") return false;
             if (v != "1") throw new InvalidOperationException($"X86_X64SEGLOAD: unknown value '{v}' (1)");
+            if (string.Equals(Environment.GetEnvironmentVariable("X86_X64WX"), "flip", StringComparison.OrdinalIgnoreCase))
+            { Console.Error.WriteLine("x86 x64 backend: X86_X64SEGLOAD=1 REFUSED with X86_X64WX=flip: that mode runs native code with garbage collection allowed, and the routine reads the CPU object, which may then move under it; native segment loads stay OFF in this process"); return false; }
             if (LinkCfg.AnySpec)
             { Console.Error.WriteLine("x86 x64 backend: X86_X64SEGLOAD=1 REFUSED with X86_X64LINK=anyspec / every: its chains hold only while no segment register changes inside native code; native segment loads stay OFF in this process"); return false; }
             if (!LiveSegOn || SegPart != 1 || !ReachSelOn || !ReachFwaitOn || !MemNativeOk || RunsOn || RunGc || FpuHelperOnly)
@@ -71,7 +77,8 @@ public sealed unsafe partial class I386
         // the record's extra part (lane Mem's record, made longer and 64-byte aligned when the switch is on). SlSlot: the address of the slot
         // that holds the CPU object's address; SlLimP / SlBasP: of SegLimit[LDT] / SegBase[LDT]; SlTag: the supervisor read tags; SlLpP / SlLookP /
         // SlPpteP: _tlbLpgno / _tlbLookup / _tlbPpte. All fixed for the CPU's life (SegLdInit). The rest is the routine's scratch.
-        internal const int SlOfs = (SpSize + 63) & ~63, SlSel = SlOfs, SlDirty = SlOfs + 4, SlSlot = SlOfs + 8, SlLimP = SlOfs + 16, SlBasP = SlOfs + 24, SlTag = SlOfs + 32, SlLpP = SlOfs + 40, SlLookP = SlOfs + 48, SlPpteP = SlOfs + 56,
+        // SlFrom: where the other lanes' fields end. JOIN with FORMS7: SlFrom = SySize (its SyCpl / SyIntr start at SpSize too).
+        internal const int SlFrom = SpSize, SlOfs = (SlFrom + 63) & ~63, SlSel = SlOfs, SlDirty = SlOfs + 4, SlSlot = SlOfs + 8, SlLimP = SlOfs + 16, SlBasP = SlOfs + 24, SlTag = SlOfs + 32, SlLpP = SlOfs + 40, SlLookP = SlOfs + 48, SlPpteP = SlOfs + 56,
             SlLa = SlOfs + 64, SlIx = SlOfs + 68, SlWalkAt = SlOfs + 72, SlWalk = SlOfs + 128, SlWalkN = 8, SlTab = SlWalk + 32 * SlWalkN, SlEnt = 64, SlN = 64, SlSize = SlTab + 2 * SlN * SlEnt;
         // an entry: +0 the descriptor (8), +8 selector | 1 << 31, +12 CPL, +16 sel base limit flags, +32 span, +36 lo, +40 usable (write, read: 0 / ~0 each), +48 stack mask
         // a walk:   +0 the linear page, +4 CR3 | WP | 2, +8 the PDE's address, +12 its value, +16 the PTE's address, +20 its value, +24 xaddr, +28 the permission index
@@ -118,7 +125,7 @@ public sealed unsafe partial class I386
                 int s = System.Numerics.BitOperations.TrailingZeroCount(d); uint* q = (uint*)(r + SpIn + 16 * s); SegLdFoldSegs++;
                 if (s == SEG_SS && SegLdMut != 10) cpu.SpMask = cpu._spm = *(uint*)(r + SrSpm);
                 if (sel[s] == q[0] && bas[s] == q[1] && lim[s] == q[2] && fl[s] == q[3]) continue;
-                sel[s] = q[0]; bas[s] = q[1]; lim[s] = q[2]; if (SegLdMut != 8) fl[s] = q[3]; ch = true;
+                sel[s] = q[0]; bas[s] = q[1]; if (SegLdMut != 48) lim[s] = q[2]; if (SegLdMut != 8) fl[s] = q[3]; ch = true;
             }
             if (!ch || SegLdMut == 5) return;
             bool cur = *(uint*)(r + SrGen) == cpu.SegGen;                                       // (current at every native entry: the record already holds the new values, so it stays current)
@@ -131,11 +138,11 @@ public sealed unsafe partial class I386
         {
             if (r == null || *(nint*)(r + SlSlot) == 0 || (cpu.Cr0 & (CR0_PG | 1)) != (CR0_PG | 1) || (cpu._h.Flags & VM) != 0 || cpu._dbData) return;
             uint sel = cpu.SegSel[s], off = sel & ~7u, bas = (sel & 4) != 0 ? cpu.SegBase[SEG_LDT] : cpu.GdtBase, lim = (sel & 4) != 0 ? cpu.SegLimit[SEG_LDT] : cpu.GdtLimit, la = bas + off, lp = la >> 12;
-            if (off + 7 > lim || (la & 0xfff) > 0xff8) return;
+            if (off + 7 > lim || (la & 0xfff) > 0xff8 && SegLdMut != 45) return;
             int e = (int)(lp & (TlbSize - 1));
             if (cpu._tlbTag[e] != lp) return;                                                    // (the C# load translated it just now; not plain RAM: no tag, never native)
             uint pa = cpu._tlbXaddr[e] ^ la;
-            byte* t = r + SlTab + (s == SEG_SS ? SlN * SlEnt : 0) + SegLdIx(sel) * SlEnt;
+            byte* t = r + SlTab + (s == SEG_SS && SegLdMut != 41 ? SlN * SlEnt : 0) + SegLdIx(sel) * SlEnt;
             *(ulong*)t = *(ulong*)((byte*)cpu._h.Mem + pa); *(uint*)(t + 8) = sel | 0x80000000u; *(uint*)(t + 12) = (uint)cpu.Cpl;
             *(uint*)(t + 16) = sel; *(uint*)(t + 20) = cpu.SegBase[s]; *(uint*)(t + 24) = cpu.SegLimit[s]; *(uint*)(t + 28) = cpu.SegFlags[s];
             *(uint*)(t + 32) = cpu.JSegSpan(s); *(uint*)(t + 36) = cpu.JSegLo(s);
@@ -150,9 +157,9 @@ public sealed unsafe partial class I386
             uint wp = (cpu.Cr0 & CR0_WP) != 0 ? 1u : 0, dir = cpu.Cr3 & ~0xfffu, pdeAt = dir + (lp >> 10) * 4;
             *(uint*)(w + 4) = 0;
             if (lp < LoPages || PteDCache || PteDWatch || pdeAt > cpu.MemSize - 4) return;
-            uint pde = *(uint*)(m + pdeAt); if ((pde & 0x21) != 0x21) return;
+            uint pde = *(uint*)(m + pdeAt); if ((pde & (SegLdMut == 46 ? 1u : 0x21)) != (SegLdMut == 46 ? 1u : 0x21)) return;
             uint pteAt = (pde & ~0xfffu) + (lp & 1023) * 4; if (pteAt > cpu.MemSize - 4) return;
-            uint pte = *(uint*)(m + pteAt); if ((pte & 0x21) != 0x21 || !cpu.M8RamPg(pte & ~0xfffu)) return;
+            uint pte = *(uint*)(m + pteAt); if (SegLdMut == 46) pte &= ~0x20u; if ((pte & (SegLdMut == 46 ? 1u : 0x21)) != (SegLdMut == 46 ? 1u : 0x21) || !cpu.M8RamPg(pte & ~0xfffu)) return;
             *(uint*)w = lp; *(uint*)(w + 8) = pdeAt; *(uint*)(w + 12) = pde; *(uint*)(w + 16) = pteAt; *(uint*)(w + 20) = pte;
             *(uint*)(w + 24) = (pte & ~0xfffu) ^ (lp << 12); *(uint*)(w + 28) = wp * 4 + ((pte & pde) >> 1 & 3);
             *(uint*)(w + 4) = dir | wp | 2;
@@ -217,16 +224,18 @@ public sealed unsafe partial class I386
                 if (_segLdStub[s] != 0) return _segLdStub[s];
                 const X64R t0 = X64Map.T0, r = X64Map.T1, t2 = X64Map.T2, t3 = X64Map.T3;
                 var a = new X64Asm(); int no = a.NewLabel(), evict = a.NewLabel(); X64M R(int o) => new(r, o);
-                a.TestMI(4, St(HotState.OfsFlags), (int)VM); a.Jcc(X64Cc.NE, no);                    // (32-bit code cannot run in VM86: a second lock)
-                a.MovRM(8, r, St(XSeg)); a.MovMR(4, R(SlSel), t0);
+                // protected mode and not VM86: the record's mode word (PE, VM << 1) is made current before every native entry, and native code changes
+                // neither (MOV CR0, LMSW and IRET are interpreter steps). PG with PE clear is refused by a real CPU, not by MOV CR0 here: a real-mode load.
+                a.MovRM(8, r, St(XSeg)); if (SegLdMut != 29) { a.AluMI(X64Alu.Cmp, 4, R(SrMode), 1); a.Jcc(X64Cc.NE, no); }
+                a.MovMR(4, R(SlSel), t0);
                 // t2 = the table's limit, t3 = its base: GDTR, or the LDT register when the selector's TI bit is set
                 a.MovRM(8, t3, R(SlSlot)); a.MovRM(8, t3, new X64M(t3)); a.MovRM(4, t2, new X64M(t3, pin.OGdtL)); a.MovRM(4, t3, new X64M(t3, pin.OGdtB));
                 a.TestRI(4, t0, 4);
-                a.MovRM(8, r, R(SlLimP)); a.CmovRM(4, X64Cc.NE, t2, new X64M(r)); a.MovRM(8, r, St(XSeg)); a.MovRM(8, r, R(SlBasP)); a.CmovRM(4, X64Cc.NE, t3, new X64M(r));
+                a.MovRM(8, r, R(SlLimP)); if (SegLdMut != 50) a.CmovRM(4, X64Cc.NE, t2, new X64M(r)); a.MovRM(8, r, St(XSeg)); a.MovRM(8, r, R(SlBasP)); a.CmovRM(4, X64Cc.NE, t3, new X64M(r));
                 a.MovRR(4, r, t0); a.AluRI(X64Alu.Or, 4, r, 7);                                      // the offset of the descriptor's last byte
                 if (SegLdMut != 6) { a.AluRR(X64Alu.Cmp, 4, r, t2); a.Jcc(X64Cc.A, no); }
                 a.AluRI(X64Alu.And, 4, t0, 0xfff8); a.Lea(4, t2, new X64M(t3, t0, 1));                // la
-                a.MovRR(4, t0, t2); a.AluRI(X64Alu.And, 4, t0, 0xfff); a.AluRI(X64Alu.Cmp, 4, t0, 0xff8); a.Jcc(X64Cc.A, no);   // all of it on one page
+                a.MovRR(4, t0, t2); a.AluRI(X64Alu.And, 4, t0, 0xfff); if (SegLdMut != 45) { a.AluRI(X64Alu.Cmp, 4, t0, 0xff8); a.Jcc(X64Cc.A, no); }   // all of it on one page
                 a.MovRR(4, t0, t2); a.ShiftRI(X64Sh.Shr, 4, t0, 12); a.MovRR(4, t3, t0); a.AluRI(X64Alu.And, 4, t3, TlbSize - 1);
                 if (SegLdMut == 3) a.MovRM(8, r, St(XTlbR)); else { a.MovRM(8, r, St(XSeg)); a.MovRM(8, r, R(SlTag)); }
                 a.AluRM(X64Alu.Cmp, 4, t0, new X64M(r, t3, 4)); a.Jcc(X64Cc.NE, evict);               // the supervisor read tag
@@ -236,14 +245,14 @@ public sealed unsafe partial class I386
 
                 a.Bind(evict);   // t0 = the page, t2 = la, t3 = the slot
                 a.MovRM(8, r, St(XSeg)); a.MovMR(4, R(SlIx), t3); a.MovMR(4, R(SlLa), t2);
-                a.MovRM(8, t2, R(SlLpP)); a.AluRM(X64Alu.Cmp, 4, t0, new X64M(t2, t3, 4)); a.Jcc(X64Cc.E, no);   // (the page is there, without the tag: C#)
+                a.MovRM(8, t2, R(SlLpP)); if (SegLdMut != 44) { a.AluRM(X64Alu.Cmp, 4, t0, new X64M(t2, t3, 4)); a.Jcc(X64Cc.E, no); }   // (the page is there, without the tag: C#)
                 a.MovRR(4, t3, t0); a.AluRI(X64Alu.And, 4, t3, SlWalkN - 1); a.ShiftRI(X64Sh.Shl, 4, t3, 5); a.Lea(8, t3, new X64M(r, t3, 1, SlWalk));
                 a.AluRM(X64Alu.Cmp, 4, t0, new X64M(t3)); a.Jcc(X64Cc.NE, no);
                 a.MovRM(8, t2, R(SlSlot)); a.MovRM(8, t2, new X64M(t2)); a.MovRM(4, t0, new X64M(t2, _oCr0)); a.MovRM(4, t2, new X64M(t2, pin.OCr3));
                 a.ShiftRI(X64Sh.Shr, 4, t0, 16); a.AluRI(X64Alu.And, 4, t0, 1); a.AluRI(X64Alu.And, 4, t2, ~0xfff); a.Lea(4, t0, new X64M(t0, t2, 1, 2));
                 a.AluRM(X64Alu.Xor, 4, t0, new X64M(t3, 4)); if (SegLdMut == 15) a.AluRI(X64Alu.And, 4, t0, 1); else if (SegLdMut == 16) a.AluRI(X64Alu.And, 4, t0, ~1); a.TestRR(4, t0, t0); a.Jcc(X64Cc.NE, no);
                 a.MovRM(4, t0, new X64M(t3, 8)); a.MovRM(4, t0, new X64M(X64Map.Mem, t0, 1)); if (SegLdMut != 14) { a.AluRM(X64Alu.Cmp, 4, t0, new X64M(t3, 12)); a.Jcc(X64Cc.NE, no); }
-                a.MovRM(4, t0, new X64M(t3, 16)); a.MovRM(4, t0, new X64M(X64Map.Mem, t0, 1)); if (SegLdMut != 13) { a.AluRM(X64Alu.Cmp, 4, t0, new X64M(t3, 20)); a.Jcc(X64Cc.NE, no); }
+                a.MovRM(4, t0, new X64M(t3, 16)); a.MovRM(4, t0, new X64M(X64Map.Mem, t0, 1)); if (SegLdMut == 51) a.AluRI(X64Alu.Or, 4, t0, 0x20); if (SegLdMut != 13) { a.AluRM(X64Alu.Cmp, 4, t0, new X64M(t3, 20)); a.Jcc(X64Cc.NE, no); }
                 a.MovMR(8, R(SlWalkAt), t3); a.MovRM(4, t2, R(SlLa)); a.AluRM(X64Alu.Xor, 4, t2, new X64M(t3, 24)); a.MovRM(8, t2, new X64M(X64Map.Mem, t2, 1));
                 SegLdBody(a, s, no);
                 if (SegLdMut != 18)
@@ -272,7 +281,7 @@ public sealed unsafe partial class I386
         private static void SegLdBody(X64Asm a, int s, int no)
         {
             const X64R t0 = X64Map.T0, r = X64Map.T1, t2 = X64Map.T2, t3 = X64Map.T3;
-            X64M R(int o) => new(r, o); int bank = SlTab + (s == SEG_SS ? SlN * SlEnt : 0); long bits = 1L << s | 1L << 32 + s;
+            X64M R(int o) => new(r, o); int bank = SlTab + (s == SEG_SS && SegLdMut != 41 ? SlN * SlEnt : 0); long bits = 1L << s | 1L << 32 + s;
             a.MovRM(8, r, St(XSeg)); a.MovRM(4, t0, R(SlSel));
             a.MovRR(4, t3, t0); a.ShiftRI(X64Sh.Shr, 4, t3, 6); a.AluRR(X64Alu.Xor, 4, t3, t0); a.ShiftRI(X64Sh.Shr, 4, t3, 3); a.AluRI(X64Alu.And, 4, t3, SlN - 1); a.ShiftRI(X64Sh.Shl, 4, t3, 6);
             a.Lea(8, t3, new X64M(r, t3, 1, bank));
@@ -281,13 +290,13 @@ public sealed unsafe partial class I386
             else { a.AluRI(X64Alu.Or, 4, t0, unchecked((int)0x80000000)); a.AluRM(X64Alu.Cmp, 4, t0, new X64M(t3, 8)); a.Jcc(X64Cc.NE, no); }
             if (SegLdMut != 2) { a.MovRM(4, t0, R(SxCpl)); a.AluRM(X64Alu.Cmp, 4, t0, new X64M(t3, 12)); a.Jcc(X64Cc.NE, no); }
             // the commit
-            a.MovRM(8, t0, new X64M(t3, 16)); a.MovMR(8, R(SpIn + 16 * s), t0); a.MovMR(4, R(SxSel + 4 * s), t0); a.ShiftRI(X64Sh.Shr, 8, t0, 32); a.MovMR(4, R(SrBase + 4 * s), t0);
+            a.MovRM(8, t0, new X64M(t3, 16)); a.MovMR(8, R(SpIn + 16 * s), t0); if (SegLdMut != 43) a.MovMR(4, R(SxSel + 4 * s), t0); a.ShiftRI(X64Sh.Shr, 8, t0, 32); a.MovMR(4, R(SrBase + 4 * s), t0);
             a.MovRM(8, t2, new X64M(t3, 24)); a.MovMR(8, R(SpIn + 16 * s + 8), t2);
             a.MovRM(8, t0, new X64M(t3, 32)); if (SegLdMut != 4) a.MovMR(4, R(SrSpan + 4 * s), t0); a.ShiftRI(X64Sh.Shr, 8, t0, 32); a.MovMR(4, R(SrLo + 4 * s), t0);
             if (s == SEG_SS && SegLdMut != 10) { a.MovRM(4, t0, new X64M(t3, 48)); a.MovMR(4, R(SrSpm), t0); }
             a.MovRM(8, t2, new X64M(t3, 40)); a.MovRM(8, t0, R(SrOk)); a.AluRR(X64Alu.Xor, 8, t2, t0); a.MovRI64(t3, bits); a.AluRR(X64Alu.And, 8, t2, t3); a.AluRR(X64Alu.Xor, 8, t0, t2);   // (SrOk, SrRd: neighbours)
             if (SegLdMut != 9) a.MovMR(8, R(SrOk), t0);
-            a.AluMI(X64Alu.Or, 4, R(SlDirty), 1 << s);
+            if (!(SegLdMut == 42 && s == SEG_GS)) a.AluMI(X64Alu.Or, 4, R(SlDirty), 1 << s);
             if (CountOn) { a.MovRI64(t2, (long)SegLdCnt); a.IncM(8, new X64M(t2)); }
         }
 
@@ -310,8 +319,8 @@ public sealed unsafe partial class I386
                     {
                         A.TestMI(4, new X64M(T1, SrOk), 1 << s); A.Jcc(X64Cc.E, leave);
                         A.AluMI(X64Alu.Cmp, 4, new X64M(T1, SrBase + 4 * s), unchecked((int)sp!.Base[s])); A.Jcc(X64Cc.NE, leave);
-                        A.AluMI(X64Alu.Cmp, 4, new X64M(T1, SrSpan + 4 * s), unchecked((int)sp.Span[s])); A.Jcc(X64Cc.NE, leave);
-                        A.AluMI(X64Alu.Cmp, 4, new X64M(T1, SrLo + 4 * s), unchecked((int)sp.Lo[s])); A.Jcc(X64Cc.NE, leave);
+                        A.AluMI(X64Alu.Cmp, 4, new X64M(T1, SrSpan + 4 * s), unchecked((int)sp.Span[s])); if (SegLdMut != 47) A.Jcc(X64Cc.NE, leave);
+                        A.AluMI(X64Alu.Cmp, 4, new X64M(T1, SrLo + 4 * s), unchecked((int)sp.Lo[s])); if (SegLdMut != 47) A.Jcc(X64Cc.NE, leave);
                     }
                     if (spm && SegLdMut != 27) { A.AluMI(X64Alu.Cmp, 4, new X64M(T1, SrSpm), unchecked((int)sp!.Spm)); A.Jcc(X64Cc.E, on); } else A.Jmp(on);
                     A.Bind(leave);
@@ -374,7 +383,7 @@ public sealed unsafe partial class I386
                 }
                 else
                 {   // LoadFarPtr: the offset (n bytes) and the selector after it, LoadSegChecked, then the register
-                    Ea(T3); if (!MemAt(T3, E.Seg, n + 2, false, out m)) return false;
+                    Ea(T3); if (!MemAt(T3, E.Seg, SegLdMut == 52 ? n : n + 2, false, out m)) return false;
                     if (n == 4) A.MovRM(4, T0, m); else A.MovzxRM(4, T0, 2, m);
                     A.MovMR(4, St(XSpill), T0); if (SegLdMut == 24) StoreG(bits, reg, T0);
                     A.MovzxRM(4, T0, 2, new X64M(X64Map.Mem, T3, 1, n));
@@ -436,7 +445,7 @@ public sealed unsafe partial class I386
                 x.MovRI(4, X64Map.ExitCode, 1); x.JmpTo(rt.ExitStub); x.Bind(bad); x.MovRI(4, X64Map.ExitCode, 7); x.JmpTo(rt.ExitStub);
                 call[s] = rt.Install(x, out string? why); if (call[s] == 0) { Console.Error.WriteLine("x64 segload self-test: the caller could not be installed: " + why); return 90; }
             }
-            long hits = 0, miss = 0, fault = 0, bad0 = 0, writes = 0, accClr = 0, nulls = 0, walks = 0, userOnly = 0, pf = 0; var perSeg = new long[6]; byte* t = stackalloc byte[SrSize]; int lastSel = 8, lastI = 0; bool lastL = false;
+            long hits = 0, miss = 0, fault = 0, bad0 = 0, writes = 0, accClr = 0, nulls = 0, walks = 0, userOnly = 0, pf = 0, real = 0; var perSeg = new long[6]; byte* t = stackalloc byte[SrSize]; int lastSel = 8, lastI = 0; bool lastL = false;
             bool Touch(uint la, int rwm, int cpl) { bool r0 = false; for (int n = 0; n < 2; n++) { var c = both[n]; var m = new OptAddr(); bool ok = c.TranslateLaddr(ref m, rwm, la, 4, cpl); c.Excno = 0; c.Excerr = 0; if (n == 0) r0 = ok; else if (ok != r0) bad0++; } return r0; }
             for (long i = 0; i < steps && bad0 < 8; i++)
             {
@@ -460,12 +469,15 @@ public sealed unsafe partial class I386
                     if (rng.Next(3) != 0) foreach (var c in both) { int e = (int)pages[pg]; c._tlbLpgno[e] = 0xffffffff; c.TagClear(e); }   // (INVLPG)
                 }
                 else if (what < 42) { foreach (var c in both) { c.Cr3 = c.Cr3 == dir0 ? dir1 : dir0; c.TlbClear(); } }
-                else if (what < 43) { bool fl = rng.Next(2) == 0; foreach (var c in both) { c.Cr0 ^= CR0_WP; if (fl) c.TlbClear(); } }
+                else if (what < 45) { foreach (var c in both) { c.Cr0 ^= 1; c.TlbClear(); } }                 // PG without PE for a while: real-mode loads
+                else if (what < 47) { bool fl = rng.Next(2) == 0; foreach (var c in both) { c.Cr0 ^= CR0_WP; if (fl) c.TlbClear(); } }
+                if ((a.Cr0 & 1) == 0 && rng.Next(3) == 0) foreach (var c in both) c.Cr0 |= 1;   // (back without a flush: the slots and the table stay)
                 int sel = rng.Next(4) == 0 ? lastSel & ~3 | rng.Next(4) : rng.Next(12) == 0 ? rng.Next(4) : rng.Next(2) == 0 ? (3 + rng.Next(10)) << 3 | 3 | rng.Next(2) << 2 : rng.Next(40) == 0 ? rng.Next(0x10000) : rng.Next(Math.Max(gN, lN)) << 3 | rng.Next(8);
                 int sg = rng.Next(5); if (sg >= SEG_CS) sg++;
                 if (sg == SEG_SS && rng.Next(2) == 0) { sel = sel & ~3 | a.Cpl; }
                 lastSel = sel; a._spm = a.SpMask; b._spm = b.SpMask;
                 *(nint*)(h + XTlbR) = (nint)(a._tlbTag + (a.Cpl == 3 ? 2 * TlbSize : 0)); *(uint*)(h + XIpD) = 0; *(long*)(h + XCycle) = 0; *(int*)(h + XSteps) = 1 << 20;
+                if ((a.Cr0 & 1) == 0) real++;
                 ReachSync(a, h); byte* r = *(byte**)(h + XSeg);
                 uint ga = a.SegGen, gb = b.SegGen; arg[0] = (uint)sel;
                 uint dlp = ((sel & 4) != 0 ? ldt : gdt) + ((uint)sel & 0xfff8u) >> 12; bool gone = a._tlbLpgno[dlp & (uint)(TlbSize - 1)] != dlp, user = !gone && a._tlbTag[dlp & (uint)(TlbSize - 1)] != dlp;
@@ -496,8 +508,8 @@ public sealed unsafe partial class I386
                 if (!same || !rs || !tl) { bad0++; Console.Error.WriteLine($"x64 segload self-test: step {i}: seg {sg} selector {sel:X4} CPL {a.Cpl} {(hit ? "HIT" : "miss")}{(gone ? " (page not in the TLB)" : user ? " (page there without the supervisor's tag)" : "")}: C# loads {okB}, the routine {okA}; registers and fault same {same}, record same {rs}, TLB and page tables same {tl}"); }
             }
             NativeMemory.Free(arg);
-            bool pass = bad0 == 0 && hits > steps / 16 && accClr > 0 && nulls > 0 && perSeg[SEG_SS] > 0 && walks > steps / 2000 && userOnly > 0 && pf > 0;
-            Console.WriteLine($"x64 segload self-test: {steps} steps, seed {seed}: hits {hits} (ES {perSeg[0]} SS {perSeg[SEG_SS]} DS {perSeg[SEG_DS]} FS {perSeg[SEG_FS]} GS {perSeg[SEG_GS]}; null {nulls}, accessed bit clear {accClr}, with a page walk {walks}), misses {miss} (faults {fault}, page faults {pf}; the page there without the supervisor's tag {userOnly}), descriptor writes {writes}; differences {bad0}; SEGLDMUT={SegLdMut}: {(pass ? "PASS" : "FAIL")}");
+            bool pass = bad0 == 0 && real > 0 && hits > steps / 16 && accClr > 0 && nulls > 0 && perSeg[SEG_SS] > 0 && walks > steps / 2000 && userOnly > 0 && pf > 0;
+            Console.WriteLine($"x64 segload self-test: {steps} steps, seed {seed}: hits {hits} (ES {perSeg[0]} SS {perSeg[SEG_SS]} DS {perSeg[SEG_DS]} FS {perSeg[SEG_FS]} GS {perSeg[SEG_GS]}; null {nulls}, accessed bit clear {accClr}, with a page walk {walks}), loads with PE clear {real}, misses {miss} (faults {fault}, page faults {pf}; the page there without the supervisor's tag {userOnly}), descriptor writes {writes}; differences {bad0}; SEGLDMUT={SegLdMut}: {(pass ? "PASS" : "FAIL")}");
             return pass ? 0 : 3;
         }
     }
