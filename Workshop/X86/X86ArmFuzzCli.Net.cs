@@ -34,7 +34,7 @@
 // NET200 (the net taken into the join x64-w3; reports/NET200.md):
 //   --sw best     = the join's BEST switch list (NetBest below). With no --sw and no --arms the standard command of a join runs:
 //                   quick = arms x64, x64sw(BEST); full = arms x64, x64sw(BEST), il. (--sw none: no switch list; --arms x64: the x64 arm alone.)
-//   link legs     LinkGen 8 (tab-cs / tab-ring / tab-seg / tab-fp, cslim / cslimhot): 40 seeds quick, 100 full. With a switch list that has
+//   link legs     LinkGen 9 (tab-cs / tab-ring / tab-seg / tab-fp, cslim / cslimhot): 40 seeds quick, 100 full. With a switch list that has
 //                 X86_X64LINK the leg also runs with X86_X64LINK=every, and at full with X86_X64DENY=flow-chain,flow-chain-dyn and with
 //                 X86_X64CHAIN=1; with X86_X64CHAIN it also runs under X86_X64ARENA=2 + X86_X64FULL=flush (the flush list: 2 MB, never 1).
 //                 An INVALID link line (a program that ran no native block, no step re-dispatched) is a FAIL; a hung arm is killed and is a FAIL.
@@ -66,7 +66,7 @@ internal static partial class X86ArmFuzzCli
     private sealed record NetGen(string Name, (string k, string v)[] Env, int Quick, int Full, bool QuickFresh, int QuickIl, string What, int Pin = 0, (string k, string v)[]? IlEnv = null);
 
     /// <summary>The join's BEST switch list. Join W6: BEST6 (every join brings this up to its own BEST; the golden suite runs --arms x64 only, so run "--x86net quick" by hand at each join).</summary>
-    internal const string NetBest = "X86_X64CHAIN=2;X86_X64LIVESEG=1;X86_X64REACH=1;X86_X64LINK=all;X86_X64DOS=lim,skip,sr,shd;X86_X64SEGPART=1;X86_X64GATE=1;X86_TIER=1;X86_X64RUNFAST=1;X86_M7CPG=1";
+    internal const string NetBest = "X86_X64CHAIN=2;X86_X64LIVESEG=1;X86_X64REACH=1;X86_X64LINK=all;X86_X64DOS=lim,skip,sr,shd;X86_X64SEGPART=1;X86_X64GATE=1;X86_TIER=1;X86_X64RUNFAST=1;X86_M7CPG=1;X86_JITEDGE=1;X86_X64ABAFIX=1";
     /// <summary>The flush list: a 2 MB arena (at 1 MB the link test's validity depends on where the flushes fall: W3A 9.3 item 6).</summary>
     internal const string NetFlush = "X86_X64ARENA=2;X86_X64FULL=flush;X86_X64FLUSHGAP=0";
     private const string NetBgArm = "x64sw-bgflush", NetBgCounter = "an arena flush ran on a COMPILER THREAD";   // (the text RunArm puts in ArmRun.Err)
@@ -119,7 +119,7 @@ internal static partial class X86ArmFuzzCli
     public static int RunNet(string[] args)
     {
         string level = args.Length > 1 ? args[1].ToLowerInvariant() : "";
-        if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} (il {g.QuickIl,3}) full {g.Full,5} (il {g.Full / 8,4})  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test, LinkGen 8 (S4-link, its review, the join's tab-cs / tab-ring / tab-seg / tab-fp, B1-dos's cslim): 40 seeds quick, 100 full; set-ups hist, every, flush (+ fresh, deny, chain1 at full)\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
+        if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} (il {g.QuickIl,3}) full {g.Full,5} (il {g.Full / 8,4})  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test, LinkGen 9 (S4-link, its review, the join's tab-cs / tab-ring / tab-seg / tab-fp, B1-dos's cslim): 40 seeds quick, 100 full; set-ups hist, every, flush (+ fresh, deny, chain1 at full)\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
         if (level is not ("quick" or "full")) { Console.WriteLine("--x86net quick|full|list [--sw \"K=V;K=V\"] [--arms il,x64,x64sw] [--only GEN,..] [--first S] [--scale F] [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill \"K=V\" [--killall]] [--work DIR] [--out FILE]"); return 2; }
         bool full = level == "full";
         // NET200: --sw best = the join's BEST; no --sw and no --arms = the standard command of a join (BEST as the switch-list arm; il at full only)
@@ -255,10 +255,10 @@ internal static partial class X86ArmFuzzCli
         }
         if (!args.Contains("--nolink") && (only == null || only.Contains("link")) && armSet.Any(a => a != "il"))
         {
-            // NET200: the link test (LinkGen 8) at 40 seeds (quick) / 100 (full), in the join's set-ups. Each set-up is one pair of processes (interpreter, x64).
+            // NET200: the link test (LinkGen 9) at 40 seeds (quick) / 100 (full), in the join's set-ups. Each set-up is one pair of processes (interpreter, x64).
             bool swLink = sw.Any(e => e.k == "X86_X64LINK"), swChain = sw.Any(e => e.k == "X86_X64CHAIN"), swArena = sw.Concat(kill).Any(e => e.k is "X86_X64ARENA" or "X86_X64FULL");
             int seeds = Math.Max(2, (int)((full ? 100 : 40) * scale));
-            // (join W6: X86_X64ARENA=1024 under every set-up that does not name its own arena: 40 seeds of the 64 programs fill the default 64 MB, and from
+            // (join W6: X86_X64ARENA=1024 under every set-up that does not name its own arena: 40 seeds of the 84 programs fill the default 64 MB, and from
             // there on every region is IL code: reports/PEFIX.md section 3)
             foreach (string a in armSet.Where(a => a != "il"))
             {
@@ -277,7 +277,7 @@ internal static partial class X86ArmFuzzCli
                     tasks.Add((1, () =>
                     {
                         var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", nseeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh"); if (tag == "bg") { la.Add("--only"); la.Add("h-aba,h-aba16"); }
-                        var (rc, o, secs) = Self(la, new[] { ("X86_X64ARENA", (string?)"1024") }.Concat(a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(more).Concat(kill), full ? 3600 : 600);
+                        var (rc, o, secs) = Self(la, new[] { ("X86_X64ARENA", (string?)"1024"), ("X86_JITEDGE", "1"), ("X86_X64ABAFIX", "1") }.Concat(a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(more).Concat(kill), full ? 3600 : 600);
                         var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                         leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x86link: ARMS")) ?? lines.LastOrDefault(l => l.StartsWith("x86link")) ?? lines.LastOrDefault() ?? "";
                         if (leg.Note.Length > 260) leg.Note = leg.Note[..260];

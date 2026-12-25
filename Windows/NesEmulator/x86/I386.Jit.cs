@@ -936,13 +936,15 @@ public sealed partial class I386
             if (!seen.Add(pa)) continue;
             if (JitSeenOnly && pa != start && !JitSeen(pa, pg) && !(JitSeqSkip && fall.Contains(pa))) { if (JitStats) JitUnseenCut++; continue; }   // never run yet: leave it out (it exits there)
             // one 4 KB page (the compiled code never goes on into another one: see Continue)
-            if ((pa & 0xfff) >= 4096 - 16 || pa + 32 >= MemSize || (pa >> 12) != (start >> 12)) continue;
+            bool edge = (pa & 0xfff) >= 4096 - 16;   // COV-PE200 hook (I386.JitEdge.cs): with X86_JITEDGE=1 an instruction of the last 16 bytes that ends inside the page
+            if (edge && !JitEdge || pa + 32 >= MemSize || (pa >> 12) != (start >> 12)) continue;
             var e = new DEntry();
             DcDecode(ref e, pa);
             if (e.Kind == DK_SLOW) continue;
             uint end = pa + e.Len;
+            if (edge && !EdgeOk(e, pa)) continue;   // COV-PE200 hook
             if (e.Kind == DK_MOVRI && e.Bits == 32 && e.Len >= 5 && JitLiveImm(end - 4)) { e.Live = true; JitLiveImms++; }   // (live immediate: read from memory)
-            if (JitFoldsAt(e, end)) { e.Folds = true; e.FoldNb = (byte)U8(end); e.FoldRel = Sext8(U8(end + 1)); }
+            if (!(edge && EdgeNoFold(pa)) /* COV-PE200 hook */ && JitFoldsAt(e, end)) { e.Folds = true; e.FoldNb = (byte)U8(end); e.FoldRel = Sext8(U8(end + 1)); }
             found.Add((pa, e)); if (e.Kind != DK_INTERP) anyCompiled = true;
             if (e.Kind is not (DK_JMP or DK_CALL or DK_RET) && !(e.Kind == DK_INTERP && e.Op == 1)) { todo.Enqueue(end); if (JitSeqJcc || e.Kind != DK_JCC && !e.Folds) fall.Add(end); }   // (fall: run right after it, its lookup maybe skipped - sequential skip)
             if (e.Kind is DK_JMP or DK_JCC) todo.Enqueue(end + e.Imm);
@@ -965,6 +967,7 @@ public sealed partial class I386
         ref var en = ref _je[JitIndex(start)];
         var pas = new uint[found.Count]; var ins = new DEntry[found.Count];
         for (int i = 0; i < pas.Length; i++) { pas[i] = found[i].pa; ins[i] = found[i].e; }
+        if (EdgeStat) EdgeStatBuild(pas);   // COV-PE200 hook (counts only)
         // the byte ranges the code depends on: each instruction, plus the JZ / JNZ a CMP / TEST folds with
         var ranges = new List<(uint a, uint b)>();
         for (int k = 0; k < pas.Length; k++)

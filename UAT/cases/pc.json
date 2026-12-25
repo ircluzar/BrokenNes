@@ -1783,7 +1783,7 @@
                   },
                   {
                       "id":  "pc-sc98-x64-best6",
-                      "description":  "Join W6: the case pc-sc98-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "description":  "Join W6: the case pc-sc98-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code) + X86_JITEDGE=1 + X86_X64ABAFIX=1 (code at a page end; the fetch page after a chain A-B-A), in the case's own env. Same golden as the il case on purpose.",
                       "kind":  "pc-run",
                       "tags":  [
                                    "pc",
@@ -1823,7 +1823,9 @@
                                   "X86_X64GATE":  "1",
                                   "X86_TIER":  "1",
                                   "X86_X64RUNFAST":  "1",
-                                  "X86_M7CPG":  "1"
+                                  "X86_M7CPG":  "1",
+                                  "X86_JITEDGE":  "1",
+                                  "X86_X64ABAFIX":  "1"
                               },
                       "frames":  300,
                       "expect":  {
@@ -1838,7 +1840,7 @@
                   },
                   {
                       "id":  "pc-sc98-x64-best6-poison",
-                      "description":  "Join W6: the case pc-sc98-x64-best5-poison under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "description":  "Join W6: the case pc-sc98-x64-best5-poison under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code) + X86_JITEDGE=1 + X86_X64ABAFIX=1 (code at a page end; the fetch page after a chain A-B-A), in the case's own env. Same golden as the il case on purpose.",
                       "kind":  "pc-run",
                       "tags":  [
                                    "pc",
@@ -1878,7 +1880,9 @@
                                   "X86_X64GATE":  "1",
                                   "X86_TIER":  "1",
                                   "X86_X64RUNFAST":  "1",
-                                  "X86_M7CPG":  "1"
+                                  "X86_M7CPG":  "1",
+                                  "X86_JITEDGE":  "1",
+                                  "X86_X64ABAFIX":  "1"
                               },
                       "frames":  300,
                       "expect":  {
@@ -1894,7 +1898,7 @@
                   },
                   {
                       "id":  "pc-aoe-x64-best6",
-                      "description":  "Join W6: the case pc-aoe-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "description":  "Join W6: the case pc-aoe-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code) + X86_JITEDGE=1 + X86_X64ABAFIX=1 (code at a page end; the fetch page after a chain A-B-A), in the case's own env. Same golden as the il case on purpose.",
                       "kind":  "pc-run",
                       "tags":  [
                                    "pc",
@@ -1934,7 +1938,9 @@
                                   "X86_X64GATE":  "1",
                                   "X86_TIER":  "1",
                                   "X86_X64RUNFAST":  "1",
-                                  "X86_M7CPG":  "1"
+                                  "X86_M7CPG":  "1",
+                                  "X86_JITEDGE":  "1",
+                                  "X86_X64ABAFIX":  "1"
                               },
                       "frames":  300,
                       "expect":  {
@@ -1949,7 +1955,7 @@
                   },
                   {
                       "id":  "pc-aoe-x64-best6-poison",
-                      "description":  "Join W6: the case pc-aoe-x64-best5-poison under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "description":  "Join W6: the case pc-aoe-x64-best5-poison under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code) + X86_JITEDGE=1 + X86_X64ABAFIX=1 (code at a page end; the fetch page after a chain A-B-A), in the case's own env. Same golden as the il case on purpose.",
                       "kind":  "pc-run",
                       "tags":  [
                                    "pc",
@@ -1989,7 +1995,9 @@
                                   "X86_X64GATE":  "1",
                                   "X86_TIER":  "1",
                                   "X86_X64RUNFAST":  "1",
-                                  "X86_M7CPG":  "1"
+                                  "X86_M7CPG":  "1",
+                                  "X86_JITEDGE":  "1",
+                                  "X86_X64ABAFIX":  "1"
                               },
                       "frames":  300,
                       "expect":  {
@@ -2005,7 +2013,7 @@
                   },
                   {
                       "id":  "pc-freedos-x64-best6",
-                      "description":  "Join W6: the case pc-freedos-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "description":  "Join W6: the case pc-freedos-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code) + X86_JITEDGE=1 + X86_X64ABAFIX=1 (code at a page end; the fetch page after a chain A-B-A), in the case's own env. Same golden as the il case on purpose.",
                       "kind":  "pc-run",
                       "tags":  [
                                    "pc",
@@ -2033,7 +2041,9 @@
                                   "X86_X64GATE":  "1",
                                   "X86_TIER":  "1",
                                   "X86_X64RUNFAST":  "1",
-                                  "X86_M7CPG":  "1"
+                                  "X86_M7CPG":  "1",
+                                  "X86_JITEDGE":  "1",
+                                  "X86_X64ABAFIX":  "1"
                               },
                       "frames":  600,
                       "expect":  {
@@ -2048,7 +2058,7 @@
                   },
                   {
                       "id":  "pc-d16-x64-best6",
-                      "description":  "Join W6: the case pc-d16-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "description":  "Join W6: the case pc-d16-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code) + X86_JITEDGE=1 + X86_X64ABAFIX=1 (code at a page end; the fetch page after a chain A-B-A), in the case's own env. Same golden as the il case on purpose.",
                       "kind":  "pc-run",
                       "tags":  [
                                    "pc",
@@ -2076,7 +2086,9 @@
                                   "X86_X64GATE":  "1",
                                   "X86_TIER":  "1",
                                   "X86_X64RUNFAST":  "1",
-                                  "X86_M7CPG":  "1"
+                                  "X86_M7CPG":  "1",
+                                  "X86_JITEDGE":  "1",
+                                  "X86_X64ABAFIX":  "1"
                               },
                       "frames":  900,
                       "expect":  {
@@ -2091,7 +2103,7 @@
                   },
                   {
                       "id":  "pc-qdemo-x64-best6",
-                      "description":  "Join W6: the case pc-qdemo-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "description":  "Join W6: the case pc-qdemo-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code) + X86_JITEDGE=1 + X86_X64ABAFIX=1 (code at a page end; the fetch page after a chain A-B-A), in the case's own env. Same golden as the il case on purpose.",
                       "kind":  "pc-run",
                       "tags":  [
                                    "pc",
@@ -2125,7 +2137,9 @@
                                   "X86_X64GATE":  "1",
                                   "X86_TIER":  "1",
                                   "X86_X64RUNFAST":  "1",
-                                  "X86_M7CPG":  "1"
+                                  "X86_M7CPG":  "1",
+                                  "X86_JITEDGE":  "1",
+                                  "X86_X64ABAFIX":  "1"
                               },
                       "frames":  300,
                       "expect":  {
@@ -2140,7 +2154,7 @@
                   },
                   {
                       "id":  "pc-qdemo-x64-best6-poison",
-                      "description":  "Join W6: the case pc-qdemo-x64-best5-poison under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "description":  "Join W6: the case pc-qdemo-x64-best5-poison under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code) + X86_JITEDGE=1 + X86_X64ABAFIX=1 (code at a page end; the fetch page after a chain A-B-A), in the case's own env. Same golden as the il case on purpose.",
                       "kind":  "pc-run",
                       "tags":  [
                                    "pc",
@@ -2174,7 +2188,9 @@
                                   "X86_X64GATE":  "1",
                                   "X86_TIER":  "1",
                                   "X86_X64RUNFAST":  "1",
-                                  "X86_M7CPG":  "1"
+                                  "X86_M7CPG":  "1",
+                                  "X86_JITEDGE":  "1",
+                                  "X86_X64ABAFIX":  "1"
                               },
                       "frames":  300,
                       "expect":  {
@@ -2250,6 +2266,8 @@
                           "X86_TIER": "1",
                           "X86_X64RUNFAST": "1",
                           "X86_M7CPG": "1",
+                          "X86_JITEDGE": "1",
+                          "X86_X64ABAFIX": "1",
                           "X86_X64ARENA": "1024",
                           "X86_ARMFUZZ_BG": "1"
                       },

@@ -162,7 +162,7 @@ public sealed unsafe partial class I386
         /// <summary>A CPU's chain table. Lives as long as the CPU (ConditionalWeakTable); the X-record holds a weak handle to it.</summary>
         private sealed class FlowCpu
         {
-            public byte* Tab; public GCHandle Self; public nint LastP;
+            public byte* Tab; public GCHandle Self; public nint LastP; public uint LastIpd;
             public readonly BlockInfo?[] Infos = new BlockInfo?[FlowTabN];
             public readonly JitCode?[] Codes = new JitCode?[FlowTabN];
             ~FlowCpu() { if (Tab != null) { NativeMemory.Free(Tab); Tab = null; } if (Self.IsAllocated) Self.Free(); }
@@ -229,14 +229,14 @@ public sealed unsafe partial class I386
             ipd = *(uint*)(h + XIpD);
             cpu._jitCur = fc.Codes[idx];
             FlowChainedExits++;
-            if (FlowChain >= 2 && p != fc.LastP)
+            if (FlowChain >= 2 && (p != fc.LastP || AbaFix && ipd != fc.LastIpd && AbaMut != 2 /* PEFIX2, see AbaFix */))
             {   // the fetch page becomes the page of the last chained entry: a translation the TLB held when the chain was taken (and
                 // no C# ran since: a helper's exit comes through here first, and LastP keeps it from being set again after the helper)
-                fc.LastP = p;
+                fc.LastP = p; if (AbaMut != 5) fc.LastIpd = ipd;
                 byte* e = (byte*)p;
                 uint la = cpu.SegBase[SEG_CS] + ipd + *(uint*)(e + 24), pa = (uint)*(ulong*)e;
                 ulong lpage = la & ~4095ul;
-                if (cpu._ifLaddr != lpage) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
+                if (cpu._ifLaddr != lpage || AbaFix && cpu._ifXaddr != (pa ^ la) && AbaMut != 3 /* PEFIX, see AbaFix */) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
             }
             return fc.Infos[idx]!;
         }
