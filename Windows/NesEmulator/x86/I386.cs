@@ -231,6 +231,18 @@ public sealed unsafe partial class I386
     internal static readonly int M7CpgMode = CpgModeOf(Environment.GetEnvironmentVariable("X86_M7CPG") ?? "");
     private static int CpgModeOf(string v) => v == "1" ? 1 : v.Split(',')[0] == "2" ? 2 : 0;
     internal static readonly bool M7Cpg = M7CpgMode != 0, M7Cpg2 = M7CpgMode == 2;
+    /// <summary>X86_X64LINEMARK=1 (lane REFILL): with X86_M7CPG=1 a code page's write tag is kept as page | CpgCode (as X86_M7CPG=2 does).</summary>
+    internal static readonly bool LineMark = LineMarkSay();
+    private static bool LineMarkSay()
+    {
+        string v = Environment.GetEnvironmentVariable("X86_X64LINEMARK") ?? "";
+        if (v is "" or "0") return false;
+        if (v is not ("1" or "1,count")) throw new InvalidOperationException($"X86_X64LINEMARK: unknown value '{v}' (1; 1,count)");
+        if (M7CpgMode != 1) { Console.Error.WriteLine("x86 x64 backend: X86_X64LINEMARK=1 needs X86_M7CPG=1: it is OFF in this process"); return false; }
+        return true;
+    }
+    /// <summary>A code page's write tag stays in its slot with the mark CpgCode (X86_M7CPG=2, or =1 with X86_X64LINEMARK=1).</summary>
+    internal static readonly bool CpgKeep = M7Cpg2 || LineMark;
     /// <summary>The mark in a write tag of X86_M7CPG=2: "write allowed at this level, and the page holds compiled code".</summary>
     internal const uint CpgCode = 0x40000000;
     /// <summary>X86_M7CPGMUT=n (TEST ONLY, lane CPG200; numbers as lane WTAG200's where the guard is the same): one planted error.
@@ -253,12 +265,12 @@ public sealed unsafe partial class I386
     private void CodePageNew(uint pg)
     {
         _pgCode[pg] = 1;
-        if (M7Cpg2) CpgPages++;
+        if (CpgKeep) CpgPages++;
         for (int e = 0; e < TlbSize; e++)
             if (_tlbLpgno[e] != 0xffffffff && ((_tlbXaddr[e] ^ (_tlbLpgno[e] << 12)) >> 12) == pg)
             {
                 if (CpgMut == 33) continue;   // (planted error 33, TEST ONLY)
-                if (!M7Cpg2) { for (int h = 1; h < 8; h += 2) if (!(CpgMut == 46 && (h & 2) != 0 || CpgMut == 47 && h >= 4)) _tlbTag[e + h * TlbSize] = 0xffffffff; }   // (REV-CPG200 planted errors 46 / 47, TEST ONLY: the user halves / the 64 KB-and-up halves are left)
+                if (!CpgKeep) { for (int h = 1; h < 8; h += 2) if (!(CpgMut == 46 && (h & 2) != 0 || CpgMut == 47 && h >= 4)) _tlbTag[e + h * TlbSize] = 0xffffffff; }   // (REV-CPG200 planted errors 46 / 47, TEST ONLY: the user halves / the 64 KB-and-up halves are left)
                 else
                     for (int h = 1; h < 8; h += 2)
                     {   // X86_M7CPG=2: a write tag that is set stays as "page | CpgCode" (the same permission, now with the code mark)
@@ -484,7 +496,7 @@ public sealed unsafe partial class I386
         bool m8ok = !M8Ram || M8RamPg(paddr);   // (X86_M8RAM: only plain-RAM pages get compiled-code tags: a hit then needs no RAM test)
         if (m8ok) TagSet(tg, lpgno);
         if (PteDWatch && (rwm & 2) != 0) PteDWatchHit(e, laddr);   // HUNT200 hook (I386.JitPub.cs; test only)
-        if ((rwm & 2) != 0) { if (!PteDCache || !_tlbD[e] /* W3-S6: X86_PTEDCACHE */) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (PteDCache) _tlbD[e] = true; } if (m8ok) { if (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0 || CpgMut == 34) TagSet(tg + TlbSize, lpgno); else if (M7Cpg2) CpgTagSet(tg + TlbSize, lpgno); } } // dirty (M7-1: never a plain write tag on a code page; CPG200 hook: X86_M7CPG=2 sets the marked one)
+        if ((rwm & 2) != 0) { if (!PteDCache || !_tlbD[e] /* W3-S6: X86_PTEDCACHE */) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (PteDCache) _tlbD[e] = true; } if (m8ok) { if (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0 || CpgMut == 34) TagSet(tg + TlbSize, lpgno); else if (CpgKeep) CpgTagSet(tg + TlbSize, lpgno); } } // dirty (M7-1: never a plain write tag on a code page; CPG200 hook: X86_M7CPG=2 sets the marked one)
         else if (CpgMut == 35 && M7Cpg2 && m8ok && paddr < MemSize && _pgCode[paddr >> 12] != 0) CpgTagSet(tg + TlbSize, lpgno);   // (planted error 35, TEST ONLY)
         return true;
     }

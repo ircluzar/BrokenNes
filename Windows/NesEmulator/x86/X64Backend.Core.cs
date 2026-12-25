@@ -322,6 +322,7 @@ public sealed unsafe partial class I386
             X64Rt.AddSummary("reach", () => ReachSummary().TrimStart('\r', '\n'));   // W3-S3 ("" without X86_X64COUNT)
             X64Rt.AddSummary("w3join", () => CountOn ? $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "");
             X64Rt.AddSummary("hard", HardSummary); X64Rt.AddSummary("s1", S1Summary);   // W3-S6, W3-S1
+            X64Rt.AddSummary("refill", RefillSummary);   // lane REFILL
             X64Rt.AddSummary("t0", () => T0Summary().TrimStart('\r', '\n'));   // P200 T0 probe ("" without X86_X64T0PROBE; came in with join W5's merge of x64-COLDI3)
             if (rt != null && HardFull == 2) rt.Arena.Fit = true;   // W3-S6
         }
@@ -779,6 +780,7 @@ public sealed unsafe partial class I386
                 foreach (var cs in Cold)
                 {
                     A.Bind(cs.Label);
+                    if (cs.Kind >= 2) { RfCold(cs.K, cs.Kind, cs.NextRel); continue; }   // lane REFILL (a missing TLB tag)
                     if (RunsOn) S1ColdFix(cs.Label, cs.K);   // W3-S1
                     A.MovRI(4, X64Map.ExitArg0, r.Pas[cs.K] + D[cs.K]);
                     if (cs.Kind == 0) { A.MovRI(4, X64Map.ExitArg1, cs.K | (int)cs.Why << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); }
@@ -786,6 +788,7 @@ public sealed unsafe partial class I386
                     A.JmpTo(Rt.ExitStub);
                 }
                 S1ColdEnd();   // W3-S1
+                RfRoutines();   // lane REFILL (X86_X64LINEMARK)
                 CpgCold();   // CPG200 hook (X86_M7CPG=2: the store sites' miss stubs; X64Backend.Mem.cs)
                 A.Align(16);
                 for (int k = 0; k < N; k++) A.Set32(4 + 4 * k, A.LabelPos(EntryStub[k] ? entryStub[k] : B[k]));
@@ -1256,6 +1259,11 @@ public sealed unsafe partial class I386
                             if (bi.S1Twin == null) { if (T0Probe) T0Ret(cpu, T0Other); return S1Tail(cpu, bi, k, ipd + (uint)rec.Arg0, *(long*)(h + XCycle), *(int*)(h + XSteps), false); }
                             S1TwinHeads++; bi = bi.S1Twin; at = bi.Native + bi.Entry[k];
                             if (T0Probe) T0Cur = T0Other;
+                            continue;
+                        }
+                        if (RefillOn && ((uint)rec.Arg1 >> 24) is uint rd && rd != 0 && RefillTry(cpu, bi, k, ipd + (uint)rec.Arg0, (uint)(rec.Arg0 >> 32), rd))
+                        {   // lane REFILL (X86_X64REFILL): the TLB entry was filled: the same instruction again (nothing of it was done or counted)
+                            at = bi.Native + bi.Entry[RfMutant == 6 && k + 1 < bi.Entry.Length ? k + 1 : k]; if (T0Probe) T0Cur = T0StepGo;
                             continue;
                         }
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;

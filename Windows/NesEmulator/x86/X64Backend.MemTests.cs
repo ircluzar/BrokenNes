@@ -79,7 +79,7 @@ public sealed unsafe partial class I386
                 if (PteLookup[_tlbLookup[e] * 4 + (user ? 2 : 0) + 1] != 0) return $"{who}: the entry's rights do not allow a write at that level";
                 uint pa = _tlbXaddr[e] ^ (p << 12);
                 if (pa >= MemSize || !M8RamPg(pa)) return $"{who}: frame {pa:X8} is not plain RAM";
-                if (code && !M7Cpg2) return $"{who}: a marked tag without X86_M7CPG=2";
+                if (code && !CpgKeep) return $"{who}: a marked tag without X86_M7CPG=2";
                 if (code && _pgCode[pa >> 12] == 0) return $"{who}: marked, but frame {pa:X8} is not a code page";
                 if (!code && _pgCode[pa >> 12] != 0) return $"{who}: frame {pa:X8} is a code page";
                 if (!code) for (uint l = pa >> 6; l < (pa >> 6) + 64; l++) if (_codeMark[l] != 0) return $"{who}: frame {pa:X8} has a marked code line at {l << 6:X8}";
@@ -101,7 +101,7 @@ public sealed unsafe partial class I386
         {
             var c = new MtCounts();
             for (int i = 0; i < 512; i++) c.Native[i] = X64Backend.NativeDone[i];
-            Array.Copy(X64Backend.RunInterp, c.Interp, c.Interp.Length);
+            Array.Copy(X64Backend.RunInterp, c.Interp, c.Interp.Length); Array.Copy(X64Backend.RfDone, c.Refill, 256);
             c.Helpers = X64Backend.RunHelpers; c.Entries = X64Backend.RunEntries;
             c.WtHit = X64Backend.CpgRun[0]; c.WtMiss = X64Backend.CpgRun[1]; c.WtNat = X64Backend.CpgRun[2]; c.CpSets = CpgSets;
             for (int i = 0; i < (int)X64Backend.MemNo.Count; i++) c.Sites += X64Backend.MemSites[i];
@@ -112,6 +112,7 @@ public sealed unsafe partial class I386
         {
             var c = new MtCounts();
             for (int i = 0; i < 512; i++) c.Native[i] = Native[i] - o.Native[i];
+            for (int i = 0; i < 256; i++) c.Refill[i] = Refill[i] - o.Refill[i];
             for (int k = 0; k < 256; k++) for (int w = 0; w < (int)X64Why.Count; w++) c.Interp[k, w] = Interp[k, w] - o.Interp[k, w];
             c.Helpers = Helpers - o.Helpers; c.Entries = Entries - o.Entries;
             c.WtHit = WtHit - o.WtHit; c.WtMiss = WtMiss - o.WtMiss; c.WtNat = WtNat - o.WtNat; c.CpSets = CpSets - o.CpSets;
@@ -120,7 +121,8 @@ public sealed unsafe partial class I386
         }
         /// <summary>Instructions of a Kind completed natively (register and memory forms).</summary>
         public long Nat(int kind) => Native[kind] + Native[kind + 256];
-        public long Itp(int kind, X64Why why) => Interp[kind, (int)why];
+        public long Itp(int kind, X64Why why) => Interp[kind, (int)why] + (why == X64Why.MemSlow ? Refill[kind] : 0);   // (a refill and retry: stopped by the same guard)
+        public readonly long[] Refill = new long[256];
         /// <summary>The counting rule (review of L5: MemOperand returned before the count): interpreter steps with reason MemShape on a
         /// form that is not a stack form mean ModRM operands were refused at compile time, so the per-reason count must have moved;
         /// the same for the stack forms and the counts as a whole. Null = fine.</summary>
@@ -894,7 +896,7 @@ public sealed unsafe partial class I386
         // 8b4d1d47, taken by hand, renamed cpg-*); C1..C4 are new: the guards of the =2 miss stub on pages that HOLD code. Every test is
         // equal on both arms with the switch off too; with X86_M7CPG=2,count a test also says what it must have reached (hits = write-tag
         // hits, "stayed native" = stores to a writable code page that the stub finished). Planted errors X86_M7CPGMUT: reports/CPG200.md.
-        bool wtc = X64Backend.Cpg2On && X64Backend.CpgCount && memNative && !X64Backend.RunsOn;
+        bool wtc = (X64Backend.Cpg2On && X64Backend.CpgCount || X64Backend.LineCount) && memNative && !X64Backend.RunsOn;
         void T4(string name, Action<RvA> body, Action<byte[], RvA>? patch = null, Func<MtCounts, string?>? expect = null, long saveAt = 0, long loadAt = 0)
         {
             if (only != null && !name.Contains(only)) return;
@@ -1480,6 +1482,215 @@ public sealed unsafe partial class I386
                 }, (img, a) =>
                 {
                     for (uint i = 0; i < 4; i++) { RvW32(img, MtPt + 4 * (0xA0 + i), (0x90 + i) << 12 | 0x67); Fn(img, (0x90 + i) << 12 | 0x800, 0x10101010 * (i + 1)); }
+                }, d => null);
+            }
+        }
+
+        // ================================================================================================ PART 6 (lane REFILL)
+        // X86_X64REFILL=1 and X86_X64LINEMARK=1 (X64Backend.Refill.cs). Linear 1000000h.. are the same frames as 0.. (PDE 4 = PDE 0), so a page
+        // and its twin 16 MB up share one TLB slot and throw each other out. Every test is equal on both arms with the switches off too.
+        // Planted errors X86_X64REFILLMUT: reports/REFILL.md.
+        bool rfOn = X64Backend.RefillOn && memNative;
+        const uint Bk = 0x1000000;
+        void RfImg(byte[] img, RvA a) { RvW32(img, MtPd + 16, MtPt | 0x67); RvGate(img, 14, a["Hall"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 7, a["Hnm"], 0x8E); }
+        // Hall: any page fault makes the page present / user / writable and the instruction runs again; Hnm: CLTS
+        void RfHandlers(RvA a)
+        {
+            RvHandlers(a);
+            a.L("Hall").Db(0x50, 0x0F, 0x20, 0xD0, 0x0F, 0x01, 0x38, 0x25).D32(0x3FFFFF).Db(0xC1, 0xE8, 0x0C, 0x83, 0x0C, 0x85).D32(MtPt).Db(0x07);   // push eax; mov eax, cr2; invlpg [eax]; and eax, 3FFFFFh; shr eax, 12; or dword [eax * 4 + PT], 7
+            a.Db(0xFF, 0x05).D32(RvCnt).Db(0x58, 0x83, 0xC4, 0x04, 0xCF);      // inc dword [cnt]; pop eax; add esp, 4; iretd
+            a.L("Hnm").Db(0x0F, 0x06, 0xFF, 0x05).D32(RvCnt2).Db(0xCF);        // clts; inc dword [cnt2]; iretd
+        }
+        void RfStart(RvA a, out int jpos) { a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr); a.Db(0xE9).D32(0); jpos = a.P.B.Count - 4; RfHandlers(a); a.L("M"); }
+        uint Pte(uint page) => MtPt + 4 * page;
+        string? RfWant(MtCounts d, long n) { long r = 0; foreach (long v in d.Refill) r += v; return !rfOn || r >= n ? null : $"refills {r} (want {n})"; }
+
+        // F1. the accessed and dirty bits: a page is read, then written, each time after its bits were cleared and its slot was taken by the twin; the PTE is
+        //     summed after every step: planted errors 2, 3
+        T4("rf-abits", a =>
+        {
+            a.Db(0xB9).D32(3000); uint top = a.Here;
+            a.Db(0x83, 0x25).D32(Pte(0x70)).Db(0x9F);                          // and dword [pte 70h], ~60h
+            a.Db(0x03, 0x1D).D32(Bk + 0x70010);                                // add ebx, [1070010h]       (the slot)
+            a.Db(0x83, 0x25).D32(Pte(0x70)).Db(0x9F);                          // and dword [pte 70h], ~60h
+            a.Db(0x03, 0x1D).D32(0x70010).Db(0x03, 0x1D).D32(Pte(0x70));       // add ebx, [70010h]; add ebx, [pte]   (A)
+            a.Db(0x89, 0x0D).D32(0x70014).Db(0x03, 0x1D).D32(Pte(0x70));       // mov [70014h], ecx; add ebx, [pte]   (A, D)
+            a.Loop(top);
+        }, (img, a) => RvW32(img, MtPd + 16, MtPt | 0x67), d => RfWant(d, 7000));
+
+        // F2. a page-table word is changed without a flush: the old translation goes on until the twin takes the slot, not longer and not shorter
+        T4("rf-stale", a =>
+        {
+            a.Db(0xB9).D32(3000); uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x70010);                                     // mov [70010h], ecx
+            a.Db(0x81, 0x35).D32(Pte(0x70)).D32(0x1000);                       // xor dword [pte 70h], 1000h   (the frame of 71h)
+            a.Db(0x89, 0x0D).D32(0x70018).Db(0x03, 0x1D).D32(0x70010);         // mov [70018h], ecx; add ebx, [70010h]   (still the old frame)
+            a.Db(0xF6, 0xC1, 0x03, 0x75, 0x06).Db(0x03, 0x1D).D32(Bk + 0x70020);   // test cl, 3; jnz +6; add ebx, [1070020h]
+            a.Db(0x89, 0x0D).D32(0x7001C).Db(0x03, 0x1D).D32(0x70010);
+            a.Loop(top);
+        }, (img, a) => RvW32(img, MtPd + 16, MtPt | 0x67), d => RfWant(d, 1400));
+
+        // F3. two accesses on one slot: MOVSD, PUSH [m], POP [m], CALL [m] and CMPSD whose operands are a page and its twin; between them the first page's
+        //     PTE is changed without a flush, so evicting the first access's entry and walking again would show: planted error 4
+        T4("rf-two", a =>
+        {
+            RfStart(a, out int jpos);
+            a.Db(0xB9).D32(3000); uint top = a.Here;
+            a.Db(0x03, 0x1D).D32(0x70010);                                     // add ebx, [70010h]          (the entry of 70h)
+            a.Db(0x81, 0x35).D32(Pte(0x70)).D32(0x2000);                       // xor dword [pte 70h], 2000h (frame 72h; no flush)
+            a.Db(0xBE).D32(0x70010).Db(0xBF).D32(Bk + 0x70040).Db(0xA5);       // movsd [70010h] -> [1070040h]
+            a.Db(0x03, 0x1D).D32(0x70040).Db(0x03, 0x1D).D32(0x72040);
+            a.Db(0x89, 0xE6, 0xBC).D32(Bk + 0x70800);                          // mov esi, esp; mov esp, 1070800h
+            a.Db(0x03, 0x1D).D32(0x70010).Db(0x81, 0x35).D32(Pte(0x70)).D32(0x2000);
+            a.Db(0xFF, 0x35).D32(0x70010).Db(0x5A, 0x01, 0xD3);                // push dword [70010h]; pop edx; add ebx, edx
+            a.Db(0x51, 0x03, 0x1D).D32(0x70010).Db(0x8F, 0x05).D32(0x70044);   // push ecx; add ebx, [70010h]; pop dword [70044h]
+            a.Db(0x03, 0x1D).D32(0x73010).Db(0xFF, 0x15).D32(0x73020).Db(0x01, 0xC3);   // add ebx, [73010h]; call [73020h]; add ebx, eax
+            a.Db(0x89, 0xF4, 0x01, 0x0D).D32(0x70010);                         // mov esp, esi; add [70010h], ecx
+            a.Loop(top); FixM(a, jpos);
+        }, (img, a) => { RfImg(img, a); RvW32(img, 0x73020, 0x74800); Fn(img, 0x74800, 0x12345); RvW32(img, 0x70010, 0x1111); RvW32(img, 0x72010, 0x77770000); }, d => RfWant(d, 5000));
+
+        // F4. the first access READS the page-table word the second one's walk changes (PUSH [the stack page's PTE], MOVSD from the PTE of its
+        //     destination): the value is the one before the bits were set: planted error 8
+        T4("rf-order", a =>
+        {
+            a.Db(0xB9).D32(3000); uint top = a.Here;
+            a.Db(0x89, 0xE6, 0xBC).D32(0x71800);                               // mov esi, esp; mov esp, 71800h
+            a.Db(0x83, 0x25).D32(Pte(0x71)).Db(0x9F, 0x0F, 0x01, 0x3D).D32(0x71000);   // and dword [pte 71h], ~60h; invlpg [71000h]
+            a.Db(0xFF, 0x35).D32(Pte(0x71)).Db(0x5A, 0x01, 0xD3);              // push dword [pte 71h]; pop edx; add ebx, edx
+            a.Db(0x89, 0xF4);                                                  // mov esp, esi
+            a.Db(0x83, 0x25).D32(Pte(0x72)).Db(0x9F, 0x0F, 0x01, 0x3D).D32(0x72000);
+            a.Db(0xBE).D32(Pte(0x72)).Db(0xBF).D32(0x72010).Db(0xA5);          // movsd [pte 72h] -> [72010h]
+            a.Db(0x03, 0x1D).D32(0x72010);
+            a.Db(0x03, 0x1D).D32(0x72014).Db(0x83, 0x25).D32(Pte(0x72)).Db(0xBF);   // add ebx, [72014h]; and dword [pte 72h], ~40h   (the entry stands, D clear)
+            a.Db(0xBE).D32(Pte(0x72)).Db(0xBF).D32(0x72018).Db(0xA5, 0x03, 0x1D).D32(0x72018);
+            a.Loop(top);
+        });
+
+        // F5. ring 3: a page of ring 0 (its accessed bit must stay clear after the fault), a read-only page (a refused store sets no dirty bit), and a page
+        //     whose entry has only the other ring's tag: planted errors 1, 7
+        T4("rf-ring3", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            a.Db(0xB8).D32(0x30).Db(0x0F, 0x00, 0xD8);
+            a.Db(0x6A, 0x2B, 0x68).D32(RvUStack).Db(0x6A, 0x02, 0x6A, 0x23, 0x68).Abs("U").Db(0xCF);
+            RvHandlers(a);
+            a.L("H31").Db(0x03, 0x1D).D32(0x76010).Db(0x03, 0x1D).D32(Pte(0x74)).Db(0x03, 0x1D).D32(Pte(0x75));   // add ebx, [76010h]; + pte 74h, 75h
+            a.Db(0x83, 0x25).D32(Pte(0x74)).Db(0x9F, 0x83, 0x25).D32(Pte(0x75)).Db(0x9F);                          // and dword [pte], ~60h (both)
+            a.Db(0x0F, 0x01, 0x3D).D32(0x74000).Db(0x0F, 0x01, 0x3D).D32(0x75000).Db(0x0F, 0x01, 0x3D).D32(0x76000).Db(0x03, 0x1D).D32(0x76014).Db(0xCF);   // invlpg; add ebx, [76014h] (ring 0's tag); iretd
+            a.L("U").Db(0xB8).D32(0x2B).Db(0x8E, 0xD8, 0x8E, 0xC0).Db(0xB9).D32(2000);
+            uint top = a.Here;
+            a.Db(0xCD, 0x31);
+            a.Rec("R1").Db(0x03, 0x1D).D32(0x74010);                           // add ebx, [74010h]   (#PF)
+            a.L("R1").Rec("R2").Db(0x89, 0x0D).D32(0x75010);                   // mov [75010h], ecx   (#PF)
+            a.L("R2").Db(0x03, 0x1D).D32(0x75014).Db(0x89, 0x0D).D32(0x76010).Db(0x03, 0x1D).D32(0x76018);   // add ebx, [75014h]; mov [76010h], ecx; add ebx, [76018h]
+            a.Rec("R3").Db(0x89, 0x0D).D32(0x75018);                           // mov [75018h], ecx   (#PF, the entry stands)
+            a.L("R3");
+            a.Loop(top);
+            a.Db(0xCD, 0x30);
+            a.L("H30");
+        }, (img, a) =>
+        {
+            RvGate(img, 14, a["Hrec"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 0x30, a["H30"], 0xEE); RvGate(img, 0x31, a["H31"], 0xEE);
+            RvW32(img, Pte(0x74), 0x74000 | 3); RvW32(img, Pte(0x75), 0x75000 | 5);
+        }, d => RfWant(d, 5000));
+
+        // F6. x87 and MMX: #NM comes before the access, so the walk (and its accessed bit) must not have happened; then a load through a fresh entry, a store
+        //     of an empty register with the invalid exception unmasked (nothing is stored, no dirty bit), loads with a pending exception: planted error 5
+        T4("rf-fpu", a =>
+        {
+            RfStart(a, out int jpos);
+            a.Db(0xDB, 0xE3).Db(0xB9).D32(2000); uint top = a.Here;
+            void Clr(uint pg) => a.Db(0x83, 0x25).D32(Pte(pg)).Db(0x9F, 0x0F, 0x01, 0x3D).D32(pg << 12);
+            void Ts() => a.Db(0x0F, 0x20, 0xC0, 0x83, 0xC8, 0x08, 0x0F, 0x22, 0xC0);   // mov eax, cr0; or eax, 8; mov cr0, eax
+            Clr(0x70); Ts(); a.Db(0xD9, 0x05).D32(0x70010).Db(0xDD, 0xD8);     // fld dword [70010h]; fstp st0     (#NM, then the load)
+            Clr(0x70); a.Db(0xDD, 0x05).D32(0x70018).Db(0xDD, 0x1D).D32(0x71010);   // fld qword [70018h]; fstp qword [71010h]
+            Clr(0x72); Ts(); a.Db(0x0F, 0x6F, 0x05).D32(0x72010).Db(0x0F, 0x7F, 0x05).D32(0x71018).Db(0x0F, 0x77);   // movq mm0, [72010h]; movq [71018h], mm0; emms
+            // #NM with a handler that looks at the PTE: the bits as they are when the fault is raised
+            a.Db(0x03, 0x1D).D32(0x7F00).Db(0x03, 0x1D).D32(Pte(0x70)).Db(0x03, 0x1D).D32(Pte(0x71)).Db(0x03, 0x1D).D32(Pte(0x72));
+            Clr(0x73); a.Db(0xD9, 0x2D).D32(0x7F10).Db(0xD9, 0x15).D32(0x73010).Db(0x9B, 0xDB, 0xE3);   // fldcw (IE unmasked); fst dword [73010h] of an empty stack; fwait; fninit
+            a.Db(0x03, 0x1D).D32(Pte(0x73)).Db(0x03, 0x1D).D32(0x71010).Db(0x03, 0x1D).D32(0x71018);
+            a.Loop(top); FixM(a, jpos);
+        }, (img, a) =>
+        {
+            RfImg(img, a); RvW32(img, 0x7F10, 0x037E); RvW32(img, 0x70010, 0x3F800000); RvW32(img, 0x7001C, 0x3FF00000);
+            // Hnm for this test: add [7F00h], the three PTEs; clts; iretd
+            byte[] h = { 0x50, 0xA1, 0, 0, 0, 0, 0x01, 0x05, 0x00, 0x7F, 0, 0, 0xA1, 0, 0, 0, 0, 0x01, 0x05, 0x00, 0x7F, 0, 0, 0x58, 0x0F, 0x06, 0xCF };
+            h.CopyTo(img, 0x7E00); RvW32(img, 0x7E02, Pte(0x70)); RvW32(img, 0x7E0D, Pte(0x72)); RvGate(img, 7, 0x7E00, 0x8E);
+        }, d => RfWant(d, 1500));
+
+        // F7. compiled code on the page table's own line (a function in the unused PTEs 3F8h.., next to the PTE of page 3F0h) and a store refill on that line
+        T4("rf-ptcode", a =>
+        {
+            a.Db(0xB9).D32(3000); uint top = a.Here; uint f = MtPt + 4 * 0x3F8;
+            CallAbs(a, f); a.Db(0x01, 0xC3);
+            a.Db(0x83, 0x25).D32(Pte(0x3F0)).Db(0x9F, 0x0F, 0x01, 0x3D).D32(0x3F0000);
+            a.Db(0x03, 0x1D).D32(0x3F0010).Db(0x89, 0x0D).D32(0x3F0014).Db(0x03, 0x1D).D32(Pte(0x3F0));
+            a.Loop(top);
+        }, (img, a) => Fn(img, MtPt + 4 * 0x3F8, 0x31313131));
+
+        // F8. the line mark with everything live: PUSHAD, RMW and stores of every width on a code page through a fresh entry each time (EAX and ECX must
+        //     survive the shared routine), and a function on the same page rewritten now and then: planted errors 10 .. 15
+        T4("rf-line", a =>
+        {
+            a.Db(0xB9).D32(3000); uint top = a.Here;
+            CallAbs(a, 0x4F800); a.Db(0x01, 0xC3);
+            a.Db(0xB8).D32(0xC0DE0001).Db(0x89, 0x0D).D32(0x4F010).Db(0x01, 0xC3);   // mov eax, C0DE0001h; mov [4F010h], ecx; add ebx, eax
+            a.Db(0x0F, 0x01, 0x3D).D32(0x4F000);                               // invlpg [4F000h]
+            a.Db(0x01, 0x05).D32(0x4F014).Db(0x01, 0xC3).Db(0x66, 0x89, 0x05).D32(0x4F018).Db(0x88, 0x25).D32(0x4F01A);   // add [4F014h], eax; add ebx, eax; mov [4F018h], ax; mov [4F01Ah], ah
+            a.Db(0x89, 0xE6, 0xBC).D32(0x4F400).Db(0x60, 0x61, 0x51, 0x5A, 0x89, 0xF4, 0x01, 0xD3, 0x01, 0xC3);   // mov esi, esp; mov esp, 4F400h; pushad; popad; push ecx; pop edx; mov esp, esi; add ebx, edx; add ebx, eax
+            a.Db(0x83, 0x25).D32(Pte(0x4F)).Db(0xBF).Db(0x89, 0x0D).D32(0x4F020).Db(0x03, 0x1D).D32(Pte(0x4F));   // and dword [pte], ~40h; mov [4F020h], ecx; add ebx, [pte]
+            a.Db(0xF6, 0xC1, 0x07, 0x75, 0x06).Db(0x89, 0x0D).D32(0x4F801);    // test cl, 7; jnz +6; mov [F + 1], ecx
+            a.Db(0x03, 0x1D).D32(0x4F014).Db(0x03, 0x1D).D32(0x4F018).Db(0x03, 0x1D).D32(0x4F3F0);
+            a.Loop(top);
+        }, (img, a) => Fn(img, 0x4F800, 0x0C0C0C0C), d => !wtc || d.WtNat >= 10000 ? null : $"stores to the code page that stayed native {d.WtNat} (want 10000)");
+
+        // F9. random programs (X86_RFRAND=first,count; default 1,24): eight data pages and four stack pages reached through both banks, accesses of every
+        //     shape, page-table words changed with and without a flush, faults that are repaired, #NM, WP on in every second seed
+        {
+            string[] rr = (Environment.GetEnvironmentVariable("X86_RFRAND") ?? "1,24").Split(','); int r0 = int.Parse(rr[0]), rn = rr.Length > 1 ? int.Parse(rr[1]) : 24;
+            for (int seed = r0; seed < r0 + rn; seed++)
+            {
+                int sd = seed;
+                T4($"rf-rand-{sd}", a =>
+                {
+                    RfStart(a, out int jpos); var g = new Random(sd * 7919);
+                    uint At(int w) => (g.Next(2) == 0 ? Bk : 0) + ((uint)(0x70 + g.Next(4)) << 12) + ((uint)g.Next(0x20, 0x3F8) * 4 & ~(uint)(w == 8 ? 7 : 3)) + (g.Next(6) == 0 && w > 1 ? (uint)g.Next(w) : 0);
+                    a.Db(0xDB, 0xE3);
+                    if ((sd & 1) == 0) a.Db(0x0F, 0x20, 0xC0, 0x0D).D32(0x10000).Db(0x0F, 0x22, 0xC0);   // CR0.WP
+                    a.Db(0xB9).D32((uint)(250 + g.Next(200))); uint top = a.Here; int nops = 14 + g.Next(26);
+                    for (int n = 0; n < nops; n++)
+                    {
+                        uint page = 0x70 + (uint)g.Next(4), spg = (uint)(0x78 + g.Next(4)), stk = (g.Next(2) == 0 ? Bk : 0) + (spg << 12) + 0x800; uint sel = g.Next(3) == 0 ? spg : page;
+                        switch (g.Next(26))
+                        {
+                            case 0: case 1: a.Db(0x03, 0x1D).D32(At(4)); break;                                                  // add ebx, [m]
+                            case 2: case 3: a.Db(0x89, 0x0D).D32(At(4)); break;                                                  // mov [m], ecx
+                            case 4: a.Db(0x01, 0x1D).D32(At(4)); break;                                                          // add [m], ebx
+                            case 5: a.Db(0x66, 0x89, 0x0D).D32(At(2)).Db(0x0F, 0xB6, 0x15).D32(At(1)).Db(0x01, 0xD3); break;       // mov [m], cx; movzx edx, byte [m]; add ebx, edx
+                            case 6: case 7: a.Db(0x89, 0xE6, 0xBC).D32(stk).Db(0xFF, 0x35).D32(g.Next(3) == 0 ? Pte(g.Next(2) == 0 ? spg : page) : At(4)).Db(0x5A, 0x01, 0xD3, 0x89, 0xF4); break;   // push [m] or [a PTE]; pop edx
+                            case 8: a.Db(0x89, 0xE6, 0xBC).D32(stk).Db(0x51, 0x8F, 0x05).D32(At(4)).Db(0x89, 0xF4); break;         // push ecx; pop [m]
+                            case 9: a.Db(0x89, 0xE6, 0xBC).D32(stk).Db(0xFF, 0x15).D32((g.Next(2) == 0 ? Bk : 0) + 0x7C020).Db(0x01, 0xC3, 0x89, 0xF4); break;   // call [7C020h]
+                            case 10: a.Db(0xBE).D32(g.Next(3) == 0 ? Pte(page) : At(4)).Db(0xBF).D32(At(4)).Db(0xA5); break;       // movsd
+                            case 11: a.Db(0xBE).D32(At(4)).Db(0xBF).D32(At(4)).Db(0xA7, 0x0F, 0x92, 0xC2, 0x0F, 0xB6, 0xD2, 0x01, 0xD3); break;   // cmpsd; setc dl; movzx edx, dl; add ebx, edx
+                            case 12: a.Db(0x89, 0xCA, 0xBE).D32(At(4)).Db(0xBF).D32(At(4)).Db(0xB9).D32((uint)g.Next(1, 9)).Db(0xF3, 0xA5, 0x89, 0xD1); break;   // rep movsd
+                            case 13: case 14: a.Db(0x83, 0x25).D32(Pte(sel)).Db(new[] { 0xDF, 0xBF, 0x9F }[g.Next(3)]); break;       // and [pte], ~A / ~D / ~both
+                            case 15: a.Db(0x81, 0x35).D32(Pte(sel)).D32(0x1000); break;                                           // xor [pte], 1000h: the neighbour's frame
+                            case 16: a.Db(0x83, 0x25).D32(Pte(page)).Db(0xFE); break;                                             // not present
+                            case 17: a.Db(0x83, 0x25).D32(Pte(page)).Db(0xFD); break;                                             // read-only
+                            case 18: case 19: a.Db(0x0F, 0x01, 0x3D).D32((g.Next(2) == 0 ? Bk : 0) + (sel << 12)); break;          // invlpg
+                            case 20: if (g.Next(3) == 0) a.Db(0x0F, 0x20, 0xD8, 0x0F, 0x22, 0xD8); break;                          // mov eax, cr3; mov cr3, eax
+                            case 21: a.Db(0xDD, 0x05).D32(At(8)).Db(0xDD, 0x1D).D32(At(8)); break;                                 // fld qword [m]; fstp qword [m]
+                            case 22: a.Db(0x0F, 0x20, 0xC0, 0x83, 0xC8, 0x08, 0x0F, 0x22, 0xC0, 0xD9, 0x05).D32(At(4)).Db(0xD9, 0x1D).D32(At(4)); break;   // CR0.TS; fld dword; fstp dword
+                            case 23: a.Db(0x0F, 0x6F, 0x05).D32(At(8)).Db(0x0F, 0x7F, 0x05).D32(At(8)).Db(0x0F, 0x77); break;       // movq mm0, [m]; movq [m], mm0; emms
+                            case 24: a.Db(0x87, 0x15).D32(At(4)).Db(0x01, 0xD3); break;                                           // xchg [m], edx; add ebx, edx
+                            default: a.Db(0x03, 0x1D).D32(Pte(sel)); break;                                                       // add ebx, [pte]
+                        }
+                    }
+                    a.Loop(top); FixM(a, jpos);
+                }, (img, a) =>
+                {
+                    RfImg(img, a); RvW32(img, 0x7C020, 0x7D800); Fn(img, 0x7D800, 0x5A5A0001);
+                    var g = new Random(sd); for (uint i = 0x70000; i < 0x74000; i += 4) RvW32(img, i, (uint)g.Next());
                 }, d => null);
             }
         }
