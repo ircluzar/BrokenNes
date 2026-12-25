@@ -1,10 +1,10 @@
 // x64 megasprint, lane P200 (S200 row 2 step A0): the directed test of X86_X64SEGPART.
 //
-// X86_X64SEGPARTTEST=<steps> (with X86_X64SEGPART=1 or check): when the first x64 backend is made, a random walk over the segment
+// --x86link segparttest [steps] [seed] (with X86_X64SEGPART=1 or check; join W5: its own command, always with a verdict): a random walk over the segment
 // registers of a private CPU runs instead of the tool: every step changes one field of one segment register (selector, base, limit or
 // flags alone: the cases the games never show), a whole register, PE or VM, or nothing, with SegGen moved as the front-end does (on a
 // real change; sometimes without one). After most steps MemSegSync's record is compared with the record computed in full, and
-// LinkSpecOk's answer for a few of 40 specialisations with the plain test (Run's prologue). The process then EXITS: 0 when nothing
+// LinkSpecOk's answer for a few of 40 specialisations with the plain test (Run's prologue). Exit code: 0 when nothing
 // differed, 3 otherwise. The planted errors (X86_X64MEMMUT=19, 20; X86_X64LINKMUT=part-flags, part-keep) must give exit code 3.
 
 using System.Runtime.InteropServices;
@@ -13,17 +13,18 @@ namespace NesEmulator.X86;
 
 public sealed unsafe partial class I386
 {
+    /// <summary>For --x86link segparttest. 0 pass, 3 fail, 90 refused.</summary>
+    public static int SegPartSelfTest(long steps, int seed) { if (BackendX64() == null) { Console.Error.WriteLine("x64 segpart self-test: the x64 back end is not available"); return 90; } return X64Backend.SegPartSelfTest(steps, seed); }
+
     private sealed unsafe partial class X64Backend
     {
-        internal static readonly long SegPartTestN = long.TryParse(Environment.GetEnvironmentVariable("X86_X64SEGPARTTEST"), out long sptn) ? sptn : 0;
-
-        internal static void SegPartSelfTest()
+        internal static int SegPartSelfTest(long SegPartTestN, int seed)
         {
-            if (SegPart == 0) { Console.Error.WriteLine("x64 segpart self-test: REFUSED: it needs X86_X64SEGPART=1 or check"); Environment.Exit(90); }
+            if (SegPart == 0) { Console.Error.WriteLine("x64 segpart self-test: REFUSED: it needs X86_X64SEGPART=1 or check"); return 90; }
             var cpu = new I386(CpuModel.PentiumII, 0x100000, new MtBus());
             byte* h = (byte*)NativeMemory.AllocZeroed((nuint)HotState.Size);
             var lc = new LinkCpu();
-            var rng = new Random(20261224);
+            var rng = new Random(seed != 0 ? seed : 20261224);
             uint[] sels = { 0, 3, 0x08, 0x10, 0x23, 0x123, 0x167 }, bases = { 0, 0x1000, 0x10000, 0x80000000u, 0x400 }, lims = { 0, 3, 0xffff, 0xee60, 0xfffff, 0xffffffffu, 2 },
                 fls = { 0x93, 0x4093, 0x9b, 0x409b, 0x97, 0x4097, 0x91, 0x99, 0x9f, 0x82, 0, 0x4091, 0x13 };
             T Pick<T>(T[] a) => a[rng.Next(a.Length)];
@@ -89,11 +90,11 @@ public sealed unsafe partial class I386
                     if (got != want) { if (memoBad++ < 4) Console.Error.WriteLine($"x64 segpart self-test: step {i}: LinkSpecOk says {got} for specialisation {id} (mask {sp.Mask:X2}), the plain test says {want}"); lc.OkMask = 0; }
                 }
             }
-            bool pass = recBad == 0 && memoBad == 0 && SegPartBad == 0 && SegPartLinkBad == 0;
+            bool pass = recCmp > 0 && memoCmp > 0 && recBad == 0 && memoBad == 0 && SegPartBad == 0 && SegPartLinkBad == 0;
             Console.Error.WriteLine(SegPartSummary());
             Console.Error.WriteLine($"x64 segpart self-test: {SegPartTestN} steps, {real} real segment changes; record compares {recCmp}, differences {recBad}; LinkSpecOk compares {memoCmp} ({memoYes} 'holds'), differences {memoBad}; MEMMUT={MemMut} LINKMUT=\"{LinkCfg.Mut}\": {(pass ? "PASS" : "FAIL")}");
             Console.Out.WriteLine($"x64 segpart self-test: {(pass ? "PASS" : "FAIL")} (record differences {recBad}, memo differences {memoBad}, check-mode differences {SegPartBad} / {SegPartLinkBad})");
-            Environment.Exit(pass ? 0 : 3);
+            return pass ? 0 : 3;
         }
     }
 }

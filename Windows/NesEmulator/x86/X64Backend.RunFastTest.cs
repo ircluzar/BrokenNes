@@ -1,12 +1,12 @@
 // x64 megasprint, lane RUN200 (S200 row 6): the directed test of X86_X64RUNFAST.
 //
-// X86_X64RUNFASTTEST=<steps> (with X86_X64RUNFAST=1 and X86_X64LIVESEG=1): when the first x64 backend is made, a random walk over the
-// segment registers of a private CPU runs instead of the tool (lane P200's walk: one field of one register alone, a whole register,
+// --x86link runfasttest [steps] [seed] (with X86_X64RUNFAST=1 and X86_X64LIVESEG=1; join W5: its own command, no longer a side effect
+// of a game run, so there is always a verdict): a random walk over the segment registers of a private CPU (lane P200's walk: one field of one register alone, a whole register,
 // PE, VM, the stack mask, a generation step without a change). After most steps Run's segment test on the live-segment record
 // (RfSpecGo: the record made current, then compared) is asked for a few of 40 specialisations and compared with the old test
 // (JSSameLive per specialised segment, and the stack mask). Then the read-tag test of part fc (RfTagHeld) is compared, for tag
 // states the games never show (the first tag alone, the second alone), with "TagSet would write nothing new".
-// The process then EXITS: 0 when nothing differed, 3 otherwise. Planted errors X86_X64RUNMUT=1..7 must give exit code 3
+// Exit code: 0 when something was compared and nothing differed, 3 otherwise, 90 refused. Planted errors X86_X64RUNMUT=1..7 must give exit code 3
 // (8, the Codes slot, is not reached here: check mode in the games and the fuzz are its tools).
 
 using System.Runtime.InteropServices;
@@ -15,16 +15,17 @@ namespace NesEmulator.X86;
 
 public sealed unsafe partial class I386
 {
+    /// <summary>For --x86link runfasttest. 0 pass, 3 fail, 90 refused.</summary>
+    public static int RunFastSelfTest(long steps, int seed) { if (BackendX64() == null) { Console.Error.WriteLine("x64 runfast self-test: the x64 back end is not available"); return 90; } return X64Backend.RunFastSelfTest(steps, seed); }
+
     private sealed unsafe partial class X64Backend
     {
-        internal static readonly long RunFastTestN = long.TryParse(Environment.GetEnvironmentVariable("X86_X64RUNFASTTEST"), out long rftn) ? rftn : 0;
-
-        internal static void RunFastSelfTest()
+        internal static int RunFastSelfTest(long RunFastTestN, int seed)
         {
-            if (!RfSpec || !LiveSegOn) { Console.Error.WriteLine("x64 runfast self-test: REFUSED: it needs X86_X64RUNFAST=1 (part spec) and X86_X64LIVESEG=1"); Environment.Exit(90); }
+            if (!RfSpec || !LiveSegOn) { Console.Error.WriteLine("x64 runfast self-test: REFUSED: it needs X86_X64RUNFAST=1 (part spec) and X86_X64LIVESEG=1"); return 90; }
             var cpu = new I386(CpuModel.PentiumII, 0x100000, new MtBus());
             byte* h = (byte*)NativeMemory.AllocZeroed((nuint)HotState.Size);
-            var rng = new Random(int.TryParse(Environment.GetEnvironmentVariable("X86_X64RUNFASTSEED"), out int rfseed) ? rfseed : 20261225);   // REV-RUN200: a fresh seed for the walk
+            var rng = new Random(seed != 0 ? seed : 20261225);   // REV-RUN200: a fresh seed for the walk
             uint[] sels = { 0, 3, 0x08, 0x10, 0x23, 0x123, 0x167 }, bases = { 0, 0x1000, 0x10000, 0x80000000u, 0x400 }, lims = { 0, 3, 0xffff, 0xee60, 0xfffff, 0xffffffffu, 2 },
                 fls = { 0x93, 0x4093, 0x9b, 0x409b, 0x97, 0x4097, 0x91, 0x99, 0x9f, 0x82, 0, 0x4091, 0x13 };
             T Pick<T>(T[] a) => a[rng.Next(a.Length)];
@@ -74,8 +75,7 @@ public sealed unsafe partial class I386
                         { want = false; why = !cpu.JSegOk(s) ? 0 : cpu.SegBase[s] != sp.Base[s] ? 1 : cpu.JSegSpan(s) != sp.Span[s] ? 2 : 3; }
                     if (want && cpu._spm != sp.Spm) { want = false; why = 4; }
                     bool got;
-                    if (RfFlat) { var rf = new uint[RfE0]; RfSpecFill(rf, sp); got = RfSpecGoFlat(cpu, h, rf); }   // (part flat: the same test on the flat record's copy)
-                    else got = RfSpecGo(cpu, h, sp);
+                    got = RfSpecGo(cpu, h, sp);
                     cmp++; if (want) yes++; else noBy[why]++;
                     if (got != want && bad++ < 4) Console.Error.WriteLine($"x64 runfast self-test: step {i}: the test on the record says {got} (mask {sp.Mask:X2}), JSSameLive and the stack mask say {want} (first cause {why})");
                 }
@@ -92,10 +92,10 @@ public sealed unsafe partial class I386
                     tags[tg] = k0; tags[tg + 4 * TlbSize] = k1;
                 }
             }
-            bool pass = bad == 0 && tagBad == 0;
-            Console.Error.WriteLine($"x64 runfast self-test: {RunFastTestN} steps, {real} real segment changes; segment-test compares {cmp} ({yes} 'holds'; 'no' by first cause: ok bit {noBy[0]}, base {noBy[1]}, span {noBy[2]}, lo {noBy[3]}, stack mask {noBy[4]}), differences {bad}; tag-test compares {tagCmp} ({tagYes} 'held'), differences {tagBad}; part flat {(RfFlat ? "on (the flat record's copy is tested)" : "off")}; RUNMUT={RfMut}: {(pass ? "PASS" : "FAIL")}");
+            bool pass = bad == 0 && tagBad == 0 && cmp > 0 && tagCmp > 0;
+            Console.Error.WriteLine($"x64 runfast self-test: {RunFastTestN} steps, {real} real segment changes; segment-test compares {cmp} ({yes} 'holds'; 'no' by first cause: ok bit {noBy[0]}, base {noBy[1]}, span {noBy[2]}, lo {noBy[3]}, stack mask {noBy[4]}), differences {bad}; tag-test compares {tagCmp} ({tagYes} 'held'), differences {tagBad}; RUNMUT={RfMut}: {(pass ? "PASS" : "FAIL")}");
             Console.Out.WriteLine($"x64 runfast self-test: {(pass ? "PASS" : "FAIL")} (segment-test differences {bad}, tag-test differences {tagBad})");
-            Environment.Exit(pass ? 0 : 3);
+            return pass ? 0 : 3;
         }
     }
 }

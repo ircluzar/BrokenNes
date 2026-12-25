@@ -118,6 +118,12 @@ internal static class X86LinkCli
             int grc = X86Arms.Apply("x86link", "x64", 2, false); if (grc != 0) return grc;
             return I386.GateSelfTest(args.Length > 2 && long.TryParse(args[2], out long gsteps) ? gsteps : 3000000);
         }
+        if (mode is "runfasttest" or "segparttest")   // Join W5 (REV-RUN200 issue 2): the directed tests of X86_X64RUNFAST / X86_X64SEGPART, [steps] [seed]. They were a side effect of a game run and could end with exit code 0 and no verdict
+        {
+            int src = X86Arms.Apply("x86link", "x64", 2, false); if (src != 0) return src;
+            long steps = args.Length > 2 && long.TryParse(args[2], out long ss) ? ss : 3000000; int seed = args.Length > 3 && int.TryParse(args[3], out int sd) ? sd : 0;
+            return mode == "runfasttest" ? I386.RunFastSelfTest(steps, seed) : I386.SegPartSelfTest(steps, seed);
+        }
         Console.Error.WriteLine("--x86link bench --arm il|x64|interp [--only name] [--calls N]   |   --x86link test --arm interp,x64 [--only name] [--seeds N]");
         return 2;
     }
@@ -209,7 +215,8 @@ internal static class X86LinkCli
         "rv-collide", "rv-ss16", "rv-intn", "rv-pfmid", "rv-lds", "rv-cslim", "rv-ring3", "rv-invself", "rv-cr3self", "rv-cslim2",   // REV-S4 (the review's programs, taken in the fix pass)
         "ssflip",
         "tab-cs", "tab-ring", "tab-seg", "tab-fp",
-        "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm", "rg-base", "rg-lim", "rg-ed", "rg-null", "rg-inl", "rg-smc", "rg-remap", "rg-pgoff", "rg-ptea", "rg-ss" };   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm", "rg-base", "rg-lim", "rg-ed", "rg-null", "rg-inl", "rg-smc", "rg-remap", "rg-pgoff", "rg-ptea", "rg-ss",
+        "w4-desc", "w4-limmix", "w4-shd16" };   // (last: REV-W4, the review of join 4)   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -1283,6 +1290,145 @@ internal static class X86LinkCli
                 if (name == "rg-ss") { x.B(0x8B, 0x0D).D(0x31F004); x.B(0x01, 0x0D).D(Sum + 4); x.B(0x8B, 0x0D).D(0x00F004); x.B(0x01, 0x0D).D(Sum + 8); }
                 if (name == "rg-ptea") { x.B(0x8B, 0x0D).D(pte); x.B(0x01, 0x0D).D(Acc + 12); }
                 x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "w4-desc":
+            {   // REV-W4 (X86_X64SEGPART): ONE field of a segment register changes while its selector stays: the descriptor of selector 58h is
+                // rewritten in the loop (limit alone, read-only, expand-down, base alone, accessed bit, limit - 1, D bit), or the selector
+                // alternates with the null selector, and the register is loaded again by POP Sreg (a step), Lxx (a step) or MOV Sreg (a
+                // helper). Then a read and a write through it in the same block and in a function on another page (a chain / a link into
+                // a region that may be specialised for the segment), and a read through a second segment register that never changes.
+                // #GP: the handler counts and skips the 7-byte instruction.
+                const uint Img = Data + 0x100, PtrV = Data + 0x120, SelW = Data + 0x94, LowA = 0x480;
+                int v = rng.Next(8), form = rng.Next(3), sr = new[] { 0, 4, 5 }[rng.Next(3)], sr2 = sr == 0 ? 4 : sr == 4 ? 5 : 0;
+                int ovr = sr == 0 ? 0x26 : sr == 4 ? 0x64 : 0x65, ovr2 = sr2 == 0 ? 0x26 : sr2 == 4 ? 0x64 : 0x65;
+                bool every = rng.Next(2) == 0;
+                P32(m, Sys, 0x67 | Gdt << 16);
+                uint[] da = { 0xFF, 0xFF, 0x00, 0x00, 0x20, 0x93, 0x4F, 0x00 };
+                uint[] db = (uint[])da.Clone();
+                switch (v)
+                {
+                    case 0: db[0] = 0x82; db[1] = 0x04; db[6] = 0x40; break;               // limit 482h: a dword at 480h is past it
+                    case 1: db[5] = 0x91; break;                                           // read-only
+                    case 2: db[5] = 0x97; break;                                           // expand-down
+                    case 3: db[4] = 0x00; break;                                           // base 0
+                    case 4: db[5] = 0x92; break;                                           // accessed bit clear
+                    case 5: db[0] = 0xFE; break;                                           // limit FFFFEh
+                    case 6: break;                                                         // (the selector alternates with null)
+                    default: db[6] = 0x0F; break;                                          // D bit clear
+                }
+                Put8(m, Img, da); Put8(m, Img + 8, db); Put8(m, Gdt + 0x58, da);
+                P32(m, PtrV, Img); P32(m, SelW, 0x58);
+                P32(m, LowA, 0x1111 + (uint)rng.Next(0x100)); P32(m, Data + LowA, 0x220000 + (uint)rng.Next(0x100)); P32(m, Data + LowA + 8, 0x440000 + (uint)rng.Next(0x100)); P32(m, LowA + 8, 0x5500 + (uint)rng.Next(0x100));
+                uint h13 = Code + 0xA000 + (uint)rng.Next(0x400);
+                new Asm(m, h13).IncMem(Cnt + 0x58).B(0x83, 0xC4, 0x04, 0x83, 0x04, 0x24, 0x07, 0xCF);   // #GP: count; add esp, 4; add dword [esp], 7; iretd
+                SetGate(m, 13, h13, 0x8E);
+                x.MovEaxImm(0x18).B(0x8E, 0xC0 | sr2 << 3).MovEaxImm(0x58).B(0x8E, 0xC0 | sr << 3).B(0x31, 0xC0);   // sr2 = 18h (base Data), sr = 58h; eax = 0
+                uint lp = FarC + 0x40 + (uint)rng.Next(0x700), tp = FarD + 0x40 + (uint)rng.Next(0x700);
+                var l = new Asm(m, lp); var t = new Asm(m, tp);
+                uint it = lp;
+                l.B(0x8B, 0x35).D(PtrV);                                                   // mov esi, [PtrV]
+                l.B(0x8B, 0x0E).B(0x89, 0x0D).D(Gdt + 0x58);                               // mov ecx, [esi]; mov [Gdt + 58h], ecx
+                l.B(0x8B, 0x4E, 0x04).B(0x89, 0x0D).D(Gdt + 0x5C);                         // mov ecx, [esi + 4]; mov [Gdt + 5Ch], ecx
+                if (!every) l.B(0xF6, 0x05).D(Inner).B(0x01).B(0x74, 10);                  // test byte [Inner], 1; jz +10
+                if (v == 6) l.XorMemImm(SelW, 0x58); else l.XorMemImm(PtrV, 8);            // the other image / the other selector next time
+                if (form == 0) { l.B(0xFF, 0x35).D(SelW); if (sr == 0) l.B(0x07); else l.B(0x0F, sr == 4 ? 0xA1 : 0xA9); }
+                else if (form == 1) { if (sr == 0) l.B(0xC4, 0x1D); else l.B(0x0F, sr == 4 ? 0xB4 : 0xB5, 0x1D); l.D(SelW - 4); }
+                else l.B(0x8B, 0x0D).D(SelW).B(0x8E, 0xC1 | sr << 3);
+                l.B(0x8C, 0xC2 | sr << 3).B(0x01, 0x15).D(Acc + 4);                        // mov edx, Sreg; add [Acc + 4], edx
+                l.B(ovr, 0x8B, 0x0D).D(LowA).B(0x01, 0x0D).D(Acc + 8);                     // mov ecx, Sreg:[LowA]; add [Acc + 8], ecx
+                l.B(ovr, 0x01, 0x05).D(LowA + 4);                                          // add Sreg:[LowA + 4], eax
+                l.B(ovr2, 0x8B, 0x15).D(LowA).B(0x01, 0x15).D(Acc + 12);                   // mov edx, Sreg2:[LowA]; add [Acc + 12], edx
+                l.Call(tp);
+                t.B(ovr, 0x8B, 0x0D).D(LowA + 8).B(0x01, 0x0D).D(Data + 0xC0);             // mov ecx, Sreg:[LowA + 8]; add [Data + C0h], ecx
+                t.B(ovr, 0x01, 0x05).D(LowA + 12);                                         // add Sreg:[LowA + 12], eax
+                t.B(ovr2, 0x01, 0x05).D(LowA + 16);                                        // add Sreg2:[LowA + 16], eax
+                t.B(0x47, 0xC3);                                                           // inc edi; ret
+                l.B(0x40);                                                                 // inc eax
+                l.DecMem(Inner); l.Jnz(it);
+                l.JmpMem(Back);
+                x.MovMemImm(Inner, (uint)inner * 8);
+                x.MovMemImm(Back, x.At + 10 + 5);
+                x.Jmp(it);
+                x.B(0x01, 0x05).D(Acc);                                                    // add [Acc], eax
+                break;
+            }
+            case "w4-limmix":
+            {   // REV-W4 (X86_X64DOS=lim with the rest of BEST4): the loop and its far function run under CS 08 (flat) and CS 38 (a
+                // limit under 4 GB) in drawn order, and between two uses of the chained edge the loop does a drawn set of: clear the
+                // accessed / dirty bits of the function's PTE (with INVLPG, a CR3 reload, or no flush) and add the PTE to the sum;
+                // remap the function's linear page to another physical page (another function) with a flush; write into the
+                // function's code (its immediate); write into an instruction later in the loop's own block; REP MOVSB with a drawn
+                // count (the clock inside a native run that chains); SHLD + PUSHFD + MOV r, CS.
+                const uint Hnd = 0x7400, SaveEsp = Data + 0x30, Resume = Data + 0x34, LinN = 0x150000;
+                int ev = rng.Next(128), flush = rng.Next(3);
+                bool remap = (ev & 1) != 0;
+                uint cb = Code + (rng.Next(2) == 0 ? 0u : 0x10u * (uint)rng.Next(0x100));
+                uint lp = Code + 0x4000 + (uint)rng.Next(0x700);
+                uint f = (remap ? LinN : FarA) + off, pte = Pt + (f >> 12) * 4;
+                if (remap) P32(m, Pt + (LinN >> 12) * 4, FarA | 7);
+                new Asm(m, FarA + off).AddMemImm(Acc, 1).B(0xC3); new Asm(m, FarB + off).AddMemImm(Acc, 0x100).B(0xC3);
+                uint fI = f - cb, pageEnd = (f | 0xfff) - cb;
+                uint lim = rng.Next(6) switch { 0 => fI + 3, 1 => fI + 10, 2 => pageEnd, 3 => pageEnd + 0x2000, 4 => pageEnd - 1, _ => pageEnd + 1 };
+                byte[] d = { (byte)lim, (byte)(lim >> 8), (byte)cb, (byte)(cb >> 8), (byte)(cb >> 16), 0x9B, (byte)(0x40 | lim >> 16 & 15), (byte)(cb >> 24) };
+                Array.Copy(d, 0, m, Gdt + 0x38, 8);
+                P32(m, Sys, 0x3f | Gdt << 16);
+                var hd = new Asm(m, Hnd);
+                hd.AddMemImm(Acc, 0x10000).B(0x8B, 0x25).D(SaveEsp).B(0x68).D(0x202).B(0x9D).B(0x6A, 0x08).B(0xFF, 0x35).D(Resume).B(0xCB);
+                P32(m, Idt + 13 * 8, (Hnd & 0xffff) | 0x08 << 16); P32(m, Idt + 13 * 8 + 4, 0x8E00 | Hnd & 0xffff0000);
+                var l = new Asm(m, lp);
+                l.MovMemImm(Inner, (uint)inner);
+                l.B(0xEB, 0x00);
+                uint it = l.At;
+                if ((ev & 2) != 0)
+                {
+                    l.B(0x8B, 0x0D).D(pte).B(0x01, 0x0D).D(Acc + 4).AndMemImm(pte, ~0x60u);   // mov ecx, [pte]; add [Acc + 4], ecx; and dword [pte], ~60h
+                    if (flush == 1) l.Invlpg(f); else if (flush == 2) l.ReloadCr3();
+                }
+                if (remap) { l.XorMemImm(pte, FarA ^ FarB); if (flush == 1) l.ReloadCr3(); else l.Invlpg(f); }
+                if ((ev & 4) != 0) l.XorMemImm(FarA + off + 6, 0x30000);                   // the function's immediate (physical page FarA)
+                l.Call(f);
+                l.B(0x40);                                                                 // inc eax
+                if ((ev & 8) != 0) l.B(0xBE).D(Data + 0x400).B(0xBF).D(Data + 0x800).B(0xB9).D(1 + (uint)rng.Next(300)).B(0xF3, 0xA4).B(0xFF, 0x05).D(Data + 0x400);   // rep movsb; inc dword [Data + 400h]
+                if ((ev & 16) != 0) l.B(0x0F, 0xA4, 0xC2, (byte)(1 + rng.Next(31))).B(0x9C, 0x59).B(0x01, 0x0D).D(Acc + 8).B(0x8C, 0xCB).B(0x01, 0x1D).D(Acc + 8);   // shld edx, eax, c; pushfd; pop ecx; add [Acc + 8], ecx; mov ebx, cs; add [Acc + 8], ebx
+                if ((ev & 32) != 0) { uint at = l.At; l.B(0xFF, 0x05).D(at + 7).B(0xBA).D((uint)rng.Next(0x1000)).B(0x01, 0x15).D(Acc + 12); }   // inc dword [the next instruction's immediate]; mov edx, imm; add [Acc + 12], edx
+                if ((ev & 64) != 0) l.B(0xFA, 0x9C, 0x59, 0xFB).B(0x01, 0x0D).D(Acc + 8);   // cli; pushfd; pop ecx; sti; add [Acc + 8], ecx
+                l.DecMem(Inner); l.Jnz(it);
+                l.B(0xCB);                                                                 // retf
+                x.B(0x89, 0x25).D(SaveEsp);                                                // mov [SaveEsp], esp
+                int order = rng.Next(8);
+                for (int ph = 0; ph < 3; ph++)
+                {
+                    bool limited = (order >> ph & 1) != 0 || ph == 1 && order == 0;
+                    x.MovMemImm(Resume, x.At + 10 + 7);
+                    if (limited) x.B(0x9A).D(lp - cb).B(0x38, 0x00); else x.B(0x9A).D(lp).B(0x08, 0x00);
+                }
+                break;
+            }
+            case "w4-shd16":
+            {   // REV-W4 (X86_X64DOS=shd / sr in a 16-BIT code segment; native only with X86_X64C16=1, which needs X86_X64CHAIN off): a
+                // hot loop under CS 20h (base FarA, D = 0): SHLD ax, bx, c1; PUSHF; POP cx; SHRD bx, ax, c2; ADC; MOV si, DS. The high
+                // words of EAX / EBX / ESI must stay; the 16-bit shifts take their bits from the 16-bit registers.
+                byte[] d16 = { 0xFF, 0xFF, 0x00, 0x00, 0x14, 0x9B, 0x8F, 0x00 };
+                Array.Copy(d16, 0, m, Gdt + 0x20, 8);
+                int c1 = 1 + rng.Next(15), c2 = 1 + rng.Next(15); bool srm = rng.Next(2) == 0;
+                var t = new Asm(m, FarA + off);
+                uint it16 = t.At;
+                t.B(0x0F, 0xA4, 0xD8, c1);                                                 // shld ax, bx, c1
+                t.B(0x9C, 0x59, 0x01, 0xCA);                                               // pushf; pop cx; add dx, cx
+                t.B(0x0F, 0xAC, 0xC3, c2);                                                 // shrd bx, ax, c2
+                t.B(0x11, 0xC2);                                                           // adc dx, ax
+                if (srm) t.B(0x8C, 0xDE, 0x01, 0xF2);                                      // mov si, ds; add dx, si
+                t.B(0x40, 0x4F);                                                           // inc ax; dec di
+                t.B(0x75, (int)(it16 - (t.At + 2)) & 0xff);                                // jnz it16
+                uint retAt = t.At + 2;
+                t.B(0x66, 0xEA).D(0).B(0x08, 0x00);                                        // jmp far 0008:ret (32-bit offset)
+                x.B(0xBF).D((uint)inner * 8);                                              // mov edi, n
+                x.B(0xA1).D(Acc).B(0x69, 0xD8).D(0x9E3779B1).B(0x81, 0xC3).D(0x12345678 + (uint)seed);   // mov eax, [Acc]; imul ebx, eax, K; add ebx, imm
+                x.B(0xBE).D(0xCAFE0000);                                                   // mov esi, CAFE0000h
+                x.B(0xEA).D(off).B(0x20, 0x00);                                            // jmp far 0020:off
+                P32(m, retAt, x.At);
+                x.B(0x01, 0x05).D(Acc).B(0x01, 0x1D).D(Acc + 4).B(0x01, 0x15).D(Acc + 8).B(0x01, 0x35).D(Acc + 12);
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);
