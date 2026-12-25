@@ -982,7 +982,7 @@ internal static class X86LinkCli
                 uint it = l.At;
                 l.B(0x89, 0xEC).B(0x8B, 0x0D).D(Inner).B(0x83, 0xE1, 0x07).B(0x8B, 0x14, 0x8D).D(Tab);   // mov esp, ebp; mov ecx, [Inner]; and ecx, 7; mov edx, [Tab + ecx * 4]
                 bool toMem = rng.Next(2) == 0; int dst = sr == 2 && rng.Next(2) == 0 ? 4 : 3;   // Lxx into EBX or ESP
-                int nx = !j7 ? -1 : name == "j7-ssnext" ? 1 + rng.Next(5) : name == "j7-ssstk" ? 0 : rng.Next(2) == 0 ? 3 : -1; uint fl = 0;
+                int nx = !j7 ? -1 : name == "j7-ssnext" ? 1 + rng.Next(5) : name == "j7-ssstk" ? rng.Next(2) * 6 : rng.Next(3) switch { 0 => 3, 1 => 6, _ => -1 }; uint fl = 0;
                 if (j7)
                 {
                     uint sp0 = stk - 8, sp1 = sp0 & 0xffff;
@@ -1018,6 +1018,7 @@ internal static class X86LinkCli
                     case 2: l.B(0xFB, 0x57, 0x5E); break;                                    // sti; push edi; pop esi
                     case 3: l.B(0xE4, 0x40).B(0x36, 0x01, 0x05).D(Acc + 0x44); break;        // in al, 40h; add ss:[..], eax
                     case 4: l.B(0xE6, 0x43, 0xE4, 0x40, 0x57, 0x5E); break;                  // out 43h, al; in al, 40h; push edi; pop esi
+                    case 6: l.B(ovr, 0xFF, 0x35).D(LowA).B(0x5E).B(0x36, 0x01, 0x35).D(Acc + 0x44); break;   // push Sreg:[LowA]; pop esi; add ss:[..], esi: its second access may not evict: the try is REFUSED, the interpreter needs the folded registers
                     case 5: l.B(0x8E, 0xD2, 0x57, 0x5E); break;                              // mov ss, dx; push edi; pop esi
                 }
                 l.B(0x47).B(0x8C, 0xC0 | sr << 3).B(0x36, 0x01, 0x05).D(Acc);               // inc edi; mov eax, Sreg; add ss:[Acc], eax
@@ -1142,7 +1143,7 @@ internal static class X86LinkCli
                 void Piece(Asm a, bool top2)
                 {
                     int s = ds[rng.Next(4)], s2 = ds[rng.Next(4)]; uint o = LowA + (uint)rng.Next(16) * 4, de = L1 + o1 + (uint)(1 + rng.Next(8)) * 8, pte = Pt + ((L1 + (uint)rng.Next(2) * 0x1000) >> 12) * 4;
-                    switch (j7 && rng.Next(3) == 0 ? 30 + rng.Next(8) : rng.Next(top2 ? 30 : 20))
+                    switch (j7 && rng.Next(3) == 0 ? 30 + rng.Next(9) : rng.Next(top2 ? 30 : 20))
                     {
                         case <= 7: Load(a); break;
                         case 8: a.B(ov[s], 0x03, 0x1D).D(o); break;                           // add ebx, s:[o]
@@ -1173,6 +1174,7 @@ internal static class X86LinkCli
                         case 34: a.B(0x36, 0x03, 0x35).D(0x231F000).B(0x36).AndMemImm(Pt + 0x31F * 4, rng.Next(2) == 0 ? ~0x60u : ~0x40u); a.B(0xBA).D(0x10).B(0x8E, 0xD2, 0x53, 0x5F); break;   // thrown out, A / D clear, mov ss, dx; push; pop
                         case 35: a.B(0xBA).D(0x10).B(0xFA, 0x8E, 0xD2, 0xFB, 0x53, 0x5F); break;   // cli; mov ss, dx; sti; push ebx; pop edi
                         case 36: a.B(0xBA).D(0x10).B(0x68).D(0x202u | (uint)rng.Next(0x1000) & 0x8D5).B(0x8E, 0xD2, 0x9D, 0x83, 0xD3, 0x00); break;   // push flags; mov ss, dx; popfd; adc ebx, 0
+                        case 38: a.B(0x36, 0x03, 0x35).D(0x231F000); Load(a); a.B(ov[s], 0xFF, 0x35).D(o).B(0x5F); break;   // the stack page is thrown out; LOAD; push s:[o] (a refused try); pop edi
                         case 37: a.B(0xBA).D(0x10).B(0x8E, 0xD2, 0xE4, 0x40, 0x01, 0xC3); break;   // mov ss, dx; in al, 40h; add ebx, eax
                         default: a.B(0x36).AndMemImm(Pd, ~0x20u); break;
                     }

@@ -104,7 +104,6 @@ public sealed unsafe partial class I386
             if (FormsMut == 21 && _formsMutSkip) { _formsMutSkip = false; return; }   // (21: planted defect, no copy after a slow-memory helper; FormsMut is read-only: nothing is left of this line without it)
             *(uint*)(r + SyCpl) = (uint)cpu.Cpl;
             *(uint*)(r + SyIntr) = cpu.Intr ? 1u : 0u;
-            if (SegLdMut == 61) { *(uint*)(r + SlOfs) = (uint)cpu.Cpl; *(uint*)(r + SlDirty) = cpu.Intr ? 1u : 0u; }   // (planted error of join W7, TEST ONLY: the two fields lie on SEGLOAD's)
         }
 
         private static bool _formsMutSkip; private static int _formsSaid;

@@ -40,7 +40,8 @@
 // already holds the page, 45 a descriptor over a page end, 46 a walk kept without accessed bits, 47 the leave test without span / lo, 48 the fold loses the
 // limit, 50 the LDT's limit from the GDT, 51 the walk's PTE without its accessed bit, 52 a far pointer's selector not guarded, 53 no fold at a step exit,
 // 54 a step that failed is kept. The seams of join W7: 60 no fold at the exit of an access whose TLB tag is missing (REFILL's sites: a refused try then interprets
-// with the old segment registers), 61 FORMS7's record fields (SyCpl, SyIntr) lie on this lane's first two.
+// with the old segment registers), 61 this lane's first field (the selector) lies on
+// FORMS7's SyCpl.
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -228,7 +229,7 @@ public sealed unsafe partial class I386
                 // protected mode and not VM86: the record's mode word (PE, VM << 1) is made current before every native entry, and native code changes
                 // neither (MOV CR0, LMSW and IRET are interpreter steps). PG with PE clear is refused by a real CPU, not by MOV CR0 here: a real-mode load.
                 a.MovRM(8, r, St(XSeg)); if (SegLdMut != 29) { a.AluMI(X64Alu.Cmp, 4, R(SrMode), 1); a.Jcc(X64Cc.NE, no); }
-                a.MovMR(4, R(SlSel), t0);
+                a.MovMR(4, R(SlSel), t0); if (SegLdMut == 61) a.MovMR(4, R(SyCpl), t0);
                 // t2 = the table's limit, t3 = its base: GDTR, or the LDT register when the selector's TI bit is set
                 a.MovRM(8, t3, R(SlSlot)); a.MovRM(8, t3, new X64M(t3)); a.MovRM(4, t2, new X64M(t3, pin.OGdtL)); a.MovRM(4, t3, new X64M(t3, pin.OGdtB));
                 a.TestRI(4, t0, 4);
