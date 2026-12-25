@@ -2106,7 +2106,8 @@ internal static class X86LinkCli
         }
         if (x64 && Environment.GetEnvironmentVariable("X86_LINK_INVTEST") == "1") w.WriteLine($"{X86Arms.InvalidTag}arm x64: X86_LINK_INVTEST=1 (a planted error of the test tool: the net must fail this leg)");
         if (never.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: NO native block ran in program(s) {string.Join(", ", never)}: those lines compare the interpreter with itself");
-        if (full.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: THE CODE ARENA WAS FULL (X86_X64ARENA): regions compiled by il instead of x64 in program(s) {string.Join(", ", full)}: raise X86_X64ARENA or run fewer programs in one process");
+        // (join W6: not under X86_X64FULL=flush: there a full arena is what is tested, and what does not fit is interpreted until the flush, never il)
+        if (full.Count > 0 && Environment.GetEnvironmentVariable("X86_X64FULL") != "flush") w.WriteLine($"{X86Arms.InvalidTag}arm x64: THE CODE ARENA WAS FULL (X86_X64ARENA): regions compiled by il instead of x64 in program(s) {string.Join(", ", full)}: raise X86_X64ARENA or run fewer programs in one process");
         if (noTab.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: X86_X64LINK has step and run, and NO step was re-dispatched to another block in program(s) {string.Join(", ", noTab)}: the table resume after a step is not tested");
         var st = arms[0] == "x64" ? I386.LinkStats() : new long[8];
         w.WriteLine($"#stat arm {arms[0]} gen {LinkGen} instr {total} programs not ended by main's HLT {notDone}; x64 entries {st[0]} leaves {st[1]} steps {st[2]} helpers {st[3]} published {st[6]}");
