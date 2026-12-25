@@ -142,7 +142,7 @@ public sealed unsafe partial class I386
             return d;
         }
         /// <summary>Some switch of the lane needs the CPU's record (ReachSync) even without X86_X64LIVESEG.</summary>
-        internal static readonly bool ReachRec = ReachFwaitOn || ReachSelOn;
+        internal static readonly bool ReachRec = ReachFwaitOn || ReachSelOn || FormsRecEnv() /* W3-B2 (STI / POPF need the record) */;
         /// <summary>X86_X64REACHMUT=n (TEST ONLY): 1 CLI without the IOPL test, 2 FWAIT without the "cannot fault" test, 3 MOV r32, Sreg
         /// keeps the register's upper half, 4 PUSH Sreg stores 4 bytes, 5 resume without the budget test, 6 resume without the
         /// segment test, 7 MOV r, Sreg takes the next segment register, 8 resume without the code-changed test, 11 XCHG r, m stores the
@@ -165,7 +165,7 @@ public sealed unsafe partial class I386
         private static int _reachSaid;
         partial void RegisterReach()
         {
-            if (ReachOn) Register(DK_INTERP, EmitReachForm);
+            if (ReachOn && !FormsDecOn /* W3-B2: lane B2's handler is registered instead and calls this one */) Register(DK_INTERP, EmitReachForm);
             // W3 fix pass (review REV-W3, issue 4): one line when a switch of this lane (or lane L5's X86_X64LIVESEG) is on, as CHAIN and LINK have, so a timing run's log shows it without X86_X64COUNT. Nothing is printed with all of them off.
             if ((LiveSegOn || ReachOn || ReachRec || ReachResumeOn || ReachMmxOn || ReachCondOn) && Interlocked.Exchange(ref _reachSaid, 1) == 0)
                 Console.Error.WriteLine($"x86 x64 backend: lane S3-reach: live segments (X86_X64LIVESEG) {(LiveSegOn ? "ON" : "off")}, X86_X64REACH={(ReachAll ? "1" : "-")}: forms {(ReachOn ? "ON" : "off")}, fwait/cli {(ReachFwaitOn ? "ON" : "off")}, sel {(ReachSelOn ? "ON" : "off")}, conds {(ReachCondOn ? "ON" : "off")}, mmx {(ReachMmxOn ? "ON" : "off")}, resume {(ReachResumeAny ? "ON (also at a jump's target)" : ReachResumeOn ? "ON" : "off")}");
@@ -265,6 +265,7 @@ public sealed unsafe partial class I386
                         else { e.Base = (byte)bb; if ((bb == 4 || bb == 5) && sg == -1) sg = SEG_SS; }
                         int ii = (int)(sib >> 3 & 7);
                         if (ii != 4) { e.Index = (byte)ii; e.Scale = (byte)(sib >> 6); }
+                        else if (sib >= 0x40 && c.Cpu!._sibBase && FormsMut != 22) return false;   // FORMS7 (REV-B2 FIX 3): no index, scale 1-3 on an i386 scales the BASE (X86_ACCFIX part 100): the interpreter's, as the decode cache's rule
                     }
                     else if (rm == 5 && mod == 0) { if (p + 4 > len) return false; disp = BitConverter.ToUInt32(b.Slice(p, 4)); p += 4; }
                     else { e.Base = (byte)rm; if (rm == 5 && sg == -1) sg = SEG_SS; }
@@ -406,6 +407,7 @@ public sealed unsafe partial class I386
             MemSegSync(cpu, h);
             if (!ReachRec) return;
             byte* r = *(byte**)(h + XSeg);
+            if (FormsRecOn) FormsSync(cpu, r);   // W3-B2 (the CPL and the pending interrupt)
             if (ReachFwaitOn)
             {
                 uint cr0 = cpu.Cr0; bool es = (cpu._fsw & FSW_ES) != 0 && (cr0 & 0x20) != 0;

@@ -197,7 +197,7 @@ public sealed unsafe partial class I386
             }
 
             /// <summary>SEAM FOR LANE FORMS7: the whole-instruction helper that takes instruction k when its memory access can not stay native; 0 = the interpreter step.</summary>
-            private int RfSlowId(int k) => 0;
+            private int RfSlowId(int k) => FormsSlowId(k, X64Why.MemSlow, out _);
             internal ulong[]? RfSlow;
             /// <summary>The code behind a slow-memory helper: the next instruction of the region, or out (as c.Helper and FORMS7's stub go on).</summary>
             private void RfSlowAfter(int k)
