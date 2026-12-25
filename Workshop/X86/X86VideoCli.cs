@@ -624,6 +624,7 @@ gdtr: dw 15
                     m.Vga.Ram[o] = m.Vga.Ram[o + 1] = (byte)(g == 0 ? 0 : 0xff);
                     m.Vga.Ram[o + 2] = m.Vga.Ram[o + 3] = (byte)(g == 0 ? 0xff : 0);
                 }
+            m.S3!.MarkAll();   // (video memory written behind the card's back: X86_PICSAME)
             m.RunFrame();
             c.Eq("cursor pixel", 0xffffff, Px(m, 105, 55));
             c.Eq("transparent part", 0, Px(m, 130, 55));
