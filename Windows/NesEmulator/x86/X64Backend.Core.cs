@@ -400,12 +400,12 @@ public sealed unsafe partial class I386
             {
                 Be = be; Cpu = cpu; R = r; Rt = rt; N = r.Count;
                 B = new int[N]; D = new uint[N]; Cost = new int[N]; Join = new bool[N]; EntryStub = new bool[N];
+                int[]? xc = r.ExtraCost ?? cpu?.JitCosts(r.Pas, r.Ins, r.CodeBytes!, r.CodeAt!, r.CodeLen!);   // (from the region's copy of its code, never from RAM: this may be a compiler thread)
                 for (int k = 0; k < N; k++)
                 {
-                    var e = r.Ins[k];
                     Index[r.Pas[k]] = k;
                     D[k] = r.Sup != null ? r.Sup.D[k] : 0u - r.Start;
-                    Cost[k] = 1 + (r.ExtraCost != null ? r.ExtraCost[k] : cpu != null ? cpu.JitExtraCost(r.Pas[k], e.Kind, e.Reg, e.Bits, DcHasModrm(e.Kind) && e.Mod != 3) : 0);   // (as the IL's cost[k])
+                    Cost[k] = 1 + (xc != null ? xc[k] : 0);   // (as the IL's cost[k])
                 }
             }
 

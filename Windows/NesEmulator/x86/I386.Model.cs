@@ -387,15 +387,40 @@ public sealed partial class I386
     /// <summary>The extra clock the compiled code adds for a form it compiles (the interpreter charges the same in Grp3Body).</summary>
     /// <summary>The extra clock the compiled code adds for the instruction at <paramref name="pa"/>: what the interpreter charges for it (Step1's first
     /// opcode byte, ExecTwo's 0F byte, Grp3Body's MUL / DIV, DecodeModrm's memory operand), from the same tables.</summary>
-    private int JitExtraCost(uint pa, byte kind, int reg, int bits, bool mem)
+    private int JitExtraCost(uint pa, byte kind, int reg, int bits, bool mem) => JitExtraCost(Mem, (int)pa, kind, reg, bits, mem);   // (guest RAM as it is NOW: the CPU's own thread only)
+    /// <summary>The same from code bytes at <paramref name="at"/> of <paramref name="code"/> (guest RAM or a copy of it).</summary>
+    private int JitExtraCost(byte[] code, int at, byte kind, int reg, int bits, bool mem)
     {
         if (_opCost == null) return 0;
         int p = 0; uint b;
-        do b = U8(pa + (uint)p++); while (IsPrefix[b] && p < 15);
+        do b = code[at + p++]; while (IsPrefix[b] && p < 15);
         int c = (mem ? _memCost : 0) + _opCost[b];
-        if (b == 0x0f) { uint b2 = U8(pa + (uint)p); if ((b2 & 0xf0) != 0x80) c += _opCost0F![b2]; }
+        if (b == 0x0f) { uint b2 = code[at + p]; if ((b2 & 0xf0) != 0x80) c += _opCost0F![b2]; }
         if (kind == DK_GRP3 && reg >= 4) c += reg < 6 ? _mulCost![SizeIdx(bits)] : _divCost![SizeIdx(bits)];
         return c;
+    }
+
+    /// <summary>The extra clock of every instruction of a region, from the bytes the region was BUILT from (JitCode.Bytes / RunAt / RunLen), never from
+    /// guest RAM: a background compile runs while the guest runs. Before 2026-12-24 the compilers read RAM here; a region whose code the guest had
+    /// overwritten at that moment and put back before the install (Win98's 16-bit code during its start) got the clock of the other bytes for good:
+    /// a run that depended on the host's timing (lane HUNT200).</summary>
+    private int[] JitCosts(uint[] pas, DEntry[] ins, byte[] bytes, int[] runAt, int[] runLen)
+    {
+        var c = new int[pas.Length];
+        if (_opCost == null) return c;
+        for (int k = 0; k < c.Length; k++)
+        {
+            ref readonly var e = ref ins[k];
+            c[k] = JitExtraCost(bytes, JitByteAt(pas[k], runAt, runLen), e.Kind, e.Reg, e.Bits, DcHasModrm(e.Kind) && e.Mod != 3);
+        }
+        return c;
+    }
+    /// <summary>Where the byte at physical address <paramref name="pa"/> stands in a region's copy of its code.</summary>
+    private static int JitByteAt(uint pa, int[] runAt, int[] runLen)
+    {
+        int ofs = 0;
+        for (int i = 0; i < runAt.Length; i++) { uint d = pa - (uint)runAt[i]; if (d < (uint)runLen[i]) return ofs + (int)d; ofs += runLen[i]; }
+        throw new InvalidOperationException($"x86 jit: {pa:X8} is not in the region's copy of its code");
     }
 
     public uint Cr4;

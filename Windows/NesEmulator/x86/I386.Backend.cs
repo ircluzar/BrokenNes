@@ -51,7 +51,7 @@ public sealed partial class I386
         public bool Compile(I386 cpu, JitRegion r, out JitBlockCode code, out JitDecline why, out int index, out int detail)
         {
             why = JitDecline.None; index = -1; detail = -1;
-            var fn = cpu.Emit(r.Start, r.Pas, r.Ins, r.Lo, r.Hi, r.C16, r.MemSize, r.IoMem, r.Pg, r.Spec, out int il, r.ExtraCost, sup: r.Sup);
+            var fn = cpu.Emit(r.Start, r.Pas, r.Ins, r.Lo, r.Hi, r.C16, r.MemSize, r.IoMem, r.Pg, r.Spec, out int il, r.ExtraCost ?? cpu.JitCosts(r.Pas, r.Ins, r.CodeBytes!, r.CodeAt!, r.CodeLen!), sup: r.Sup);
             code = new JitBlockCode { Backend = JitBackendKind.Il, Fn = fn, Size = il, NativeInstrs = 0, OutOfLineInstrs = 0 };
             return true;
         }

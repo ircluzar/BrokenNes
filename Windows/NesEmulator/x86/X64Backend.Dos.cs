@@ -169,9 +169,10 @@ public sealed unsafe partial class I386
         {
             var cpu = c.Cpu; var a = c.A;
             if (cpu == null || cpu._old || c.E.Len != 4 || (c.Pa & 0xfff) > 0xffc || c.Denied("dos-shd")) return false;
-            uint pa = c.Pa;
-            if (cpu.U8(pa) != 0x0f) return false;
-            uint b1 = cpu.U8(pa + 1), mrm = cpu.U8(pa + 2); int count = (int)cpu.U8(pa + 3) & 31;
+            Span<byte> cb = stackalloc byte[4];
+            if (!ReachBytes(c.R, c.Pa, 4, cb)) throw new InvalidOperationException("dos-shd: the instruction is not in the region's copy of its code");   // (never from guest RAM: this may be a compiler thread and the guest may have changed the page; counted as an error decline)
+            if (cb[0] != 0x0f) return false;
+            uint b1 = cb[1], mrm = cb[2]; int count = cb[3] & 31;
             if (b1 is not (0xa4 or 0xac) || mrm < 0xc0 || count == 0) return false;
             bool left = b1 == 0xa4;
             int opc = left ? 0x0FA4 : 0x0FAC;
