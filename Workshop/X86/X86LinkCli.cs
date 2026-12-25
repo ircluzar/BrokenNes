@@ -25,7 +25,7 @@ namespace BrokenNes.Workshop.X86;
 
 internal static class X86LinkCli
 {
-    private const int LinkGen = 8;   // 8 = join W6: 6 (the join x64-w3) + the programs of lane B1-dos, GATE200 and REV-W4 at the end (join 5 and lane NET200 had both called their different lists 7); the older programs and their seeds are unchanged
+    private const int LinkGen = 8;   // 8 = join W6: 6 (the join x64-w3) + the programs of lane B1-dos, GATE200, REV-W4 and REV-W5 at the end (join 5 and lane NET200 had both called their different lists 7); the older programs and their seeds are unchanged
     private const int MemSize = 0x400000;
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x7000, Cnt = 0x7100, Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000,
         Code = 0x100000, FarA = 0x140000, FarB = 0x141000, FarC = 0x142000, FarD = 0x143000, Data = 0x200000, Slot = 0x201000, Lin = 0x300000;
@@ -216,7 +216,9 @@ internal static class X86LinkCli
         "ssflip",
         "tab-cs", "tab-ring", "tab-seg", "tab-fp",
         "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm", "rg-base", "rg-lim", "rg-ed", "rg-null", "rg-inl", "rg-smc", "rg-remap", "rg-pgoff", "rg-ptea", "rg-ss",
-        "w4-desc", "w4-limmix", "w4-shd16" };   // (last: REV-W4, the review of join 4)   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "w4-desc", "w4-limmix", "w4-shd16",
+        // REV-W5, the review of join 5. KNOWN: r5-mode differs on --arm interp,il (seeds 2, 5, 8, ...: an expand-down segment read after CR0.PE is switched off; a separate il defect, x64 is right)
+        "r5-limspec", "r5-mode", "r5-modeed", "r5-spec3" };   // (last: REV-W4, the review of join 4)   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -1431,6 +1433,100 @@ internal static class X86LinkCli
                 x.B(0xEA).D(off).B(0x20, 0x00);                                            // jmp far 0020:off
                 P32(m, retAt, x.At);
                 x.B(0x01, 0x05).D(Acc).B(0x01, 0x1D).D(Acc + 4).B(0x01, 0x15).D(Acc + 8).B(0x01, 0x35).D(Acc + 12);
+                break;
+            }
+            case "r5-limspec":
+            {   // REV-W5: the seam GATE x lim x RUNFAST. t1 (DS) -> t2a (DS + FS) -> t2b (FS + ES) -> main, every edge a computed jump on another page. Every 4th
+                // iteration the frame goes on under the other CS (08 flat / 38 with a limit in, at or past t2b's page); FS alternates (10h / 30h) on its own beat.
+                // A jump past the limit is #GP at t2b: the handler counts, takes main's stack and returns to main under CS 08.
+                const uint S1 = Slot + 0x40, S2 = Slot + 0x44, S3 = Slot + 0x48, SaveEsp = Data + 0x30, Sum = Data + 0x50, Hnd = 0x7400;
+                uint offB = 0x10 + (uint)rng.Next(0xE00), t1 = FarA + off, t2a = FarB + off, t2b = FarC + offB, pe = t2b | 0xfff;
+                if (t2b < t2a || t2b < Code) throw new InvalidOperationException("r5-limspec: layout");
+                uint lim = (rng.Next(7) switch { 0 => pe, 1 => pe - 1, 2 => t2b + 3, 3 => pe + 0x1000, 4 => t2b - 1, 5 => t2b + 40, _ => pe - 16 }) - Code;   // (both CS have base Code)
+                Put8(m, Gdt + 0x38, lim & 0xff, lim >> 8 & 0xff, 0, 0, 0x10, 0x9B, 0x40 | lim >> 16 & 15, 0);
+                Put8(m, Gdt + 0x40, 0xFF, 0xFF, 0, 0, 0x10, 0x9B, 0xCF, 0);
+                P32(m, Sys, 0x47 | Gdt << 16);
+                P32(m, Tmp, 5); P32(m, Tmp + 8, 9); P32(m, Tmp + 0x1000, 0x900); P32(m, Tmp + 0x1008, 0x70000);
+                P32(m, S1, t2a - Code); P32(m, S2, t2b - Code); int fb = rng.Next(3), cb2 = rng.Next(2);
+                new Asm(m, t1).B(0x8B, 0x0D).D(Tmp + 4).B(0x40).JmpMem(S1);
+                new Asm(m, t2a).B(0x64, 0x8B, 0x15).D(Tmp).B(0x01, 0x15).D(Acc).JmpMem(S2);
+                new Asm(m, t2b).B(0x64, 0x8B, 0x35).D(Tmp + 8).B(0x26, 0x01, 0x35).D(Acc + 4).JmpMem(S3);
+                var hd = new Asm(m, Hnd); hd.AddMemImm(Acc + 8, 1).B(0x8B, 0x25).D(SaveEsp).B(0x68).D(0x202).B(0x9D).B(0x6A, 0x40).B(0xFF, 0x35).D(S3).B(0xCB);
+                SetGate(m, 13, Hnd, 0x8E);
+                x.B(0x89, 0x25).D(SaveEsp);
+                x.MovMemImm(Inner, (uint)inner * 8); x.B(0xEA).D(x.At + 6 - Code).B(0x40, 0x00);
+                uint it = x.At;
+                x.B(0xF6, 0x05).D(Inner).B(1 << fb).B(0x75, 0x07).B(0xB9).D(0x10).B(0xEB, 0x05).B(0xB9).D(0x30).B(0x8E, 0xE1);   // test [Inner], bit; jnz; ecx = 10h / 30h; mov fs, cx
+                x.B(0xF6, 0x05).D(Inner).B(4 << cb2).B(0x75, 0x07);                        // test [Inner], bit; jnz: CS 08
+                x.B(0xEA).D(t1 - Code).B(0x38, 0x00);                                             // jmp far 38:t1 (7 bytes)
+                x.B(0xEA).D(t1 - Code).B(0x40, 0x00);
+                P32(m, S3, x.At - Code);
+                x.B(0x01, 0x1D).D(Sum); x.B(0x8C, 0xC9, 0x01, 0x0D).D(Sum + 4);            // mov ecx, cs; add [Sum + 4], ecx
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0xEA).D(x.At + 6).B(0x08, 0x00);
+                break;
+            }
+            case "r5-mode": case "r5-modeed":
+            {   // REV-W5: CR0.PE changes with NO segment load (SegGen stands still): the record's mode key. Paging off, interrupts off while PE = 0. FS = flat, read-only,
+                // or expand-down (read above its limit: legal in both modes for the interpreter). r5-modeed: expand-down read BELOW the limit with PE = 0 (interpreter: #GP
+                // through the real-mode vector, which halts).
+                const uint S1 = Slot + 0x40, S2 = Slot + 0x44, S3 = Slot + 0x48;
+                bool ed = name == "r5-modeed"; int v = ed ? 2 : seed % 3;
+                Put8(m, Gdt + 0x38, 0xFF, 0xFF, 0, 0, 0, 0x91, 0xCF, 0);                   // flat read-only
+                Put8(m, Gdt + 0x40, 0xFF, 0x02, 0, 0, 0, 0x97, 0xC0, 0);                   // expand-down, valid above 2FFFFFh
+                P32(m, Sys, 0x47 | Gdt << 16);
+                if (ed) { P32(m, Idt + 13 * 4, 0x7400); m[0x7400] = 0xF4; }
+                uint a0 = v == 2 && !ed ? 0x310000u : Tmp; P32(m, a0, 7); P32(m, a0 + 8, 0x300);
+                uint offB = 0x10 + (uint)rng.Next(0xE00);
+                P32(m, S1, FarB + off); P32(m, S2, FarC + offB);
+                new Asm(m, FarA + off).B(0x8B, 0x0D).D(Acc + 4).B(0x40).JmpMem(S1);
+                new Asm(m, FarB + off).B(0x64, 0x8B, 0x15).D(a0).B(0x01, 0x15).D(Acc).JmpMem(S2);
+                new Asm(m, FarC + offB).B(0x64, 0x8B, 0x35).D(a0 + 8).B(0x26, 0x01, 0x35).D(Acc + 4).JmpMem(S3);
+                x.B(0x0F, 0x20, 0xC0, 0x25).D(0x7fffffff).B(0x0F, 0x22, 0xC0, 0xEB, 0x00);  // paging off
+                x.MovEaxImm(v == 0 || ed ? 0x10u : v == 1 ? 0x38u : 0x40u).B(0x8E, 0xE0, 0x31, 0xC0);
+                x.MovMemImm(Inner, (uint)inner * 8); x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0xF6, 0x05).D(Inner).B(0x03).B(0x75, 0x00); uint jn = x.At;
+                x.B(0xFA, 0x0F, 0x20, 0xC1, 0x83, 0xF1, 0x01, 0x0F, 0x22, 0xC1, 0xF6, 0xC1, 0x01, 0x74, 0x01, 0xFB);   // cli; mov ecx, cr0; xor ecx, 1; mov cr0, ecx; test cl, 1; jz +1; sti
+                m[jn - 1] = (byte)(x.At - jn);
+                x.Jmp(FarA + off);
+                P32(m, S3, x.At);
+                x.DecMem(Inner); x.Jnz(it);
+                if (ed)
+                {   // everything is hot with FS flat; now FS = 40h (expand-down) with PE = 1, PE off, the same reads: below the limit, #GP for the interpreter
+                    x.B(0x0F, 0x20, 0xC1, 0x83, 0xC9, 0x01, 0x0F, 0x22, 0xC1).MovEaxImm(0x40).B(0x8E, 0xE0, 0xFA, 0x83, 0xE1, 0xFE, 0x0F, 0x22, 0xC1);
+                    P32(m, S3 + 8, x.At + 16); x.B(0x8B, 0x0D).D(S3 + 8).B(0x89, 0x0D).D(S3); x.B(0x90).Jmp(FarA + off); if (x.At != BitConverter.ToUInt32(m, (int)S3 + 8)) P32(m, S3 + 8, x.At);
+                    x.MovMemImm(S3, BitConverter.ToUInt32(m, (int)S3));
+                }
+                x.B(0x0F, 0x20, 0xC1, 0x83, 0xC9, 0x01, 0x0F, 0x22, 0xC1, 0xFB);           // PE on, sti
+                x.B(0x0F, 0x20, 0xC1, 0x81, 0xC9).D(0x80000000).B(0x0F, 0x22, 0xC1, 0xEB, 0x00);
+                break;
+            }
+            case "r5-spec3":
+            {   // REV-W5: the same frame with THREE things on their own beats: FS (10h / 30h), the 16-bit / 32-bit stack mask (SS 10h / 48h) and FS's descriptor flags
+                // alone (read-only / writable at 58h) -- the selector load is a helper in t1, the native run that then chains through gates; t2a pushes and reads FS,
+                // t2b writes through FS (#GP when read-only: counted, the 7-byte store skipped).
+                const uint S1 = Slot + 0x40, S2 = Slot + 0x44, S3 = Slot + 0x48, SelF = Data + 0x40, SelS = Data + 0x44, PS2 = Data + 0x90;
+                Put8(m, Gdt + 0x48, 0xFF, 0xFF, 0, 0, 0, 0x93, 0x8F, 0);                   // 16-bit stack
+                Put8(m, Gdt + 0x58, 0xFF, 0xFF, 0, 0, 0, 0x93, 0xCF, 0);
+                P32(m, Sys, 0x5f | Gdt << 16);
+                uint h13 = Code + 0x9000; new Asm(m, h13).B(0x83, 0x05).D(Acc + 8).B(0x01).B(0x83, 0xC4, 0x04).B(0x83, 0x04, 0x24, 0x07).B(0xCF);
+                SetGate(m, 13, h13, 0x8E);
+                uint offB = 0x10 + (uint)rng.Next(0xE00); int b0 = rng.Next(4), b1 = rng.Next(4), b2 = rng.Next(4);
+                P32(m, Tmp, 5); P32(m, Tmp + 0x1000, 0x900); P32(m, SelF, 0x58); P32(m, SelS, 0x10);
+                P32(m, S1, FarB + off); P32(m, S2, FarC + offB);
+                new Asm(m, FarA + off).B(0x8B, 0x35).D(SelF).B(0x8E, 0xE6).B(0x8E, 0x15).D(SelS).B(0x40).JmpMem(S1);
+                new Asm(m, FarB + off).B(0x64, 0x8B, 0x15).D(Tmp).B(0x01, 0x15).D(Acc).B(0x50, 0x5A, 0x53, 0x5F).JmpMem(S2);   // mov edx, fs:[Tmp]; add; push eax; pop edx; push ebx; pop edi
+                new Asm(m, FarC + offB).B(0x64, 0x01, 0x05).D(Tmp + 0x10).JmpMem(S3);      // add fs:[Tmp + 10h], eax (7 bytes)
+                P32(m, PS2, 0x0031F008); m[PS2 + 4] = 0x10; x.B(0x0F, 0xB2, 0x25).D(PS2);  // lss esp: both stack masks point at the same bytes or not (31F008 / F008)
+                x.MovMemImm(Inner, (uint)inner * 16); x.B(0xEB, 0x00);
+                uint it = x.At;
+                void Beat(int bit, uint a, uint v) { x.B(0xF6, 0x05).D(Inner).B((2 << bit) - 1).B(0x75, 10); x.XorMemImm(a, v); }   // every 2^(bit+1) iterations
+                Beat(b0, SelF, 0x58 ^ 0x30); if (seed % 2 == 0) Beat(b1, SelS, 0x10 ^ 0x48); else Beat(b2, Gdt + 0x5C, 0x200);   // (the W bit of descriptor 58h)
+                x.Jmp(FarA + off);
+                P32(m, S3, x.At);
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0xFA).MovEaxImm(0x10).B(0x8E, 0xD0, 0xBC).D(StackTop).B(0xFB);
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);

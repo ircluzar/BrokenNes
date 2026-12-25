@@ -258,7 +258,7 @@ internal static partial class X86ArmFuzzCli
             // NET200: the link test (LinkGen 8) at 40 seeds (quick) / 100 (full), in the join's set-ups. Each set-up is one pair of processes (interpreter, x64).
             bool swLink = sw.Any(e => e.k == "X86_X64LINK"), swChain = sw.Any(e => e.k == "X86_X64CHAIN"), swArena = sw.Concat(kill).Any(e => e.k is "X86_X64ARENA" or "X86_X64FULL");
             int seeds = Math.Max(2, (int)((full ? 100 : 40) * scale));
-            // (join W6: X86_X64ARENA=1024 under every set-up that does not name its own arena: 40 seeds of the 58 programs fill the default 64 MB, and from
+            // (join W6: X86_X64ARENA=1024 under every set-up that does not name its own arena: 40 seeds of the 62 programs fill the default 64 MB, and from
             // there on every region is IL code: reports/PEFIX.md section 3)
             foreach (string a in armSet.Where(a => a != "il"))
             {
