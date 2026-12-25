@@ -59,7 +59,8 @@ public sealed unsafe partial class I386
         /// clear, 3 the accessed bits are not set, 4 a second access may evict, 5 the x87 / MMX fault tests are left out, 6 the retry skips the
         /// instruction, 7 a store is refilled as a read and its write tag set by hand (no rights test), 8 the
         /// Order rule is left out, 9 the Fetch rule is left out, 17 an instruction that stopped asking is not interpreted either, 18 an x87 store without a
-        /// descriptor has no guard. Line mark: 10 no line test, 11 only the first byte's line,
+        /// descriptor has no guard. The seams of join W7: 19 a refused try that goes on to FORMS7's slow-memory helper skips the helper, 20 a retry costs a step (so
+        /// the extra step of a native MOV SS before it is lost). Line mark: 10 no line test, 11 only the first byte's line,
         /// 12 no dirty-bit test, 13 the first byte's page is compared, 14 EAX is not put back, 15 a failed test goes on as if it had passed, 16 the 64 KB-and-up sites
         /// test the all-pages half.</summary>
         internal static readonly int RfMutant = RfMutSay();
@@ -113,6 +114,11 @@ public sealed unsafe partial class I386
         {
             if (RfStopAt != int.MaxValue) { byte[] v = bi.RfDev ??= new byte[bi.Entry.Length]; if (++v[k] >= RfStopAt) RfStopSites++; }
             return RfSay(RfNo.Device);
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RfSeamMut(byte* h)
+        {   // TEST ONLY (planted errors of join W7)
+            if (RfMutant == 20) *(int*)(h + XSteps) -= 1;
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool RefillTry(I386 cpu, BlockInfo bi, int k, uint ip, uint la, uint d)

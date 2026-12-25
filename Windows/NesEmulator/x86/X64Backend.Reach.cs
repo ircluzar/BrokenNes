@@ -181,10 +181,10 @@ public sealed unsafe partial class I386
         // 32-bit addressing only (67h: interpreter); no LOCK / REP prefix. Reference: I386.Exec.cs (case 0x86, PopE, BitOp, BitOpEG,
         // ExecTwo's BC / BD / C8). The clock: the interpreter adds _memCost for a memory operand (DecodeModrm, PopE); the region's
         // cost table has the instruction without it (JitExtraCost with mem = false), so the handler adds it.
-        private enum RF { None, Xchg, Pop, BtR, BtI, Bsf, Bsr, Bswap }
+        private enum RF { None, Xchg, Pop, BtR, BtI, Bsf, Bsr, Bswap, SegMov, SegPop, SegFar /* SEGLOAD: MOV SS, POP Sreg, Lxx (X86_X64SEGLOAD=1 only) */ }
         private struct RForm { public RF F; public int Bits, Mod, Reg, Rm, Op; public uint Imm; public bool Mem; }
         /// <summary>Compile-time counts: native sites per form, and decoder-only instructions the lane does not know.</summary>
-        internal static readonly long[] ReachFormSites = new long[8];
+        internal static readonly long[] ReachFormSites = new long[11];
         internal static long ReachFormUnknown;
 
         private static bool ReachBytes(JitRegion r, uint pa, int len, Span<byte> to)
@@ -233,6 +233,8 @@ public sealed unsafe partial class I386
                     case 0xbc: f.F = RF.Bsf; f.Bits = v; break;
                     case 0xbd: f.F = RF.Bsr; f.Bits = v; break;
                     case >= 0xc8 and <= 0xcf: f.F = RF.Bswap; f.Bits = 32; f.Rm = op & 7; modrm = false; if (o16) return false; break;
+                    case 0xa1 or 0xa9 when SegLdOn: f.F = RF.SegPop; f.Bits = v; f.Op = 0x0f00 | op; modrm = false; break;   // SEGLOAD
+                    case 0xb2 or 0xb4 or 0xb5 when SegLdOn: f.F = RF.SegFar; f.Bits = v; f.Op = 0x0f00 | op; break;          // SEGLOAD
                     default: return false;
                 }
             }
@@ -243,6 +245,9 @@ public sealed unsafe partial class I386
                     case 0x86: f.F = RF.Xchg; f.Bits = 8; break;
                     case 0x87: f.F = RF.Xchg; f.Bits = v; break;
                     case 0x8f: f.F = RF.Pop; f.Bits = v; break;
+                    case 0x8e when SegLdOn: f.F = RF.SegMov; f.Bits = v; f.Op = op; break;                                    // SEGLOAD
+                    case 0x07 or 0x17 or 0x1f when SegLdOn: f.F = RF.SegPop; f.Bits = v; f.Op = op; modrm = false; break;     // SEGLOAD
+                    case 0xc4 or 0xc5 when SegLdOn: f.F = RF.SegFar; f.Bits = v; f.Op = op; break;                            // SEGLOAD
                     default: return false;
                 }
             }
@@ -281,6 +286,8 @@ public sealed unsafe partial class I386
             {
                 case RF.Xchg: if (!f.Mem) return false; break;               // (the register form has a Kind)
                 case RF.Pop: if (f.Reg != 0) return false; break;            // (8F /1-7: #UD with X86_ACCFIX)
+                case RF.SegMov: if (f.Reg != SEG_SS) return false; break;    // SEGLOAD (DS / ES / FS / GS have a Kind; CS and 6 / 7: #UD)
+                case RF.SegFar: if (!f.Mem) return false; break;             // SEGLOAD (mod 3: #UD)
                 case RF.BtI: if (f.Reg < 4) return false; f.Op = f.Reg - 4; break;
             }
             // LOCK: the interpreter's LockAllowed (#UD otherwise): a memory destination of XCHG, BTS / BTR / BTC
@@ -298,6 +305,12 @@ public sealed unsafe partial class I386
             if (c.Denied("reach-form") || c.Denied("reach-" + f.F.ToString().ToLowerInvariant())) return c.Interp(X64Why.Denied);
             var a = c.A; var e = c.E; int bits = f.Bits, sz = bits / 8;
             X64M m = default;
+            if (f.F >= RF.SegMov)
+            {   // SEGLOAD (X64Backend.SegLoad.cs)
+                if (!c.SegLdForm(f.F - RF.SegMov, SegLdRegOf(f.Op), bits, f.Mem, f.Rm, f.Reg, f.Op is 0x8e or 0x17)) return c.Interp(c.MemWhy);
+                Interlocked.Increment(ref ReachFormSites[(int)f.F]);
+                return true;
+            }
             switch (f.F)
             {
                 case RF.Xchg:

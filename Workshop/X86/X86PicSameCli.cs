@@ -103,7 +103,7 @@ internal static class X86PicSameCli
             }
             else if (k < 88) { op = "cursor image"; Lin(true); int b = ((cr[0x4c] & 0x0f) << 8 | cr[0x4d]) * 1024; for (int j = 0; j < 30; j++) m.MemWrite8(LFB + (uint)(b + r.Next(1024)), (byte)r.Next(256)); }
             else if (k < 91) { op = "start address"; Start(r.Next(3) == 0 ? 0 : r.Next(200) * stride + (r.Next(3) == 0 ? 4 * r.Next(50) : 0)); if (r.Next(12) == 0 && !dispi) Start(s3.VramBytes - r.Next(1, h) * stride); }
-            else if (k < 93) { op = "mode"; Mode(); }
+            else if (k < 93) { if (bpp == 2 && !dispi && r.Next(2) == 0) { op = "15 / 16 bits alone"; cr[0x67] ^= 0x60; } else { op = "mode"; Mode(); } }
             else if (k < 95) { op = "BIOS write"; v.RamSync(); int a = At(16); if (a >= 0) r.NextBytes(ram.AsSpan(a, 16)); }
             else if (k < 96) { op = "state saved"; saved = m.SaveState(); }
             else if (k < 97 && saved != null) { op = "state loaded"; m.LoadState(saved); w = s3.Width; h = s3.Height; bpp = s3.BytesPerPixel; stride = s3.Stride; start = s3.StartByte; }

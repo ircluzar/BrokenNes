@@ -149,7 +149,9 @@ internal enum X64Why : byte
     KnownBad = 11,
     /// <summary>Run time, X86_X64RUNS only (lane S1-clock): the step budget did not cover the run this instruction starts (or is entered in): the interpreter runs it.</summary>
     Budget = 12,   // W3-S1
-    Count = 13,
+    /// <summary>Run time, X86_X64SEGLOAD only (lane SEGLOAD): a native segment load the replay table does not hold: the interpreter does it, the table keeps it.</summary>
+    SegLd = 13,
+    Count = 14,
 }
 
 public sealed unsafe partial class I386
@@ -1239,6 +1241,7 @@ public sealed unsafe partial class I386
                 if (T0Probe) T0Mark(T0Cur);
                 int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
                 if (T0Probe) T0Mark(T0Native);
+                if (SegLdOn && !(SegLdMut == 53 && rc == XC_STEP) && !(SegLdMut == 60 && rc == XC_STEP && (uint)rec.Arg1 >> 24 != 0)) SegLdFold(cpu, h);   // K1 (X86_X64SEGLOAD): segment registers loaded natively, before anything here reads one
                 if (FlowChain != 0) bi = LinkCfg.Exit ? LinkExit(cpu, h, bi, ref ipd) : FlowChainExit(cpu, h, bi, ref ipd);   // W3-S4-link (X86_X64LINK=exit);   // lane Flow: the block this exit came from (a chain may have changed it)
                 if (RunsOn && (bi.S1Rem != null || S1Mut == 9)) *(long*)(h + XCycle) -= *(int*)(h + XSteps);   // W3-S1: K -> Cycle (a twin keeps the plain clock)
                 switch (rc)
@@ -1269,12 +1272,13 @@ public sealed unsafe partial class I386
                         if (RfCount && (uint)rec.Arg1 >> 24 != 0 && bi.RfDev is { } rc0 && rc0[k] >= RfStopAt) RfStopped++;
                         if (RefillOn && ((uint)rec.Arg1 >> 24) is uint rd && rd != 0 && (bi.RfDev is not { } rv || rv[k] < RfStopAt) && (RfCount ? RefillAsk(cpu, bi, k, ipd + (uint)rec.Arg0, (uint)(rec.Arg0 >> 32), rd) : RefillTry(cpu, bi, k, ipd + (uint)rec.Arg0, (uint)(rec.Arg0 >> 32), rd)))
                         {   // lane REFILL (X86_X64REFILL): the TLB entry was filled: the same instruction again (nothing of it was done or counted)
-                            at = bi.Native + bi.Entry[RfMutant == 6 && k + 1 < bi.Entry.Length ? k + 1 : k]; if (T0Probe) T0Cur = T0StepGo;
+                            at = bi.Native + bi.Entry[RfMutant == 6 && k + 1 < bi.Entry.Length ? k + 1 : k]; if (RfMutant == 20) RfSeamMut(h); if (T0Probe) T0Cur = T0StepGo;
                             continue;
                         }
                         if ((uint)rec.Arg1 >> 24 != 0 && bi.RfSlow is { } sl && sl[k] != 0)
                         {   // lane REFILL's seam for FORMS7: refused, or no longer asked: the slow-memory helper instead of the interpreter step
                             rec.Arg0 = (ulong)(bi.Native + (nint)(uint)sl[k]); rec.Arg1 = (uint)k | (uint)(sl[k] >> 32) << 16;
+                            if (RfMutant == 19) { at = (nint)rec.Arg0; continue; }   // (planted error, TEST ONLY)
                             goto case XC_HELPER;
                         }
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
@@ -1284,6 +1288,7 @@ public sealed unsafe partial class I386
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
                         if (T0Probe) T0Mark(T0StepPre);
                         int r = HardDevMut != 0 ? HardDevStep(cpu, ipd + (uint)rec.Arg0, cyc, st) /* W3-S6 */ : cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
+                        if (SegLdOn && w == (int)X64Why.SegLd && (r == OK || SegLdMut == 54)) SegLdStepped(cpu, bi, k);   // SEGLOAD (X86_X64SEGLOAD): the load is kept for the next time
                         if (T0Probe) { T0Mark(T0StepBody); T0Cur = T0StepGo; }
                         // W3 join (S3 x S4): both lanes go on natively after an interpreter step. S4's first (it also finds another block), then S3's. When S4 says no, the
                         // X-record, bi, ipd and at are as before; on two of its "no" exits it has already set cpu._c16 = false and cpu._spm = cpu.SpMask (what Step1 does at its

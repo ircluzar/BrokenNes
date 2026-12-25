@@ -10,7 +10,7 @@
 // X86_PICSAME=check: draws the whole picture from video memory as well, every time, and reports each line that differs (stderr; totals at the end).
 // X86_PICSAMEPLANT=N (TEST ONLY) leaves one source of change out: 1 linear writes, 2 banked writes, 3 VGA-path writes, 4 REP spans, 5 engine pixels,
 //   6 engine row copies, 7 engine row fills, 8 ViRGE 2D, 9 BIOS services, 10 palette, 11 cursor registers, 12 cursor image, 13 start address and pitch, 14 the second block of a
-//   write over a block edge, 15 state load, 16 the last byte of a row copy's "already equal" test, 17 ViRGE triangles, 18 a picture drawn by another path in between.
+//   write over a block edge, 15 state load, 16 the last byte of a row copy's "already equal" test, 17 ViRGE triangles, 18 a picture drawn by another path in between, 19 the 15 / 16-bit switch.
 
 using System;
 using System.Threading;
@@ -53,7 +53,7 @@ public sealed partial class S3Trio64
         if (bpp == 1) for (int i = 0; i < 256; i++) _pal[i] = _v.Dac(i & _v.DacMask);
         bool r555k = DispiOn ? Dispi[3] == 15 : (cr[0x67] >> 4) == 0x3;
         var sig = (w, h, stride, bpp, r555k, start);
-        if (SamePlant == 13) { sig.stride = 0; sig.start = 0; }
+        if (SamePlant == 13) { sig.stride = 0; sig.start = 0; } else if (SamePlant == 19) sig.r555k = false;
         bool valid = _shadowFrame == fr && (_shadowSerial == _v.RenderSerial - 1 || SamePlant == 18) && sig == _sameSig && _shadow.Length == lineBytes * h
                      && (bpp != 1 || SamePlant == 10 || _pal.AsSpan().SequenceEqual(_shadowPal));
         if (_mark.Length == 0) { _mark = new byte[(VramBytes + 255) >> 8]; _markAll = true; }
