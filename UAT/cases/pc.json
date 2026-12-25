@@ -1771,6 +1771,410 @@
                                      "exitCode":  0,
                                      "verdict":  "VERDICT PASS"
                                  }
+                  },
+                  {
+                      "id":  "pc-sc98-x64-best6",
+                      "description":  "Join W6: the case pc-sc98-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-x64-best6"
+                               ],
+                      "rom":  "{pcstates}/sc98_st_sbingame2.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_scpairC_256.img",
+                                    "{pcstates}/hd_scpairD.img",
+                                    "{pccds}/starcraft_xp_cd1.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_scpairC_256.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_scpairD.img",
+                                   "--cd",
+                                   "{pccds}/starcraft_xp_cd1.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1",
+                                  "X86_X64GATE":  "1",
+                                  "X86_TIER":  "1",
+                                  "X86_X64RUNFAST":  "1",
+                                  "X86_M7CPG":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "4A1EF875B3040C80",
+                                     "allFramesHash":  "4A4BE49D808E6D6E",
+                                     "stateSha256":  "6F4DF644A6AB2677",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-sc98-x64-best6-poison",
+                      "description":  "Join W6: the case pc-sc98-x64-best5-poison under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-x64-best6"
+                               ],
+                      "rom":  "{pcstates}/sc98_st_sbingame2.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_scpairC_256.img",
+                                    "{pcstates}/hd_scpairD.img",
+                                    "{pccds}/starcraft_xp_cd1.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_scpairC_256.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_scpairD.img",
+                                   "--cd",
+                                   "{pccds}/starcraft_xp_cd1.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITPUBPOISON":  "3",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1",
+                                  "X86_X64GATE":  "1",
+                                  "X86_TIER":  "1",
+                                  "X86_X64RUNFAST":  "1",
+                                  "X86_M7CPG":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "4A1EF875B3040C80",
+                                     "allFramesHash":  "4A4BE49D808E6D6E",
+                                     "stateSha256":  "6F4DF644A6AB2677",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-aoe-x64-best6",
+                      "description":  "Join W6: the case pc-aoe-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-x64-best6"
+                               ],
+                      "rom":  "{pcstates}/aoe_st_a23.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_aoeC.img",
+                                    "{pcstates}/hd_aoeD.img",
+                                    "{pccds}/age_of_empires.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_aoeC.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_aoeD.img",
+                                   "--cd",
+                                   "{pccds}/age_of_empires.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1",
+                                  "X86_X64GATE":  "1",
+                                  "X86_TIER":  "1",
+                                  "X86_X64RUNFAST":  "1",
+                                  "X86_M7CPG":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "156E844BFBE22C84",
+                                     "allFramesHash":  "073DDD82F906EA11",
+                                     "stateSha256":  "324660B81B1C9F50",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-aoe-x64-best6-poison",
+                      "description":  "Join W6: the case pc-aoe-x64-best5-poison under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-x64-best6"
+                               ],
+                      "rom":  "{pcstates}/aoe_st_a23.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_aoeC.img",
+                                    "{pcstates}/hd_aoeD.img",
+                                    "{pccds}/age_of_empires.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_aoeC.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_aoeD.img",
+                                   "--cd",
+                                   "{pccds}/age_of_empires.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITPUBPOISON":  "3",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1",
+                                  "X86_X64GATE":  "1",
+                                  "X86_TIER":  "1",
+                                  "X86_X64RUNFAST":  "1",
+                                  "X86_M7CPG":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "156E844BFBE22C84",
+                                     "allFramesHash":  "073DDD82F906EA11",
+                                     "stateSha256":  "324660B81B1C9F50",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-freedos-x64-best6",
+                      "description":  "Join W6: the case pc-freedos-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-freedos",
+                                   "pc-x64-best6"
+                               ],
+                      "rom":  "{freedos}/FD14LITE.img",
+                      "args":  [
+                                   "--hdd",
+                                   "{rom}",
+                                   "--rtc",
+                                   "1999-01-01T12:00:00"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1",
+                                  "X86_X64GATE":  "1",
+                                  "X86_TIER":  "1",
+                                  "X86_X64RUNFAST":  "1",
+                                  "X86_M7CPG":  "1"
+                              },
+                      "frames":  600,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  600,
+                                     "frameBufferHash":  "300DD74B7F4D0BC9",
+                                     "allFramesHash":  "A74E60A51B009EC6",
+                                     "stateSha256":  "151B1266AB29A0F8",
+                                     "backend":  "x64",
+                                     "x64Native":  "False"
+                                 }
+                  },
+                  {
+                      "id":  "pc-d16-x64-best6",
+                      "description":  "Join W6: the case pc-d16-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "x86",
+                                   "pc-d16",
+                                   "pc-x64",
+                                   "pc-x64-best6"
+                               ],
+                      "rom":  "{uat}/pc16/d16.bin",
+                      "padTo":  1474560,
+                      "args":  [
+                                   "--floppy",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_JITHOT":  "2",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1",
+                                  "X86_X64GATE":  "1",
+                                  "X86_TIER":  "1",
+                                  "X86_X64RUNFAST":  "1",
+                                  "X86_M7CPG":  "1"
+                              },
+                      "frames":  900,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  900,
+                                     "frameBufferHash":  "62CDCAD0A4998725",
+                                     "allFramesHash":  "9DB36E3F05386EB4",
+                                     "stateSha256":  "EA29225D6039FA16",
+                                     "backend":  "x64",
+                                     "x64Native":  "False"
+                                 }
+                  },
+                  {
+                      "id":  "pc-qdemo-x64-best6",
+                      "description":  "Join W6: the case pc-qdemo-x64-best5 under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-qdemo",
+                                   "pc-x64-best6"
+                               ],
+                      "rom":  "{pcstates}/qdos_p166_demo1_f1600.bin",
+                      "needs":  [
+                                    "{pcstates}/qdos_quakedos.img"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/qdos_quakedos.img",
+                                   "--loadstate",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_NONIC":  "1",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1",
+                                  "X86_X64GATE":  "1",
+                                  "X86_TIER":  "1",
+                                  "X86_X64RUNFAST":  "1",
+                                  "X86_M7CPG":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "843D4ADA95C97AA1",
+                                     "allFramesHash":  "7BB33F04D6E83288",
+                                     "stateSha256":  "578D4CE2FB2D4363",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-qdemo-x64-best6-poison",
+                      "description":  "Join W6: the case pc-qdemo-x64-best5-poison under BEST6 = BEST5 + X86_M7CPG=1 (no write tag for a page that holds code), in the case's own env. Same golden as the il case on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-qdemo",
+                                   "pc-x64-best6"
+                               ],
+                      "rom":  "{pcstates}/qdos_p166_demo1_f1600.bin",
+                      "needs":  [
+                                    "{pcstates}/qdos_quakedos.img"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/qdos_quakedos.img",
+                                   "--loadstate",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITPUBPOISON":  "3",
+                                  "X86_NONIC":  "1",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1",
+                                  "X86_X64GATE":  "1",
+                                  "X86_TIER":  "1",
+                                  "X86_X64RUNFAST":  "1",
+                                  "X86_M7CPG":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "843D4ADA95C97AA1",
+                                     "allFramesHash":  "7BB33F04D6E83288",
+                                     "stateSha256":  "578D4CE2FB2D4363",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
                   }
               ],
     "goldenGeneratedUtc":  "2026-12-22T11:41:22Z"

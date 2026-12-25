@@ -1282,7 +1282,7 @@ public sealed unsafe partial class I386
                         if (CountOn) ReachHelp(cpu, bi, k, id);   // W3-S3
                         long cyc = *(long*)(h + XCycle) + bi.Cost[k]; int st = *(int*)(h + XSteps);
                         if (T0Probe) T0Mark(T0HelpPre);
-                        if (ClkFix && ClkMut != 6) { long cc = ClkMut == 7 ? cyc - bi.Cost[k] : cyc; if (ClkCount) cpu.JClkBegin(cc); else cpu.Cycle = cc; }   // lane CLK (X86_CLKFIX=1, default off): a helper that reaches a memory-mapped device gives it the instruction's clock, as the interpreter (cyc has the instruction's cost: the interpreter adds it before the access); X86_CLKMUT=6 is the planted defect "not done"
+                        if (ClkFix && ClkMut != 6) { long cc = ClkMut == 7 ? cyc - bi.Cost[k] : cyc; if (ClkCount) cpu.JClkBegin(cc); else cpu.Cycle = cc; }   // lane CLK (X86_CLKFIX, default on): a helper that reaches a memory-mapped device gives it the instruction's clock, as the interpreter (cyc has the instruction's cost: the interpreter adds it before the access); X86_CLKMUT=6 is the planted defect "not done"
                         int r = HardDevMut != 0 ? HardDevHelper(_helpers[id], cpu, bi, k, ref cyc) /* W3-S6 */ : ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc); if (ClkCount) cpu.JClkEnd();
                         if (T0Probe) { T0Mark(T0Help0 + (id & 255)); T0Cur = T0HelpGo; }
                         if (r == HFail) { RunHelperFails++; cpu.Ip = ipd + bi.IpRel[k]; cpu.Cycle = cyc; cpu._steps = st; if (T0Probe) T0Ret(cpu, T0HelpRet); return FAIL; }   // (JExitFail)
