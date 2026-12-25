@@ -11,7 +11,7 @@ using System.IO;
 
 namespace NesEmulator.X86;
 
-public sealed partial class PcMachine : IX86Bus, IX86BulkBus
+public sealed partial class PcMachine : IX86Bus, IX86BulkBus, IX86TimerPorts
 {
     /// <summary>X86_NVSYSPAGES=1: system-memory pages the NV card's DMA wrote (page -> dword writes), a stray-DMA hunt.</summary>
     public Dictionary<uint, int>? NvSysPages;
@@ -340,6 +340,29 @@ public sealed partial class PcMachine : IX86Bus, IX86BulkBus
         if (Dma.In(port, out byte dv)) return dv;
         if (ExtraIn != null) { int v = ExtraIn(port, 8); if (v >= 0) return (byte)v; }
         return 0xff;
+    }
+
+    // IX86TimerPorts (FORMS7, X86_X64PIT): In8Core's and Out8's own lines for the timer, when no logger, no PCI base register (the IDE bus master's, the
+    // network card's: a guest can put them anywhere) is there. The other tests before the switch in In8Core / Out8 never take 40h - 43h.
+    private PciFunction? _timerIde;
+    private bool TimerPlain(int port)
+    {
+        if (PortLog != null || PortTrace != null) return false;
+        if (Pci == null) return true;
+        if (Ata != null && (_timerIde ??= Pci.Functions.GetValueOrDefault(PciBus.IdeDevFn)) is { } f && f.Bar4Base is >= 0 and var b && port >= b && port < b + 16) return false;
+        return !NicPort(port, out _);
+    }
+    public bool TimerIn(int port, out byte v)
+    {
+        if (!TimerPlain(port)) { v = 0; return false; }
+        if (I386.PitMutNoWait == 0) IsaWait();
+        v = Pit.In(port); return true;
+    }
+    public bool TimerLatch(byte v)
+    {
+        if (!TimerPlain(0x43)) return false;
+        if (I386.PitMutNoWait == 0) IsaWait();
+        Speaker.CatchUp(); Pit.Out(0x43, v); return true;
     }
 
     public void Out8(int port, byte v)

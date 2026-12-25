@@ -166,7 +166,7 @@ public sealed unsafe partial class I386
         internal const int XIpD = 120, XSteps = 124, XCycle = 128, XTlbR = X64XTlbR, XTlbX = 144, XSpill = 160;
         internal const int XC_LEAVE = 16, XC_LEAVE_IP = 17, XC_STEP = 18, XC_HELPER = 19;
         /// <summary>A helper's result (contract 7).</summary>
-        internal const int HFail = 0, HOk = 1, HLeave = 2;
+        internal const int HFail = 0, HOk = 1, HLeave = 2, HStepped = 3 /* FORMS7: only the timer-port helper */;
 
         internal static X64M St(int ofs) => new(X64Map.State, ofs);
 
@@ -315,11 +315,13 @@ public sealed unsafe partial class I386
             _rt = rt; _gated = rt != null && rt.Gated;
             RegisterAlu(); RegisterAlu2(); RegisterMem(); RegisterStr(); RegisterFlow(); RegisterFpu();
             RegisterReach();   // W3-S3
+            RegisterForms();   // W3-B2 (FORMS7)
             // The run report's lane lines: X64Rt's registry (lane C1-core; see X64Rt.AddSummary for why no order of lanes can loop). Join W4: the
             // lines the W3 join had put behind X64Rt.Extra are registry sources now, in the same order (core, str, fpu, reach, the join's own
             // line, hard, s1); a source that returns "" prints nothing. A new lane calls X64Rt.AddSummary("name", fn) from its own Register*.
             X64Rt.AddSummary("core", FormSummary); X64Rt.AddSummary("str", StrSummary); X64Rt.AddSummary("fpu", FpuSummary);
             X64Rt.AddSummary("reach", () => ReachSummary().TrimStart('\r', '\n'));   // W3-S3 ("" without X86_X64COUNT)
+            X64Rt.AddSummary("forms", () => FormsSummary().TrimStart('\r', '\n'));   // W3-B2 ("" without X86_X64COUNT or the lane's switches)
             X64Rt.AddSummary("w3join", () => CountOn ? $"x86 x64 w3 join: resumes after a step: link {W3N[0]}, reach-after-link {W3N[1]} (leave sync {(W3LeaveSync ? 1 : 0)})" : "");
             X64Rt.AddSummary("hard", HardSummary); X64Rt.AddSummary("s1", S1Summary);   // W3-S6, W3-S1
             X64Rt.AddSummary("t0", () => T0Summary().TrimStart('\r', '\n'));   // P200 T0 probe ("" without X86_X64T0PROBE; came in with join W5's merge of x64-COLDI3)
@@ -334,11 +336,12 @@ public sealed unsafe partial class I386
         partial void RegisterFlow();
         partial void RegisterFpu();
         partial void RegisterReach();   // W3-S3
+        partial void RegisterForms();   // W3-B2
         /// <summary>Lane Flow: mark more instructions as jump targets inside the region (c.MarkJoin(pa)) before anything is emitted.</summary>
         partial void MarkJoinsFlow(Ctx c);
 
         internal void Register(int kind, Emitter e) { if (_emit[kind] != null) throw new InvalidOperationException($"x64: two emitters for DEntry Kind {kind}"); _emit[kind] = e; }
-        /// <summary>Register a helper (contract 7) under an id 1..255 of your lane's range: Alu 1-31, Alu2 32-63, Mem 64-95, Str 96-127, Flow 128-159, Fpu 160-223.</summary>
+        /// <summary>Register a helper (contract 7) under an id 1..255 of your lane's range: Alu 1-31, Alu2 32-63, Mem 64-95, Str 96-127, Flow 128-159, Fpu 160-223, Forms 224-239.</summary>
         internal void RegisterHelper(int id, delegate*<I386, BlockInfo, int, ref long, int> h)
         {
             if (id <= 0 || id > 255) throw new ArgumentOutOfRangeException(nameof(id));
@@ -736,7 +739,7 @@ public sealed unsafe partial class I386
                     // W3B-B1-dos (X86_X64DOS=shd). Fix pass (review finding 3): offered only when the core's own Deny / Only tests let kind INTERP through
                     bool dosNat = kind == DK_INTERP && DosCfg.Shd && !X64Rt.Deny.Kind(kind) && (Only == null || Only[kind]) && DosEmitInterp(this);
                     if (dosNat) { }
-                    else if (kind == DK_INTERP && !ReachOn) w = X64Why.InterpForm;   // W3-S3 (X86_X64FORMS: lane S3's handler decodes it; what it does not know is an InterpForm site as before). Join W4: B1's native SHLD / SHRD is asked first, S3's handler gets the rest
+                    else if (kind == DK_INTERP && !ReachOn && !FormsDecOn /* W3-B2 */) w = X64Why.InterpForm;   // W3-S3 (X86_X64FORMS: lane S3's handler decodes it; what it does not know is an InterpForm site as before). Join W4: B1's native SHLD / SHRD is asked first, S3's handler gets the rest
                     else if (X64Rt.Deny.Kind(kind) || Only != null && !Only[kind]) w = X64Why.Denied;
                     else if (Be._emit[kind] == null) w = X64Why.NoEmitter;
                     else if (r.C16 && HardC16Deny(E)) w = X64Why.Declined;   // W3-S6 (16-bit regions: CALL / RET / indirect / x87 stay interpreted)
@@ -780,6 +783,7 @@ public sealed unsafe partial class I386
                 {
                     A.Bind(cs.Label);
                     if (RunsOn) S1ColdFix(cs.Label, cs.K);   // W3-S1
+                    else if (cs.Kind == 0 && FormsSlowStub(cs.K, cs.Why)) continue;   // W3-B2 (X86_X64SLOWH: a helper exit instead of the interpreter step)
                     A.MovRI(4, X64Map.ExitArg0, r.Pas[cs.K] + D[cs.K]);
                     if (cs.Kind == 0) { A.MovRI(4, X64Map.ExitArg1, cs.K | (int)cs.Why << 16); A.MovRI(4, X64Map.ExitCode, XC_STEP); }
                     else { A.MovRI(4, X64Map.ExitArg1, cs.NextRel); A.MovRI(4, X64Map.ExitCode, XC_LEAVE); }
@@ -1285,6 +1289,7 @@ public sealed unsafe partial class I386
                         if (ClkFix && ClkMut != 6) { long cc = ClkMut == 7 ? cyc - bi.Cost[k] : cyc; if (ClkCount) cpu.JClkBegin(cc); else cpu.Cycle = cc; }   // lane CLK (X86_CLKFIX, default on): a helper that reaches a memory-mapped device gives it the instruction's clock, as the interpreter (cyc has the instruction's cost: the interpreter adds it before the access); X86_CLKMUT=6 is the planted defect "not done"
                         int r = HardDevMut != 0 ? HardDevHelper(_helpers[id], cpu, bi, k, ref cyc) /* W3-S6 */ : ((delegate*<I386, BlockInfo, int, ref long, int>)_helpers[id])(cpu, bi, k, ref cyc); if (ClkCount) cpu.JClkEnd();
                         if (T0Probe) { T0Mark(T0Help0 + (id & 255)); T0Cur = T0HelpGo; }
+                        if (r == HStepped) { RunHelperLeaves++; if (T0Probe) T0Ret(cpu, T0HelpRet); return OK; }   // FORMS7 (X86_X64PIT): the helper did the instruction as an interpreter step does and something ended the batch or moved the CPU: Ip / NextIp / Cycle / _steps are the step's
                         if (r == HFail) { RunHelperFails++; cpu.Ip = ipd + bi.IpRel[k]; cpu.Cycle = cyc; cpu._steps = st; if (T0Probe) T0Ret(cpu, T0HelpRet); return FAIL; }   // (JExitFail)
                         st--;
                         if (r != HOk || st <= 0)

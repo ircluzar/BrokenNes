@@ -33,6 +33,15 @@ public interface IX86BulkBus
     System.Span<byte> BulkSpan(uint a, int bytes, int accesses);
 }
 
+/// <summary>Optional bus extra (x64 lane FORMS7): a timer access that nothing but the timer can see. TimerIn = In8(40h - 42h), TimerLatch = Out8(43h, a
+/// counter-latch command), with the same wait state and result, and they never end a batch or change the CPU. False: nothing was done, the caller
+/// makes the ordinary call.</summary>
+public interface IX86TimerPorts
+{
+    bool TimerIn(int port, out byte v);
+    bool TimerLatch(byte v);
+}
+
 /// <summary>A CPU fault tiny386 handles with abort() (TRY1 / cpu_abort): a state the core cannot continue from.</summary>
 public sealed class I386AbortException : Exception
 {
@@ -77,6 +86,7 @@ public sealed unsafe partial class I386
     public readonly uint MemSize;
     private readonly IX86Bus _bus;
     private readonly IX86BulkBus? _bulk;
+    private readonly IX86TimerPorts? _timer;   // FORMS7 (X86_X64PIT)
     /// <summary>X86_NOBULK: REP MOVS / STOS into the linear frame buffer element by element again (A/B).</summary>
     private static readonly bool NoBulk = Environment.GetEnvironmentVariable("X86_NOBULK") != null;
     private readonly bool _ioMem;
@@ -173,6 +183,7 @@ public sealed unsafe partial class I386
         MemSize = (uint)memSize;
         _pgCode = new byte[(memSize >> 12) + 2];
         _bus = bus;
+        _timer = bus as IX86TimerPorts;   // FORMS7
         _bulk = NoBulk ? null : bus as IX86BulkBus;
         _ioMem = bus.MapsIoMem;
         Reset();

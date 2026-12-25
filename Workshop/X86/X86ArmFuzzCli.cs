@@ -40,12 +40,12 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
 
     // ---------------- the device ----------------
 
-    private sealed class Bus : IX86Bus
+    private sealed partial class Bus : IX86Bus, IX86TimerPorts
     {
         public bool Dev; public int Irqs;
         public readonly byte[] D = new byte[0x20000]; public long N; public ulong H = 1469598103934665603;
-        public void Reset() { Array.Clear(D); N = 0; H = 1469598103934665603; Irqs = 0; }
-        public byte In8(int port) => 0xff; public void Out8(int port, byte v) { }
+        public void Reset() { Array.Clear(D); N = 0; H = 1469598103934665603; Irqs = 0; if (PitOn) PitReset(); }
+        public byte In8(int port) => PitOn ? PitIn(port) : (byte)0xff; public void Out8(int port, byte v) { if (PitOn) PitOut(port, v); }   // FORMS7 (X86ArmFuzzCli.Pit.cs)
         public ushort In16(int port) => 0xffff; public void Out16(int port, ushort v) { }
         public uint In32(int port) => 0xffffffff; public void Out32(int port, uint v) { }
         public bool MapsIoMem => Dev;
@@ -592,6 +592,8 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         if (FlowOn && g.Rnd(100) < FlowPct && FlowItem(g, p, f, nf, fAt, fRet8)) return;   // L6 flow hook (X86_ARMFUZZ_FLOW)
         if (ReachOn && g.Rnd(100) < ReachPct && ReachItem(g, p)) return;   // S3 reach hook (X86_ARMFUZZ_REACH)
         if (RvBOn && g.Rnd(100) < RvBPct && RvBItem(g, p)) return;   // REV-B2 hook (the review's templates, taken by lane CLK)
+        if (FormsOn && g.Rnd(100) < FormsPct && FormsItem(g, p)) return;   // B2 forms hook (FORMS7)
+        if (PitOn && g.Rnd(100) < PitPct && PitItem(g, p)) return;   // FORMS7 hook (X86_ARMFUZZ_PIT)
         if (ClkTOn && g.Rnd(100) < ClkTPct && ClkItem(g, p)) return;   // lane CLK hook
         if (RevS1 != 0 && g.B.Count < 0x500 && g.Rnd(4) == 0 && RevS1Item(g)) return;   // review of S1 (X86_ARMFUZZ_REVS1 = bits)   (NET200: before the review of S3, as in the join x64-w3, so that the join's pinned seed bases 8500001 / 8710001 keep their programs)
         if (RevOn && g.Rnd(100) < RevPct && RevItem(g, p)) return;   // review of S3 (X86_ARMFUZZ_REVS3)
@@ -697,8 +699,9 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         {
             Buffer.BlockCopy(p.Img, 0, cpu.Mem, 0, MemSize);
             if (tOn) cpu.Mem[tAddr] = tNew;
+            bus.PitSlow = (p.Seed & 3) == 0;   // FORMS7
             bus.Reset();
-            bus.RevCpu = RvBOn || Bus.Clk ? cpu : null;   // REV-B2 / lane CLK
+            bus.RevCpu = RvBOn || Bus.Clk || PitOn ? cpu : null;   // REV-B2 / lane CLK
             cpu.ResetPm(Code); cpu.Cycle = 0; cpu.Intr = false; cpu.ArmResetModel();   // (every pass starts from the same architectural state, whatever ran before)
             end = "cap";
             for (int b = 0; b < p.Batch.Length; b++)

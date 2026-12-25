@@ -1,4 +1,9 @@
-// REVIEW (REV-B2, adversarial review of lane B2-forms): directed templates the lane's own do not have. Review branch only.
+// REVIEW (REV-B2, adversarial review of lane B2-forms): directed templates the lane's own did not have. Written by the review
+// (branch x64-REV-B2, f0156c75) and taken into the lane by its fix pass, with the bus's two review devices (X86ArmFuzzCli.cs,
+// marked REV-B2): the interrupt raised by a write to A1FF8, and X86_ARMFUZZ_REVCLK=1 = every device access sees the CPU's clock
+// (what PcMachine.Clock gives a memory-mapped device; the gate of FIX 1). The seeds mean what they meant in the review.
+//   X86_ARMFUZZ_REVB2=2   the same plus template 8 (fix pass, FIX 3; other programs per seed than =1): SHLD / SHRD and lane S3's
+//                         decoder-only forms with a SIB byte that has no index and scale 1-3 (the interpreter's on every model)
 //   X86_ARMFUZZ_REVB2=1   on (X86_ARMFUZZ_REVB2PCT percent of the items, default 25; X86_ARMFUZZ_REVB2ONLY=n one template)
 // The bus raises the CPU's interrupt line when the guest writes device address A1FF8 (a device that raises its IRQ in the middle of
 // a batch: the stock fuzzer raises interrupts at batch starts only).
@@ -6,11 +11,13 @@
 // raise;  3 the raise with IF open;  4 the idle loop's shape with a raise in every turn;  5 POPFD from other stacks (device window,
 // a page split);  6 (late, ends the program) faults at the last byte: POPFD / SHLD / SHRD / MOV / x87 stores over the end of a
 // mapped page into one that is not present;  7 x87 and MOV forms of every kind on the device window (the slow-memory helper).
+// (Taken by lane CLK as RvB*, because lane S3's review has the names Rev*; FORMS7 adds template 8 = X86_ARMFUZZ_REVB2=2.)
 namespace BrokenNes.Workshop.X86;
 
 internal static partial class X86ArmFuzzCli
 {
-    private static readonly bool RvBOn = Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2") == "1";
+    private static readonly bool RvBOn = Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2") is "1" or "2";
+    private static readonly bool RvBSib = Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2") == "2";
     private static readonly int RvBPct = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2PCT"), out int rp) ? rp : 25;
     private static readonly int RvBOnly = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_REVB2ONLY"), out int ro) ? ro : -1;
     private const uint RvBIrqAt = 0xA1FF8, RvBSave = Data + 0xEFF8;
@@ -35,7 +42,7 @@ internal static partial class X86ArmFuzzCli
 
     private static bool RvBItem(Gen g, Prog p)
     {
-        int k = g.Rnd(8);
+        int k = g.Rnd(RvBSib ? 9 : 8);
         if (k == 6 && !g.One(6)) k = g.Rnd(6);                                              // (6 ends the program: seldom)
         if (RvBOnly >= 0) k = RvBOnly;
         if (g.RegOnly) return false;
@@ -107,6 +114,33 @@ internal static partial class X86ArmFuzzCli
                 }
                 g.Db(0x83, 0x3D).D32(Vars).Db(0x01, 0x75, f.B.Count);                                               // cmp dword [rounds], 1; jne over
                 foreach (byte b in f.B) g.B.Add(b);
+                return true;
+            }
+            case 8:
+            {   // a SIB byte with no index (index field 4) and scale 1-3: [base], and on an i386 with X86_ACCFIX part 100 [base << scale]
+                int n = 1 + g.Rnd(3);
+                g.Db(0x53, 0xBB).D32(Data + 0x2000 + (uint)g.Rnd(0x400) * 4);                // push ebx; mov ebx, data
+                for (int i = 0; i < n; i++)
+                {
+                    int sib = (g.One(6) ? 0 : 1 + g.Rnd(3)) << 6 | 4 << 3 | 3, r = g.AnyReg() << 3;
+                    int mod = g.Rnd(3); int mr = mod << 6 | r | 4;
+                    if (g.One(6)) g.Db(0x65);                                                // gs: (base 0; FS has the data base, so the address would leave its limit)
+                    int j = g.Rnd(9);
+                    switch (j)
+                    {
+                        case 0: case 1: g.Db(0x0F, 0xA4, mr, sib); break;                    // shld [..], r, n
+                        case 2: case 3: g.Db(0x0F, 0xAC, mr, sib); break;                    // shrd [..], r, n
+                        case 4: g.Db(0x87, mod << 6 | g.DReg() << 3 | 4, sib); break;        // xchg [..], r32
+                        case 5: g.Db(0x86, mod << 6 | g.Rnd(4) << 3 | 4, sib); break;        // xchg [..], r8 (no BT with a register offset: it leaves the segment)
+                        case 6: g.Db(0x0F, 0xBA, mod << 6 | (4 + g.Rnd(4)) << 3 | 4, sib); break;   // bt / bts / btr / btc [..], n
+                        case 7: g.Db(0x0F, g.One(2) ? 0xBC : 0xBD, mod << 6 | g.DReg() << 3 | 4, sib); break;   // bsf / bsr r, [..]
+                        default: g.Db(g.One(2) ? 0x89 : 0x8B, mod << 6 | g.DReg() << 3 | 4, sib); break;        // mov (the decode cache's own rule)
+                    }
+                    if (mod == 1) g.Db(g.Rnd(0x40)); else if (mod == 2) g.D32((uint)g.Rnd(0x400));
+                    if (j < 4) g.Db(1 + g.Rnd(31)); else if (j == 6) g.Db(g.Rnd(32));
+                    if (g.One(3)) g.Db(0x0F, 0x90 | g.Rnd(16), 0xC0 | g.Rnd(3));             // setcc al / cl / dl
+                }
+                g.Db(0x5B);                                                                  // pop ebx
                 return true;
             }
             default:
