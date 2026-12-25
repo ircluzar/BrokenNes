@@ -77,6 +77,7 @@ public sealed partial class I386
             if (InShutdown) return;
         }
         if (Halt) return;
+        if (PubAny) JitPubStep(); else   // HUNT200 hook (I386.JitPub.cs)
         if (!_jitDone.IsEmpty) JitDrain();
         if (SuperTier) SuperSample();
         if (AhOn) AhSample();
