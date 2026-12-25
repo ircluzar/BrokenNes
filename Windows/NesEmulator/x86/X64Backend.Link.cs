@@ -92,7 +92,7 @@ public sealed unsafe partial class I386
 
     private sealed unsafe partial class X64Backend
     {
-        internal static long[] LinkStatsNow() { long nat = 0; if (CountOn) for (int k = 0; k < 512; k++) nat += NativeDone[k]; return new[] { RunEntries, RunLeaves, RunSteps, RunHelpers, FlowCnt[6], FlowCnt[7], FlowChainPublished, LinkN[LnStepFall], LinkN[LnRunSame] + LinkN[LnRunCross] + LinkN[LnStepRun], nat, LinkN[LnStepPage], LinkN[LnRunTagSet], LinkN[LnAnyNew], LinkN[LnStepRun], LinkCfg.Step && LinkCfg.Run ? 1 : 0 /* W3 fix pass: [13] steps re-dispatched to another block, [14] X86_X64LINK has step and run */ }; }
+        internal static long[] LinkStatsNow() { long nat = 0; if (CountOn) for (int k = 0; k < 512; k++) nat += NativeDone[k]; return new[] { RunEntries, RunLeaves, RunSteps, RunHelpers, FlowCnt[6], FlowCnt[7], FlowChainPublished, LinkN[LnStepFall], LinkN[LnRunSame] + LinkN[LnRunCross] + LinkN[LnStepRun], nat, LinkN[LnStepPage], LinkN[LnRunTagSet], LinkN[LnAnyNew], LinkN[LnStepRun], LinkCfg.Step && LinkCfg.Run ? 1 : 0 /* W3 fix pass: [13] steps re-dispatched to another block, [14] X86_X64LINK has step and run */, HardFullRegions /* PEFIX: [15] regions that did not fit in the code arena (compiled by il instead) */ }; }
 
         internal string LinkStubBenchRun(int n)
         {

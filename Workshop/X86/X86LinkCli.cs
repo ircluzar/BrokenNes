@@ -1603,6 +1603,9 @@ internal static class X86LinkCli
     private static int Test(string[] args)
     {
         var arms = X86Arms.Parse(args, "interp,x64");
+        // PEFIX: with the default 64 MB arena a run of all programs fills it (4,400 programs, nothing is freed); from there every new region is compiled by
+        // il and the last programs of the list test x64 hardly at all (rvpe-stale with planted error 5: 8 of 60 seeds differed instead of 60).
+        if (Environment.GetEnvironmentVariable("X86_X64ARENA") == null) { Environment.SetEnvironmentVariable("X86_X64ARENA", "1024"); if (arms.Length == 2) Console.WriteLine("x86link: X86_X64ARENA not set: 1024 MB for this test (the default 64 MB fills up in a run of all programs)"); }
         if (arms.Length == 2) return X86Arms.Pair("x86link", args, arms, 2, false);
         int rc = X86Arms.Apply("x86link", arms[0], 2, false); if (rc != 0) return rc;
         string outPath = X86Arms.Arg(args, "--armout") ?? throw new ArgumentException("--x86link test with one arm needs --armout");
@@ -1611,11 +1614,11 @@ internal static class X86LinkCli
         bool fresh = args.Contains("--fresh");
         using var w = new StreamWriter(outPath);
         var bus = new Bus(); I386? cpu = null; int uses = 0; long total = 0; int notDone = 0;
-        bool x64 = arms[0] == "x64"; var never = new List<string>(); var noTab = new List<string>();
+        bool x64 = arms[0] == "x64"; var never = new List<string>(); var full = new List<string>(); var noTab = new List<string>();
         foreach (string name in TestNames)
         {
             if (only != null && !only.Split(',').Contains(name)) continue;
-            var s0 = x64 ? I386.LinkStats() : new long[15]; long pins = 0;
+            var s0 = x64 ? I386.LinkStats() : new long[16]; long pins = 0;
             for (int s = first; s < first + seeds; s++)
             {
                 if (cpu == null || fresh || uses >= 64) { cpu = NewCpu(arms[0], bus); uses = 0; }
@@ -1630,6 +1633,7 @@ internal static class X86LinkCli
                 w.WriteLine($"#prog {name}: instr {pins}, x64 entries {D(0)}, leaves {D(1)}, interpreter steps from blocks {D(2)}, entries published {D(6)}, steps resumed in the block {D(7)}, re-dispatched {D(8)}, 'fetch page or address' stops {D(10)}"
                     + (Environment.GetEnvironmentVariable("X86_X64COUNT") == "1" ? $", native instructions {D(9)} = {(pins == 0 ? 0 : 100.0 * D(9) / pins):F1}% of all" : ""));
                 if (D(0) == 0) never.Add(name);
+                if (D(15) != 0) full.Add($"{name} ({D(15)})");
                 if (Array.IndexOf(TabNames, name) >= 0)
                 {   // W3 fix pass: these programs test the seam only when a step was re-dispatched to another block
                     w.WriteLine($"#prog {name}: steps re-dispatched to ANOTHER block {D(13)}");
@@ -1638,6 +1642,7 @@ internal static class X86LinkCli
             }
         }
         if (never.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: NO native block ran in program(s) {string.Join(", ", never)}: those lines compare the interpreter with itself");
+        if (full.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: THE CODE ARENA WAS FULL (X86_X64ARENA): regions compiled by il instead of x64 in program(s) {string.Join(", ", full)}: raise X86_X64ARENA or run fewer programs in one process");
         if (noTab.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: X86_X64LINK has step and run, and NO step was re-dispatched to another block in program(s) {string.Join(", ", noTab)}: the table resume after a step is not tested");
         var st = arms[0] == "x64" ? I386.LinkStats() : new long[8];
         w.WriteLine($"#stat arm {arms[0]} gen {LinkGen} instr {total} programs not ended by main's HLT {notDone}; x64 entries {st[0]} leaves {st[1]} steps {st[2]} helpers {st[3]} published {st[6]}");
