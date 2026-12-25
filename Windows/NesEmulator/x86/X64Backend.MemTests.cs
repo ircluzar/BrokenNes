@@ -1661,6 +1661,83 @@ public sealed unsafe partial class I386
             byte[] c = { 0x01, 0xCB, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x03, 0x1D, 0x10, 0xA0, 0x07, 0x01, 0xC3 }; c.CopyTo(img, 0x79FF0);   // the version that crosses: the load at 79FFDh
         }, d => RfWant(d, 1000));
 
+        // F11. sites that stop asking: the same instructions touch device memory (long enough to stop), then RAM through an entry that is thrown out
+        //      and whose accessed / dirty bits are cleared every time, then the device again: planted error 17
+        void T6(string name, Action<RvA> body, Action<byte[], RvA>? patch, Func<MtCounts, string?> expect)
+        {
+            if (only != null && !name.Contains(only)) return;
+            foreach (int fine in new[] { 0, 9 }) { ran++; fails += RvOne(name, true, fine, body, patch, expect, true, verbose); }
+        }
+        string? RfStopWant(long was, long n) => !rfOn || !X64Backend.RfCount || X64Backend.RfStopAt > 255 || X64Backend.RfStopped - was >= n ? null : $"tries saved by a stopped site {X64Backend.RfStopped - was} (want {n})";
+        long rfs = X64Backend.RfStopped;
+        T6("rf-stop", a =>
+        {
+            a.Db(0xDB, 0xE3).Db(0xB9).D32(4000); uint top = a.Here;
+            a.Db(0xBE).D32(0xA0100).Db(0x81, 0xF9).D32(3000).Db(0x77, 0x0D, 0x81, 0xF9).D32(500).Db(0x76, 0x05, 0xBE).D32(0x70010);   // mov esi, A0100h; cmp ecx, 3000; ja use; cmp ecx, 500; jbe use; mov esi, 70010h
+            a.Db(0x83, 0x25).D32(Pte(0x70)).Db(0x9F, 0x0F, 0x01, 0x3D).D32(0x70000);
+            a.Db(0x03, 0x1E).Db(0x03, 0x1D).D32(Pte(0x70));                    // add ebx, [esi]; add ebx, [pte]
+            a.Db(0x89, 0x4E, 0x04).Db(0x03, 0x1D).D32(Pte(0x70));              // mov [esi + 4], ecx; add ebx, [pte]
+            a.Db(0x0F, 0x01, 0x3D).D32(0x70000).Db(0xFF, 0x36, 0x5A, 0x01, 0xD3);   // invlpg; push dword [esi]; pop edx; add ebx, edx
+            a.Db(0x00, 0x4E, 0x08);                                            // add [esi + 8], cl
+            a.Loop(top);
+        }, null, d => RfStopWant(rfs, 2000));
+
+        // F12. x87 stores (they have no descriptor): FST / FSTP through a missing entry with the page's accessed and dirty bits cleared, into the
+        //      twin's slot, over a page end: planted error 18
+        T4("rf-fst", a =>
+        {
+            a.Db(0xDB, 0xE3).Db(0xB9).D32(3000); uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x71000).Db(0xDB, 0x05).D32(0x71000);         // mov [71000h], ecx; fild dword [71000h]
+            a.Db(0x83, 0x25).D32(Pte(0x70)).Db(0x9F, 0x0F, 0x01, 0x3D).D32(0x70000);
+            a.Db(0xD9, 0x15).D32(0x70010).Db(0x03, 0x1D).D32(Pte(0x70));       // fst dword [70010h]; add ebx, [pte]
+            a.Db(0xDD, 0x15).D32(Bk + 0x70018).Db(0xDB, 0x15).D32(0x70020);    // fst qword [1070018h]; fist dword [70020h]
+            a.Db(0xDD, 0x1D).D32(0x70FFC);                                     // fstp qword [70FFCh]
+            a.Db(0x03, 0x1D).D32(0x70010).Db(0x03, 0x1D).D32(0x7001C).Db(0x03, 0x1D).D32(0x70020).Db(0x03, 0x1D).D32(0x71000);
+            a.Loop(top);
+        }, (img, a) => RvW32(img, MtPd + 16, MtPt | 0x67));
+
+        // F13. random (X86_RFRAND too): ESI walks through a table of 32 places (device or RAM, 32 rounds each) while entries are thrown out
+        {
+            string[] rr = (Environment.GetEnvironmentVariable("X86_RFRAND") ?? "1,24").Split(','); int r0 = int.Parse(rr[0]), rn = rr.Length > 1 ? int.Parse(rr[1]) : 24;
+            for (int seed = r0; seed < r0 + rn; seed++)
+            {
+                int sd = seed;
+                T6($"rf-devrand-{sd}", a =>
+                {
+                    RfStart(a, out int jpos); var g = new Random(sd * 104729);
+                    a.Db(0xDB, 0xE3).Db(0xB9).D32((uint)(700 + g.Next(500))); uint top = a.Here; int nops = 8 + g.Next(16);
+                    a.Db(0x89, 0xC8, 0xC1, 0xE8, 0x05, 0x83, 0xE0, 0x1F, 0x8B, 0x34, 0x85).D32(0x6000);   // mov eax, ecx; shr eax, 5; and eax, 31; mov esi, [eax * 4 + 6000h]
+                    for (int n = 0; n < nops; n++)
+                    {
+                        int o = g.Next(0, 24) * 4; uint page = 0x70 + (uint)g.Next(4);
+                        switch (g.Next(16))
+                        {
+                            case 0: case 1: a.Db(0x03, 0x5E, o); break;                                   // add ebx, [esi + o]
+                            case 2: case 3: a.Db(0x89, 0x4E, o); break;                                   // mov [esi + o], ecx
+                            case 4: a.Db(0x01, 0x5E, o); break;                                           // add [esi + o], ebx
+                            case 5: a.Db(0x88, 0x4E, o + 1).Db(0x66, 0x89, 0x5E, o + 2); break;           // mov [esi + o + 1], cl; mov [esi + o + 2], bx
+                            case 6: a.Db(0xFF, 0x76, o, 0x5A, 0x01, 0xD3); break;                         // push [esi + o]; pop edx; add ebx, edx
+                            case 7: a.Db(0x51, 0x8F, 0x46, o); break;                                     // push ecx; pop [esi + o]
+                            case 8: a.Db(0x56, 0xBF).D32((page << 12) + 0x40 + (uint)o).Db(0xA5, 0x5E); break;   // push esi; mov edi, RAM; movsd; pop esi
+                            case 9: a.Db(0x56, 0x89, 0xF7, 0xBE).D32((page << 12) + 0x40 + (uint)o).Db(0xA5, 0x5E); break;   // push esi; mov edi, esi; mov esi, RAM; movsd; pop esi
+                            case 10: a.Db(0x51, 0xDB, 0x04, 0x24, 0x59, 0xD9, 0x5E, o); break;            // push ecx; fild dword [esp]; pop ecx; fstp dword [esi + o]
+                            case 11: a.Db(0xDB, 0x46, o, 0xDB, 0x5E, o); break;                           // fild dword [esi + o]; fistp dword [esi + o]
+                            case 12: a.Db(0x0F, 0x6F, 0x46, o & 0x78, 0x0F, 0x7F, 0x46, 0x40, 0x0F, 0x77); break;   // movq mm0, [esi + o]; movq [esi + 40h], mm0; emms
+                            case 13: a.Db(0x83, 0x25).D32(Pte(page)).Db(new[] { 0xDF, 0xBF, 0x9F, 0xFE, 0xFD }[g.Next(5)]).Db(0x0F, 0x01, 0x3D).D32(page << 12); break;   // a PTE's bits; invlpg
+                            case 14: a.Db(0x0F, 0x01, 0x3E); break;                                       // invlpg [esi]
+                            default: a.Db(0x03, 0x1D).D32(Pte(page)); break;                              // add ebx, [pte]
+                        }
+                    }
+                    a.Loop(top); FixM(a, jpos);
+                }, (img, a) =>
+                {
+                    RfImg(img, a); var g = new Random(sd);
+                    for (uint i = 0; i < 32; i++) RvW32(img, 0x6000 + 4 * i, g.Next(2) == 0 ? 0xA0000u + (uint)g.Next(0, 0x1F00) * 16 : (g.Next(2) == 0 ? Bk : 0) + ((uint)(0x70 + g.Next(4)) << 12) + (uint)g.Next(0, 0xF0) * 16);
+                    for (uint i = 0x70000; i < 0x74000; i += 4) RvW32(img, i, (uint)g.Next());
+                }, d => null);
+            }
+        }
+
         // F9. random programs (X86_RFRAND=first,count; default 1,24): eight data pages and four stack pages reached through both banks, accesses of every
         //     shape, page-table words changed with and without a flush, faults that are repaired, #NM, WP on in every second seed
         {

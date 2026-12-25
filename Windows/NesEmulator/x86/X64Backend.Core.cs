@@ -1261,7 +1261,9 @@ public sealed unsafe partial class I386
                             if (T0Probe) T0Cur = T0Other;
                             continue;
                         }
-                        if (RefillOn && ((uint)rec.Arg1 >> 24) is uint rd && rd != 0 && RefillTry(cpu, bi, k, ipd + (uint)rec.Arg0, (uint)(rec.Arg0 >> 32), rd))
+                        if (RefillOn && RfMutant == 17 && (uint)rec.Arg1 >> 24 != 0 && bi.RfDev is { } rm && rm[k] >= RfStopAt && k + 1 < bi.Entry.Length) { at = bi.Native + bi.Entry[k + 1]; continue; }   // (planted error, TEST ONLY)
+                        if (RfCount && (uint)rec.Arg1 >> 24 != 0 && bi.RfDev is { } rc0 && rc0[k] >= RfStopAt) RfStopped++;
+                        if (RefillOn && ((uint)rec.Arg1 >> 24) is uint rd && rd != 0 && (bi.RfDev is not { } rv || rv[k] < RfStopAt) && (RfCount ? RefillAsk(cpu, bi, k, ipd + (uint)rec.Arg0, (uint)(rec.Arg0 >> 32), rd) : RefillTry(cpu, bi, k, ipd + (uint)rec.Arg0, (uint)(rec.Arg0 >> 32), rd)))
                         {   // lane REFILL (X86_X64REFILL): the TLB entry was filled: the same instruction again (nothing of it was done or counted)
                             at = bi.Native + bi.Entry[RfMutant == 6 && k + 1 < bi.Entry.Length ? k + 1 : k]; if (T0Probe) T0Cur = T0StepGo;
                             continue;

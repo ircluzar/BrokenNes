@@ -23,6 +23,10 @@
 //   PtCode         compiled code on the page tables' own lines (setting an accessed bit there moves the code generation)
 //   Device / Code  not plain RAM; a store to a code page without X86_X64LINEMARK
 //   Fpu            an x87 / MMX form that would fault before its access (#NM, a pending exception), and every x87 store
+// WHO DOES NOT ASK (2026-12-25, after REV-REFILL: Quake II on the Voodoo had 27.4 million refused tries in 2000 frames). An x87 store gets no
+// descriptor (always refused, known at compile time); an instruction refused as Device RfStopAt times with no refill between stops asking for
+// the life of its block (BlockInfo.RfDev). Both then take the exit and the interpreter step of the switch off, whatever they touch later:
+// a refusal is always exact, so asking less can not change a result. X86_X64REFILLSTOP=n: another limit; 0 = as before (asks for ever, x87 stores too).
 // An instruction with two accesses comes back at most twice: the second one never evicts, so the first stays filled.
 
 using System.Runtime.CompilerServices;
@@ -34,14 +38,22 @@ public sealed unsafe partial class I386
 {
     private sealed unsafe partial class X64Backend
     {
-        internal static readonly bool RefillOn = Environment.GetEnvironmentVariable("X86_X64REFILL") == "1" && !GuardForce && !RunsOn;
+        internal static readonly bool RefillOn = Environment.GetEnvironmentVariable("X86_X64REFILL") is "1" or "1,count" && !GuardForce && !RunsOn;
+        /// <summary>X86_X64REFILL=1,count: refusals by site and instructions that no longer ask are counted (slower: not for timing).</summary>
+        internal static readonly bool RfCount = RefillOn && Environment.GetEnvironmentVariable("X86_X64REFILL") == "1,count";
+        internal static readonly int RfStopAt = int.TryParse(Environment.GetEnvironmentVariable("X86_X64REFILLSTOP"), out int rs) && rs is >= 0 and < 256 ? rs == 0 ? int.MaxValue : rs : 16;
+        internal static long RfStopped, RfStopSites;
+        private static readonly Dictionary<(RfNo, uint, int), long> _rfBySite = new();
+        internal sealed partial class BlockInfo { /// <summary>Per instruction: Device refusals since its last refill (up to RfStopAt).</summary>
+            public byte[]? RfDev; }
         internal static readonly bool LineOn = LineMark && !GuardForce && !RunsOn;
         /// <summary>X86_X64LINEMARK=1,count: CpgRun is counted (write-tag hits, misses on a writable code page, of them stayed native).</summary>
         internal static readonly bool LineCount = LineOn && Environment.GetEnvironmentVariable("X86_X64LINEMARK") == "1,count";
         /// <summary>X86_X64REFILLMUT=n (TEST ONLY): one planted error. Refill: 1 the walk runs at CPL 0, 2 a store's refill leaves the dirty bit
         /// clear, 3 the accessed bits are not set, 4 a second access may evict, 5 the x87 / MMX fault tests are left out, 6 the retry skips the
         /// instruction, 7 a store is refilled as a read and its write tag set by hand (no rights test), 8 the
-        /// Order rule is left out, 9 the Fetch rule is left out. Line mark: 10 no line test, 11 only the first byte's line,
+        /// Order rule is left out, 9 the Fetch rule is left out, 17 an instruction that stopped asking is not interpreted either, 18 an x87 store without a
+        /// descriptor has no guard. Line mark: 10 no line test, 11 only the first byte's line,
         /// 12 no dirty-bit test, 13 the first byte's page is compared, 14 EAX is not put back, 15 a failed test goes on as if it had passed, 16 the 64 KB-and-up sites
         /// test the all-pages half.</summary>
         internal static readonly int RfMutant = RfMutSay();
@@ -64,6 +76,12 @@ public sealed unsafe partial class I386
             for (int i = 0; i < (int)RfNo.Count; i++) if (RfRefused[i] != 0) sb.Append($" {(RfNo)i}={RfRefused[i]}");
             sb.Append($"; X86_X64LINEMARK={(LineOn ? 1 : 0)}: {Interlocked.Read(ref LmSites)} store sites, marked tags set {CpgSets}, by a new code page {CpgMarks}");
             if (LineCount) sb.Append($", misses on a writable code page {CpgRun[1]}, stayed native {CpgRun[2]}");
+            if (RfCount)
+            {
+                sb.Append($"; stopped asking: {RfStopSites} instructions, {RfStopped} tries saved; refusing sites (reason, linear Ip, kind): {_rfBySite.Count}, the first:");
+                foreach (var (k, v) in _rfBySite.OrderByDescending(x => x.Value).Take(24)) sb.Append($" {k.Item1}@{k.Item2:X8}/{DkName(k.Item3)}={v}");
+                foreach (var g in _rfBySite.GroupBy(x => (x.Key.Item1, x.Key.Item3)).OrderByDescending(x => x.Sum(y => y.Value)).Take(12)) sb.Append($"; {g.Key.Item1}/{DkName(g.Key.Item2)}: {g.Count()} sites, {g.Sum(y => y.Value)}");
+            }
             sb.Append("; refills by kind:");
             foreach (var (k, v) in Enumerable.Range(0, 256).Select(k => (k, v: RfDone[k])).Where(x => x.v > 0).OrderByDescending(x => x.v)) sb.Append($" {DkName(k)}={v}");
             return sb.ToString();
@@ -77,6 +95,19 @@ public sealed unsafe partial class I386
 
         /// <summary>DISPATCHER HOOK (Run, XC_STEP, reason MemSlow, a descriptor in the exit argument): fill the TLB entry of this access as the
         /// interpreter's step would. True: enter instruction <paramref name="k"/> again. False: nothing was changed, interpret it.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool RefillAsk(I386 cpu, BlockInfo bi, int k, uint ip, uint la, uint d)
+        {   // X86_X64REFILL=1,count
+            long[] was = (long[])RfRefused.Clone(); bool r = RefillTry(cpu, bi, k, ip, la, d);
+            if (!r) for (int i = 0; i < was.Length; i++) if (RfRefused[i] != was[i]) { var key = ((RfNo)i, cpu.SegBase[SEG_CS] + ip, (int)bi.R.Ins[k].Kind); _rfBySite.TryGetValue(key, out long n); _rfBySite[key] = n + 1; }
+            return r;
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool RfDevice(BlockInfo bi, int k)
+        {
+            if (RfStopAt != int.MaxValue) { byte[] v = bi.RfDev ??= new byte[bi.Entry.Length]; if (++v[k] >= RfStopAt) RfStopSites++; }
+            return RfSay(RfNo.Device);
+        }
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool RefillTry(I386 cpu, BlockInfo bi, int k, uint ip, uint la, uint d)
         {
@@ -111,13 +142,14 @@ public sealed unsafe partial class I386
                 if (wr && (d & 32) != 0 && (cpu.Mem[(uint)cpu._tlbPpte[e]] & 0x40) == 0 && RfMutant != 8) return RfSay(RfNo.Order);
             }
             if (PteLookup[lk * 4 + (cpl == 3 ? 2 : 0) + (wr && RfMutant != 7 ? 1 : 0)] != 0) return RfSay(RfNo.Fault);
-            if (!cpu.M8RamPg(pa)) return RfSay(RfNo.Device);
+            if (!cpu.M8RamPg(pa)) return RfDevice(bi, k);
             if (wr && M7Cpg && !CpgKeep && cpu._pgCode[pa >> 12] != 0) return RfSay(RfNo.Code);
             if (RfMutant is 2 or 3 or 7) RefillMut(cpu, wr, lp, la, cpl, e, tg);
             else cpu.TranslateLpgno(wr ? 3 : 1, lp, la, cpl, out _);
             t = cpu._tlbTag[tg];
             if (t != lp && t != (lp | CpgCode)) return RfSay(RfNo.After);   // (only filled entries were changed: the step finds them)
             RfDone[kind]++;
+            if (bi.RfDev is { } rv) rv[k] = 0;
             return true;
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -147,6 +179,7 @@ public sealed unsafe partial class I386
             {
                 uint d = RefillOn ? RfDesc(bytes, write, hi, second) : 0;
                 bool line = write && LineOn;
+                if (write && RfStopAt != int.MaxValue && R.Ins[K].Kind == DK_FPU) { d = 0; if (RfMutant == 18) return -1; }   // (always refused)
                 if (!line && d == 0) { GuardJcc(X64Cc.NE, X64Why.MemSlow); return -1; }
                 int miss = A.NewLabel(), join = line ? A.NewLabel() : -1;
                 A.Jcc(X64Cc.NE, miss);
