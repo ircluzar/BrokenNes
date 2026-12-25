@@ -13,6 +13,7 @@ public static class PicCopy
 {
     public static readonly bool Fast = Environment.GetEnvironmentVariable("X86_PICFAST") == "1";
     /// <summary>TEST ONLY (lane PIC200): X86_PICPLANT=N plants one error in the fast copy, to prove that the picture checks catch it. 0 = none.
+    /// 1 and 6 change nothing by design (DrawnAll means every line is marked; every card writes opaque pixels): those two guards are spare.
     /// 1 the receiver ignores DrawnAll; 2 ignores a missed picture; 3 Forget does nothing; 4 drops the last line of each drawn run; 5 ignores the
     /// 3D card; 6 copies without the opaque alpha; 7 Pal8 takes pixel 7 of each 8 from pixel 6; 8 ignores a new buffer or size;
     /// 9 (S3Trio64) the hardware cursor's lines are not marked as drawn.</summary>

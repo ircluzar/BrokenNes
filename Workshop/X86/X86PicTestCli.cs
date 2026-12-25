@@ -98,7 +98,9 @@ internal static class X86PicTestCli
             else if (k < 760) { op = "new size or depth"; Mode(); Apply(); }
             else if (k < 775) { op = "same pixel count, other shape"; if (!text && w % 8 == 0 && h % 8 == 0 && h * bpp * w <= s3.VramBytes) { (w, h) = (h, w); stride = w * bpp; start = 0; Apply(); } }
             else if (k < 800) { op = "text mode / back"; text = !text; Apply(); }
-            else if (k < 850) { op = "picture the receiver never saw"; v.Render(); if (rnd.Next(2) == 0 && !text) { int a = start + rnd.Next(h) * stride; if (a + 8 <= s3.VramBytes) rnd.NextBytes(v.Ram.AsSpan(a, 8)); } }
+            else if (k < 850) { op = "picture the receiver never saw";   // drawn before the unseen picture (only that picture marks its lines), and sometimes again after it
+                if (!text) { int a0 = start + rnd.Next(h) * stride; if (a0 + 8 <= s3.VramBytes) rnd.NextBytes(v.Ram.AsSpan(a0, 8)); }
+                v.Render(); if (rnd.Next(2) == 0 && !text) { int a = start + rnd.Next(h) * stride; if (a + 8 <= s3.VramBytes) rnd.NextBytes(v.Ram.AsSpan(a, 8)); } }
             else if (k < 880) { op = "session shows black and forgets"; rx.Forget(); Array.Fill(dst, 0xff000000u); copy = rnd.Next(2) == 0; if (!copy) v.Render(); }
             else if (k < 900) { op = "new session buffer"; dst = new uint[Math.Max(dst.Length, v.Width * v.Height)]; }
             else if (k < 915) { op = "card told to forget its lines"; s3.InvalidateLines(); }
