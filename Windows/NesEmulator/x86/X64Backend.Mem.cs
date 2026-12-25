@@ -463,7 +463,7 @@ public sealed unsafe partial class I386
                                 A.MovRR(4, T2, ea); A.ShiftRI(X64Sh.Shr, 4, T2, 6);
                                 A.AluMI(X64Alu.Cmp, 1, new X64M(T1, T2, 1), 0);
                                 A.Jcc(X64Cc.NE, rc);
-                                if (bytes > 1)
+                                if (bytes > 1 && CpgMut != 44)   // (REV-CPG200 planted error 44, TEST ONLY: the store's last code line is not tested)
                                 {
                                     A.Lea(4, T2, new X64M(ea, bytes - 1)); A.ShiftRI(X64Sh.Shr, 4, T2, 6);
                                     A.AluMI(X64Alu.Cmp, 1, new X64M(T1, T2, 1), 0);

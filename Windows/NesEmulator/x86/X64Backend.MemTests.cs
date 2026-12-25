@@ -1233,6 +1233,171 @@ public sealed unsafe partial class I386
         }, (img, a) => { RvW32(img, MtPt + 4 * 0x4E, 0x54000 | 0x67); img[0x54800] = 0xB8; RvW32(img, 0x54801, 0x01010101); img[0x54805] = 0xC3; img[0x55800] = 0xB8; RvW32(img, 0x55801, 0x02020202); img[0x55805] = 0xC3; },
         d => !wtc || d.WtNat >= 2500 ? null : $"stores to the code page that stayed native {d.WtNat} (want 2500)", saveAt: 9000, loadAt: 27000);
 
+        // ================================================================================================ PART 5 (review REV-CPG200)
+        // Programs of the independent review of lane CPG200 (reports/REV-CPG200.md): the guards of X86_M7CPG=1 / 2 that PART 4 leaves
+        // without a program. Review planted errors X86_M7CPGMUT 44 (the stub does not test the store's last code line), 46 (CodePageNew
+        // leaves the user halves), 47 (CodePageNew leaves the 64 KB-and-up halves).
+        void JaOver(RvA a, Action inner) { a.Db(0x77, 0); int jp = a.P.B.Count; inner(); int dist = a.P.B.Count - jp; if (dist > 127) throw new InvalidOperationException("rev: ja too far"); a.P.B[jp - 1] = (byte)dist; }
+        void JmpM(RvA a, Action handlers, out int jpos) { a.Db(0xE9).D32(0); jpos = a.P.B.Count - 4; handlers(); }
+        void FixM(RvA a, int jpos) { uint rel = a["M"] - (a.P.Org + (uint)jpos + 4); a.P.B[jpos] = (byte)rel; a.P.B[jpos + 1] = (byte)(rel >> 8); a.P.B[jpos + 2] = (byte)(rel >> 16); a.P.B[jpos + 3] = (byte)(rel >> 24); }
+        void Fn(byte[] img, uint at, uint imm) { img[at] = 0xB8; RvW32(img, at + 1, imm); img[at + 5] = 0xC3; }
+
+        // V1. CR0.WP changes under a set (marked) supervisor tag: page 65h is read-only and holds code; ring 0 stores to it with
+        //     WP = 0 (the second store of a pair finds the tag), then sets WP = 1: the next store must fault; WP = 0 again: it may
+        T4("rev-wp-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            JmpM(a, () => RvHandlers(a), out int jpos);
+            a.L("M").Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x81, 0xF9).D32(2500); JaOver(a, () => { CallAbs(a, 0x65800); a.Db(0x01, 0xC3); });   // cmp ecx, 2500; ja skip; call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x65020).Db(0x89, 0x0D).D32(0x6502C);         // mov [65020h], ecx; mov [6502Ch], ecx   (WP = 0: ring 0 may)
+            a.Db(0x0F, 0x20, 0xC0, 0x0D).D32(0x10000).Db(0x0F, 0x22, 0xC0);    // mov eax, cr0; or eax, 10000h; mov cr0, eax   (WP = 1)
+            a.Rec("R1").Db(0x89, 0x0D).D32(0x65024);                           // mov [65024h], ecx                     (#PF)
+            a.L("R1").Db(0x0F, 0x20, 0xC0, 0x25).D32(0xFFFEFFFF).Db(0x0F, 0x22, 0xC0);   // mov eax, cr0; and eax, ~10000h; mov cr0, eax
+            a.Db(0x89, 0x0D).D32(0x65028).Db(0x89, 0x0D).D32(0x65030);         // mov [65028h], ecx; mov [65030h], ecx
+            a.Db(0x03, 0x1D).D32(0x65020).Db(0x03, 0x1D).D32(0x65024).Db(0x03, 0x1D).D32(0x65028).Db(0x03, 0x1D).D32(RvCnt2);
+            a.Loop(top);
+            FixM(a, jpos);
+        }, (img, a) =>
+        {
+            RvGate(img, 14, a["Hrec"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E);
+            RvW32(img, MtPt + 4 * 0x65, 0x65000 | 0x65); Fn(img, 0x65800, 0x0A0A0A0A);
+        }, d => !wtc || d.WtNat >= 2000 ? null : $"stores to the read-only code page that stayed native {d.WtNat} (want 2000)");
+
+        // V2. a frame is a code page BEFORE any TLB entry of the alias exists: F runs through the identity page 55h; page 4Eh is
+        //     moved onto frame 55h (first without a flush: the old entry is used on both arms; then INVLPG) and the stores through
+        //     4Eh change F's immediate and another line of the frame; then 4Eh goes back to frame 54h
+        T4("rev-late-alias", a =>
+        {
+            uint pte = MtPt + 4 * 0x4E;
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            CallAbs(a, 0x55800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x4E010);                                     // mov [4E010h], ecx          (frame 54h)
+            a.Db(0xC7, 0x05).D32(pte).D32(0x55067);                            // mov dword [pte 4Eh], 55067h
+            a.Db(0x89, 0x0D).D32(0x4E014);                                     // mov [4E014h], ecx          (no flush yet: still frame 54h)
+            a.Db(0x0F, 0x01, 0x3D).D32(0x4E000);                               // invlpg [4E000h]
+            a.Db(0x89, 0x0D).D32(0x4E801);                                     // mov [4E801h], ecx          (frame 55h: F's immediate)
+            a.Db(0x89, 0x0D).D32(0x4E018);                                     // mov [4E018h], ecx          (frame 55h, another line)
+            CallAbs(a, 0x55800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0xC7, 0x05).D32(pte).D32(0x54067);                            // mov dword [pte 4Eh], 54067h
+            a.Db(0x0F, 0x01, 0x3D).D32(0x4E000);                               // invlpg [4E000h]
+            a.Db(0x03, 0x1D).D32(0x54010).Db(0x03, 0x1D).D32(0x54014).Db(0x03, 0x1D).D32(0x55018).Db(0x03, 0x1D).D32(0x55014);
+            a.Loop(top);
+        }, (img, a) => { RvW32(img, MtPt + 4 * 0x4E, 0x54000 | 0x67); Fn(img, 0x55800, 0x0B0B0B0B); },
+        d => !wtc || d.WtNat >= 2500 ? null : $"stores to the code frame through the late alias that stayed native {d.WtNat} (want 2500)");
+
+        // V3. every store form on a page that holds code (F at 4F800h, G at 4F8C0h): the stack on the code page (PUSH, CALL), ADD /
+        //     INC / XCHG to memory, 16-bit and 8-bit stores, STOSD; then F's immediate is changed by a PUSH and by a STOSD, and G's
+        //     by a store that begins on the line BEFORE G (its first line holds no code, its last line does): planted error 44
+        T4("rev-forms-code", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0xE6, 0xBC).D32(0x4F400);                               // mov esi, esp; mov esp, 4F400h
+            a.Db(0x51, 0x53, 0x5A, 0x5A, 0x01, 0xD3);                          // push ecx; push ebx; pop edx; pop edx; add ebx, edx
+            CallAbs(a, 0x4F800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            CallAbs(a, 0x4F8C0); a.Db(0x01, 0xC3);                             // call G; add ebx, eax
+            a.Db(0x01, 0x0D).D32(0x4F040).Db(0xFF, 0x05).D32(0x4F044);         // add [4F040h], ecx; inc dword [4F044h]
+            a.Db(0x66, 0x89, 0x0D).D32(0x4F048).Db(0x88, 0x0D).D32(0x4F04A);   // mov [4F048h], cx; mov [4F04Ah], cl
+            a.Db(0x87, 0x15).D32(0x4F04C);                                     // xchg [4F04Ch], edx
+            a.Db(0xBF).D32(0x4F100).Db(0x89, 0xC8, 0xAB, 0xAB);                // mov edi, 4F100h; mov eax, ecx; stosd; stosd
+            a.Db(0x81, 0xF9).D32(2000); JaOver(a, () =>
+            {
+                a.Db(0xBC).D32(0x4F805).Db(0x51, 0xBC).D32(0x4F400);           // mov esp, 4F805h; push ecx (F's immediate); mov esp, 4F400h
+                CallAbs(a, 0x4F800); a.Db(0x01, 0xC3);
+                a.Db(0xBF).D32(0x4F801).Db(0x8D, 0x04, 0x09, 0xAB);            // mov edi, F + 1; lea eax, [ecx + ecx]; stosd
+                CallAbs(a, 0x4F800); a.Db(0x01, 0xC3);
+                a.Db(0x89, 0xCA, 0xC1, 0xE2, 0x10, 0x81, 0xCA).D32(0xB855);    // mov edx, ecx; shl edx, 16; or edx, B855h
+                a.Db(0x89, 0x15).D32(0x4F8BF);                                 // mov [4F8BFh], edx   (4F8BFh | G's B8h again, G's immediate bytes 0 and 1)
+                CallAbs(a, 0x4F8C0); a.Db(0x01, 0xC3);
+            });
+            a.Db(0x89, 0xF4);                                                  // mov esp, esi
+            a.Db(0x03, 0x1D).D32(0x4F040).Db(0x03, 0x1D).D32(0x4F044).Db(0x03, 0x1D).D32(0x4F048).Db(0x03, 0x1D).D32(0x4F04C).Db(0x03, 0x1D).D32(0x4F100).Db(0x03, 0x1D).D32(0x4F104);
+            a.Loop(top);
+        }, (img, a) => { Fn(img, 0x4F800, 0x0C0C0C0C); Fn(img, 0x4F8C0, 0x0D0D0D0D); },
+        d => !wtc || d.WtNat >= 10000 ? null : $"stores to the code page that stayed native {d.WtNat} (want 10000)");
+
+        // V4. the USER halves: ring 3 runs F on a user page, stores to the page (the user half's tag is set before F is compiled),
+        //     ring 0 changes F's immediate, ring 3 changes it too: planted error 46
+        T4("rev-user-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            a.Db(0xB8).D32(0x30).Db(0x0F, 0x00, 0xD8);
+            a.Db(0x6A, 0x2B, 0x68).D32(RvUStack).Db(0x6A, 0x02, 0x6A, 0x23, 0x68).Abs("U").Db(0xCF);
+            RvHandlers(a);
+            a.L("H31").Db(0x89, 0x0D).D32(0x66024).Db(0x89, 0x0D).D32(0x66801).Db(0xCF);   // mov [66024h], ecx; mov [F + 1], ecx; iretd
+            a.L("U").Db(0xB8).D32(0x2B).Db(0x8E, 0xD8, 0x8E, 0xC0);
+            a.Db(0xB9).D32(2000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x66020);                                     // mov [66020h], ecx
+            a.Db(0x81, 0xF9).D32(1900); JaOver(a, () =>
+            {
+                CallAbs(a, 0x66800); a.Db(0x01, 0xC3);                         // call F; add ebx, eax
+                a.Db(0xCD, 0x31);                                              // int 31h
+                CallAbs(a, 0x66800); a.Db(0x01, 0xC3);
+                a.Db(0x8D, 0x14, 0x49, 0x89, 0x15).D32(0x66801);               // lea edx, [ecx + ecx * 2]; mov [F + 1], edx
+                CallAbs(a, 0x66800); a.Db(0x01, 0xC3);
+                a.Db(0x89, 0x0D).D32(0x66028);                                 // mov [66028h], ecx
+            });
+            a.Db(0x03, 0x1D).D32(0x66020).Db(0x03, 0x1D).D32(0x66024).Db(0x03, 0x1D).D32(0x66028);
+            a.Loop(top);
+            a.Db(0xCD, 0x30);
+            a.L("H30");
+        }, (img, a) =>
+        {
+            RvGate(img, 14, a["Hrec"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 0x30, a["H30"], 0xEE); RvGate(img, 0x31, a["H31"], 0xEE);
+            Fn(img, 0x66800, 0x0E0E0E0E);
+        }, d => !wtc || d.WtNat >= 1500 ? null : $"ring-3 stores to the code page that stayed native {d.WtNat} (want 1500)");
+
+        // V5. the 64 KB-and-up halves: ES is expand-down (valid from 800h up); stores through ES to page 5Ch set that half's tag,
+        //     then F is installed on the page and its immediate is changed through ES: planted error 47
+        T4("rev-hi-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            JmpM(a, () => RvHandlers(a), out int jpos);
+            a.L("M").Db(0xB8).D32(0x58).Db(0x8E, 0xC0).Db(0xB9).D32(3000);     // mov eax, 58h; mov es, ax; mov ecx, 3000
+            uint top = a.Here;
+            a.Db(0x26, 0x89, 0x0D).D32(0x5C020);                               // mov es:[5C020h], ecx
+            a.Db(0x81, 0xF9).D32(2900); JaOver(a, () =>
+            {
+                CallAbs(a, 0x5C800); a.Db(0x01, 0xC3);                         // call F; add ebx, eax
+                a.Db(0x26, 0x89, 0x0D).D32(0x5C801);                           // mov es:[F + 1], ecx
+                CallAbs(a, 0x5C800); a.Db(0x01, 0xC3);
+                a.Db(0x26, 0x89, 0x0D).D32(0x5C024);                           // mov es:[5C024h], ecx
+            });
+            a.Db(0x03, 0x1D).D32(0x5C020).Db(0x03, 0x1D).D32(0x5C024);
+            a.Loop(top);
+            a.Db(0xB8).D32(0x10).Db(0x8E, 0xC0);
+            FixM(a, jpos);
+        }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); Fn(img, 0x5C800, 0x0F0F0F0F); },
+        d => !wtc || live || d.WtNat >= 2500 ? null : $"stores through ES to the code page that stayed native {d.WtNat} (want 2500)");
+
+        // V6. a segment with a base and a limit (18h: base 200000h, limit FFFFFh): stores through it to a code page (linear 248h),
+        //     F's immediate changed through it, and a store past the limit that must fault
+        T4("rev-limit-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            JmpM(a, () => RvHandlers(a), out int jpos);
+            a.L("M").Db(0xB8).D32(0x18).Db(0x8E, 0xC0).Db(0xB9).D32(3000);     // mov eax, 18h; mov es, ax; mov ecx, 3000
+            uint top = a.Here;
+            a.Db(0x26, 0x89, 0x0D).D32(0x48020);                               // mov es:[48020h], ecx      (linear 248020h)
+            a.Rec("R1").Db(0x26, 0x89, 0x0D).D32(0xFFFFD);                     // mov es:[FFFFDh], ecx      (#GP: past the limit)
+            a.L("R1").Db(0x81, 0xF9).D32(2900); JaOver(a, () =>
+            {
+                CallAbs(a, 0x248800); a.Db(0x01, 0xC3);                        // call F; add ebx, eax
+                a.Db(0x26, 0x89, 0x0D).D32(0x48801);                           // mov es:[F + 1], ecx
+                CallAbs(a, 0x248800); a.Db(0x01, 0xC3);
+                a.Db(0x26, 0x89, 0x0D).D32(0x48024);                           // mov es:[48024h], ecx
+            });
+            a.Db(0x03, 0x1D).D32(0x248020).Db(0x03, 0x1D).D32(0x248024).Db(0x03, 0x1D).D32(0x2FFFFC).Db(0x03, 0x1D).D32(RvCnt2);
+            a.Loop(top);
+            a.Db(0xB8).D32(0x10).Db(0x8E, 0xC0);
+            FixM(a, jpos);
+        }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); Fn(img, 0x248800, 0x1A1A1A1A); },
+        d => !wtc || d.WtNat >= 2500 ? null : $"stores through the limited ES to the code page that stayed native {d.WtNat} (want 2500)");
+
         Console.WriteLine($"x64 mem self-test: {ran - fails} of {ran} passed, {fails} FAILED{(X64Backend.MemMut != 0 ? $" (with the planted error X86_X64MEMMUT={X64Backend.MemMut}: a failure is the expected result for the tests that cover it)" : "")}{(CpgMut != 0 ? $" (with the planted error X86_M7CPGMUT={CpgMut}: a failure is the expected result for the tests that cover it)" : "")}");
         Console.WriteLine(X64Backend.MemSummary());
         return fails;

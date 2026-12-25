@@ -258,10 +258,11 @@ public sealed unsafe partial class I386
             if (_tlbLpgno[e] != 0xffffffff && ((_tlbXaddr[e] ^ (_tlbLpgno[e] << 12)) >> 12) == pg)
             {
                 if (CpgMut == 33) continue;   // (planted error 33, TEST ONLY)
-                if (!M7Cpg2) _tlbTag[e + TlbSize] = _tlbTag[e + 3 * TlbSize] = _tlbTag[e + 5 * TlbSize] = _tlbTag[e + 7 * TlbSize] = 0xffffffff;
+                if (!M7Cpg2) { for (int h = 1; h < 8; h += 2) if (!(CpgMut == 46 && (h & 2) != 0 || CpgMut == 47 && h >= 4)) _tlbTag[e + h * TlbSize] = 0xffffffff; }   // (REV-CPG200 planted errors 46 / 47, TEST ONLY: the user halves / the 64 KB-and-up halves are left)
                 else
                     for (int h = 1; h < 8; h += 2)
                     {   // X86_M7CPG=2: a write tag that is set stays as "page | CpgCode" (the same permission, now with the code mark)
+                        if (CpgMut == 46 && (h & 2) != 0 || CpgMut == 47 && h >= 4) continue;   // (REV-CPG200 planted errors 46 / 47, TEST ONLY)
                         ref uint t = ref _tlbTag[e + h * TlbSize];
                         if (CpgMut == 43 && (h < 4 || _tlbLpgno[e] >= LoPages)) t = _tlbLpgno[e] | CpgCode;   // (planted error 43, TEST ONLY)
                         else if (t != 0xffffffff) { if ((t & CpgCode) == 0) CpgMarks++; t |= CpgCode; }
