@@ -162,8 +162,9 @@ internal static partial class X86ArmFuzzCli
         var m = System.Text.RegularExpressions.Regex.Match(NesEmulator.X86.I386.BackendSummary(), @"; arena-full (\d+)");
         if (!m.Success || m.Groups[1].Value == "0") return rc;
         Console.Error.WriteLine($"x86armfuzz: *** INVALID as an x64 result: the native arena filled up, {m.Groups[1].Value} regions FELL BACK to il (arena-full). Rerun with a larger X86_X64ARENA ***");
-        return 66;
+        return RcArenaFull;
     }
+    private const int RcArenaFull = 66;
 
     /// <summary>The batch schedule of a directed run: short batches and many interrupts (the same for every arm).</summary>
     private static void S2fSchedule(Random rng, List<int> bl, List<bool> il)

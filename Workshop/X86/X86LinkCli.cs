@@ -223,6 +223,8 @@ internal static class X86LinkCli
         // lanes PE200 / PEFIX2 and their reviews: they need X86_JITEDGE=1 and X86_X64ABAFIX=1 on the x64 arm (without: pf-aba, rvpf-*, pf-find differ)
         "pe-loop", "pe-end", "pe-jcc", "pe-lim",
         "rvpe-remap", "rvpe-invlpg", "rvpe-ptwrite", "rvpe-pgoff", "rvpe-smc", "rvpe-stale", "rvpe-mix", "rvpe-spin", "rvpe-abit", "rvpe-desc", "rvpe-tf", "rvpe-c16", "rvpe-limfall", "pf-aba", "rvpf-soup", "rvpf-soup9f", "rvpf-9f", "rvpf-alias", "pf-find" };   // REV-PE200 (the review's programs)   // PE200 (X86_JITEDGE: code in the last 16 bytes of a page), after the others   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+    /// <summary>NETGAP: the page-end programs (the net's link legs af / bf run them under X86_ACCFIXMASK=AF / BF).</summary>
+    internal const string PageEndPrograms = "pe-loop,pe-end,pe-jcc,pe-lim,rvpe-remap,rvpe-invlpg,rvpe-ptwrite,rvpe-pgoff,rvpe-smc,rvpe-stale,rvpe-mix,rvpe-spin,rvpe-abit,rvpe-desc,rvpe-tf,rvpe-c16,rvpe-limfall";
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -2030,6 +2032,7 @@ internal static class X86LinkCli
     private static string _revArm = "";
     private static readonly (uint Lo, uint Hi)[] RevParts = { (0, 0x1000), (0x1000, 0x3000), (0x3000, 0x10000), (0x10000, 0x12000), (0x12000, 0x7E000), (0x7E000, 0x100000), (0x100000, 0x140000), (0x140000, 0x200000), (0x200000, 0x202000), (0x202000, 0x400000) };
 
+    private static readonly bool BgWait = Environment.GetEnvironmentVariable("X86_ARMFUZZ_BGWAIT") == "1" && Environment.GetEnvironmentVariable("X86_ARMFUZZ_BG") == "1";
     private static string RunProg(I386 cpu, Bus bus, Prog p, int seed, out long instr)
     {
         StreamWriter? tr = RevTrace != null && RevTraceSeeds.Contains(seed) ? new StreamWriter(Path.Combine(RevTrace, $"{_revArm}_{p.Name}_{seed}.txt")) : null;
@@ -2047,6 +2050,7 @@ internal static class X86LinkCli
             catch (I386AbortException e) { end = "abort " + e.Message; break; }
             h = Mix(h, Mix(Mix(cpu.ArmDigest(), cpu.ArmMemHash(Data, Data + 0x2000)), cpu.ArmMemHash(0x7E000, 0x80000) ^ cpu.ArmMemHash(Cnt, Cnt + 0x100)));
             points++;
+            if (BgWait && (seed & 3) == 0 && (b is 3 or 9 or 27) && _revArm != "interp") cpu.JitFlush();   // NETGAP: the net's "bg" set-up: one seed in 4 waits for the background compiler after three of its batches, so native code runs in every run, on a loaded PC too (not after every batch: on a PC at 100% that alone was taken for a hang)
             tr?.WriteLine($"{b} n {n} cyc {cpu.Cycle} nip {cpu.NextIp:X8} dig {cpu.ArmDigest():X16} " + string.Join(" ", RevParts.Select(q => $"{q.Lo:X}:{cpu.ArmMemHash(q.Lo, q.Hi):X8}")) + " pd " + BitConverter.ToUInt32(cpu.Mem, (int)Pd).ToString("X") + " pte " + string.Join(",", Enumerable.Range(0, 1024).Where(i => (BitConverter.ToUInt32(cpu.Mem, (int)Pt + i * 4) & 0xfff) != 7).Select(i => $"{i:X}={BitConverter.ToUInt32(cpu.Mem, (int)Pt + i * 4):X}")) + " d400 " + BitConverter.ToUInt32(cpu.Mem, (int)Data + 4).ToString("X") + "," + BitConverter.ToUInt32(cpu.Mem, (int)Data + 8).ToString("X") + "," + BitConverter.ToUInt32(cpu.Mem, (int)Data + 12).ToString("X"));
             if (cpu.Halt) { end = cpu.NextIp == p.Hlt + 1 ? "done" : $"hlt@{cpu.NextIp:X}"; break; }
         }
