@@ -118,6 +118,11 @@ internal static class X86LinkCli
             int grc = X86Arms.Apply("x86link", "x64", 2, false); if (grc != 0) return grc;
             return I386.GateSelfTest(args.Length > 2 && long.TryParse(args[2], out long gsteps) ? gsteps : 3000000);
         }
+        if (mode == "segldtest")   // lane K1: the directed test of X86_X64SEGLOAD, [steps] [seed]
+        {
+            int krc = X86Arms.Apply("x86link", "x64", 2, false); if (krc != 0) return krc;
+            return I386.SegLdSelfTest(args.Length > 2 && long.TryParse(args[2], out long ks) ? ks : 3000000, args.Length > 3 && int.TryParse(args[3], out int kd) ? kd : 0);
+        }
         if (mode is "runfasttest" or "segparttest")   // Join W5 (REV-RUN200 issue 2): the directed tests of X86_X64RUNFAST / X86_X64SEGPART, [steps] [seed]. They were a side effect of a game run and could end with exit code 0 and no verdict
         {
             int src = X86Arms.Apply("x86link", "x64", 2, false); if (src != 0) return src;
@@ -142,6 +147,23 @@ internal static class X86LinkCli
         ("step", "one SHLD (a decoder-only form: an interpreter step from the block)"),
         ("helper", "one MOVQ mm0, mm1 (a C# helper call from the block)"),
         ("plain", "8 register instructions, nothing else: the cost of straight native code"),
+        // lane K1: segment loads. The function is Win98's BFF76A3C: mov gs,[m]; mov eax,gs:[0]; sub edx,edx; mov gs,edx; ret (2 loads). A name + "0" is the same loop without the loads.
+        ("tib0", "K1: call f; f = mov eax,[m]; sub edx,edx; ret: the baseline of tib"),
+        ("tib", "K1: call BFF76A3C with one selector: 2 loads"),
+        ("mix0", "K1: the baseline of mixsc / mixao (index step added)"),
+        ("mixsc", "K1: selectors from a 1024-entry list, 35% accessed bit clear, conflicts for a miss rate of 0.78% of all loads"),
+        ("mixao", "K1: the same with 75% accessed bit clear and 3.32% misses"),
+        ("mixx0", "K1: mix0 with two interpreter steps (STR), the baseline of mixscx / mixaox"),
+        ("mixscx", "K1: mixsc with an interpreter step after EACH load: every load is folded into the CPU's registers on its own"),
+        ("mixaox", "K1: mixao likewise"),
+        ("mixar", "K1: as mixao with 10.35% misses: what the routine really meets in AoE (the table hits, the descriptor page's supervisor tag is gone)"),
+        ("mixarx", "K1: mixar with an interpreter step after each load"),
+        ("mixc0", "K1: mix0, then 48 KB of guest memory read (the L1 cache is emptied)"),
+        ("mixscc", "K1: mixsc likewise"),
+        ("mixd0", "K1: mix0, then 384 KB of guest memory read (the L2 cache too)"),
+        ("mixscd", "K1: mixsc likewise"),
+        ("es0", "K1: mov eax,es:[m]: the baseline of es"),
+        ("es", "K1: mov es,edx (the value it has); mov eax,es:[m]: a register the region is specialised for, 1 load"),
     };
 
     private static byte[] BenchImage(string name)
@@ -149,6 +171,7 @@ internal static class X86LinkCli
         var m = new byte[MemSize];
         var x = Image(m);
         x.B(0xB9).D(0x7FFFFFFF);                                                          // mov ecx, 7FFFFFFFh
+        if (SegBenchHas(name)) SegBenchInit(name, m, x);
         x.B(0xEB, 0x00);
         uint top = x.At;
         var fa = new Asm(m, FarA + 0x10); var fb = new Asm(m, FarB + 0x10);
@@ -165,12 +188,56 @@ internal static class X86LinkCli
             case "step": x.B(0x0F, 0xA4, 0xD8, 0x01); break;                               // shld eax, ebx, 1
             case "helper": x.B(0x0F, 0x6F, 0xC1); break;                                   // movq mm0, mm1
             case "plain": x.B(0x40, 0x01, 0xC3, 0x31, 0xDA, 0x8D, 0x34, 0x18, 0x29, 0xF7, 0x09, 0xFD, 0x21, 0xC5, 0x47); break;   // inc eax; add ebx,eax; xor edx,ebx; lea esi,[eax+ebx]; sub edi,esi; or ebp,edi; and ebp,eax; inc edi
+            case "tib0" or "tib" or "mix0" or "mixsc" or "mixao" or "mixx0" or "mixscx" or "mixaox" or "mixar" or "mixarx" or "mixc0" or "mixscc" or "mixd0" or "mixscd" or "es0" or "es": SegBench(name, m, x, fa); break;
             default: throw new ArgumentException("bench: no program " + name);
         }
         x.B(0x49);                                                                         // dec ecx
         x.Jnz(top);
         x.B(0xF4, 0xEB, 0xFD);
         return m;
+    }
+
+    // ---- lane K1: the segment-load programs
+    private const uint Ldt = 0x8000, SelList = 0x220000, Sweep = 0x280000;
+    private static bool SegBenchHas(string n) => n.StartsWith("tib") || n.StartsWith("mix") || n is "es" or "es0";
+    /// <summary>A GDT of 512 entries and an LDT of 256 (selector 38h, loaded), 20 usual selectors (two thirds in the LDT), one pair that
+    /// shares a line of the replay table, and the list the loop walks.</summary>
+    private static void SegBenchInit(string name, byte[] m, Asm x)
+    {
+        bool ao = name.StartsWith("mixa"); var rng = new Random(77);
+        P32(m, Sys, 0xfff | Gdt << 16);
+        uint seg = 0;
+        uint Put(bool ldt, int n)
+        {
+            uint at = (ldt ? Ldt : Gdt) + (uint)n * 8, bas = Data + 0x1000 + seg++ * 0x100; int acc = rng.NextDouble() < (ao ? 0.75 : 0.35) ? 0xF2 : 0xF3;
+            P32(m, at, 0xfff | bas << 16); P32(m, at + 4, bas >> 16 & 0xff | (uint)acc << 8 | 0x40u << 16 | bas & 0xff000000);
+            return (uint)n << 3 | (ldt ? 4u : 0) | 3;
+        }
+        P32(m, Gdt + 0x38, 0x7ff | Ldt << 16); P32(m, Gdt + 0x3C, Ldt >> 16 | 0x82u << 8);
+        var usual = new uint[20]; for (int i = 0; i < 20; i++) usual[i] = Put(i % 3 != 0, 10 + i);
+        uint ca = Put(true, 5), cb = Put(true, 68);                                        // (5 and 68: line 5 of 64)
+        for (int i = 0; i < 1024; i++) P32(m, SelList + (uint)i * 4, usual[name == "tib" ? 0 : rng.Next(20)]);
+        int conf = name.StartsWith("mixar") ? 212 : ao ? 68 : name.StartsWith("mixsc") ? 16 : 0;
+        for (int i = 0; i < conf; i++) P32(m, SelList + (uint)(i * 1024 / conf) * 4, i % 2 == 0 ? ca : cb);
+        x.B(0xB8).D(0x38).B(0x0F, 0x00, 0xD0);                                              // mov eax, 38h; lldt ax
+        x.B(0x31, 0xF6, 0x31, 0xD2, 0x8E, 0xEA);                                             // esi = 0; edx = 0; gs = 0
+    }
+    private static void SegBench(string name, byte[] m, Asm x, Asm f)
+    {
+        bool load = !name.EndsWith('0'), step = name is "mixx0" or "mixscx" or "mixaox" or "mixarx"; int sweep = name is "mixc0" or "mixscc" ? 48 << 10 : name is "mixd0" or "mixscd" ? 384 << 10 : 0;
+        if (name.StartsWith("es"))
+        {
+            if (load) x.B(0xBA).D(0x10).B(0x8E, 0xC2); else x.B(0xBA).D(0x10);               // mov edx, 10h; [mov es, edx]
+            x.B(0x26, 0xA1).D(Data); return;
+        }
+        x.Call(f.At);
+        if (name.StartsWith("mix")) x.B(0x46, 0x81, 0xE6).D(0x3FF);                          // inc esi; and esi, 3FFh
+        if (load) f.B(0x8E, 0x2C, 0xB5).D(SelList).B(0x65, 0xA1).D(0); else f.B(0xA1).D(Data);   // mov gs,[list + esi*4]; mov eax,gs:[0]   |   mov eax,[m]
+        if (step) f.B(0x0F, 0x00, 0xCB);                                                      // str ebx
+        f.B(0x29, 0xD2); if (load) f.B(0x8E, 0xEA);                                           // sub edx, edx; mov gs, edx
+        if (step) f.B(0x0F, 0x00, 0xCB);
+        f.B(0xC3);
+        if (sweep != 0) { x.B(0x31, 0xFF, 0xEB, 0x00); uint l = x.At; x.B(0x03, 0x9F).D(Sweep).B(0x83, 0xC7, 0x40, 0x81, 0xFF).D((uint)sweep).B(0x0F, 0x82).D(l - (x.At + 4)); }   // edi = 0; l: add ebx,[edi + sweep]; add edi, 64; cmp edi, n; jb l
     }
 
     private static int Bench(string[] args)
@@ -190,19 +257,20 @@ internal static class X86LinkCli
             Buffer.BlockCopy(img, 0, cpu.Mem, 0, MemSize);
             cpu.ResetPm(Code); cpu.Cycle = 0;
             for (int i = 0; i < 60; i++) cpu.Step(100000);                                 // warm up: compile, publish, link
-            double best = double.MaxValue; double epi = 0, ipi = 0, lpi = 0, spi = 0, hpi = 0;
+            double best = double.MaxValue; double epi = 0, ipi = 0, lpi = 0, spi = 0, hpi = 0; string sg = "";
             for (int r = 0; r < reps; r++)
             {
                 uint c0 = cpu.R[1]; long cy0 = cpu.Cycle; var s0 = arms[0] == "x64" ? I386.LinkStats() : new long[8];
+                var g0 = arms[0] == "x64" ? I386.SegLdStats() : new long[5];
                 long t0 = Stopwatch.GetTimestamp();
                 for (int i = 0; i < calls; i++) cpu.Step(100000);
                 double ns = (Stopwatch.GetTimestamp() - t0) * 1e9 / Stopwatch.Frequency;
                 var s1 = arms[0] == "x64" ? I386.LinkStats() : new long[8];
                 double iters = c0 - cpu.R[1];
                 if (iters <= 0 || cpu.Halt) { Console.WriteLine($"bench {name}: the loop did not run (halt {cpu.Halt}, eip {cpu.NextIp:X8})"); best = -1; break; }
-                if (ns / iters < best) { best = ns / iters; epi = (s1[0] - s0[0]) / iters; lpi = (s1[1] - s0[1]) / iters; spi = (s1[2] - s0[2]) / iters; hpi = (s1[3] - s0[3]) / iters; ipi = (cpu.Cycle - cy0) / iters; }
+                if (ns / iters < best) { best = ns / iters; epi = (s1[0] - s0[0]) / iters; lpi = (s1[1] - s0[1]) / iters; spi = (s1[2] - s0[2]) / iters; hpi = (s1[3] - s0[3]) / iters; ipi = (cpu.Cycle - cy0) / iters; if (arms[0] == "x64" && SegBenchHas(name)) { var g1 = I386.SegLdStats(); sg = $" segload per iter: misses {(g1[1] - g0[1]) / iters:F4} folds {(g1[3] - g0[3]) / iters:F3} gs {cpu.SegSel[5]:X}"; } }
             }
-            Console.WriteLine($"bench {name,-7} {best,8:F2} ns/iter  {ipi,5:F2} instr/iter  entries/iter {epi:F3} leaves {lpi:F3} steps {spi:F3} helpers {hpi:F3}   ({what})");
+            Console.WriteLine($"bench {name,-7} {best,8:F2} ns/iter  {ipi,5:F2} instr/iter  entries/iter {epi:F3} leaves {lpi:F3} steps {spi:F3} helpers {hpi:F3}{sg}   ({what})");
         }
         return 0;
     }
@@ -222,7 +290,9 @@ internal static class X86LinkCli
         "h-aba", "h-aba16",   // REV-HUNT200: a test of live reads only with the background compiler (X86_ARMFUZZ_BG=1)   // (last: REV-W4, the review of join 4)   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
         // lanes PE200 / PEFIX2 and their reviews: they need X86_JITEDGE=1 and X86_X64ABAFIX=1 on the x64 arm (without: pf-aba, rvpf-*, pf-find differ)
         "pe-loop", "pe-end", "pe-jcc", "pe-lim",
-        "rvpe-remap", "rvpe-invlpg", "rvpe-ptwrite", "rvpe-pgoff", "rvpe-smc", "rvpe-stale", "rvpe-mix", "rvpe-spin", "rvpe-abit", "rvpe-desc", "rvpe-tf", "rvpe-c16", "rvpe-limfall", "pf-aba", "rvpf-soup", "rvpf-soup9f", "rvpf-9f", "rvpf-alias", "pf-find" };   // REV-PE200 (the review's programs)   // PE200 (X86_JITEDGE: code in the last 16 bytes of a page), after the others   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "rvpe-remap", "rvpe-invlpg", "rvpe-ptwrite", "rvpe-pgoff", "rvpe-smc", "rvpe-stale", "rvpe-mix", "rvpe-spin", "rvpe-abit", "rvpe-desc", "rvpe-tf", "rvpe-c16", "rvpe-limfall", "pf-aba", "rvpf-soup", "rvpf-soup9f", "rvpf-9f", "rvpf-alias", "pf-find",
+        "k1-seg" };   // lane K1 / SEGLOAD (X86_X64SEGLOAD=1), always the last list
+        //   // REV-PE200 (the review's programs)   // PE200 (X86_JITEDGE: code in the last 16 bytes of a page), after the others   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -846,6 +916,24 @@ internal static class X86LinkCli
                 x.B(0x40, 0x43, 0x43);
                 x.DecMem(Inner); x.Jnz(it);
                 x.B(0x80, 0x35).D(PS + 4).B(0x28);                                         // xor byte [PS + 4], 28h: selector 10h <-> 38h
+                break;
+            }
+            case "k1-seg":
+            {   // lane K1: ES / FS / GS by MOV Sreg in turn 10h / 18h / null; a read through it, an x87 load through it and FNSTENV (the operand's selector),
+                // MOV r, Sreg, and in some seeds the descriptor of 18h is rewritten between loads (its base, or its accessed bit)
+                const uint SelW = Data + 0x94, LowA = 0x480, Env = Data + 0xB0;
+                int form = rng.Next(4), sr = new[] { 0, 4, 5 }[rng.Next(3)], ovr = sr == 0 ? 0x26 : sr == 4 ? 0x64 : 0x65;
+                P32(m, SelW, 0x10); P32(m, LowA, 0x3F800000 + (uint)rng.Next(0x100)); P32(m, Data + LowA, 0x40000000 + (uint)rng.Next(0x100)); P32(m, Data + 0x100 + LowA, 0x40400000 + (uint)rng.Next(0x100));
+                x.MovMemImm(Inner, (uint)inner * 4); x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x8B, 0x0D).D(SelW).B(0x8E, 0xC1 | sr << 3);                           // mov ecx, [SelW]; mov Sreg, ecx
+                if (form != 1) x.B(ovr, 0xD9, 0x05).D(LowA).B(0xDD, 0xD8, 0xD9, 0x35).D(Env).B(0x8B, 0x15).D(Env + 0x18).B(0x01, 0x15).D(Acc + 4);   // fld dword Sreg:[LowA]; fstp st0; fnstenv [Env]; add [Acc + 4], its operand selector
+                x.B(ovr, 0x8B, 0x0D).D(LowA).B(0x01, 0x0D).D(Acc + 8);                     // mov ecx, Sreg:[LowA]; add [Acc + 8], ecx
+                x.B(0x8C, 0xC2 | sr << 3).B(0x01, 0x15).D(Acc);                             // mov edx, Sreg; add [Acc], edx
+                if (form >= 2) x.B(0x80, 0x35).D(Gdt + 0x18 + (form == 2 ? 3u : 5u)).B(0x01);   // xor byte [descriptor 18h + 3 / + 5], 1: base bit 8 / accessed
+                if (rng.Next(2) == 0) x.B(0x31, 0xC9, 0x8E, 0xC1 | sr << 3);                // xor ecx, ecx; mov Sreg, ecx: null
+                x.B(0x80, 0x35).D(SelW).B(0x08);                                           // 10h <-> 18h
+                x.DecMem(Inner); x.Jnz(it);
                 break;
             }
             case "tab-seg": case "tab-cs": case "tab-fp": case "tab-ring":

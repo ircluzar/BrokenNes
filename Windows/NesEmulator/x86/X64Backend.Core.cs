@@ -1232,6 +1232,7 @@ public sealed unsafe partial class I386
                 if (T0Probe) T0Mark(T0Cur);
                 int rc = _gated ? rt.EnterGated(h, at, &rec) : RunGc ? rt.Enter(h, at, &rec) : rt.EnterFast(h, at, &rec);   // (_gated: X86_X64WX=flip)
                 if (T0Probe) T0Mark(T0Native);
+                if (SegLdOn) SegLdFold(cpu, h);   // K1 (X86_X64SEGLOAD): segment registers loaded natively, before anything here reads one
                 if (FlowChain != 0) bi = LinkCfg.Exit ? LinkExit(cpu, h, bi, ref ipd) : FlowChainExit(cpu, h, bi, ref ipd);   // W3-S4-link (X86_X64LINK=exit);   // lane Flow: the block this exit came from (a chain may have changed it)
                 if (RunsOn && (bi.S1Rem != null || S1Mut == 9)) *(long*)(h + XCycle) -= *(int*)(h + XSteps);   // W3-S1: K -> Cycle (a twin keeps the plain clock)
                 switch (rc)

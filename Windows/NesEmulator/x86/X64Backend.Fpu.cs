@@ -452,6 +452,8 @@ public sealed unsafe partial class I386
             {
                 a.MovRM(4, X64R.RAX, St(XSpill + 8 * FpuEaSlot)); if (FpuMutant == 103) a.Lea(4, X64R.RAX, new X64M(X64R.RAX, 1));
                 a.MovMR(4, lay.F(lay.Fdp), X64R.RAX);
+                if (SegLdOn && SegLdMut != 12) { a.MovRM(8, X64R.RAX, St(XSeg)); a.MovRM(4, X64R.RAX, new X64M(X64R.RAX, SxSel + 4 * e.Seg)); }   // K1: a natively loaded segment's selector is in the record, not yet in SegSel
+                else
                 a.MovRM(4, X64R.RAX, new X64M(X64R.RCX, 4 * e.Seg)); a.MovMR(4, lay.F(lay.Fds), X64R.RAX);
             }
             for (int i = 0; i < FpuSaved.Length; i++) if (FpuMutant != 102 || i != 3) a.MovRM(8, FpuSaved[i], St(XSpill + 8 * i));

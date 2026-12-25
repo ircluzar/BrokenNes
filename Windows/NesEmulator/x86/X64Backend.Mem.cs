@@ -164,10 +164,11 @@ public sealed unsafe partial class I386
             byte* r = *(byte**)(h + XSeg);
             if (r == null)
             {
-                var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed(SpSize) }   /* W3-S3: SxSize = SrSize + lane S3's fields; P200: + the per-segment inputs (SpIn) */);
-                r = (byte*)rec.P; *(nint*)(h + XSeg) = rec.P;
+                var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed((nuint)(SegLdOn ? SlSize + 64 : SpSize)) }   /* W3-S3: SxSize = SrSize + lane S3's fields; P200: + the per-segment inputs (SpIn) */);
+                r = (byte*)(SegLdOn ? rec.P + 63 & ~63 : rec.P); *(nint*)(h + XSeg) = (nint)r;   // K1: 64-byte aligned with X86_X64SEGLOAD
             }
             SegSyncs++;
+            if (SegLdOn) SegLdSync(cpu, r);   // K1 (X86_X64SEGLOAD)
             *(uint*)(r + SrSpm) = cpu._spm;
             uint mode = ((cpu._h.Flags >> 16) & 2) | (cpu.Cr0 & 1);
             if (*(uint*)(r + SrValid) != 0 && *(uint*)(r + SrGen) == cpu.SegGen && *(uint*)(r + SrMode) == mode) return;
@@ -544,12 +545,12 @@ public sealed unsafe partial class I386
 
         partial void RegisterMem()
         {
-            RegisterHelper(HidStk, &HStk); RegisterHelper(HidMovSr, &HMovSr); RegisterHelper(HidSrMov, &HSrMov);
+            RegisterHelper(HidStk, &HStk); RegisterHelper(HidMovSr, &HMovSr); RegisterHelper(HidSrMov, &HSrMov); RegisterHelper(HidSegLd, &HSegLd);
             Register(DK_PUSH, EmitPush);
             Register(DK_POP, EmitPop);
             Register(DK_LEAVE, EmitLeave);
             Register(DK_STKOP, EmitStkOp);
-            Register(DK_MOVSR, DosCfg.Sr ? DosEmitMovSr : EmitMovSr);   // W3B-B1-dos (X86_X64DOS=sr)
+            Register(DK_MOVSR, DosCfg.Sr && !(SegLdOn && SegLdMut != 11) ? DosEmitMovSr : EmitMovSr);   /* K1: part sr reads the SegSel array, which a native segment load leaves behind until the fold */   // W3B-B1-dos (X86_X64DOS=sr)
             Register(DK_SRMOV, EmitSrMov);
         }
 
@@ -680,6 +681,7 @@ public sealed unsafe partial class I386
             if (c.Cpu == null || c.Cpu._old) return c.Interp();
             if (c.E.Reg is SEG_CS or SEG_SS || c.E.Reg > 5) return c.Interp();
             if (c.Denied("srmov")) return c.Interp(X64Why.Denied);
+            if (SegLdOn && c.SegLdSite()) return true;   // K1 (X86_X64SEGLOAD)
             c.Helper(HidSrMov);
             return true;
         }
