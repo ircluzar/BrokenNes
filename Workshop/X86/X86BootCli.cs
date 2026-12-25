@@ -569,7 +569,7 @@ internal static class X86BootCli
             }
         }
         if (NesEmulator.X86.PcProbe.On || NesEmulator.X86.PcProbe.On2D) ProbeMark(m, true);
-        if (_swHash != null) Console.WriteLine($"sessionhash {_swH:X16}");
+        if (_swHash != null) { Console.WriteLine($"sessionhash {_swH:X16} frames {_swN} picfast {(NesEmulator.X86.PicCopy.Fast ? 1 : 0)} plant {NesEmulator.X86.PicCopy.Plant} copies: lines-only {_swPic.Partials} ({_swPic.PartialLines} lines), whole {_swPic.Fulls}; test frames: skipped {_swTestN[0]}, blanked {_swTestN[1]}, new buffer {_swTestN[2]}; pixels not opaque in the card's picture {_swAlpha}"); _swLog?.Dispose(); }
         if (m.Card is Dosbox072SoundBlaster sbm) Console.WriteLine("sbmixer: " + sbm.MixerSummary());
         if (PcMachine.AllocProbe) Console.WriteLine($"allocprobe: devices {m.AllocDevices / 1048576} MB, cpu {m.AllocCpu / 1048576} MB, render {m.AllocRender / 1048576} MB, total thread {GC.GetAllocatedBytesForCurrentThread() / 1048576} MB");
         if (_allocs != null) lock (_allocs.ByType) foreach (var kv in _allocs.ByType.OrderByDescending(x => x.Value).Take(15)) Console.WriteLine($"  alloc {kv.Value / 1048576,6} MB {kv.Key}");
@@ -757,7 +757,17 @@ internal static class X86BootCli
     /// <summary>X86_SESSIONWORK=1: what the desktop's session does on the emulation thread after each frame (PcSession.RunFrame + ReadSamples), inside the timed span;
     /// with X86_2DPROBE=1 timed part by part.</summary>
     private static readonly bool SessionWork = Environment.GetEnvironmentVariable("X86_SESSIONWORK") == "1";
-    private static readonly NesEmulator.X86.PicCopy.Receiver _swPic = new(); private static int[] _swBack = Array.Empty<int>(); private static ulong _swH = 14695981039346656037UL; private static readonly string? _swHash = Environment.GetEnvironmentVariable("X86_SESSIONHASH");   // (=1: hashes every copied picture, printed at the end; not for timing)
+    private static readonly NesEmulator.X86.PicCopy.Receiver _swPic = new(); private static int[] _swBack = Array.Empty<int>(); private static ulong _swH = 14695981039346656037UL; private static readonly string? _swHash = Environment.GetEnvironmentVariable("X86_SESSIONHASH");   // (=1: hashes every copied picture, printed at the end; not for timing. =PATH: also one line per frame there: frame, size, that frame's hash)
+    // TEST ONLY (lane PIC200), X86_SWTEST=skip:K,blank:K,newbuf:K : every K-th frame the session model does not copy at all (a frame the session missed) /
+    // shows black and forgets, as a nano98 seat does before its first picture / gets a new, empty session buffer. The same in both X86_PICFAST arms.
+    private static readonly int[] _swTest = SwTest(); private static readonly long[] _swTestN = new long[3]; private static long _swN, _swAlpha; private static StreamWriter? _swLog;
+    private static int[] SwTest()
+    {
+        var r = new int[3];
+        foreach (var t in (Environment.GetEnvironmentVariable("X86_SWTEST") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+        { var kv = t.Split(':'); int i = Array.IndexOf(new[] { "skip", "blank", "newbuf" }, kv[0]); if (i < 0 || kv.Length != 2) throw new ArgumentException("X86_SWTEST: " + t); r[i] = int.Parse(kv[1]); }
+        return r;
+    }
     private static bool _swOn; private static uint[] _swFrame = Array.Empty<uint>(); private static readonly short[] _swAudio = new short[8192]; private static readonly long[] _swT = new long[5], _swT0 = new long[5]; private static int _swK0;
     private static void SessionFrame(PcMachine m)
     {
@@ -767,12 +777,21 @@ internal static class X86BootCli
         a = Stopwatch.GetTimestamp(); _swT[1] += a - b; m.Card?.Advance();
         var v = m.Vga; int n = v.Width * v.Height; if (_swFrame.Length < n) _swFrame = new uint[n];
         b = Stopwatch.GetTimestamp(); _swT[2] += b - a;
-        if (NesEmulator.X86.PicCopy.Fast) _swPic.Copy(m, _swFrame, v.Width, v.Height);
+        long fk = ++_swN; bool tSkip = _swTest[0] > 0 && fk % _swTest[0] == 0, tBlank = !tSkip && _swTest[1] > 0 && fk % _swTest[1] == 0;
+        if (!tSkip && !tBlank && _swTest[2] > 0 && fk % _swTest[2] == 0) { _swFrame = new uint[_swFrame.Length]; _swTestN[2]++; }
+        if (tSkip) _swTestN[0]++;
+        else if (tBlank) { _swTestN[1]++; _swPic.Forget(); Array.Fill(_swFrame, 0xff000000u, 0, n); }   // PcSession.CopyFrame, the seat's black frames
+        else if (NesEmulator.X86.PicCopy.Fast) _swPic.Copy(m, _swFrame, v.Width, v.Height);
         else for (int i = 0; i < n; i++) _swFrame[i] = 0xff000000u | (uint)v.Frame[i];
         if (_swBack.Length < n) _swBack = new int[n];   // MainForm.Consoles: the session's picture to the window's back buffer
         if (NesEmulator.X86.PicCopy.Fast) System.Runtime.InteropServices.MemoryMarshal.Cast<uint, int>(_swFrame.AsSpan(0, n)).CopyTo(_swBack);
         else { var src = _swFrame; var dst = _swBack; for (int i = 0; i < n; i++) dst[i] = (int)src[i]; }
-        if (_swHash != null) for (int i = 0; i < n; i++) { _swH ^= (uint)_swBack[i]; _swH *= 1099511628211UL; }
+        if (_swHash != null)
+        {
+            ulong fh = 14695981039346656037UL; var fr = v.Frame;
+            for (int i = 0; i < n; i++) { _swH ^= (uint)_swBack[i]; _swH *= 1099511628211UL; fh ^= (uint)_swBack[i]; fh *= 1099511628211UL; if ((uint)fr[i] < 0xff000000u) _swAlpha++; }
+            if (_swHash != "1") { _swLog ??= new StreamWriter(_swHash); _swLog.WriteLine($"{fk} {v.Width} {v.Height} {fh:X16}"); }
+        }
         a = Stopwatch.GetTimestamp(); _swT[3] += a - b;
         int c; while ((c = m.Speaker.Read(_swAudio)) > 0) { m.Opl.MixInto(_swAudio, c); m.Card?.MixInto(_swAudio, c); m.Ata?.Secondary.MixCdAudio(_swAudio, c); }
         _swT[4] += Stopwatch.GetTimestamp() - a;
