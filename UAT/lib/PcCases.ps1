@@ -76,6 +76,8 @@ function Invoke-PcRunCase {
         $set = @{ 'X86_NONIC' = '1'; 'X86_BACKENDSTAT' = '1' }
         $envs = Get-Prop $Case 'env' $null
         if ($envs) { foreach ($p in $envs.PSObject.Properties) { $set[$p.Name] = [string]$p.Value } }
+        # lane CLK: BROKENNES_PC_ENV="X86_A=1;X86_B=2" (unset by default: nothing changes) adds switches to EVERY pc case, to run the same goldens with a default-off switch on
+        if ($env:BROKENNES_PC_ENV) { foreach ($kv in $env:BROKENNES_PC_ENV.Split(';')) { if ($kv) { $k2, $v2 = $kv.Split('=', 2); $set[$k2] = [string]$v2 } } }
         foreach ($k in $set.Keys) { if (-not $saved.ContainsKey($k)) { $saved[$k] = $null }; [Environment]::SetEnvironmentVariable($k, $set[$k]) }
         $r = Invoke-Workshop -Arguments $a -TimeoutMs ($TimeoutSeconds * 1000)
 
