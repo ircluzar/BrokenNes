@@ -123,7 +123,7 @@ internal static partial class X86ArmFuzzCli
                 {
                     int sib = (g.One(6) ? 0 : 1 + g.Rnd(3)) << 6 | 4 << 3 | 3, r = g.AnyReg() << 3;
                     int mod = g.Rnd(3); int mr = mod << 6 | r | 4;
-                    if (g.One(6)) g.Db(0x64);
+                    if (g.One(6)) g.Db(0x65);                                                // gs: (base 0; FS has the data base, so the address would leave its limit)
                     int j = g.Rnd(9);
                     switch (j)
                     {
