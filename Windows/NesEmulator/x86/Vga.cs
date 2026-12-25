@@ -181,6 +181,7 @@ public sealed class Vga
         if (S3 != null && S3.MemWrite(addr, val8)) return;
         if (Nv != null) { if (Nv.MemWrite(addr, val8)) return; if (Nv.RasterBusy) Nv.RasterJoin("vgamem"); }
         if ((Msr & 2) == 0) return;
+        if (S3Trio64.Same && S3 != null && S3Trio64.SamePlant != 3) S3.MarkAll();   // (a planar / text / unchained write: which bytes is not worked out)
         Picture?.NoteWrite(addr, val8);
         if (!MapAddr(ref addr)) return;
         uint val = val8;
@@ -400,7 +401,7 @@ public sealed class Vga
 
     /// <summary>Waits for the GeForce's raster workers (NvGeForce.RasterMt.cs) before code outside the card reads or writes <see cref="Ram"/>.</summary>
     private static readonly bool NvFrameJoin = Environment.GetEnvironmentVariable("X86_NVFRAMEJOIN") == "1";   // (old: a full raster join at every frame end)
-    public void RamSync() { if (Nv != null && Nv.RasterBusy) Nv.RasterJoin("vga"); }
+    public void RamSync() { if (Nv != null && Nv.RasterBusy) Nv.RasterJoin("vga"); if (S3Trio64.Same && S3Trio64.SamePlant != 9) S3?.MarkAll(); }
 
     public void Render()
     {

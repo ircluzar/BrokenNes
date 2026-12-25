@@ -19,7 +19,7 @@ using System.IO;
 
 namespace NesEmulator.X86;
 
-public sealed class S3Trio64
+public sealed partial class S3Trio64
 {
     /// <summary>The Trio64's 4 MB (also the VBOXVGA default).</summary>
     public const int TrioVramBytes = 4 * 1024 * 1024;
@@ -74,6 +74,7 @@ public sealed class S3Trio64
         {
             if (Dispi[6] < Dispi[1]) Dispi[6] = Dispi[1];
             if ((v & 0x80) == 0) Array.Clear(_v.Ram, 0, Math.Min(VramBytes, Dispi[6] * Dispi[2] * DispiBpp));
+            _markAll = true;
             _shadowFrame = null;
         }
         if (i == 5) Bank = v;
@@ -107,6 +108,7 @@ public sealed class S3Trio64
         cr[0x37] = 0xff;
         cr[0x59] = (byte)(LfbBase >> 24); cr[0x5a] = (byte)(LfbBase >> 16);
         ResetEngine();
+        _markAll = true;
         Virge?.Reset();
     }
 
@@ -192,12 +194,12 @@ public sealed class S3Trio64
             else EngineOut8((int)(addr & 0xffff), v);
             return true;
         }
-        if (DispiOn && off < 0x10000) { BankWrites++; if ((uint)(Bank << 16) + off < VramBytes) _v.Ram[(Bank << 16) + (int)off] = v; return true; }   // DISPI: A0000 is a 64 KB bank of the linear memory (any VGA map)
+        if (DispiOn && off < 0x10000) { BankWrites++; if ((uint)(Bank << 16) + off < VramBytes) { _v.Ram[(Bank << 16) + (int)off] = v; if (Same) MarkBank((Bank << 16) + (int)off); } return true; }   // DISPI: A0000 is a 64 KB bank of the linear memory (any VGA map)
         if (!EnhancedMap && !Window64K) return false;
         if (LinearOn && !Window64K) return true;
         if (off >= 0x10000) return true;
         uint a = (uint)(Bank << 16) + off;
-        if (a < VramBytes) _v.Ram[a] = v;
+        if (a < VramBytes) { _v.Ram[a] = v; if (Same) MarkBank((int)a); }
         return true;
     }
 
@@ -244,8 +246,9 @@ public sealed class S3Trio64
     public bool InLfbRam(uint a) => LinearOn && !Window64K && a - LfbBase < Math.Min(VramBytes, LfbSize);
     public bool InLfb(uint a) => (LinearOn && !Window64K && a - LfbBase < Math.Min(VramBytes, LfbSize)) || InMmio(a);
     public byte LfbRead8(uint a) => PcProbe.On2D && PcProbe.LfbReads++ < 0 ? (byte)0 : InMmio(a) ? (byte)(Virge!.Read32((a - MmioBase) & ~3u) >> (int)(8 * (a & 3))) : _v.Ram[a - LfbBase];
-    public Span<byte> LfbSpan(uint a, int bytes) => _v.Ram.AsSpan((int)(a - LfbBase), bytes);
-    public void LfbWrite8(uint a, byte v) { if (InMmio(a)) Virge!.Write(a - MmioBase, v, 8); else { LfbWrites++; _v.Ram[a - LfbBase] = v; } }
+    /// <summary>[a, a + bytes) of the frame buffer for a REP MOVS / STOS, which may write all of it (marked as written before it is).</summary>
+    public Span<byte> LfbSpan(uint a, int bytes) { if (Same && SamePlant != 4) MarkRange((int)(a - LfbBase), bytes); return _v.Ram.AsSpan((int)(a - LfbBase), bytes); }
+    public void LfbWrite8(uint a, byte v) { if (InMmio(a)) Virge!.Write(a - MmioBase, v, 8); else { LfbWrites++; _v.Ram[a - LfbBase] = v; if (Same) MarkLfb((int)(a - LfbBase), 1); } }
     public void LfbWrite16(uint a, ushort v) { if (InMmio(a)) Virge!.Write(a - MmioBase, v, 16); else { LfbWrite8(a, (byte)v); LfbWrite8(a + 1, (byte)(v >> 8)); } }
     public uint LfbRead32(uint a) { if (PcProbe.On2D) PcProbe.LfbReads++; if (InMmio(a)) return (a & 3) == 0 ? Virge!.Read32(a - MmioBase) : (uint)(LfbRead8(a) | LfbRead8(a + 1) << 8 | LfbRead8(a + 2) << 16 | LfbRead8(a + 3) << 24); uint o = a - LfbBase; return o <= VramBytes - 4 ? BitConverter.ToUInt32(_v.Ram, (int)o) : LfbRead8(a); }
     public void LfbWrite32(uint a, uint v)
@@ -253,6 +256,7 @@ public sealed class S3Trio64
         if (InMmio(a)) { Virge!.Write(a - MmioBase, v, 32); return; }
         LfbWrites++;
         uint o = a - LfbBase;
+        if (Same) MarkLfb((int)o, 4);
         if (o <= VramBytes - 4) BitConverter.TryWriteBytes(_v.Ram.AsSpan((int)o), v);
         else for (int i = 0; i < 4 && o + i < VramBytes; i++) _v.Ram[o + i] = (byte)(v >> (8 * i));
     }
@@ -307,6 +311,7 @@ public sealed class S3Trio64
     }
     private void RenderNow()
     {
+        if (Same) { RenderSame(); return; }
         int w = Width, h = Height, stride = Stride, bpp = BytesPerPixel;
         _v.Ensure(w, h);
         w = _v.Width; h = _v.Height;
@@ -339,30 +344,36 @@ public sealed class S3Trio64
             Drawn[y] = PicCopy.Plant != 9 || !cursorLine || !valid || !line.SequenceEqual(sh);   // (TEST ONLY, X86_PICPLANT=9: a line redrawn for the hardware cursor alone is not marked)
             if (PcProbe.On2D) PcProbe.RLines++;
             line.CopyTo(sh);
-            switch (bpp)
-            {
-                case 1 when PicCopy.Fast: PicCopy.Pal8(line, fr.AsSpan(o, w), _pal); break;
-                case 1: for (int x = 0; x < w; x++) fr[o + x] = _pal[ram[src + x]]; break;
-                case 2:
-                    bool r555 = r555k;
-                    for (int x = 0; x < w; x++)
-                    {
-                        int p = ram[src + 2 * x] | ram[src + 2 * x + 1] << 8, r, g, b;
-                        if (r555) { r = (p >> 10) & 31; g = (p >> 5) & 31; b = p & 31; r = r << 3 | r >> 2; g = g << 3 | g >> 2; }
-                        else { r = (p >> 11) & 31; g = (p >> 5) & 63; b = p & 31; r = r << 3 | r >> 2; g = g << 2 | g >> 4; }
-                        b = b << 3 | b >> 2;
-                        fr[o + x] = unchecked((int)0xff000000) | r << 16 | g << 8 | b;
-                    }
-                    break;
-                case 3: for (int x = 0; x < w; x++) fr[o + x] = unchecked((int)0xff000000) | ram[src + 3 * x] | ram[src + 3 * x + 1] << 8 | ram[src + 3 * x + 2] << 16; break;   // 24 bpp (DISPI, ViRGE)
-                default: for (int x = 0; x < w; x++) fr[o + x] = unchecked((int)0xff000000) | (BitConverter.ToInt32(ram, src + 4 * x) & 0xffffff); break;
-            }
+            DrawLine(bpp, r555k, ram, src, line, fr, o, w);
         }
         _curTop = cTop; _curBot = cBot;
-        DrawCursor(w, h, bpp);
+        DrawCursor(fr, w, h, bpp);
     }
 
-    private void DrawCursor(int w, int h, int bpp)
+    /// <summary>One picture line from video memory (<paramref name="line"/> = its bytes at <paramref name="src"/>) into fr[o..].</summary>
+    private void DrawLine(int bpp, bool r555k, byte[] ram, int src, ReadOnlySpan<byte> line, int[] fr, int o, int w)
+    {
+        switch (bpp)
+        {
+            case 1 when PicCopy.Fast: PicCopy.Pal8(line, fr.AsSpan(o, w), _pal); break;
+            case 1: for (int x = 0; x < w; x++) fr[o + x] = _pal[ram[src + x]]; break;
+            case 2:
+                bool r555 = r555k;
+                for (int x = 0; x < w; x++)
+                {
+                    int p = ram[src + 2 * x] | ram[src + 2 * x + 1] << 8, r, g, b;
+                    if (r555) { r = (p >> 10) & 31; g = (p >> 5) & 31; b = p & 31; r = r << 3 | r >> 2; g = g << 3 | g >> 2; }
+                    else { r = (p >> 11) & 31; g = (p >> 5) & 63; b = p & 31; r = r << 3 | r >> 2; g = g << 2 | g >> 4; }
+                    b = b << 3 | b >> 2;
+                    fr[o + x] = unchecked((int)0xff000000) | r << 16 | g << 8 | b;
+                }
+                break;
+            case 3: for (int x = 0; x < w; x++) fr[o + x] = unchecked((int)0xff000000) | ram[src + 3 * x] | ram[src + 3 * x + 1] << 8 | ram[src + 3 * x + 2] << 16; break;   // 24 bpp (DISPI, ViRGE)
+            default: for (int x = 0; x < w; x++) fr[o + x] = unchecked((int)0xff000000) | (BitConverter.ToInt32(ram, src + 4 * x) & 0xffffff); break;
+        }
+    }
+
+    private void DrawCursor(int[] fr, int w, int h, int bpp)
     {
         var cr = _v.Cr;
         if ((cr[0x45] & 1) == 0) return;
@@ -372,7 +383,7 @@ public sealed class S3Trio64
         int fg, bg;
         if (bpp == 1) { fg = _pal[cr[0x4a]]; bg = _pal[cr[0x4b]]; }
         else { fg = unchecked((int)0xffffffff); bg = unchecked((int)0xff000000); }
-        var fr = _v.Frame; var ram = _v.Ram;
+        var ram = _v.Ram;
         for (int y = oy; y < 64; y++)
         {
             int py = cy + y - oy;
@@ -507,6 +518,7 @@ public sealed class S3Trio64
         var r = _v.Ram; int i = (int)a;
         uint old = bpp switch { 1 => r[i], 2 => (uint)(r[i] | r[i + 1] << 8), _ => BitConverter.ToUInt32(r, i) };
         c = (c & _wrtMask) | (old & ~_wrtMask);
+        if (Same && SamePlant != 5) MarkRange(i, bpp);
         r[i] = (byte)c;
         if (bpp >= 2) r[i + 1] = (byte)(c >> 8);
         if (bpp == 4) { r[i + 2] = (byte)(c >> 16); r[i + 3] = (byte)(c >> 24); }
@@ -619,6 +631,12 @@ public sealed class S3Trio64
         for (int j = 0; j < h; j++)
         {
             int sy = _curY + j * dy, ty = _destY + j * dy;
+            if (Same)
+            {   // a row that already equals its source is neither written nor marked (Age of Empires: 761 of 823 rows a frame)
+                int so = (sy * pitch + sxl) * bpp, to = (ty * pitch + txl) * bpp, n = w * bpp, cmp = SamePlant == 16 ? n - 1 : n;
+                if (_v.Ram.AsSpan(so, cmp).SequenceEqual(_v.Ram.AsSpan(to, cmp))) continue;
+                if (SamePlant != 6) MarkRange(to, n);
+            }
             Array.Copy(_v.Ram, (sy * pitch + sxl) * bpp, _v.Ram, (ty * pitch + txl) * bpp, w * bpp);
         }
         return true;
@@ -629,7 +647,12 @@ public sealed class S3Trio64
         if (BytesPerPixel != 1 || PixSel != 0 || (_fgMix & 0x7f) != 0x27 || (_wrtMask & 0xff) != 0xff) return false;
         if (!Inside(_curX, _curY, _pw, _ph, dx, dy, true)) return false;
         int xl = dx > 0 ? _curX : _curX - _pw + 1;
-        for (int j = 0; j < _ph; j++) Array.Fill(_v.Ram, (byte)_fgColor, (_curY + j * dy) * Pitch + xl, _pw);
+        for (int j = 0; j < _ph; j++)
+        {
+            int o = (_curY + j * dy) * Pitch + xl;
+            if (Same && SamePlant != 7) MarkRange(o, _pw);
+            Array.Fill(_v.Ram, (byte)_fgColor, o, _pw);
+        }
         return true;
     }
 
@@ -724,7 +747,7 @@ public sealed class S3Trio64
 
     public void Load(BinaryReader r)
     {
-        r.Read(SrExt, 0, SrExt.Length); r.Read(PciConfig, 0, PciConfig.Length); LfbBase = r.ReadUInt32(); Bank = r.ReadInt32(); VbeMode = r.ReadInt32(); _shadowFrame = null;
+        r.Read(SrExt, 0, SrExt.Length); r.Read(PciConfig, 0, PciConfig.Length); LfbBase = r.ReadUInt32(); Bank = r.ReadInt32(); VbeMode = r.ReadInt32(); if (SamePlant != 15) { _shadowFrame = null; _markAll = true; }
         var a = new int[22]; for (int i = 0; i < a.Length; i++) a[i] = r.ReadInt32();
         (_curX, _curY, _destX, _destY, _errTerm, _majPcnt, _minPcnt, _cmd) = (a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
         (_scTop, _scLeft, _scBottom, _scRight, _pixCtl, _bkMix, _fgMix, _multiMisc) = (a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);

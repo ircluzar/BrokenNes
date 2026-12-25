@@ -72,11 +72,11 @@ internal static class X86PicTestCli
             if (k < 480)
             {   // pixels drawn: a few short runs, a whole line, or a block
                 op = "draw";
-                if (text) { for (int j = rnd.Next(1, 20); j > 0; j--) v.Ram[rnd.Next(80 * 25 * 4)] = (byte)rnd.Next(256); }
+                if (text) { for (int j = rnd.Next(1, 20); j > 0; j--) v.Ram[rnd.Next(80 * 25 * 4)] = (byte)rnd.Next(256); s3.MarkAll(); }
                 else for (int j = rnd.Next(1, 4); j > 0; j--)
                 {
                     int y = rnd.Next(h), n = rnd.Next(3) == 0 ? w * bpp : rnd.Next(1, 32), x = rnd.Next(w * bpp - n + 1), rows = rnd.Next(8) == 0 ? rnd.Next(1, 40) : 1;
-                    for (int yy = y; yy < Math.Min(h, y + rows); yy++) { int a = start + yy * stride + x; if (a >= 0 && a + n <= s3.VramBytes) rnd.NextBytes(v.Ram.AsSpan(a, n)); }
+                    for (int yy = y; yy < Math.Min(h, y + rows); yy++) { int a = start + yy * stride + x; if (a >= 0 && a + n <= s3.VramBytes) { rnd.NextBytes(v.Ram.AsSpan(a, n)); s3.MarkRange(a, n); } }
                 }
             }
             else if (k < 540) { op = "palette"; v.Palette[rnd.Next(768)] = (byte)rnd.Next(64); if (rnd.Next(8) == 0) v.DacMask = (byte)(rnd.Next(2) == 0 ? 0xff : rnd.Next(256)); }
@@ -91,7 +91,7 @@ internal static class X86PicTestCli
                     case 3: cr[0x4e] = (byte)rnd.Next(64); cr[0x4f] = (byte)rnd.Next(64); break;
                     case 4: cr[0x4a] = (byte)rnd.Next(256); cr[0x4b] = (byte)rnd.Next(256); break;
                     case 5: { int kb = rnd.Next(s3.VramBytes / 1024 - 1); cr[0x4c] = (byte)(kb >> 8 & 0x0f); cr[0x4d] = (byte)kb; break; }
-                    default: { int b = ((cr[0x4c] & 0x0f) << 8 | cr[0x4d]) * 1024; if (b + 1024 <= s3.VramBytes) rnd.NextBytes(v.Ram.AsSpan(b + rnd.Next(1000), 16)); break; }
+                    default: { int b = ((cr[0x4c] & 0x0f) << 8 | cr[0x4d]) * 1024; if (b + 1024 <= s3.VramBytes) { int bo = b + rnd.Next(1000); rnd.NextBytes(v.Ram.AsSpan(bo, 16)); s3.MarkRange(bo, 16); } break; }
                 }
                 Array.Copy(cr, 0x45, textCr, 0x45, 11);   // (kept across Apply)
             }
@@ -100,8 +100,8 @@ internal static class X86PicTestCli
             else if (k < 775) { op = "same pixel count, other shape"; if (!text && w % 8 == 0 && h % 8 == 0 && h * bpp * w <= s3.VramBytes) { (w, h) = (h, w); stride = w * bpp; start = 0; Apply(); } }
             else if (k < 800) { op = "text mode / back"; text = !text; Apply(); }
             else if (k < 850) { op = "picture the receiver never saw";   // drawn before the unseen picture (only that picture marks its lines), and sometimes again after it
-                if (!text) { int a0 = start + rnd.Next(h) * stride; if (a0 + 8 <= s3.VramBytes) rnd.NextBytes(v.Ram.AsSpan(a0, 8)); }
-                v.Render(); if (rnd.Next(2) == 0 && !text) { int a = start + rnd.Next(h) * stride; if (a + 8 <= s3.VramBytes) rnd.NextBytes(v.Ram.AsSpan(a, 8)); } }
+                if (!text) { int a0 = start + rnd.Next(h) * stride; if (a0 + 8 <= s3.VramBytes) { rnd.NextBytes(v.Ram.AsSpan(a0, 8)); s3.MarkRange(a0, 8); } }
+                v.Render(); if (rnd.Next(2) == 0 && !text) { int a = start + rnd.Next(h) * stride; if (a + 8 <= s3.VramBytes) { rnd.NextBytes(v.Ram.AsSpan(a, 8)); s3.MarkRange(a, 8); } } }
             else if (k < 880) { op = "session shows black and forgets"; rx.Forget(); Array.Fill(dst, 0xff000000u); copy = rnd.Next(2) == 0; if (!copy) v.Render(); }
             else if (k < 900) { op = "new session buffer"; dst = new uint[Math.Max(dst.Length, v.Width * v.Height)]; }
             else if (k < 915) { op = "card told to forget its lines"; s3.InvalidateLines(); }

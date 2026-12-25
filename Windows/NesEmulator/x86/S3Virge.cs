@@ -179,6 +179,7 @@ public sealed class S3Virge
     private void WritePix(uint a, int bpp, uint c)
     {
         var r = _v.Ram;
+        if (S3Trio64.Same && S3Trio64.SamePlant != 8) for (uint i = 0; i < bpp; i++) _s3.MarkRange((int)((a + i) & VramMask), 1);
         r[a & VramMask] = (byte)c;
         if (bpp >= 2) r[(a + 1) & VramMask] = (byte)(c >> 8);
         if (bpp == 3) r[(a + 2) & VramMask] = (byte)(c >> 16);
@@ -257,6 +258,7 @@ public sealed class S3Virge
         long s = _srcBase + _sx * bpp + (long)sy * _srcStr, d = _dstBase + _dx * bpp + (long)dy * _dstStr, n = (_w + 1) * bpp;
         if (s + n > S3Trio64.TrioVramBytes || d + n > S3Trio64.TrioVramBytes) return false;
         if (d > s && d < s + n) return false;   // the pixel loop (left to right) would smear: keep its result
+        if (S3Trio64.Same && S3Trio64.SamePlant != 8) _s3.MarkRange((int)d, (int)n);
         Array.Copy(_v.Ram, s, _v.Ram, d, n);
         return true;
     }
@@ -394,6 +396,7 @@ public sealed class S3Virge
         if (Log) Console.WriteLine($"virge tri cmd {_tcmd:X8} op {command} y {T(0xb578)} n {_ty01}+{_ty12} lr {_tlr} x {T(0xb574):X8} dst {_tDstBase:X}/{_tDstStr} z {_zBase:X}/{_zStr} tex {_texBase:X}");
         if (command is not (0 or 1 or 2 or 5 or 6)) return;
         Triangles++;
+        if (S3Trio64.Same && S3Trio64.SamePlant != 17) _s3.MarkAll();
         var st = new TriState();
         st.Persp = (command & 4) != 0;
         st.Textured = command != 0;

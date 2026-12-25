@@ -99,6 +99,7 @@ internal static class Program
         if (args.Length > 0 && args[0].Equals("--x86fdc", StringComparison.OrdinalIgnoreCase)) return X86.X86FdcCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86video", StringComparison.OrdinalIgnoreCase)) return X86.X86VideoCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86pictest", StringComparison.OrdinalIgnoreCase)) return X86.X86PicTestCli.Run(args);
+        if (args.Length > 0 && args[0].Equals("--x86picsame", StringComparison.OrdinalIgnoreCase)) return X86.X86PicSameCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86disk", StringComparison.OrdinalIgnoreCase)) return X86.X86BootCli.Disk(args);
         if (args.Length > 0 && args[0].Equals("--x86boot", StringComparison.OrdinalIgnoreCase)) return X86.X86BootCli.Boot(args);
         if (args.Length > 1 && args[0].Equals("--mp4check", StringComparison.OrdinalIgnoreCase))   // --mp4check FILE [--grab S,S,..] [--grabprefix P] [--wavout W]: read an MP4 back (frames, timing, audio, PNG grabs)
