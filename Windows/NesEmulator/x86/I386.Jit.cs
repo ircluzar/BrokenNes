@@ -530,7 +530,7 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.NoInlining)]
     private int JInterp(uint ip, long cyc, int st)
     {
-        Cycle = cyc; _steps = st; NextIp = ip;
+        Cycle = cyc; _steps = st; NextIp = ip; _oolCsBase = SegBase[SEG_CS];
         if (Census) CenOol(ip);
         if (InterpCensus) IcOol(ip);   // COV-L10 hook
         uint opa = 0xffffffff;
@@ -548,17 +548,25 @@ public sealed partial class I386
     public long TicksOol, OolCalls;
     public readonly Dictionary<uint, long> OolTicksAt = new();
     /// <summary>After an out-of-line instruction: can the compiled code go on (the same code size, paging still off, the fetch still
-    /// on this code page, every segment it uses still usable)? Leaves _spm as Exec1's next iteration would.</summary>
+    /// on this code page, CS still with the same base (X86_FARFIX), every segment it uses still usable)? Leaves _spm as Exec1's next iteration would.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool JStill(bool c16, bool pg, uint pa, int segs, bool wrote)
     { if (Census) CenH(CH_STILL);
         _c16 = Code16; _spm = SpMask;
         // (the fetch page: the physical page of the cached linear one; the same address with paging off)
         if (_c16 != c16 || ((Cr0 & CR0_PG) != 0) != pg || _ifLaddr == ulong.MaxValue || (((uint)_ifLaddr ^ _ifXaddr) & ~4095u) != (pa & ~4095u)) return false;
+        if (FarFix && SegBase[SEG_CS] != _oolCsBase) return false;   // (CS has another base: the same offset is other code)
         if (wrote && !JitSame(_jitCur!)) return false;   // (it may have written to the code)
         for (int s = 0; s < 6; s++) if ((segs >> s & 1) != 0 && !JSegOk(s)) return false;
         return true;
     }
+    /// <summary>X86_FARFIX (lane FARFIX, default ON; =0 restores the old compiled code's behaviour): after an out-of-line far transfer (far CALL / JMP,
+    /// RETF, IRET, INT, a gate, in every mode) the compiled code compares only the OFFSET with the next instruction's. A transfer to another CS base with
+    /// just that offset (or with its own: taken for a REP that goes on) went on in the OLD segment: the cached fetch page is still the old one until the
+    /// next fetch, so the page test above passed. Now the CS base must be the one JInterp saw before the instruction. (With X86_ACCFIXMASK part 10 the CS load drops the cached page: never wrong there.)</summary>
+    internal static readonly bool FarFix = Environment.GetEnvironmentVariable("X86_FARFIX") != "0" || FarFixSay();
+    private static bool FarFixSay() { Console.Error.WriteLine("x86: X86_FARFIX=0: after a far transfer to the same offset under another CS base compiled code goes on in the old segment (the behaviour before 2026-12-25)"); return false; }
+    private uint _oolCsBase;   // CS base before the out-of-line instruction (JInterp; not machine state)
     [MethodImpl(MethodImplOptions.AggressiveInlining)] private uint JSpm() => _spm;
 
     // ---- paging on: the compiled code translates a linear address inline on a TLB hit (_tlbTag: allowed at this CPL), else here
