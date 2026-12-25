@@ -24,7 +24,7 @@ public sealed unsafe partial class I386
             if (!RfSpec || !LiveSegOn) { Console.Error.WriteLine("x64 runfast self-test: REFUSED: it needs X86_X64RUNFAST=1 (part spec) and X86_X64LIVESEG=1"); Environment.Exit(90); }
             var cpu = new I386(CpuModel.PentiumII, 0x100000, new MtBus());
             byte* h = (byte*)NativeMemory.AllocZeroed((nuint)HotState.Size);
-            var rng = new Random(20261225);
+            var rng = new Random(int.TryParse(Environment.GetEnvironmentVariable("X86_X64RUNFASTSEED"), out int rfseed) ? rfseed : 20261225);   // REV-RUN200: a fresh seed for the walk
             uint[] sels = { 0, 3, 0x08, 0x10, 0x23, 0x123, 0x167 }, bases = { 0, 0x1000, 0x10000, 0x80000000u, 0x400 }, lims = { 0, 3, 0xffff, 0xee60, 0xfffff, 0xffffffffu, 2 },
                 fls = { 0x93, 0x4093, 0x9b, 0x409b, 0x97, 0x4097, 0x91, 0x99, 0x9f, 0x82, 0, 0x4091, 0x13 };
             T Pick<T>(T[] a) => a[rng.Next(a.Length)];

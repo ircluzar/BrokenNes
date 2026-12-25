@@ -489,6 +489,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         for (uint i = 0; i < 1024; i++) P32(Pt + i * 4, i << 12 | 7);
         P32(Pt + (Unmapped >> 12) * 4, 0);
         if (FlowOn) FlowTables(p, rng);   // L6 flow hook
+        if (RevRunOn) RevRunTables(p);   // REV-RUN200 hook
 
         // functions, last first (a function calls only later ones), spread over the code pages
         int nf = 3 + rng.Next(5); var fAt = new uint[nf]; var fRet8 = new bool[nf]; int loopVar = 1;
@@ -581,6 +582,7 @@ internal static partial class X86ArmFuzzCli   // L6 flow hook: partial (X86ArmFu
         if (ReachOn && g.Rnd(100) < ReachPct && ReachItem(g, p)) return;   // S3 reach hook
         if (RevS1 != 0 && g.B.Count < 0x500 && g.Rnd(4) == 0 && RevItem(g)) return;   // REV-S1 directed templates (env REVS1, default off: the generator is unchanged)
         if (RevOn && g.Rnd(100) < RevPct && RevItem(g, p)) return;   // REVIEW S3 hook
+        if (RevRunOn && g.Rnd(100) < RevRunPct && RevRunItem(g, p, f, nf, fAt, fRet8)) return;   // REV-RUN200 hook
         int k = g.Rnd(100);
         if (k < 68) { g.Simple(); return; }
         if (k < 76)

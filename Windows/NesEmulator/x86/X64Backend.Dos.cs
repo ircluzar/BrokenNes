@@ -168,7 +168,7 @@ public sealed unsafe partial class I386
         internal static bool DosEmitInterp(Ctx c)
         {
             var cpu = c.Cpu; var a = c.A;
-            if (cpu == null || cpu._old || c.E.Len != 4 || (c.Pa & 0xfff) > 0xffc || c.Denied("dos-shd")) return false;
+            if (cpu == null || cpu._old || c.R.C16 /* REV-W4 defect 1: in a 16-bit region 0F A4 / AC is the 16-bit form, the interpreter keeps it */ || c.E.Len != 4 || (c.Pa & 0xfff) > 0xffc || c.Denied("dos-shd")) return false;
             uint pa = c.Pa;
             if (cpu.U8(pa) != 0x0f) return false;
             uint b1 = cpu.U8(pa + 1), mrm = cpu.U8(pa + 2); int count = (int)cpu.U8(pa + 3) & 31;
