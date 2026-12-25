@@ -18,7 +18,7 @@
 //   revs1     the review of S1's templates (spin loops, long stretches, SMC, segment / paging changes, CLI / STI / HLT)
 //   mix       flow + reach + revs3 + revs2 + revs1 (without the long stretches) in one program
 //   link      the directed programs of --x86link test (lane S4-link, its review, lane B1-dos): a separate tool, run as a leg
-//   pc16      the directed 16-bit floppies of lane S6-hard (UAT/pc16/d16.bin, d16pte.bin) through --x86boot: end states against
+//   pc16      the directed 16-bit floppies of lane S6-hard (UAT/pc16/d16.bin, d16pte.bin, d16wj.bin) through --x86boot: end states against
 //             the interpreter's and against the recorded ones
 //
 // LEVELS: quick = under 5 minutes on a fleet PC (4 threads); full = every generator on every arm, fresh and with history.
@@ -34,7 +34,7 @@
 // NET200 (the net taken into the join x64-w3; reports/NET200.md):
 //   --sw best     = the join's BEST switch list (NetBest below). With no --sw and no --arms the standard command of a join runs:
 //                   quick = arms x64, x64sw(BEST); full = arms x64, x64sw(BEST), il. (--sw none: no switch list; --arms x64: the x64 arm alone.)
-//   link legs     LinkGen 7 (tab-cs / tab-ring / tab-seg / tab-fp, cslim / cslimhot): 40 seeds quick, 100 full. With a switch list that has
+//   link legs     LinkGen 8 (tab-cs / tab-ring / tab-seg / tab-fp, cslim / cslimhot): 40 seeds quick, 100 full. With a switch list that has
 //                 X86_X64LINK the leg also runs with X86_X64LINK=every, and at full with X86_X64DENY=flow-chain,flow-chain-dyn and with
 //                 X86_X64CHAIN=1; with X86_X64CHAIN it also runs under X86_X64ARENA=2 + X86_X64FULL=flush (the flush list: 2 MB, never 1).
 //                 An INVALID link line (a program that ran no native block, no step re-dispatched) is a FAIL; a hung arm is killed and is a FAIL.
@@ -65,10 +65,11 @@ internal static partial class X86ArmFuzzCli
     /// IlEnv: switches for the il legs of this generator only; those legs are then compared with an interpreter run of their own (same switches).</summary>
     private sealed record NetGen(string Name, (string k, string v)[] Env, int Quick, int Full, bool QuickFresh, int QuickIl, string What, int Pin = 0, (string k, string v)[]? IlEnv = null);
 
-    /// <summary>The join's BEST switch list (x64-w3: chaining, live segments, lane S3's forms and resume, lane S4's links).</summary>
-    internal const string NetBest = "X86_X64CHAIN=2;X86_X64LIVESEG=1;X86_X64REACH=1;X86_X64LINK=all";
+    /// <summary>The join's BEST switch list. Join W6: BEST6 (every join brings this up to its own BEST; the golden suite runs --arms x64 only, so run "--x86net quick" by hand at each join).</summary>
+    internal const string NetBest = "X86_X64CHAIN=2;X86_X64LIVESEG=1;X86_X64REACH=1;X86_X64LINK=all;X86_X64DOS=lim,skip,sr,shd;X86_X64SEGPART=1;X86_X64GATE=1;X86_TIER=1;X86_X64RUNFAST=1;X86_M7CPG=1";
     /// <summary>The flush list: a 2 MB arena (at 1 MB the link test's validity depends on where the flushes fall: W3A 9.3 item 6).</summary>
     internal const string NetFlush = "X86_X64ARENA=2;X86_X64FULL=flush;X86_X64FLUSHGAP=0";
+    private const string NetBgArm = "x64sw-bgflush", NetBgCounter = "an arena flush ran on a COMPILER THREAD";   // (the text RunArm puts in ArmRun.Err)
     private const string NetIlSkipWhy = "template 2 of generator t1 is LEFT OUT of the il legs (X86_ARMFUZZ_T1SKIP=2; they are compared with an interpreter run of their own): it clears a PTE's dirty bit WITHOUT a TLB flush and then stores; the IL compiler's store keeps its cached translation (as a real 386's TLB would), the interpreter and x64 read the PTE again. A difference between our two references on a case no sane guest relies on (T1-tests 0.B item 1), not a tested il result";
 
     /// <summary>Every template switch a generator may set (all of them are cleared for a child, then the generator's own are set).</summary>
@@ -76,6 +77,7 @@ internal static partial class X86ArmFuzzCli
     {
         "X86_ARMFUZZ_FLOW", "X86_ARMFUZZ_FLOWPCT", "X86_ARMFUZZ_FLOWONLY", "X86_ARMFUZZ_FLOWLIM", "X86_ARMFUZZ_FLOWFAR", "X86_ARMFUZZ_REACH", "X86_ARMFUZZ_REACHPCT", "X86_ARMFUZZ_REACHONLY",
         "X86_ARMFUZZ_REVS3", "X86_ARMFUZZ_REVS3PCT", "X86_ARMFUZZ_REVS3ONLY", "X86_ARMFUZZ_FLAGS", "X86_ARMFUZZ_FLAGSPCT", "X86_ARMFUZZ_REVS1", "REVS1", "X86_ARMFUZZ_REVS2", "X86_REVGEN", "X86_ARMFUZZ_T1", "X86_ARMFUZZ_T1PCT", "X86_ARMFUZZ_T1ONLY", "X86_ARMFUZZ_T1SKIP", "X86_ARMFUZZ_BG",
+        "X86_ARMFUZZ_REVRUN", "X86_ARMFUZZ_REVRUNPCT", "X86_ARMFUZZ_REVRUNONLY", "X86_ARMFUZZ_REVB2", "X86_ARMFUZZ_REVB2PCT", "X86_ARMFUZZ_REVB2ONLY", "X86_ARMFUZZ_CLK", "X86_ARMFUZZ_REVCLK", "X86_ARMFUZZ_CLKT", "X86_ARMFUZZ_CLKTPCT", "X86_ARMFUZZ_CLKTONLY",   // (join W6: the templates of join 5 and of lane CLK)
         "X86_ARMFUZZ_TAPSEED", "X86_ARMFUZZ_TAPAT", "X86_ARMFUZZ_TAPFINE", "X86_ARMFUZZ_TAPMEM", "X86_ARMFUZZ_TAPFINEAT",
     };
 
@@ -117,7 +119,7 @@ internal static partial class X86ArmFuzzCli
     public static int RunNet(string[] args)
     {
         string level = args.Length > 1 ? args[1].ToLowerInvariant() : "";
-        if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} (il {g.QuickIl,3}) full {g.Full,5} (il {g.Full / 8,4})  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test, LinkGen 7 (S4-link, its review, the join's tab-cs / tab-ring / tab-seg / tab-fp, B1-dos's cslim): 40 seeds quick, 100 full; set-ups hist, every, flush (+ fresh, deny, chain1 at full)\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
+        if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} (il {g.QuickIl,3}) full {g.Full,5} (il {g.Full / 8,4})  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test, LinkGen 8 (S4-link, its review, the join's tab-cs / tab-ring / tab-seg / tab-fp, B1-dos's cslim): 40 seeds quick, 100 full; set-ups hist, every, flush (+ fresh, deny, chain1 at full)\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
         if (level is not ("quick" or "full")) { Console.WriteLine("--x86net quick|full|list [--sw \"K=V;K=V\"] [--arms il,x64,x64sw] [--only GEN,..] [--first S] [--scale F] [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill \"K=V\" [--killall]] [--work DIR] [--out FILE]"); return 2; }
         bool full = level == "full";
         // NET200: --sw best = the join's BEST; no --sw and no --arms = the standard command of a join (BEST as the switch-list arm; il at full only)
@@ -226,8 +228,8 @@ internal static partial class X86ArmFuzzCli
         // RunArm fails a child that prints the lane's line for it. Results are compared as everywhere: compiled code must equal the interpreter
         // whenever it arrives.
         // OPT-IN (--bg), not a standard leg: its result depends on the host's timing. Measured on ZIRCON (NET200.md): the planted error is seen in some
-        // runs only, and WITHOUT any planted error 1 program in a few runs differs from the interpreter (background compiler + arena flush: an open
-        // finding for the hard lane). A leg that fails one run in four is not a check; it stays here for that work.
+        // runs only, and WITHOUT any planted error up to 22 of 256 programs differed in 2 runs of 10 (REV-NET200). The cause was lane HUNT200's: the compiler read code
+        // bytes from guest RAM on its own thread; the fix is in since join W6. In --kill mode only the compiler-thread COUNTER counts as a catch here.
         if (args.Contains("--bg") && armSet.Contains("x64sw") && sw.Any(e => e.k == "X86_X64CHAIN") && !arenaGiven && genCount.TryGetValue("stock", out int nStock))
         {
             int n = Math.Min(nStock, full ? 1024 : 256);
@@ -253,9 +255,11 @@ internal static partial class X86ArmFuzzCli
         }
         if (!args.Contains("--nolink") && (only == null || only.Contains("link")) && armSet.Any(a => a != "il"))
         {
-            // NET200: the link test (LinkGen 7) at 40 seeds (quick) / 100 (full), in the join's set-ups. Each set-up is one pair of processes (interpreter, x64).
+            // NET200: the link test (LinkGen 8) at 40 seeds (quick) / 100 (full), in the join's set-ups. Each set-up is one pair of processes (interpreter, x64).
             bool swLink = sw.Any(e => e.k == "X86_X64LINK"), swChain = sw.Any(e => e.k == "X86_X64CHAIN"), swArena = sw.Concat(kill).Any(e => e.k is "X86_X64ARENA" or "X86_X64FULL");
             int seeds = Math.Max(2, (int)((full ? 100 : 40) * scale));
+            // (join W6: X86_X64ARENA=1024 under every set-up that does not name its own arena: 40 seeds of the 58 programs fill the default 64 MB, and from
+            // there on every region is IL code: reports/PEFIX.md section 3)
             foreach (string a in armSet.Where(a => a != "il"))
             {
                 var setups = new List<(string tag, (string k, string? v)[] more, bool fresh)> { ("hist", Array.Empty<(string, string?)>(), false) };
@@ -271,7 +275,7 @@ internal static partial class X86ArmFuzzCli
                     tasks.Add((1, () =>
                     {
                         var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", seeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh");
-                        var (rc, o, secs) = Self(la, (a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(more).Concat(kill), full ? 3600 : 600);
+                        var (rc, o, secs) = Self(la, new[] { ("X86_X64ARENA", (string?)"1024") }.Concat(a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(more).Concat(kill), full ? 3600 : 600);
                         var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                         leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x86link: ARMS")) ?? lines.LastOrDefault(l => l.StartsWith("x86link")) ?? lines.LastOrDefault() ?? "";
                         if (leg.Note.Length > 260) leg.Note = leg.Note[..260];
@@ -293,7 +297,8 @@ internal static partial class X86ArmFuzzCli
         var pcRuns = new List<(string img, string arm, (string k, string? v)[] env)>();
         if (!args.Contains("--nopc16") && (only == null || only.Contains("pc16")))
         {
-            foreach (var (img, baseEnv, gold) in new[] { ("d16", Array.Empty<(string, string?)>(), "EA29225D6039FA16"), ("d16pte", new[] { ("X86_PTEDCACHE", (string?)"1") }, "148AC442CB42270A") })
+            foreach (var (img, baseEnv, gold) in new[] { ("d16", Array.Empty<(string, string?)>(), "EA29225D6039FA16"), ("d16pte", new[] { ("X86_PTEDCACHE", (string?)"1") }, "148AC442CB42270A"),
+                ("d16wj", Array.Empty<(string, string?)>(), "FDC9C653F2A5D804") })   // (d16wj, REV-NET200 issue 4: a folded CMP + JZ that wraps past FFFF, segment base 20080h; written by tools/x64sprint/net200/mk16w.py)
             {
                 var arms = new List<(string arm, (string k, string? v)[] env)> { ("interp", new[] { ("X86_NOJIT", (string?)"1") }) };
                 (string, string?)[] J(string be, params (string, string?)[] more) => new[] { ("X86_BACKEND", (string?)be), ("X86_JITSYNC", "1"), ("X86_JITHOT", "2") }.Concat(more).ToArray();
@@ -302,7 +307,7 @@ internal static partial class X86ArmFuzzCli
                 if (armSet.Contains("x64sw")) { arms.Add(("x64sw", J("x64").Concat(sw).Concat(kill).ToArray())); arms.Add(("x64sw-c16", J("x64", ("X86_X64C16", "1")).Concat(sw).Concat(kill).ToArray())); }
                 foreach (var (arm, env) in arms)
                 {
-                    if (!full && img == "d16pte" && arm is "il" or "x64" or "x64sw") continue;   // (quick: 16-bit code on the IL back end costs 30 s a run; d16 has it)
+                    if (!full && (img is "d16pte" or "d16wj") && (arm is "il" or "x64" or "x64sw")) continue;   // (quick: 16-bit code on the IL back end costs 30 s a run; d16 has it)
                     var leg = new NetLeg { Id = $"pc16/{img}-{arm}", Gen = "pc16", Arm = arm, Kind = "pc16", Programs = 1 };
                     legs.Add(leg);
                     if (pc16 == null) { leg.Skip = "no pc16 images (UAT/pc16/d16.bin; --pc16 DIR)"; continue; }
@@ -333,6 +338,7 @@ internal static partial class X86ArmFuzzCli
                 if (!runs.TryGetValue(leg.Gen + "|" + leg.Arm, out var ra) || !runs.TryGetValue(leg.Gen + "|" + leg.Ref, out var rb)) continue;
                 KeyValuePair<int, string>[] la; lock (ra) la = ra.Lines.ToArray();
                 string err; lock (ra) err = ra.Err;
+                if (leg.Arm == NetBgArm) { if (err.Contains(NetBgCounter)) { killHit ??= $"{leg.Id}: {NetBgCounter}"; cts.Cancel(); return; } continue; }   // (REV-NET200 issue 1)
                 lock (rb) foreach (var kv in la) if (rb.Lines.TryGetValue(kv.Key, out var lb) && lb != kv.Value && !IsCap(lb)) { killHit ??= $"{leg.Id} seed {kv.Key}{(IsCap(kv.Value) ? (ra.Killed.Contains(kv.Key) ? " (the arm never came back: its child was killed by the parent)" : " (the arm hit the time cap alone)") : "")}"; cts.Cancel(); return; }
                 if (err.Length > 0) { killHit ??= $"{leg.Id}: a child failed: {err.Trim()}"; cts.Cancel(); return; }
             }
@@ -383,6 +389,12 @@ internal static partial class X86ArmFuzzCli
                 else if (invalidWhy != null && arm == "x64") { leg.Fail = "INVALID as an x64 run: " + invalidWhy; invalid++; }
                 else if (leg.Capped * 100 > leg.Programs) leg.Fail = $"{leg.Capped} of {leg.Programs} programs hit the time cap (over 1%)";
             }
+            if (killMode && leg.Arm == NetBgArm)
+            {   // REV-NET200 issue 1: on this leg a program that differs is no proof of the planted error (its result depends on the host's timing): only the counter line is
+                bool counter = ra.Err.Contains(NetBgCounter);
+                if (!counter && leg.Fail.Length > 0) Say($"x86net:   NOTE {leg.Id}: NOT counted as a catch (only the compiler-thread counter is): {leg.Fail}");
+                leg.Different = leg.CapAlone = leg.Killed = 0; leg.Fail = counter ? NetBgCounter : "";
+            }
             totalPrograms += leg.Equal + leg.Different; totalDiff += leg.Different; totalMissing += leg.Missing; totalCapped += leg.Capped; totalCapAlone += leg.CapAlone; totalKilled += leg.Killed;
         }
         foreach (var leg in legs.Where(l => l.Kind != "fuzz")) { totalDiff += leg.Fail.Length > 0 ? 1 : 0; if (leg.Invalid) invalid++; if (leg.Fail.Contains("killed by the parent")) totalKilled++; }
@@ -422,7 +434,7 @@ internal static partial class X86ArmFuzzCli
         foreach (var leg in legs.Where(l => l.Kind == "fuzz" && l.Different > 0).Take(6))
         {
             var g = NetGens.First(x => x.Name == leg.Gen); string armName = leg.Arm.StartsWith("il") ? "il" : "x64";
-            Say($"x86net:   replay {leg.Id}: {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v))} --x86armfuzz --arm {armName},interp{(leg.Fresh ? " --freshA" : "")}{(leg.Arm.StartsWith("x64sw") ? $" --envA \"{swText}\"" : "")} --first {(g.Pin != 0 ? g.Pin + (leg.BadSeeds[0] - g.Pin) / 1000 * 1000 : first + (leg.BadSeeds[0] - first) / 256 * 256)} --seeds {(g.Pin != 0 ? 1000 : 256)} --shard {(g.Pin != 0 ? 1000 : 256)} --jobs 2{(leg.Ref != "interp" ? "  (both arms with " + string.Join(";", g.IlEnv!.Select(e => e.k + "=" + e.v)) + ")" : "")}");
+            Say($"x86net:   replay {leg.Id}: {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v))} --x86armfuzz --arm {armName},interp{(leg.Fresh ? " --freshA" : "")}{(leg.Arm == NetBgArm ? $" --envA \"{swText};{NetFlush};X86_ARMFUZZ_BG=1\"" : leg.Arm.StartsWith("x64sw") ? $" --envA \"{swText}\"" : "")} --first {(g.Pin != 0 ? g.Pin + (leg.BadSeeds[0] - g.Pin) / 1000 * 1000 : first + (leg.BadSeeds[0] - first) / 256 * 256)} --seeds {(g.Pin != 0 ? 1000 : 256)} --shard {(g.Pin != 0 ? 1000 : 256)} --jobs 2{(leg.Ref != "interp" ? "  (both arms with " + string.Join(";", g.IlEnv!.Select(e => e.k + "=" + e.v)) + ")" : "")}{(leg.Arm == NetBgArm ? "  (with X86_JITSYNC NOT set in the environment; the result depends on the host's timing: repeat it)" : "")}");
         }
         Say($"x86net:   the interpreter's own runs: {runs.Where(kv => kv.Key.EndsWith("|interp") || kv.Key.EndsWith("|interp-il")).Sum(kv => kv.Value.Stats.Sum(l => { var tk = l.Split(' '); int i = Array.IndexOf(tk, "secs"); return i >= 0 ? double.Parse(tk[i + 1], System.Globalization.CultureInfo.InvariantCulture) : 0; })):F0} s in all (each generator once; every leg is compared with it)");
         if (legs.Any(l => l.Ref != "interp")) Say("x86net:   NOTE " + NetIlSkipWhy);

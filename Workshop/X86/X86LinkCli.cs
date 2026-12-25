@@ -25,7 +25,7 @@ namespace BrokenNes.Workshop.X86;
 
 internal static class X86LinkCli
 {
-    private const int LinkGen = 7;   // NET200: 6 (the join x64-w3) + cslim, cslimhot; the 35 older programs and their seeds are unchanged; join 5 / 6: + the programs of lanes B1-dos, GATE200 and REV-W4 at the end
+    private const int LinkGen = 8;   // 8 = join W6: 6 (the join x64-w3) + the programs of lane B1-dos, GATE200 and REV-W4 at the end (join 5 and lane NET200 had both called their different lists 7); the older programs and their seeds are unchanged
     private const int MemSize = 0x400000;
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x7000, Cnt = 0x7100, Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000,
         Code = 0x100000, FarA = 0x140000, FarB = 0x141000, FarC = 0x142000, FarD = 0x143000, Data = 0x200000, Slot = 0x201000, Lin = 0x300000;

@@ -14,7 +14,7 @@ $O="$X\out"; $exe="$X\bin\$Bin\BrokenNes.Workshop.exe"; if(!$Tag){$Tag="$Bin`_$L
 New-Item -ItemType Directory $O -Force | Out-Null
 foreach($k in @(gci env: | ?{ $_.Name -like 'X86_*' })){ Remove-Item "env:$($k.Name)" }
 foreach($line in Get-Content "$X\$List"){ if(!$line -or $line.StartsWith('#')){continue}; $fam,$kv,$sw,$arms,$exp=$line.Split('|',5)
-  if($sw -eq 'BEST'){ $sw='X86_X64CHAIN=2;X86_X64LIVESEG=1;X86_X64REACH=1;X86_X64LINK=all' }
+  if($sw -eq 'BEST'){ $sw='X86_X64CHAIN=2;X86_X64LIVESEG=1;X86_X64REACH=1;X86_X64LINK=all;X86_X64DOS=lim,skip,sr,shd;X86_X64SEGPART=1;X86_X64GATE=1;X86_TIER=1;X86_X64RUNFAST=1;X86_M7CPG=1' }   # (join W6: BEST6, = NetBest in X86ArmFuzzCli.Net.cs)
   $xa=@($sw.Split(';') | ?{ $_.StartsWith('--') }); $sw=(@($sw.Split(';') | ?{ $_ -and !$_.StartsWith('--') }) -join ';')   # (a "--option" in the switch list is an option of --x86net for this line, e.g. --nopc16)
   $a=@('--x86net',$Level,'--refcache',"$X\refcache",'--work',$O) + $xa
   if($sw){ $a+=@('--arms',$(if($arms){$arms}else{'x64sw'}),'--sw',$sw) } else { $a+=@('--arms',$(if($arms){$arms}else{'x64'}),'--sw','none') }
