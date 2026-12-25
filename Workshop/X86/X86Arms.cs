@@ -111,7 +111,7 @@ internal static class X86Arms
     /// <summary>Run this exe again with <paramref name="args"/> under the arm's environment (plus <paramref name="extra"/>).</summary>
     /// <summary>NET200: exit code given to a child that the PARENT stopped because its result file did not grow for the stall time (a child that
     /// loops in native code cannot stop itself: its own watchdog thread never gets to run its exit).</summary>
-    public const int RcParentKill = 68;
+    public const int RcParentKill = 68, RcParentLate = 69;
 
     /// <summary>Run this exe again with <paramref name="args"/> under the arm's environment (plus <paramref name="extra"/>).
     /// NET200: with <paramref name="watchFile"/> and <paramref name="stallSec"/> the parent watches the child's result file; when it has not grown for
@@ -127,9 +127,11 @@ internal static class X86Arms
             var swW = Stopwatch.StartNew();
             using var pw = Process.Start(psiW)!;
             var errW = pw.StandardError.ReadToEndAsync(); var outW = pw.StandardOutput.ReadToEndAsync();
-            long len = -1; var since = Stopwatch.StartNew(); bool killed = false;
+            long len = -1; var since = Stopwatch.StartNew(); bool killed = false, late = false;
             while (!pw.WaitForExit(250))
             {
+                // (NET200: the child's whole time limit: a child that still writes lines, but crawls, is stopped too)
+                if (timeoutSec > 0 && swW.Elapsed.TotalSeconds > timeoutSec) { killed = late = true; try { pw.Kill(true); } catch { } pw.WaitForExit(10000); break; }
                 long now = -1; try { var fi = new FileInfo(watchFile); if (fi.Exists) now = fi.Length; } catch { }
                 if (now != len) { len = now; since.Restart(); continue; }
                 if (since.Elapsed.TotalSeconds < stallSec) continue;
@@ -138,6 +140,7 @@ internal static class X86Arms
             }
             if (!killed) pw.WaitForExit();
             string oW = (outW.Wait(20000) ? outW.Result : "") + (errW.Wait(20000) ? errW.Result : "");
+            if (late) return new ChildResult(arm, RcParentLate, oW + $"\n(still running after its whole time limit of {timeoutSec} s: killed by the parent)\n", swW.Elapsed.TotalSeconds);
             return killed ? new ChildResult(arm, RcParentKill, oW + $"\n(no result line for {stallSec} s: killed by the parent)\n", swW.Elapsed.TotalSeconds) : new ChildResult(arm, pw.ExitCode, oW, swW.Elapsed.TotalSeconds);
         }
         var psi = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };

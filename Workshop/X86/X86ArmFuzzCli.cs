@@ -937,7 +937,10 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                 if (fresh) a.Add("--fresh");
                 // NET200: the parent's own deadline. The child's watchdog (CapWatch) ends a program after c.Cap seconds; a child that cannot run it
                 // (native code that loops) writes nothing more: after c.Cap + 20 s without a new line the parent kills it.
-                var r = X86Arms.RunChild(arm, a, c.Hot, c.Stat, extraEnv, 0, c.Cap > 0 ? file : null, c.Cap > 0 ? c.Cap + 20 : 0);
+                // The child's whole time limit: 90 s + 1 s a program (x64; 2 s interpreter, 4 s IL JIT). A shard of 256 takes 5 to 50 s on a 4-core PC, so
+                // this is 7 times and more; a planted error that makes every program crawl below the program cap ends here, as a FAILED shard.
+                int whole = c.Cap > 0 ? 90 + n * (arm == "il" ? 4 : arm == "interp" ? 2 : 1) : 0;
+                var r = X86Arms.RunChild(arm, a, c.Hot, c.Stat, extraEnv, whole, c.Cap > 0 ? file : null, c.Cap > 0 ? c.Cap + 20 : 0);
                 int capped = -1;
                 // NET200: lane S6's "must be 0" counter, read here: a child that says an arena flush ran on a compiler thread has failed, whatever it computed
                 if (r.Out.Contains("AN ARENA FLUSH RUNS ON A COMPILER THREAD")) lock (res) res.Err += $"[{arm} shard {sh.f}: an arena flush ran on a COMPILER THREAD (lane S6-hard: must be 0)] ";
@@ -952,6 +955,13 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                             else { int sp = l.IndexOf(' '); if (sp > 0) res.Lines[int.Parse(l[..sp])] = l; }
                         }
                         try { File.Delete(file); } catch { }
+                    }
+                    if (r.Rc == X86Arms.RcParentLate)
+                    {   // the lines it wrote are read above; the rest of the shard is not run: the shard FAILS
+                        int got = 0; foreach (var kv in res.Lines) if (kv.Key >= f && kv.Key < f + n) got++;
+                        res.Killed.Add(f + got); res.Notes.Add($"parentlate {f + got}: the child ran over its whole time limit of {whole} s with {got} of {n} programs done; killed by the parent");
+                        res.Err += $"[{arm} shard {sh.f}: STILL RUNNING after its whole time limit of {whole} s ({got} of {n} programs done): killed by the parent, the shard FAILS] ";
+                        break;
                     }
                     if (r.Rc == X86Arms.RcParentKill)
                     {   // the program after the last one that wrote its line never came back: it is "capped" (on this arm), named, and the shard goes on after it
