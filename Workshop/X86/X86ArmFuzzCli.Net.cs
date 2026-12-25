@@ -209,7 +209,7 @@ internal static partial class X86ArmFuzzCli
             var ilOwn = (g.IlEnv ?? Array.Empty<(string k, string v)>()).Select(e => (e.k, (string?)e.v)).ToArray();
             foreach (string a in armSet)
             {
-                int n = a == "il" ? nIl : nX;
+                int n = a == "il" ? nIl : g.Name == "f16" && a == "x64sw" && !full && sw.Any(e => e.k == "X86_X64CHAIN") ? Math.Max(16, nX / 4) : nX;   // (NETGAP: under chaining the 16-bit regions run on il, whose compile time is 8 times the native one: 115 s for 384 programs)
                 if (n == 0) continue;
                 if (g.Pin != 0 && a != "x64sw") { if (pinNote++ == 0) Console.WriteLine($"x86net: NOTE the pinned generators (pinw3a, pinw3b) run on the switch-list arm x64sw only: their seeds are the ones the join's planted errors (X86_X64W3MUT 3 and 5, which need the join's switches) bite on; arm {a} has no leg of them"); continue; }
                 foreach (bool fresh in new[] { false, true })
@@ -273,7 +273,7 @@ internal static partial class X86ArmFuzzCli
                 if (a == "x64sw" && swChain && !swArena) setups.Add(("flush", NetParseEnv(NetFlush, "flush"), false));
                 if (a == "x64sw" && swLink) setups.Add(("chain1", new[] { ("X86_X64CHAIN", (string?)"1") }, false));   // (NET200: at quick too: with CHAIN=2 the cross-page JMP never reaches the core's edge, so X86_X64LINK=all's "fall" page guard runs only here: planted error fall-page)
                 if (a == "x64sw" && swLink && full) setups.Add(("deny", new[] { ("X86_X64DENY", (string?)"flow-chain,flow-chain-dyn") }, false));
-                setups.Add(("bg", new[] { ("X86_ARMFUZZ_BG", (string?)"1") }, false));   // (join W6, REV-HUNT200: h-aba / h-aba16 with the BACKGROUND compiler: a compiler that reads guest RAM; planted errors X86_JITPUBMUT=shd, cost)
+                setups.Add(("bg", new[] { ("X86_ARMFUZZ_BG", (string?)"1"), ("X86_ARMFUZZ_BGWAIT", "1") }, false));   // (join W6, REV-HUNT200: h-aba / h-aba16 with the BACKGROUND compiler: a compiler that reads guest RAM; planted errors X86_JITPUBMUT=shd, cost)
                 // NETGAP: the same two programs with every region compiled while its code bytes in RAM and the CPU's live state hold OTHER values: what the "bg" set-up
                 // sees when the host's timing is right, this one sees in every run (planted errors X86_JITPUBMUT=shd, cost)
                 setups.Add(("poison", new[] { ("X86_ARMFUZZ_BG", (string?)"1"), ("X86_JITPUBPOISON", "3") }, false));
