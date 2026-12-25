@@ -126,7 +126,7 @@ public sealed partial class I386
         {
             bool got = false;
             while (_jitDone.TryDequeue(out var f)) { _pubDone[f.Item1] = f; got = true; }
-            if (!got) { waited = true; System.Threading.Thread.Yield(); }
+            if (!got) { waited = true; if (!JitWorker.HelpOne()) System.Threading.Thread.Yield(); }   // (compile a waiting region here rather than spin)
         }
         if (waited) PubWaits++;
         JitDrainOne(d);

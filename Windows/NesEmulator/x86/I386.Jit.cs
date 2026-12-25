@@ -1112,7 +1112,7 @@ public sealed partial class I386
             // half the host threads (at most 6): a game's start asks for ~1000 blocks at once
             for (int i = 0; i < Threads; i++)
                 new System.Threading.Thread(() => { if (JitHotQ) for (;;) TakeHot()(); else if (SuperTier) for (;;) { System.Collections.Concurrent.BlockingCollection<Action>.TakeFromAny(QAll, out var a); a!(); } else foreach (var a in Q.GetConsumingEnumerable()) a(); })
-                { IsBackground = true, Name = "x86 block compiler", Priority = NormalPrio ? System.Threading.ThreadPriority.Normal : System.Threading.ThreadPriority.BelowNormal }.Start();
+                { IsBackground = true, Name = "x86 block compiler", Priority = NormalPrio || PubOn /* HUNT200: the CPU thread waits for them under a publish rule */ ? System.Threading.ThreadPriority.Normal : System.Threading.ThreadPriority.BelowNormal }.Start();
         }
         /// <summary>Compile one waiting region on the caller's thread (X86_AHEADWAIT); false = nothing waits.</summary>
         public static bool HelpOne() { if (JitHotQ || !Q.TryTake(out var a)) return false; a(); return true; }
