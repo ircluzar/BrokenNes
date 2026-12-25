@@ -668,7 +668,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         public void Fresh(bool dev)
         {
             if (Cpu != null) Bank();
-            Bus.Dev = dev; Cpu = new I386(CpuModel.PentiumII, MemSize, Bus); Uses = 0;
+            Bus.Dev = dev; Cpu = new I386(FuzzCpu, MemSize, Bus); Uses = 0;
             if (!Cpu.SetArm(Arm, out string why)) throw new InvalidOperationException(why);
         }
         public void Bank() { if (Cpu == null) return; if (I386.JitStats) { JitInstr += Cpu.JitInstrsTotal; var (x, i) = Cpu.ArmRunInstrs(); RunX64 += x; RunIl += i; } Compiled += Cpu.JitCompiled; Declines += Cpu.JitDeclines; Invalid += Cpu.JitInvalid; }
@@ -875,6 +875,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
             lock (cap) { cap.Done(); w.WriteLine($"{s} {pts} {ins} {h:X16}{(mut != null && !applied ? " na" : "")}"); }
         }
         foreach (var r in rigs) r.Bank();
+        if (Environment.GetEnvironmentVariable("X86_ARMFUZZ_SUM") is { Length: > 0 } sumTo) File.WriteAllText(sumTo + "_" + arm + "_" + first + ".txt", I386.BackendSummary());   // FORMS7: the back end's own report of the shard
         long ji = rigs.Sum(r => r.JitInstr);
         // (runx64 / runil + the backend counters: what really ran natively and what fell back to il; the parent adds the shards up and judges the arm)
         w.WriteLine($"#stat arm {arm} cases {seeds} points {points} instr {instr} jitinstr {(I386.JitStats ? ji : -1)} compiled {rigs.Sum(r => r.Compiled)} declines {rigs.Sum(r => r.Declines)} invalid {rigs.Sum(r => r.Invalid)} na {na} secs {sw.Elapsed.TotalSeconds:F1} ends {string.Join(",", ends.OrderBy(e => e.Key).Select(e => e.Key + ":" + e.Value))} runx64 {(I386.JitStats ? rigs.Sum(r => r.RunX64) : -1)} runil {(I386.JitStats ? rigs.Sum(r => r.RunIl) : -1)} {(I386.ArmBackendNow() - bc0).Wire()}");

@@ -20,6 +20,10 @@ internal static partial class X86ArmFuzzCli
     private static readonly int PitPct = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_PITPCT"), out int pp) ? pp : 25;
     private static readonly int PitOnly = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_PITONLY"), out int po) ? po : -1;
 
+    /// <summary>X86_ARMFUZZ_CPU=386: the CPU under test is an i386 (the SIB rule of X86_ACCFIX part 100, REV-B2 FIX 3; use X86_ACCFIXMASK with bit 100h), =p3nt the strict
+    /// Pentium III. Default: the Pentium II, as ever.</summary>
+    private static readonly CpuModel FuzzCpu = Environment.GetEnvironmentVariable("X86_ARMFUZZ_CPU") switch { "386" => CpuModel.I386DX, "p3nt" => CpuModel.PentiumIIINt, _ => CpuModel.PentiumII };
+
     private sealed partial class Bus
     {
         public bool PitSlow; private Pit8254 _pit = null!; private long _wait; private int _pn;
