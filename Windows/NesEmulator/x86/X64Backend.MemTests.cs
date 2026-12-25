@@ -1644,6 +1644,23 @@ public sealed unsafe partial class I386
             a.Loop(top);
         }, (img, a) => Fn(img, 0x4F800, 0x0C0C0C0C), d => !wtc || d.WtNat >= 10000 ? null : $"stores to the code page that stayed native {d.WtNat} (want 10000)");
 
+        // F10. the instruction fetch: a function whose load crosses into page 7Ah (its own page 79h), with the accessed bits of both code pages cleared and
+        //     flushed before each call, and data that shares the slot of either page: the interpreter walks for the code first. Planted error 9
+        T4("rf-fetch", a =>
+        {
+            a.Db(0xB9).D32(3000); uint top = a.Here;
+            a.Db(0x83, 0x25).D32(Pte(0x79)).Db(0x9F, 0x83, 0x25).D32(Pte(0x7A)).Db(0x9F, 0x0F, 0x01, 0x3D).D32(0x79000).Db(0x0F, 0x01, 0x3D).D32(0x7A000);
+            CallAbs(a, 0x79FF0); a.Db(0x03, 0x1D).D32(Pte(0x79)).Db(0x03, 0x1D).D32(Pte(0x7A));
+            a.Db(0x83, 0x25).D32(Pte(0x79)).Db(0x9F, 0x0F, 0x01, 0x3D).D32(0x79000);
+            CallAbs(a, 0x79800); a.Db(0x03, 0x1D).D32(Pte(0x79)).Db(0x03, 0x1D).D32(Pte(0x7A));
+            a.Loop(top);
+        }, (img, a) =>
+        {
+            RvW32(img, MtPd + 16, MtPt | 0x67);
+            byte[] h = { 0x03, 0x1D, 0x18, 0x90, 0x07, 0x01, 0x03, 0x1D, 0x18, 0xA0, 0x07, 0x01, 0xC3 }; h.CopyTo(img, 0x79800);
+            byte[] c = { 0x01, 0xCB, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x03, 0x1D, 0x10, 0xA0, 0x07, 0x01, 0xC3 }; c.CopyTo(img, 0x79FF0);   // the version that crosses: the load at 79FFDh
+        }, d => RfWant(d, 1000));
+
         // F9. random programs (X86_RFRAND=first,count; default 1,24): eight data pages and four stack pages reached through both banks, accesses of every
         //     shape, page-table words changed with and without a flush, faults that are repaired, #NM, WP on in every second seed
         {
