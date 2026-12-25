@@ -561,8 +561,8 @@ public sealed partial class I386
         return true;
     }
     /// <summary>X86_FARFIX (lane FARFIX, default ON; =0 restores the old compiled code's behaviour): after an out-of-line far transfer (far CALL / JMP,
-    /// RETF, IRET, INT, a gate, in every mode) the compiled code compares only the OFFSET with the next instruction's. A transfer to another CS base with
-    /// just that offset (or with its own: taken for a REP that goes on) went on in the OLD segment: the cached fetch page is still the old one until the
+    /// RETF, IRET, INT, a gate, in every mode) the compiled code compares only the OFFSET with the next instruction's. A transfer to another CS base with just that
+    /// offset went on in the OLD segment (when the next instruction is in the region): the cached fetch page is still the old one until the
     /// next fetch, so the page test above passed. Now the CS base must be the one JInterp saw before the instruction. (With X86_ACCFIXMASK part 10 the CS load drops the cached page: never wrong there.)</summary>
     internal static readonly bool FarFix = Environment.GetEnvironmentVariable("X86_FARFIX") != "0" || FarFixSay();
     private static bool FarFixSay() { Console.Error.WriteLine("x86: X86_FARFIX=0: after a far transfer to the same offset under another CS base compiled code goes on in the old segment (the behaviour before 2026-12-25)"); return false; }
