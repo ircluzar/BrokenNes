@@ -60,6 +60,33 @@ public sealed unsafe partial class I386
         public MtProg Call(uint target) { Db(0xE8); return D32(target - (Here + 4)); }
     }
 
+    // ---- CPG200 (X86_M7CPG=1 / 2): the white-box audit of the write tags, run on the x64 arm after every batch of every test
+    // (X86_M7CPGAUDIT=0 turns it off, to show which planted errors the programs catch by their results alone).
+    private static readonly bool CpgAuditOn = M7Cpg && Environment.GetEnvironmentVariable("X86_M7CPGAUDIT") != "0";
+    /// <summary>Null, or the first write tag that is not true. Every set write tag (plain, or page | CpgCode with X86_M7CPG=2) must name
+    /// the page its TLB entry holds, be writable at its level by the entry's rights and map plain RAM; a plain one must map a frame with
+    /// no code-page mark and no marked code line; a marked one needs X86_M7CPG=2 and a frame that is a code page.</summary>
+    internal string? CpgAudit()
+    {
+        if (!M7Cpg) return null;
+        for (int h = 1; h < 8; h += 2)
+            for (int e = 0; e < TlbSize; e++)
+            {
+                uint t = _tlbTag[h * TlbSize + e]; if (t == 0xffffffff) continue;
+                bool user = (h & 2) != 0, hi = h >= 4, code = (t & CpgCode) != 0; uint p = t & ~CpgCode; string who = $"write tag half {h} entry {e} value {t:X8}";
+                if (_tlbLpgno[e] != p) return $"{who}: the TLB entry holds page {_tlbLpgno[e]:X}";
+                if (hi && p < LoPages) return $"{who}: a page under 64 KB in the 64 KB-and-up half";
+                if (PteLookup[_tlbLookup[e] * 4 + (user ? 2 : 0) + 1] != 0) return $"{who}: the entry's rights do not allow a write at that level";
+                uint pa = _tlbXaddr[e] ^ (p << 12);
+                if (pa >= MemSize || !M8RamPg(pa)) return $"{who}: frame {pa:X8} is not plain RAM";
+                if (code && !M7Cpg2) return $"{who}: a marked tag without X86_M7CPG=2";
+                if (code && _pgCode[pa >> 12] == 0) return $"{who}: marked, but frame {pa:X8} is not a code page";
+                if (!code && _pgCode[pa >> 12] != 0) return $"{who}: frame {pa:X8} is a code page";
+                if (!code) for (uint l = pa >> 6; l < (pa >> 6) + 64; l++) if (_codeMark[l] != 0) return $"{who}: frame {pa:X8} has a marked code line at {l << 6:X8}";
+            }
+        return null;
+    }
+
     private const int MtMem = 0x400000;
     private const uint MtGdt = 0x1000, MtGdtr = 0x1100, MtPd = 0x20000, MtPt = 0x21000, MtCode = 0x10000, MtData = 0x30000, MtStack = 0x7F800;
 
@@ -68,12 +95,15 @@ public sealed unsafe partial class I386
         public readonly long[] Native = new long[512]; public readonly long[,] Interp = new long[256, (int)X64Why.Count]; public long Helpers, Entries;
         /// <summary>Compile-time refusals of the memory services: all reasons / the ModRM operands / segment SS / a 16-bit stack.</summary>
         public long Sites, Modrm, SiteSs, Site16;
+        /// <summary>CPG200 (X86_M7CPG=2,count): write-tag hits, misses on a writable code page, those that stayed native; marked tags set (both arms).</summary>
+        public long WtHit, WtMiss, WtNat, CpSets;
         public static MtCounts Now()
         {
             var c = new MtCounts();
             for (int i = 0; i < 512; i++) c.Native[i] = X64Backend.NativeDone[i];
             Array.Copy(X64Backend.RunInterp, c.Interp, c.Interp.Length);
             c.Helpers = X64Backend.RunHelpers; c.Entries = X64Backend.RunEntries;
+            c.WtHit = X64Backend.CpgRun[0]; c.WtMiss = X64Backend.CpgRun[1]; c.WtNat = X64Backend.CpgRun[2]; c.CpSets = CpgSets;
             for (int i = 0; i < (int)X64Backend.MemNo.Count; i++) c.Sites += X64Backend.MemSites[i];
             c.Modrm = X64Backend.MemModrmNo; c.SiteSs = X64Backend.MemSites[(int)X64Backend.MemNo.SegSs] + X64Backend.MemSites[(int)X64Backend.MemNo.SpecNone]; c.Site16 = X64Backend.MemSites[(int)X64Backend.MemNo.Stack16];
             return c;
@@ -84,6 +114,7 @@ public sealed unsafe partial class I386
             for (int i = 0; i < 512; i++) c.Native[i] = Native[i] - o.Native[i];
             for (int k = 0; k < 256; k++) for (int w = 0; w < (int)X64Why.Count; w++) c.Interp[k, w] = Interp[k, w] - o.Interp[k, w];
             c.Helpers = Helpers - o.Helpers; c.Entries = Entries - o.Entries;
+            c.WtHit = WtHit - o.WtHit; c.WtMiss = WtMiss - o.WtMiss; c.WtNat = WtNat - o.WtNat; c.CpSets = CpSets - o.CpSets;
             c.Sites = Sites - o.Sites; c.Modrm = Modrm - o.Modrm; c.SiteSs = SiteSs - o.SiteSs; c.Site16 = Site16 - o.Site16;
             return c;
         }
@@ -148,6 +179,7 @@ public sealed unsafe partial class I386
             {
                 int n = 1 + rnd.Next(1500);
                 a.Step(n); b.Step(n); done += n; batch++;
+                if (CpgAuditOn && b.CpgAudit() is string wa) { Console.WriteLine($"  FAIL {tag}: write-tag audit after batch {batch}: {wa}"); return 1; }
                 if (a.ArmDigest() != b.ArmDigest() || a.Halt != b.Halt)
                 {
                     Console.WriteLine($"  FAIL {tag}: the arms differ after batch {batch} ({done} instructions asked): interp eip {a.NextIp:X8} esp {a.R[4]:X8} eax {a.R[0]:X8} ebx {a.R[3]:X8} ecx {a.R[1]:X8} edx {a.R[2]:X8} flags {a.GetFlags():X8} cycle {a.Cycle} | x64 eip {b.NextIp:X8} esp {b.R[4]:X8} eax {b.R[0]:X8} ebx {b.R[3]:X8} ecx {b.R[1]:X8} edx {b.R[2]:X8} flags {b.GetFlags():X8} cycle {b.Cycle}");
@@ -242,7 +274,7 @@ public sealed unsafe partial class I386
         a.Db(0xFF, 0x05).D32(RvCnt2).Db(0xCF);                                       // inc dword [cnt2]; iretd
     }
 
-    private static int RvOne(string name, bool paging, int fine, Action<RvA> body, Action<byte[], RvA>? patch, Func<MtCounts, string?>? expect, bool io, bool verbose)
+    private static int RvOne(string name, bool paging, int fine, Action<RvA> body, Action<byte[], RvA>? patch, Func<MtCounts, string?>? expect, bool io, bool verbose, long saveAt = 0, long loadAt = 0)
     {
         string tag = $"{name}{(paging ? "" : " (paging off)")}{(fine != 0 ? $" [batches 1..{fine}]" : "")}";
         try
@@ -255,11 +287,22 @@ public sealed unsafe partial class I386
             if (!a.SetArm("interp", out string why) || !b.SetArm("x64", out why)) { Console.WriteLine($"  FAIL {tag}: {why}"); return 1; }
             foreach (var c in new[] { a, b }) { Buffer.BlockCopy(img, 0, c.Mem, 0, MtMem); c.ResetPm(MtCode); c.Cycle = 0; c.Intr = false; }
             var c0 = MtCounts.Now();
-            var rnd = new Random(fine != 0 ? 777 : 12345); long done = 0; int batch = 0;
+            var rnd = new Random(fine != 0 ? 777 : 12345); long done = 0; int batch = 0; byte[][]? wtSaved = null; bool wtLoaded = false;
             while (!(a.Halt && b.Halt) && done < 40_000_000)
             {
                 int n = 1 + rnd.Next(fine != 0 ? fine : 1500);
                 a.Step(n); b.Step(n); done += n; batch++;
+                if (CpgAuditOn && b.CpgAudit() is string wa) { Console.WriteLine($"  FAIL {tag}: write-tag audit after batch {batch}: {wa}"); return 1; }
+                if (saveAt != 0 && done >= saveAt && wtSaved == null)
+                {   // CPG200 (cpg-state, from lane WTAG200): both arms save here ...
+                    wtSaved = new byte[2][]; int i = 0;
+                    foreach (var c in new[] { a, b }) { var ms = new MemoryStream(); using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, true)) c.SaveState(w); wtSaved[i++] = ms.ToArray(); }
+                }
+                else if (loadAt != 0 && done >= loadAt && wtSaved != null && !wtLoaded)
+                {   // ... and load it back later: the program runs that stretch again (the TLB and every tag must be gone)
+                    wtLoaded = true; int i = 0;
+                    foreach (var c in new[] { a, b }) { using var r = new BinaryReader(new MemoryStream(wtSaved[i++])); c.LoadState(r); }
+                }
                 if (a.ArmDigest() != b.ArmDigest() || a.Halt != b.Halt)
                 {
                     Console.WriteLine($"  FAIL {tag}: the arms differ after batch {batch} ({done} instructions asked): interp eip {a.NextIp:X8} esp {a.R[4]:X8} eax {a.R[0]:X8} ebx {a.R[3]:X8} ecx {a.R[1]:X8} edx {a.R[2]:X8} esi {a.R[6]:X8} edi {a.R[7]:X8} ebp {a.R[5]:X8} flags {a.GetFlags():X8} cycle {a.Cycle} | x64 eip {b.NextIp:X8} esp {b.R[4]:X8} eax {b.R[0]:X8} ebx {b.R[3]:X8} ecx {b.R[1]:X8} edx {b.R[2]:X8} esi {b.R[6]:X8} edi {b.R[7]:X8} ebp {b.R[5]:X8} flags {b.GetFlags():X8} cycle {b.Cycle}");
@@ -282,6 +325,7 @@ public sealed unsafe partial class I386
             }
             else if (ba.N != bb.N || ba.Sum != bb.Sum) bad = $"the device memory was used differently: interp {ba.N} bytes moved, writes {ba.W}, sum {ba.Sum:X16} | x64 {bb.N}, {bb.W}, {bb.Sum:X16}";
             else if (io && ba.N == 0) bad = "equal on both arms, but the test did not reach what it is for: the device memory was never used";
+            else if (saveAt != 0 && !wtLoaded) bad = "equal on both arms, but the test did not reach what it is for: the state was never loaded back";
             else if ((expect?.Invoke(d) ?? d.CountRule()) is string miss) bad = $"equal on both arms, but the test did not reach what it is for: {miss}";
             if (bad != null) { Console.WriteLine($"  FAIL {tag}: {bad}"); Console.WriteLine(sb.ToString()); return 1; }
             Console.WriteLine($"  ok   {tag}: {batch} batches, {a.Cycle} cycles, ebx {a.R[3]:X8}, {info}{(io ? $", device bytes {ba.N}" : "")}; x64: {d.Entries} block entries, {d.Helpers} helper calls");
@@ -295,7 +339,7 @@ public sealed unsafe partial class I386
     public static int X64MemSelfTest(string[] args)
     {
         string? only = args.FirstOrDefault(x => x.StartsWith("only="))?[5..]; bool verbose = args.Contains("verbose");
-        Console.WriteLine($"x64 mem self-test (lane L5): X86_BACKEND={Environment.GetEnvironmentVariable("X86_BACKEND")} X86_X64COUNT={Environment.GetEnvironmentVariable("X86_X64COUNT")} X86_JITSYNC={Environment.GetEnvironmentVariable("X86_JITSYNC")} X86_JITHOT={Environment.GetEnvironmentVariable("X86_JITHOT")} X86_X64MEMMUT={X64Backend.MemMut} X86_X64LIVESEG={(X64Backend.LiveSegOn ? 1 : 0)} X86_X64PTED={(X64Backend.PteDirtyOn ? 1 : 0)} X86_NOSEGSPEC={Environment.GetEnvironmentVariable("X86_NOSEGSPEC")}");
+        Console.WriteLine($"x64 mem self-test (lane L5): X86_BACKEND={Environment.GetEnvironmentVariable("X86_BACKEND")} X86_X64COUNT={Environment.GetEnvironmentVariable("X86_X64COUNT")} X86_JITSYNC={Environment.GetEnvironmentVariable("X86_JITSYNC")} X86_JITHOT={Environment.GetEnvironmentVariable("X86_JITHOT")} X86_X64MEMMUT={X64Backend.MemMut} X86_X64LIVESEG={(X64Backend.LiveSegOn ? 1 : 0)} X86_X64PTED={(X64Backend.PteDirtyOn ? 1 : 0)} X86_NOSEGSPEC={Environment.GetEnvironmentVariable("X86_NOSEGSPEC")} X86_M7CPG={Environment.GetEnvironmentVariable("X86_M7CPG")} (mode {M7CpgMode}) X86_M7CPGMUT={CpgMut} X86_M7CPGAUDIT={(CpgAuditOn ? 1 : 0)}");
         if (ArmBackendEnv != "x64" || !X64Backend.CountOn || !ArmAvailable("x64", out string why0))
         {
             Console.WriteLine("x64 mem self-test: REFUSED: it needs X86_BACKEND=x64 and X86_X64COUNT=1 (and X86_JITSYNC=1 X86_JITHOT=16 so the small programs compile) and a native runtime that started");
@@ -845,7 +889,602 @@ public sealed unsafe partial class I386
             }, (img, a) => { for (uint i = 0xA0000; i < 0xC0000; i += 4) RvW32(img, i, 0x3C6EF372u * i + 0x51); }, d => !memNative || d.Itp(DK_MOVGE, X64Why.MemSlow) >= 8000 && d.Itp(DK_MOVEG, X64Why.MemSlow) >= 5000 && d.Itp(DK_PUSH, X64Why.MemSlow) >= 8000 && d.Nat(DK_MOVGE) >= 5000 ? null
                 : $"stopped by the device / tag test: loads {d.Itp(DK_MOVGE, X64Why.MemSlow)} (want 8000), stores {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 5000), PUSH {d.Itp(DK_PUSH, X64Why.MemSlow)} (want 8000); native loads {d.Nat(DK_MOVGE)} (want 5000)", io: true);
 
-        Console.WriteLine($"x64 mem self-test: {ran - fails} of {ran} passed, {fails} FAILED{(X64Backend.MemMut != 0 ? $" (with the planted error X86_X64MEMMUT={X64Backend.MemMut}: a failure is the expected result for the tests that cover it)" : "")}");
+        // ================================================================================================ PART 4 (lane CPG200)
+        // X86_M7CPG=1 / 2 (I386.cs M7Cpg2, X64Backend.Mem.cs MemAtCore / CpgCold). W1..W11 are lane WTAG200's programs (x64-WTAG200
+        // 8b4d1d47, taken by hand, renamed cpg-*); C1..C4 are new: the guards of the =2 miss stub on pages that HOLD code. Every test is
+        // equal on both arms with the switch off too; with X86_M7CPG=2,count a test also says what it must have reached (hits = write-tag
+        // hits, "stayed native" = stores to a writable code page that the stub finished). Planted errors X86_M7CPGMUT: reports/CPG200.md.
+        bool wtc = X64Backend.Cpg2On && X64Backend.CpgCount && memNative && !X64Backend.RunsOn;
+        void T4(string name, Action<RvA> body, Action<byte[], RvA>? patch = null, Func<MtCounts, string?>? expect = null, long saveAt = 0, long loadAt = 0)
+        {
+            if (only != null && !name.Contains(only)) return;
+            foreach (int fine in new[] { 0, 9 }) { ran++; fails += RvOne(name, true, fine, body, patch, expect, false, verbose, saveAt, loadAt); }
+        }
+        void CallAbs(RvA a, uint target) { a.Db(0xE8); a.D32(target - (a.Here + 4)); }
+
+        // W1. code is installed on a page while the page's write tag is set (F lies on the data page 48h and is first called after
+        //     1000 stores to that page); then stores change F's immediate, and stores elsewhere on the page go on: planted errors 33, 34, 39
+        T4("cpg-install", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x48010);                                     // mov [48010h], ecx
+            a.Db(0x8B, 0x15).D32(0x48010).Db(0x01, 0xD3);                      // mov edx, [48010h]; add ebx, edx
+            a.Db(0x81, 0xF9).D32(2000).Db(0x77, 13);                           // cmp ecx, 2000; ja skip
+            CallAbs(a, 0x48800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x48801);                                     // mov [F + 1], ecx
+            a.Loop(top);                                                       // skip:
+        }, (img, a) => { img[0x48800] = 0xB8; RvW32(img, 0x48801, 0x11111111); img[0x48805] = 0xC3; },
+        d => !memNative || d.Itp(DK_MOVEG, X64Why.CodeLine) + (cpg ? d.Itp(DK_MOVEG, X64Why.MemSlow) : 0) >= 1500 && (!wtc || d.WtHit >= 900 && d.WtNat >= 1500) ? null
+            : $"stores stopped by the code-line guard {d.Itp(DK_MOVEG, X64Why.CodeLine)} (want 1500); write tag hits {d.WtHit} (want 900), misses that stayed native {d.WtNat} (want 1500)");
+
+        // W2. the code itself is written by stores that hit the tag (page 49h has no code until F is called), then written again
+        //     while it is compiled: planted errors 33, 34
+        T4("cpg-written", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0xC6, 0x05).D32(0x49800).Db(0xB8);                            // mov byte [49800h], B8h      (mov eax, imm32)
+            a.Db(0x89, 0x0D).D32(0x49801);                                     // mov [49801h], ecx
+            a.Db(0xC6, 0x05).D32(0x49805).Db(0xC3);                            // mov byte [49805h], C3h      (ret)
+            a.Db(0x89, 0x0D).D32(0x49010);                                     // mov [49010h], ecx           (the same page, another line)
+            a.Db(0x81, 0xF9).D32(2500).Db(0x77, 7);                            // cmp ecx, 2500; ja skip
+            CallAbs(a, 0x49800); a.Db(0x01, 0xC3);                             // call 49800h; add ebx, eax
+            a.Loop(top);
+        }, null,
+        d => !memNative || d.Itp(DK_MOVEG, X64Why.CodeLine) + d.Itp(DK_MOVEI, X64Why.CodeLine) + (cpg ? d.Itp(DK_MOVEG, X64Why.MemSlow) + d.Itp(DK_MOVEI, X64Why.MemSlow) : 0) >= 2000 && (!wtc || d.WtHit >= 1200) ? null
+            : $"stores stopped by the code-line guard {d.Itp(DK_MOVEG, X64Why.CodeLine) + d.Itp(DK_MOVEI, X64Why.CodeLine)} (want 2000); write tag hits {d.WtHit} (want 1200)");
+
+        // W3. two linear pages (4Ah, 4Bh) on one frame (4Ch): the code runs through 4Ah, the stores that change it go through 4Bh:
+        //     planted errors 41, 33
+        T4("cpg-alias", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x4A010);                                     // mov [4A010h], ecx
+            a.Db(0x89, 0x0D).D32(0x4B020);                                     // mov [4B020h], ecx
+            a.Db(0x81, 0xF9).D32(2500).Db(0x77, 13);                           // cmp ecx, 2500; ja skip
+            CallAbs(a, 0x4A800); a.Db(0x01, 0xC3);                             // call F (through 4Ah); add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x4B801);                                     // mov [F + 1 through 4Bh], ecx
+            a.Db(0x8B, 0x15).D32(0x4A020).Db(0x01, 0xD3);                      // skip: mov edx, [4A020h]; add ebx, edx
+            a.Loop(top);
+        }, (img, a) =>
+        {
+            RvW32(img, MtPt + 4 * 0x4A, 0x4C000 | 0x67); RvW32(img, MtPt + 4 * 0x4B, 0x4C000 | 0x67);
+            img[0x4C800] = 0xB8; RvW32(img, 0x4C801, 0x22222222); img[0x4C805] = 0xC3;
+        }, d => !memNative || d.Itp(DK_MOVEG, X64Why.CodeLine) + (cpg ? d.Itp(DK_MOVEG, X64Why.MemSlow) : 0) >= 2000 && (!wtc || d.WtHit >= 800) ? null
+            : $"stores stopped by the code-line guard {d.Itp(DK_MOVEG, X64Why.CodeLine)} (want 2000); write tag hits {d.WtHit} (want 800)");
+
+        // W4. ring change: ring 0 stores to a supervisor-only page and (WP = 0) to a read-only page set the supervisor's tags; ring 3
+        //     must still fault on both, also after it READ the read-only page (whose PTE has the dirty bit set): planted errors 36, 35
+        T4("cpg-ring", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);    // lgdt; lidt
+            a.Db(0xB8).D32(0x30).Db(0x0F, 0x00, 0xD8);                         // mov eax, 30h; ltr ax
+            a.Db(0x6A, 0x2B, 0x68).D32(RvUStack).Db(0x6A, 0x02, 0x6A, 0x23, 0x68).Abs("U").Db(0xCF);   // push 2Bh; push ustack; push 2; push 23h; push U; iretd
+            RvHandlers(a);
+            a.L("H31").Db(0x89, 0x0D).D32(0x64020);                            // mov [64020h], ecx      (ring 0 may)
+            a.Db(0x89, 0x0D).D32(0x65020);                                     // mov [65020h], ecx      (ring 0 may: WP = 0)
+            a.Db(0x03, 0x1D).D32(0x64020).Db(0xCF);                            // add ebx, [64020h]; iretd
+            a.L("U").Db(0xB8).D32(0x2B).Db(0x8E, 0xD8, 0x8E, 0xC0);            // mov eax, 2Bh; mov ds, ax; mov es, ax
+            a.Db(0xB9).D32(2000);
+            uint top = a.Here;
+            a.Db(0xCD, 0x31);                                                  // int 31h
+            a.Rec("Ra").Db(0x89, 0x0D).D32(0x64030);                           // mov [64030h], ecx      (supervisor only: #PF)
+            a.L("Ra").Db(0x8B, 0x15).D32(0x65010).Db(0x01, 0xD3);              // mov edx, [65010h]; add ebx, edx   (read only: a load may)
+            a.Rec("Rb").Db(0x89, 0x0D).D32(0x65030);                           // mov [65030h], ecx      (read only: #PF)
+            a.L("Rb").Db(0x89, 0x0D).D32(MtData + 0x200);                      // mov [data + 200h], ecx
+            a.Db(0x03, 0x1D).D32(MtData + 0x200);                              // add ebx, [data + 200h]
+            a.Loop(top);
+            a.Db(0xCD, 0x30);
+            a.L("H30");
+        }, (img, a) =>
+        {
+            RvGate(img, 14, a["Hrec"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 0x30, a["H30"], 0xEE); RvGate(img, 0x31, a["H31"], 0xEE);
+            RvW32(img, MtPt + 4 * 0x64, 0x64000 | 0x63); RvW32(img, MtPt + 4 * 0x65, 0x65000 | 0x65);
+        }, d => !memNative || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 3500 && (!wtc || d.WtHit >= 1500) ? null
+            : $"stores sent to the interpreter by the tag tests {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 3500: the two that fault); write tag hits {d.WtHit} (want 1500)");
+
+        // W5. INVLPG under a set tag: page 4Eh moves between two frames, the store after the INVLPG must go to the new one: planted error 31
+        T4("cpg-invlpg", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x4E010);                                     // mov [4E010h], ecx
+            a.Db(0x89, 0xC8, 0x83, 0xE0, 0x01, 0xC1, 0xE0, 0x0C, 0x05).D32(0x54067);   // mov eax, ecx; and eax, 1; shl eax, 12; add eax, 54067h
+            a.Db(0xA3).D32(MtPt + 4 * 0x4E);                                   // mov [pte 4Eh], eax
+            a.Db(0x0F, 0x01, 0x3D).D32(0x4E000);                               // invlpg [4E000h]
+            a.Db(0x89, 0x0D).D32(0x4E020);                                     // mov [4E020h], ecx
+            a.Db(0x8B, 0x15).D32(0x54020).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x55020).Db(0x01, 0xD3);   // add ebx, [54020h] and [55020h] (the frames)
+            a.Db(0x8B, 0x15).D32(0x54010).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x55010).Db(0x01, 0xD3);
+            a.Loop(top);
+        }, (img, a) => RvW32(img, MtPt + 4 * 0x4E, 0x54000 | 0x67),
+        d => !memNative || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 2500 && (!wtc || d.WtHit >= 2500) ? null
+            : $"stores after the INVLPG sent to the interpreter {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 2500); write tag hits {d.WtHit} (want 2500)");
+
+        // W6. the same with a reload of CR3: planted error 32
+        T4("cpg-cr3", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x4E010);                                     // mov [4E010h], ecx
+            a.Db(0x89, 0xC8, 0x83, 0xE0, 0x01, 0xC1, 0xE0, 0x0C, 0x05).D32(0x54067);   // mov eax, ecx; and eax, 1; shl eax, 12; add eax, 54067h
+            a.Db(0xA3).D32(MtPt + 4 * 0x4E);                                   // mov [pte 4Eh], eax
+            a.Db(0x0F, 0x20, 0xD8, 0x0F, 0x22, 0xD8);                          // mov eax, cr3; mov cr3, eax
+            a.Db(0x89, 0x0D).D32(0x4E020);                                     // mov [4E020h], ecx
+            a.Db(0x8B, 0x15).D32(0x54020).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x55020).Db(0x01, 0xD3);
+            a.Db(0x8B, 0x15).D32(0x54010).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x55010).Db(0x01, 0xD3);
+            a.Loop(top);
+        }, (img, a) => RvW32(img, MtPt + 4 * 0x4E, 0x54000 | 0x67),
+        d => !memNative || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 2500 && (!wtc || d.WtHit >= 2500) ? null
+            : $"stores after the CR3 load sent to the interpreter {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 2500); write tag hits {d.WtHit} (want 2500)");
+
+        // W7. paging off and on again: the tag of page 4Eh is set, paging goes off (the same address is then frame 4Eh itself), the
+        //     PTE changes, paging comes back: planted error 32
+        T4("cpg-pgoff", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x4E010);                                     // mov [4E010h], ecx                 (paging on)
+            a.Db(0x0F, 0x20, 0xC0, 0x25).D32(0x7FFFFFFF).Db(0x0F, 0x22, 0xC0); // mov eax, cr0; and eax, 7FFFFFFFh; mov cr0, eax
+            a.Db(0x89, 0x0D).D32(0x4E030);                                     // mov [4E030h], ecx                 (paging off: frame 4Eh)
+            a.Db(0x89, 0xC8, 0x83, 0xE0, 0x01, 0xC1, 0xE0, 0x0C, 0x05).D32(0x54067);
+            a.Db(0xA3).D32(MtPt + 4 * 0x4E);                                   // mov [pte 4Eh], eax
+            a.Db(0x0F, 0x20, 0xC0, 0x0D).D32(0x80000000).Db(0x0F, 0x22, 0xC0); // mov eax, cr0; or eax, 80000000h; mov cr0, eax
+            a.Db(0x89, 0x0D).D32(0x4E020);                                     // mov [4E020h], ecx                 (paging on: the new frame)
+            a.Db(0x8B, 0x15).D32(0x54020).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x55020).Db(0x01, 0xD3);
+            a.Db(0x8B, 0x15).D32(0x54010).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x55010).Db(0x01, 0xD3);
+            a.Loop(top);
+        }, (img, a) => RvW32(img, MtPt + 4 * 0x4E, 0x54000 | 0x67),
+        d => !memNative || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 1000 && (!wtc || d.WtHit >= 1000) ? null : $"stores after paging came back sent to the interpreter {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 1000; 1448 seen: the rest is interpreted with its CR0 neighbours); write tag hits {d.WtHit} (want 1000)");
+
+        // W8. a split store: pages 56h and 57h lie on frames that are not neighbours, both tags are set, and a store crosses from one
+        //     to the other (4 bytes and 2 bytes): planted error 38
+        T4("cpg-split", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x56010).Db(0x89, 0x0D).D32(0x57010);         // mov [56010h], ecx; mov [57010h], ecx
+            a.Db(0x89, 0x0D).D32(0x56FFE);                                     // mov [56FFEh], ecx                 (split)
+            a.Db(0x66, 0x89, 0x0D).D32(0x56FFF - 8);                           // mov [56FF7h], cx                  (not split)
+            a.Db(0x8B, 0x15).D32(0x56FFC).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x57000).Db(0x01, 0xD3);
+            a.Db(0xF7, 0xD1, 0x66, 0x89, 0x0D).D32(0x56FFF).Db(0xF7, 0xD1);    // not ecx; mov [56FFFh], cx; not ecx  (split)
+            a.Db(0x8B, 0x15).D32(0x58FFC).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x59000).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x5A000).Db(0x01, 0xD3);   // the frames
+            a.Loop(top);
+        }, (img, a) => { RvW32(img, MtPt + 4 * 0x56, 0x58000 | 0x67); RvW32(img, MtPt + 4 * 0x57, 0x5A000 | 0x67); },
+        d => !memNative || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 5500 && (!wtc || d.WtHit >= 8000) ? null
+            : $"split stores sent to the interpreter {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 5500); write tag hits {d.WtHit} (want 8000)");
+
+        // W9. the 64 KB-and-up half: ES is expand-down (valid from 800h up), a store below its limit must fault although page 0 has a
+        //     tag in the all-pages half (set through DS): planted error 40
+        T4("cpg-lowpage", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            a.Db(0xE9).D32(0); int jpos = a.P.B.Count - 4;                     // jmp M
+            RvHandlers(a);
+            a.L("M").Db(0xB8).D32(0x58).Db(0x8E, 0xC0).Db(0xB9).D32(3000);     // mov eax, 58h; mov es, ax; mov ecx, 3000
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x400);                                       // mov [400h], ecx                   (DS: page 0)
+            a.Rec("R1").Db(0x26, 0x89, 0x0D).D32(0x404);                       // mov es:[404h], ecx                (#GP: below the limit)
+            a.L("R1").Db(0x26, 0x89, 0x0D).D32(0x900);                         // mov es:[900h], ecx                (valid, under 64 KB)
+            a.Db(0x26, 0x89, 0x0D).D32(0x30300);                               // mov es:[30300h], ecx              (valid, tagged)
+            a.Db(0x8B, 0x15).D32(0x404).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x900).Db(0x01, 0xD3);
+            a.Loop(top);
+            a.Db(0xB8).D32(0x10).Db(0x8E, 0xC0);
+            uint rel = a["M"] - (a.P.Org + (uint)jpos + 4);
+            a.P.B[jpos] = (byte)rel; a.P.B[jpos + 1] = (byte)(rel >> 8); a.P.B[jpos + 2] = (byte)(rel >> 16); a.P.B[jpos + 3] = (byte)(rel >> 24);
+        }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); },
+        d => !memNative || live || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 5000 && (!wtc || d.WtHit >= 5000) ? null   // (a live ES has its own limit test and uses the all-pages half)
+            : $"stores under 64 KB through ES sent to the interpreter {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 5000); write tag hits {d.WtHit} (want 5000)");
+
+        // W10. 16-bit code (a code segment with base 10000h, limit FFFFh): stores with 32-bit and 16-bit addressing, a 16-bit
+        //      function on page 1Ch that is installed while the page's tag is set and then changed: planted error 33 in 16-bit code
+        T4("cpg-code16", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr);                                // lgdt
+            a.Db(0xEA).Abs("L16", -0x10000).Db(0x60, 0x00);                    // jmp far 60h : L16
+            a.L("L16").Db(0x66, 0xB9).D32(3000);                               // mov ecx, 3000
+            uint top = a.Here;
+            a.Db(0x67, 0x66, 0x89, 0x0D).D32(0x1C010);                         // mov [1C010h], ecx
+            a.Db(0xBE, 0x00, 0x90, 0x89, 0x0C);                                // mov si, 9000h; mov [si], cx
+            a.Db(0x67, 0x66, 0x03, 0x1D).D32(0x1C010);                         // add ebx, [1C010h]
+            a.Db(0x66, 0x81, 0xF9).D32(2500).Db(0x77, 12);                     // cmp ecx, 2500; ja skip
+            a.Db(0xE8); { uint nx = a.Here + 2 - 0x10000; uint r16 = (0xC800 - nx) & 0xFFFF; a.Db((int)(r16 & 0xFF), (int)(r16 >> 8)); }   // call F16
+            a.Db(0x01, 0xC3);                                                  // add bx, ax
+            a.Db(0x67, 0x89, 0x0D).D32(0x1C801);                               // mov [F16 + 1], cx
+            a.Db(0x66, 0x83, 0xE9, 0x01, 0x0F, 0x85); { uint nx = a.Here + 2; uint r16 = (top - nx) & 0xFFFF; a.Db((int)(r16 & 0xFF), (int)(r16 >> 8)); }   // skip: sub ecx, 1; jnz top
+            a.Db(0x66, 0xEA).Abs("E32").Db(0x08, 0x00);                        // jmp far 08h : E32
+            a.L("E32");
+        }, (img, a) =>
+        {
+            byte[] cs16 = { 0xFF, 0xFF, 0x00, 0x00, 0x01, 0x9A, 0x00, 0x00 };  // 60 code, base 10000h, limit FFFFh, 16-bit
+            cs16.CopyTo(img, RvGdt + 0x60); img[RvGdtr] = 0x67;
+            img[0x1C800] = 0xB8; img[0x1C801] = 0x34; img[0x1C802] = 0x12; img[0x1C803] = 0xC3;   // F16: mov ax, 1234h; ret
+        });
+
+        // W11. save a state and load it back later: at the load page 4Eh has moved to another frame and its tag is set for that
+        //      frame; after the load the stores must go to the frame of the loaded page table: planted error 32
+        T4("cpg-state", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x4E010);                                     // mov [4E010h], ecx
+            a.Db(0x81, 0xF9).D32(1500).Db(0x75, 17);                           // cmp ecx, 1500; jne skip
+            a.Db(0xC7, 0x05).D32(MtPt + 4 * 0x4E).D32(0x55067);                // mov dword [pte 4Eh], 55067h
+            a.Db(0x0F, 0x01, 0x3D).D32(0x4E000);                               // invlpg [4E000h]
+            a.Db(0x8B, 0x15).D32(0x54010).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x55010).Db(0x01, 0xD3);   // skip: add ebx, [54010h] and [55010h]
+            a.Loop(top);
+        }, (img, a) => RvW32(img, MtPt + 4 * 0x4E, 0x54000 | 0x67),
+        d => !wtc || d.WtHit >= 3000 ? null : $"write tag hits {d.WtHit} (want 3000)", saveAt: 6000, loadAt: 18000);
+
+        // C1. as W4, but both pages HOLD code (G on the supervisor-only page 64h, run in ring 0; F on the read-only page 65h, run in
+        //     ring 3 from iteration 1000 on) and ring 0 stores twice to each: the second store finds the marked tag (stays native), ring 3
+        //     must still fault on both pages, also after a load from 65h and after F was installed: planted errors 35, 36, 43
+        T4("cpg-ring-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);    // lgdt; lidt
+            a.Db(0xB8).D32(0x30).Db(0x0F, 0x00, 0xD8);                         // mov eax, 30h; ltr ax
+            a.Db(0x6A, 0x2B, 0x68).D32(RvUStack).Db(0x6A, 0x02, 0x6A, 0x23, 0x68).Abs("U").Db(0xCF);   // push 2Bh; push ustack; push 2; push 23h; push U; iretd
+            RvHandlers(a);
+            a.L("H31").Db(0x89, 0x0D).D32(0x64020).Db(0x89, 0x0D).D32(0x64024);   // mov [64020h], ecx; mov [64024h], ecx   (ring 0 may)
+            a.Db(0x89, 0x0D).D32(0x65020).Db(0x89, 0x0D).D32(0x65024);         // mov [65020h], ecx; mov [65024h], ecx   (ring 0 may: WP = 0)
+            CallAbs(a, 0x64800); a.Db(0x01, 0xC3);                             // call G; add ebx, eax
+            a.Db(0x03, 0x1D).D32(0x64020).Db(0xCF);                            // add ebx, [64020h]; iretd
+            a.L("U").Db(0xB8).D32(0x2B).Db(0x8E, 0xD8, 0x8E, 0xC0);            // mov eax, 2Bh; mov ds, ax; mov es, ax
+            a.Db(0xB9).D32(2000);
+            uint top = a.Here;
+            a.Db(0x8B, 0x15).D32(0x65014).Db(0x01, 0xD3);                      // mov edx, [65014h]; add ebx, edx   (a ring-3 READ translation of 65h, then ...)
+            a.Db(0xCD, 0x31);                                                  // int 31h
+            a.Rec("Rc").Db(0x89, 0x0D).D32(0x65034);                           // mov [65034h], ecx      (... the first native ring-3 store after the IRET: read only, #PF)
+            a.L("Rc").Rec("Ra").Db(0x89, 0x0D).D32(0x64030);                   // mov [64030h], ecx      (supervisor only: #PF)
+            a.L("Ra").Db(0x8B, 0x15).D32(0x65010).Db(0x01, 0xD3);              // mov edx, [65010h]; add ebx, edx   (read only: a load may)
+            a.Rec("Rb").Db(0x89, 0x0D).D32(0x65030);                           // mov [65030h], ecx      (read only: #PF)
+            a.L("Rb").Db(0x89, 0x0D).D32(MtData + 0x200);                      // mov [data + 200h], ecx
+            a.Db(0x03, 0x1D).D32(MtData + 0x200);                              // add ebx, [data + 200h]
+            a.Db(0x81, 0xF9).D32(1000).Db(0x77, 7);                            // cmp ecx, 1000; ja skip
+            CallAbs(a, 0x65800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0x8B, 0x15).D32(0x64024 + 0x1000).Db(0x01, 0xD3);             // skip: mov edx, [65024h]; add ebx, edx
+            a.Loop(top);
+            a.Db(0xCD, 0x30);
+            a.L("H30");
+        }, (img, a) =>
+        {
+            RvGate(img, 14, a["Hrec"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 0x30, a["H30"], 0xEE); RvGate(img, 0x31, a["H31"], 0xEE);
+            RvW32(img, MtPt + 4 * 0x64, 0x64000 | 0x63); RvW32(img, MtPt + 4 * 0x65, 0x65000 | 0x65);
+            img[0x64800] = 0xB8; RvW32(img, 0x64801, 0x33333333); img[0x64805] = 0xC3;
+            img[0x65800] = 0xB8; RvW32(img, 0x65801, 0x44444444); img[0x65805] = 0xC3;
+        }, d => !memNative || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 5000 && (!wtc || d.WtNat >= 1500 && d.CpSets >= 2000) ? null
+            : $"stores sent to the interpreter by the tag tests {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 5000: the three that fault); stores to a writable code page that stayed native {d.WtNat} (want 1500), marked tags set {d.CpSets} (want 2000)");
+
+        // C2. the dirty bit on a code page: page 4Fh holds F; a store to it (stays native through the stub), the guest clears the
+        //     PTE's dirty bit without a flush, the next store must go to the interpreter, which sets the bit again: planted error 37
+        T4("cpg-dirty-code", a =>
+        {
+            uint pte = MtPt + 4 * 0x4F;
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            CallAbs(a, 0x4F800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x4F040);                                     // mov [4F040h], ecx
+            a.Db(0x83, 0x25).D32(pte).Db(0xBF);                                // and dword [pte], ~40h
+            a.Db(0x89, 0x0D).D32(0x4F044);                                     // mov [4F044h], ecx
+            a.Db(0x8B, 0x15).D32(pte).Db(0x01, 0xD3);                          // mov edx, [pte]; add ebx, edx
+            a.Db(0x8B, 0x15).D32(0x4F040).Db(0x01, 0xD3);                      // mov edx, [4F040h]; add ebx, edx
+            a.Loop(top);
+        }, (img, a) => { img[0x4F800] = 0xB8; RvW32(img, 0x4F801, 0x55555555); img[0x4F805] = 0xC3; },
+        d => !memNative || !pted || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 2500 && (!wtc || d.WtNat >= 2500) ? null
+            : $"stores stopped by the dirty-bit test {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 2500); stores to the code page that stayed native {d.WtNat} (want 2500)");
+
+        // C3. as W8, but the first page (56h, on frame 58h) holds code: a store that crosses into page 57h (frame 5Ah, not the
+        //     neighbour) must not pass on the first page's marked tag: planted error 38
+        T4("cpg-split-code", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x81, 0xF9).D32(2500).Db(0x77, 7);                            // cmp ecx, 2500; ja skip
+            CallAbs(a, 0x56800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x56010).Db(0x89, 0x0D).D32(0x57010);         // skip: mov [56010h], ecx; mov [57010h], ecx
+            a.Db(0x89, 0x0D).D32(0x56FFE);                                     // mov [56FFEh], ecx                 (split)
+            a.Db(0x66, 0x89, 0x0D).D32(0x56FFF - 8);                           // mov [56FF7h], cx                  (not split)
+            a.Db(0x8B, 0x15).D32(0x56FFC).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x57000).Db(0x01, 0xD3);
+            a.Db(0xF7, 0xD1, 0x66, 0x89, 0x0D).D32(0x56FFF).Db(0xF7, 0xD1);    // not ecx; mov [56FFFh], cx; not ecx  (split)
+            a.Db(0x8B, 0x15).D32(0x58FFC).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x59000).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x5A000).Db(0x01, 0xD3);   // the frames
+            a.Loop(top);
+        }, (img, a) => { RvW32(img, MtPt + 4 * 0x56, 0x58000 | 0x67); RvW32(img, MtPt + 4 * 0x57, 0x5A000 | 0x67); img[0x58800] = 0xB8; RvW32(img, 0x58801, 0x66666666); img[0x58805] = 0xC3; },
+        d => !memNative || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 5500 && (!wtc || d.WtNat >= 4000) ? null
+            : $"split stores sent to the interpreter {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 5500); stores to the code page that stayed native {d.WtNat} (want 4000)");
+
+        // C4. as W9, but page 0 holds code (F at 600h): its marked tag is in the all-pages half only (set through DS); a store
+        //     through the expand-down ES below its limit must still fault: planted error 40
+        T4("cpg-low-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            a.Db(0xE9).D32(0); int jpos = a.P.B.Count - 4;                     // jmp M
+            RvHandlers(a);
+            a.L("M").Db(0xB8).D32(0x58).Db(0x8E, 0xC0).Db(0xB9).D32(3000);     // mov eax, 58h; mov es, ax; mov ecx, 3000
+            uint top = a.Here;
+            a.Db(0x81, 0xF9).D32(2500).Db(0x77, 7);                            // cmp ecx, 2500; ja skip
+            CallAbs(a, 0x600); a.Db(0x01, 0xC3);                               // call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x400);                                       // skip: mov [400h], ecx             (DS: page 0)
+            a.Rec("R1").Db(0x26, 0x89, 0x0D).D32(0x404);                       // mov es:[404h], ecx                (#GP: below the limit)
+            a.L("R1").Db(0x26, 0x89, 0x0D).D32(0x900);                         // mov es:[900h], ecx                (valid, under 64 KB)
+            a.Db(0x26, 0x89, 0x0D).D32(0x30300);                               // mov es:[30300h], ecx              (valid, tagged)
+            a.Db(0x8B, 0x15).D32(0x404).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x900).Db(0x01, 0xD3);
+            a.Loop(top);
+            a.Db(0xB8).D32(0x10).Db(0x8E, 0xC0);
+            uint rel = a["M"] - (a.P.Org + (uint)jpos + 4);
+            a.P.B[jpos] = (byte)rel; a.P.B[jpos + 1] = (byte)(rel >> 8); a.P.B[jpos + 2] = (byte)(rel >> 16); a.P.B[jpos + 3] = (byte)(rel >> 24);
+        }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); img[0x600] = 0xB8; RvW32(img, 0x601, 0x77777777); img[0x605] = 0xC3; },
+        d => !memNative || live || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 5000 && (!wtc || d.WtNat >= 2000) ? null
+            : $"stores under 64 KB through ES sent to the interpreter {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 5000); stores to the code page that stayed native {d.WtNat} (want 2000)");
+
+        // C5. as W11, but the page holds code on both frames (F at 4E800h, another immediate on each frame): the stores stay native
+        //     through the stub; after the state is loaded back they must go to the frame of the loaded page table
+        T4("cpg-state-code", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            CallAbs(a, 0x4E800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x4E010);                                     // mov [4E010h], ecx
+            a.Db(0x81, 0xF9).D32(1500).Db(0x75, 17);                           // cmp ecx, 1500; jne skip
+            a.Db(0xC7, 0x05).D32(MtPt + 4 * 0x4E).D32(0x55067);                // mov dword [pte 4Eh], 55067h
+            a.Db(0x0F, 0x01, 0x3D).D32(0x4E000);                               // invlpg [4E000h]
+            a.Db(0x8B, 0x15).D32(0x54010).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x55010).Db(0x01, 0xD3);   // skip: add ebx, [54010h] and [55010h]
+            a.Loop(top);
+        }, (img, a) => { RvW32(img, MtPt + 4 * 0x4E, 0x54000 | 0x67); img[0x54800] = 0xB8; RvW32(img, 0x54801, 0x01010101); img[0x54805] = 0xC3; img[0x55800] = 0xB8; RvW32(img, 0x55801, 0x02020202); img[0x55805] = 0xC3; },
+        d => !wtc || d.WtNat >= 2500 ? null : $"stores to the code page that stayed native {d.WtNat} (want 2500)", saveAt: 9000, loadAt: 27000);
+
+        // ================================================================================================ PART 5 (review REV-CPG200)
+        // Programs of the independent review of lane CPG200 (reports/REV-CPG200.md): the guards of X86_M7CPG=1 / 2 that PART 4 leaves
+        // without a program. Review planted errors X86_M7CPGMUT 44 (the stub does not test the store's last code line), 46 (CodePageNew
+        // leaves the user halves), 47 (CodePageNew leaves the 64 KB-and-up halves).
+        void JaOver(RvA a, Action inner) { a.Db(0x77, 0); int jp = a.P.B.Count; inner(); int dist = a.P.B.Count - jp; if (dist > 127) throw new InvalidOperationException("rev: ja too far"); a.P.B[jp - 1] = (byte)dist; }
+        void JmpM(RvA a, Action handlers, out int jpos) { a.Db(0xE9).D32(0); jpos = a.P.B.Count - 4; handlers(); }
+        void FixM(RvA a, int jpos) { uint rel = a["M"] - (a.P.Org + (uint)jpos + 4); a.P.B[jpos] = (byte)rel; a.P.B[jpos + 1] = (byte)(rel >> 8); a.P.B[jpos + 2] = (byte)(rel >> 16); a.P.B[jpos + 3] = (byte)(rel >> 24); }
+        void Fn(byte[] img, uint at, uint imm) { img[at] = 0xB8; RvW32(img, at + 1, imm); img[at + 5] = 0xC3; }
+
+        // V1. CR0.WP changes under a set (marked) supervisor tag: page 65h is read-only and holds code; ring 0 stores to it with
+        //     WP = 0 (the second store of a pair finds the tag), then sets WP = 1: the next store must fault; WP = 0 again: it may
+        T4("rev-wp-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            JmpM(a, () => RvHandlers(a), out int jpos);
+            a.L("M").Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x81, 0xF9).D32(2500); JaOver(a, () => { CallAbs(a, 0x65800); a.Db(0x01, 0xC3); });   // cmp ecx, 2500; ja skip; call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x65020).Db(0x89, 0x0D).D32(0x6502C);         // mov [65020h], ecx; mov [6502Ch], ecx   (WP = 0: ring 0 may)
+            a.Db(0x0F, 0x20, 0xC0, 0x0D).D32(0x10000).Db(0x0F, 0x22, 0xC0);    // mov eax, cr0; or eax, 10000h; mov cr0, eax   (WP = 1)
+            a.Rec("R1").Db(0x89, 0x0D).D32(0x65024);                           // mov [65024h], ecx                     (#PF)
+            a.L("R1").Db(0x0F, 0x20, 0xC0, 0x25).D32(0xFFFEFFFF).Db(0x0F, 0x22, 0xC0);   // mov eax, cr0; and eax, ~10000h; mov cr0, eax
+            a.Db(0x89, 0x0D).D32(0x65028).Db(0x89, 0x0D).D32(0x65030);         // mov [65028h], ecx; mov [65030h], ecx
+            a.Db(0x03, 0x1D).D32(0x65020).Db(0x03, 0x1D).D32(0x65024).Db(0x03, 0x1D).D32(0x65028).Db(0x03, 0x1D).D32(RvCnt2);
+            a.Loop(top);
+            FixM(a, jpos);
+        }, (img, a) =>
+        {
+            RvGate(img, 14, a["Hrec"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E);
+            RvW32(img, MtPt + 4 * 0x65, 0x65000 | 0x65); Fn(img, 0x65800, 0x0A0A0A0A);
+        }, d => !wtc || d.WtNat >= 2000 ? null : $"stores to the read-only code page that stayed native {d.WtNat} (want 2000)");
+
+        // V2. a frame is a code page BEFORE any TLB entry of the alias exists: F runs through the identity page 55h; page 4Eh is
+        //     moved onto frame 55h (first without a flush: the old entry is used on both arms; then INVLPG) and the stores through
+        //     4Eh change F's immediate and another line of the frame; then 4Eh goes back to frame 54h
+        T4("rev-late-alias", a =>
+        {
+            uint pte = MtPt + 4 * 0x4E;
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            CallAbs(a, 0x55800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x4E010);                                     // mov [4E010h], ecx          (frame 54h)
+            a.Db(0xC7, 0x05).D32(pte).D32(0x55067);                            // mov dword [pte 4Eh], 55067h
+            a.Db(0x89, 0x0D).D32(0x4E014);                                     // mov [4E014h], ecx          (no flush yet: still frame 54h)
+            a.Db(0x0F, 0x01, 0x3D).D32(0x4E000);                               // invlpg [4E000h]
+            a.Db(0x89, 0x0D).D32(0x4E801);                                     // mov [4E801h], ecx          (frame 55h: F's immediate)
+            a.Db(0x89, 0x0D).D32(0x4E018);                                     // mov [4E018h], ecx          (frame 55h, another line)
+            CallAbs(a, 0x55800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0xC7, 0x05).D32(pte).D32(0x54067);                            // mov dword [pte 4Eh], 54067h
+            a.Db(0x0F, 0x01, 0x3D).D32(0x4E000);                               // invlpg [4E000h]
+            a.Db(0x03, 0x1D).D32(0x54010).Db(0x03, 0x1D).D32(0x54014).Db(0x03, 0x1D).D32(0x55018).Db(0x03, 0x1D).D32(0x55014);
+            a.Loop(top);
+        }, (img, a) => { RvW32(img, MtPt + 4 * 0x4E, 0x54000 | 0x67); Fn(img, 0x55800, 0x0B0B0B0B); },
+        d => !wtc || d.WtNat >= 2500 ? null : $"stores to the code frame through the late alias that stayed native {d.WtNat} (want 2500)");
+
+        // V3. every store form on a page that holds code (F at 4F800h, G at 4F8C0h): the stack on the code page (PUSH, CALL), ADD /
+        //     INC / XCHG to memory, 16-bit and 8-bit stores, STOSD; then F's immediate is changed by a PUSH and by a STOSD, and G's
+        //     by a store that begins on the line BEFORE G (its first line holds no code, its last line does): planted error 44
+        T4("rev-forms-code", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0xE6, 0xBC).D32(0x4F400);                               // mov esi, esp; mov esp, 4F400h
+            a.Db(0x51, 0x53, 0x5A, 0x5A, 0x01, 0xD3);                          // push ecx; push ebx; pop edx; pop edx; add ebx, edx
+            CallAbs(a, 0x4F800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            CallAbs(a, 0x4F8C0); a.Db(0x01, 0xC3);                             // call G; add ebx, eax
+            a.Db(0x01, 0x0D).D32(0x4F040).Db(0xFF, 0x05).D32(0x4F044);         // add [4F040h], ecx; inc dword [4F044h]
+            a.Db(0x66, 0x89, 0x0D).D32(0x4F048).Db(0x88, 0x0D).D32(0x4F04A);   // mov [4F048h], cx; mov [4F04Ah], cl
+            a.Db(0x87, 0x15).D32(0x4F04C);                                     // xchg [4F04Ch], edx
+            a.Db(0xBF).D32(0x4F100).Db(0x89, 0xC8, 0xAB, 0xAB);                // mov edi, 4F100h; mov eax, ecx; stosd; stosd
+            a.Db(0x81, 0xF9).D32(2000); JaOver(a, () =>
+            {
+                a.Db(0xBC).D32(0x4F805).Db(0x51, 0xBC).D32(0x4F400);           // mov esp, 4F805h; push ecx (F's immediate); mov esp, 4F400h
+                CallAbs(a, 0x4F800); a.Db(0x01, 0xC3);
+                a.Db(0xBF).D32(0x4F801).Db(0x8D, 0x04, 0x09, 0xAB);            // mov edi, F + 1; lea eax, [ecx + ecx]; stosd
+                CallAbs(a, 0x4F800); a.Db(0x01, 0xC3);
+                a.Db(0x89, 0xCA, 0xC1, 0xE2, 0x10, 0x81, 0xCA).D32(0xB855);    // mov edx, ecx; shl edx, 16; or edx, B855h
+                a.Db(0x89, 0x15).D32(0x4F8BF);                                 // mov [4F8BFh], edx   (4F8BFh | G's B8h again, G's immediate bytes 0 and 1)
+                CallAbs(a, 0x4F8C0); a.Db(0x01, 0xC3);
+            });
+            a.Db(0x89, 0xF4);                                                  // mov esp, esi
+            a.Db(0x03, 0x1D).D32(0x4F040).Db(0x03, 0x1D).D32(0x4F044).Db(0x03, 0x1D).D32(0x4F048).Db(0x03, 0x1D).D32(0x4F04C).Db(0x03, 0x1D).D32(0x4F100).Db(0x03, 0x1D).D32(0x4F104);
+            a.Loop(top);
+        }, (img, a) => { Fn(img, 0x4F800, 0x0C0C0C0C); Fn(img, 0x4F8C0, 0x0D0D0D0D); },
+        d => !wtc || d.WtNat >= 10000 ? null : $"stores to the code page that stayed native {d.WtNat} (want 10000)");
+
+        // V4. the USER halves: ring 3 runs F on a user page, stores to the page (the user half's tag is set before F is compiled),
+        //     ring 0 changes F's immediate, ring 3 changes it too: planted error 46
+        T4("rev-user-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            a.Db(0xB8).D32(0x30).Db(0x0F, 0x00, 0xD8);
+            a.Db(0x6A, 0x2B, 0x68).D32(RvUStack).Db(0x6A, 0x02, 0x6A, 0x23, 0x68).Abs("U").Db(0xCF);
+            RvHandlers(a);
+            a.L("H31").Db(0x89, 0x0D).D32(0x66024).Db(0x89, 0x0D).D32(0x66801).Db(0xCF);   // mov [66024h], ecx; mov [F + 1], ecx; iretd
+            a.L("U").Db(0xB8).D32(0x2B).Db(0x8E, 0xD8, 0x8E, 0xC0);
+            a.Db(0xB9).D32(2000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x66020);                                     // mov [66020h], ecx
+            a.Db(0x81, 0xF9).D32(1900); JaOver(a, () =>
+            {
+                CallAbs(a, 0x66800); a.Db(0x01, 0xC3);                         // call F; add ebx, eax
+                a.Db(0xCD, 0x31);                                              // int 31h
+                CallAbs(a, 0x66800); a.Db(0x01, 0xC3);
+                a.Db(0x8D, 0x14, 0x49, 0x89, 0x15).D32(0x66801);               // lea edx, [ecx + ecx * 2]; mov [F + 1], edx
+                CallAbs(a, 0x66800); a.Db(0x01, 0xC3);
+                a.Db(0x89, 0x0D).D32(0x66028);                                 // mov [66028h], ecx
+            });
+            a.Db(0x03, 0x1D).D32(0x66020).Db(0x03, 0x1D).D32(0x66024).Db(0x03, 0x1D).D32(0x66028);
+            a.Loop(top);
+            a.Db(0xCD, 0x30);
+            a.L("H30");
+        }, (img, a) =>
+        {
+            RvGate(img, 14, a["Hrec"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 0x30, a["H30"], 0xEE); RvGate(img, 0x31, a["H31"], 0xEE);
+            Fn(img, 0x66800, 0x0E0E0E0E);
+        }, d => !wtc || d.WtNat >= 1500 ? null : $"ring-3 stores to the code page that stayed native {d.WtNat} (want 1500)");
+
+        // V5. the 64 KB-and-up halves: ES is expand-down (valid from 800h up); stores through ES to page 5Ch set that half's tag,
+        //     then F is installed on the page and its immediate is changed through ES: planted error 47
+        T4("rev-hi-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            JmpM(a, () => RvHandlers(a), out int jpos);
+            a.L("M").Db(0xB8).D32(0x58).Db(0x8E, 0xC0).Db(0xB9).D32(3000);     // mov eax, 58h; mov es, ax; mov ecx, 3000
+            uint top = a.Here;
+            a.Db(0x26, 0x89, 0x0D).D32(0x5C020);                               // mov es:[5C020h], ecx
+            a.Db(0x81, 0xF9).D32(2900); JaOver(a, () =>
+            {
+                CallAbs(a, 0x5C800); a.Db(0x01, 0xC3);                         // call F; add ebx, eax
+                a.Db(0x26, 0x89, 0x0D).D32(0x5C801);                           // mov es:[F + 1], ecx
+                CallAbs(a, 0x5C800); a.Db(0x01, 0xC3);
+                a.Db(0x26, 0x89, 0x0D).D32(0x5C024);                           // mov es:[5C024h], ecx
+            });
+            a.Db(0x03, 0x1D).D32(0x5C020).Db(0x03, 0x1D).D32(0x5C024);
+            a.Loop(top);
+            a.Db(0xB8).D32(0x10).Db(0x8E, 0xC0);
+            FixM(a, jpos);
+        }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); Fn(img, 0x5C800, 0x0F0F0F0F); },
+        d => !wtc || live || d.WtNat >= 2500 ? null : $"stores through ES to the code page that stayed native {d.WtNat} (want 2500)");
+
+        // V6. a segment with a base and a limit (18h: base 200000h, limit FFFFFh): stores through it to a code page (linear 248h),
+        //     F's immediate changed through it, and a store past the limit that must fault
+        T4("rev-limit-code", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            JmpM(a, () => RvHandlers(a), out int jpos);
+            a.L("M").Db(0xB8).D32(0x18).Db(0x8E, 0xC0).Db(0xB9).D32(3000);     // mov eax, 18h; mov es, ax; mov ecx, 3000
+            uint top = a.Here;
+            a.Db(0x26, 0x89, 0x0D).D32(0x48020);                               // mov es:[48020h], ecx      (linear 248020h)
+            a.Rec("R1").Db(0x26, 0x89, 0x0D).D32(0xFFFFD);                     // mov es:[FFFFDh], ecx      (#GP: past the limit)
+            a.L("R1").Db(0x81, 0xF9).D32(2900); JaOver(a, () =>
+            {
+                CallAbs(a, 0x248800); a.Db(0x01, 0xC3);                        // call F; add ebx, eax
+                a.Db(0x26, 0x89, 0x0D).D32(0x48801);                           // mov es:[F + 1], ecx
+                CallAbs(a, 0x248800); a.Db(0x01, 0xC3);
+                a.Db(0x26, 0x89, 0x0D).D32(0x48024);                           // mov es:[48024h], ecx
+            });
+            a.Db(0x03, 0x1D).D32(0x248020).Db(0x03, 0x1D).D32(0x248024).Db(0x03, 0x1D).D32(0x2FFFFC).Db(0x03, 0x1D).D32(RvCnt2);
+            a.Loop(top);
+            a.Db(0xB8).D32(0x10).Db(0x8E, 0xC0);
+            FixM(a, jpos);
+        }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); Fn(img, 0x248800, 0x1A1A1A1A); },
+        d => !wtc || d.WtNat >= 2500 ? null : $"stores through the limited ES to the code page that stayed native {d.WtNat} (want 2500)");
+
+        // V8 / V9. As V4 / V5, but the store to F's immediate is NATIVE long before F is first called, so no interpreted store ever tells
+        //     the compiler that the immediate changes (it would make it a live immediate and hide the error): V4 / V5 let the planted
+        //     errors 46 / 47 through, these must not
+        T4("rev-user-late", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            a.Db(0xB8).D32(0x30).Db(0x0F, 0x00, 0xD8);
+            a.Db(0x6A, 0x2B, 0x68).D32(RvUStack).Db(0x6A, 0x02, 0x6A, 0x23, 0x68).Abs("U").Db(0xCF);
+            RvHandlers(a);
+            a.L("U").Db(0xB8).D32(0x2B).Db(0x8E, 0xD8, 0x8E, 0xC0);
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x66801);                                     // mov [F + 1], ecx
+            a.Db(0x81, 0xF9).D32(1500); JaOver(a, () => { CallAbs(a, 0x66800); a.Db(0x01, 0xC3); });   // cmp ecx, 1500; ja skip; call F; add ebx, eax
+            a.Loop(top);
+            a.Db(0xCD, 0x30);
+            a.L("H30");
+        }, (img, a) =>
+        {
+            RvGate(img, 14, a["Hrec"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 0x30, a["H30"], 0xEE);
+            Fn(img, 0x66800, 0x0E0E0E0E);
+        });
+        T4("rev-hi-late", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            JmpM(a, () => RvHandlers(a), out int jpos);
+            a.L("M").Db(0xB8).D32(0x58).Db(0x8E, 0xC0).Db(0xB9).D32(3000);     // mov eax, 58h; mov es, ax; mov ecx, 3000
+            uint top = a.Here;
+            a.Db(0x26, 0x89, 0x0D).D32(0x5C801);                               // mov es:[F + 1], ecx
+            a.Db(0x81, 0xF9).D32(1500); JaOver(a, () => { CallAbs(a, 0x5C800); a.Db(0x01, 0xC3); });
+            a.Loop(top);
+            a.Db(0xB8).D32(0x10).Db(0x8E, 0xC0);
+            FixM(a, jpos);
+        }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); Fn(img, 0x5C800, 0x0F0F0F0F); });
+
+        // V7. random programs (X86_REVRAND=first,count; default 1,16): four functions on four frames (90h..93h, at offset 800h), four
+        //     alias pages (A0h..A3h) that move between the frames (PTE + INVLPG, sometimes a CR3 load), stores of every width to the
+        //     frames through the identity pages and the aliases (lines without code, the functions' immediates, a store that begins
+        //     on the line before a function, a store that crosses a page end), calls through the identity pages and the aliases.
+        //     The fuzzer (--x86armfuzz) never stores to a code page with paging on; this is the review's fuzz for the switch.
+        {
+            string[] rr = (Environment.GetEnvironmentVariable("X86_REVRAND") ?? "1,16").Split(','); int r0 = int.Parse(rr[0]), rn = rr.Length > 1 ? int.Parse(rr[1]) : 16;
+            for (int seed = r0; seed < r0 + rn; seed++)
+            {
+                int sd = seed;
+                T4($"rev-rand-{sd}", a =>
+                {
+                    var g = new Random(sd); const int K = 4;
+                    uint Pg(bool alias, int i) => (uint)((alias ? 0xA0 : 0x90) + i) << 12;
+                    uint Off(int w) { uint o = g.Next(2) == 0 ? (uint)g.Next(0, 0x7BC) : (uint)g.Next(0x840, 0xFFC); return w == 4 && g.Next(4) != 0 ? o & ~3u : o; }
+                    a.Db(0xB9).D32((uint)(200 + g.Next(200)));
+                    uint top = a.Here; int nops = 12 + g.Next(28);
+                    for (int n = 0; n < nops; n++)
+                    {
+                        int i = g.Next(K); bool al = g.Next(2) == 0; uint pg = Pg(al, i);
+                        switch (g.Next(16))
+                        {
+                            case 0: case 1: case 2: CallAbs(a, Pg(false, i) + 0x800); a.Db(0x01, 0xC3); break;                       // call F (identity)
+                            case 3: CallAbs(a, Pg(true, i) + 0x800); a.Db(0x01, 0xC3); break;                                         // call through an alias
+                            case 4: case 5: a.Db(0x89, 0x0D).D32(pg + Off(4)); break;                                                 // mov [m], ecx
+                            case 6: a.Db(0x66, 0x89, 0x0D).D32(pg + Off(2)); break;                                                   // mov [m], cx
+                            case 7: a.Db(0x88, 0x0D).D32(pg + Off(1)); break;                                                         // mov [m], cl
+                            case 8: a.Db(0x01, 0x0D).D32(pg + Off(4)); break;                                                         // add [m], ecx
+                            case 9: if (g.Next(2) == 0) a.Db(0x89, 0x0D).D32(pg + 0x801); else a.Db(0x8D, 0x14, 0x49, 0x89, 0x15).D32(pg + 0x801); break;   // F's immediate
+                            case 10: a.Db(0x89, 0xCA, 0xC1, 0xE2, 0x10, 0x81, 0xCA).D32(0xB800u | (uint)g.Next(256)).Db(0x89, 0x15).D32(pg + 0x7FF); break;   // the line before F .. F + 2
+                            case 11: a.Db(0x03, 0x1D).D32(pg + (Off(4) & ~3u)); break;                                                // add ebx, [m]
+                            case 12: case 13:
+                            {   // the alias page i moves to frame j
+                                int j = g.Next(K);
+                                a.Db(0xC7, 0x05).D32(MtPt + 4 * (uint)(0xA0 + i)).D32(Pg(false, j) | 0x67);
+                                if (g.Next(5) == 0) a.Db(0x0F, 0x20, 0xD8, 0x0F, 0x22, 0xD8); else a.Db(0x0F, 0x01, 0x3D).D32(Pg(true, i));
+                                break;
+                            }
+                            case 14: if (i < K - 1) a.Db(0x89, 0x0D).D32(pg + 0xFFE); else a.Db(0x66, 0x89, 0x0D).D32(0xB0FFF); break;    // a store across a page end
+                            default: a.Db(0x89, 0x0D).D32(0xB0000 + Off(4)); break;                                                   // the data page
+                        }
+                    }
+                    for (int i = 0; i < K; i++) { CallAbs(a, Pg(false, i) + 0x800); a.Db(0x01, 0xC3); a.Db(0x03, 0x1D).D32(Pg(false, i) + 0x10 + 4 * (uint)i); }
+                    a.Loop(top);
+                }, (img, a) =>
+                {
+                    for (uint i = 0; i < 4; i++) { RvW32(img, MtPt + 4 * (0xA0 + i), (0x90 + i) << 12 | 0x67); Fn(img, (0x90 + i) << 12 | 0x800, 0x10101010 * (i + 1)); }
+                }, d => null);
+            }
+        }
+
+        Console.WriteLine($"x64 mem self-test: {ran - fails} of {ran} passed, {fails} FAILED{(X64Backend.MemMut != 0 ? $" (with the planted error X86_X64MEMMUT={X64Backend.MemMut}: a failure is the expected result for the tests that cover it)" : "")}{(CpgMut != 0 ? $" (with the planted error X86_M7CPGMUT={CpgMut}: a failure is the expected result for the tests that cover it)" : "")}");
         Console.WriteLine(X64Backend.MemSummary());
         return fails;
     }
