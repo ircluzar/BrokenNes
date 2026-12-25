@@ -16,7 +16,7 @@ public static class PicCopy
     /// 1 changes nothing by design (DrawnAll means every line is marked). 6 does: before the first picture the card's frame is all zero, so the opaque guard is needed.
     /// 1 the receiver ignores DrawnAll; 2 ignores a missed picture; 3 Forget does nothing; 4 drops the last line of each drawn run; 5 ignores the
     /// 3D card; 6 copies without the opaque alpha; 7 Pal8 takes pixel 7 of each 8 from pixel 6; 8 ignores a new buffer or size;
-    /// 9 (S3Trio64) the hardware cursor's lines are not marked as drawn.</summary>
+    /// 9 (S3Trio64) the hardware cursor's lines are not marked as drawn; 10 (Vga) the 2D picture is not told that a 3D card wrote over it.</summary>
     public static readonly int Plant = int.TryParse(Environment.GetEnvironmentVariable("X86_PICPLANT"), out int pl) ? pl : 0;
 
     /// <summary>dst[i] = 0xff000000 | src[i] for every pixel.</summary>

@@ -101,6 +101,7 @@ public sealed partial class Voodoo1 : IPciMmio
     /// <summary>Draws the front buffer through the CLUT into <paramref name="vga"/>'s picture (when <see cref="Active"/>).</summary>
     public void RenderInto(Vga vga)
     {
+        vga.Overlay = this;
         if (_sfb != null) { Sync(); RenderShadowInto(vga); return; }
         int w = Math.Max(8, Width), h = Math.Max(8, Height);
         vga.Ensure(w, h);

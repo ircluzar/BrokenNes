@@ -21,13 +21,14 @@ internal static class X86PicTestCli
         long bad = 0, pics = 0, partial = 0, full = 0, lines = 0, redrawBad = 0, redraws = 0, notOpaque = 0;
         var ops = new SortedDictionary<string, int>();
         for (int r = 0; r < runs; r++) One(seed + r, iters, ops, ref bad, ref pics, ref partial, ref full, ref lines, ref redrawBad, ref redraws, ref notOpaque);
-        int pal8Bad = Pal8Check(seed);
+        int pal8Bad = Pal8Check(seed), voodooBad = VoodooCheck(seed);
         Console.WriteLine($"x86pictest: seed {seed}, {runs} runs x {iters} pictures, X86_PICFAST {(PicCopy.Fast ? 1 : 0)}, plant {PicCopy.Plant}");
         Console.WriteLine($"  pictures compared {pics}: DIFFERENT {bad}; receiver copies: lines-only {partial} ({lines} lines), whole {full}");
         Console.WriteLine($"  card line memory: {redraws} pictures drawn again from nothing, DIFFERENT {redrawBad}; pixels not opaque in the card's picture {notOpaque}");
         Console.WriteLine($"  Pal8 against the plain loop: {(pal8Bad == 0 ? "equal" : $"DIFFERENT in {pal8Bad} cases")}");
         Console.WriteLine("  changes made: " + string.Join(", ", System.Linq.Enumerable.Select(ops, kv => $"{kv.Key} {kv.Value}")));
-        bool ok = bad == 0 && redrawBad == 0 && pal8Bad == 0;
+        Console.WriteLine($"  a Voodoo that lets go of the monitor: {(voodooBad == 0 ? "the 2D picture is back whole" : $"STALE in {voodooBad} cases")}");
+        bool ok = bad == 0 && redrawBad == 0 && pal8Bad == 0 && voodooBad == 0;
         Console.WriteLine(ok ? "x86pictest: PASS" : "x86pictest: FAIL");
         return ok ? 0 : 1;
     }
@@ -126,6 +127,32 @@ internal static class X86PicTestCli
             }
         }
         partial += rx.Partials; full += rx.Fulls; lines += rx.PartialLines;
+    }
+
+    /// <summary>A still 2D picture (S3 graphics at the 3D picture's size, or a text page), a Voodoo that covers it for some frames and lets go: the first 2D
+    /// picture after it must be the one drawn from nothing.</summary>
+    private static int VoodooCheck(int seed)
+    {
+        int bad = 0; var rnd = new Random(seed);
+        foreach (bool text in new[] { false, true })
+        {
+            var p = PcMachinePreset.Find("WIN98-P166-VOODOO"); var m = new PcMachine(p.Config, p.Cpu, p.Video); m.PowerOn();
+            var v = m.Vga; var cr = v.Cr; var d3 = m.Voodoo!;
+            if (!text)
+            {
+                rnd.NextBytes(v.Ram); cr[0x31] = 8; v.Gr[6] |= 1; cr[1] = 79; cr[0x5d] = 0; cr[9] = 0; cr[0x12] = 0xdf; cr[7] = 2; cr[0x5e] = 0; cr[0x13] = 80; cr[0x51] = 0; cr[0x67] = 0; cr[0x0c] = cr[0x0d] = 0; cr[0x69] = 0;
+            }
+            else for (int i = 0; i < 2000; i++) { v.Ram[i * 4] = (byte)rnd.Next(33, 127); v.Ram[i * 4 + 1] = 0x1f; }
+            d3.Reg[Voodoo1.RVideoDimensions] = 639 | 480 << 16; d3.Reg[Voodoo1.RFbiInit3] = 0; d3.Reg[Voodoo1.RFbiInit1] |= 1 << 12;   // (blanked: its picture is all black)
+            for (int k = 0; k < 4; k++)
+            {
+                d3.Reg[Voodoo1.RFbiInit0] = 1; for (int i = rnd.Next(1, 4); i > 0; i--) { v.Render(); d3.RenderInto(v); }
+                d3.Reg[Voodoo1.RFbiInit0] = 0; v.Render(); var got = (int[])v.Frame.Clone(); int fc = v.FrameCount;
+                v.RenderSerial += 5; v.FrameCount = fc - 1; m.S3!.InvalidateLines(); v.Render();   // the same frame number (blink phase), nothing remembered
+                if (!got.AsSpan().SequenceEqual(v.Frame)) { bad++; Console.WriteLine($"  VOODOO STALE: {(text ? "text" : "S3 640x480")}, time {k + 1}"); }
+            }
+        }
+        return bad;
     }
 
     private static int Pal8Check(int seed)

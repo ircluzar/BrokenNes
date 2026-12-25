@@ -391,6 +391,10 @@ public sealed class Vga
     /// <summary>Draws the current picture into <see cref="Frame"/> (once per frame, at vertical retrace).</summary>
     /// <summary>Counts Render calls (S3Trio64's line cache: a frame drawn by another path in between invalidates it).</summary>
     public long RenderSerial;
+    /// <summary>The 3D card that wrote its own picture over <see cref="Frame"/> (Voodoo1.RenderInto) and may still do so. When it stops, the "this did not
+    /// change" memories (S3 lines, text page) are dropped once: they describe pixels that are no longer there (REV-PIC200 issue 1: the last 3D picture
+    /// stayed on every desktop line that did not change).</summary>
+    public Voodoo1? Overlay;
     /// <summary>The S3 GUI (enhanced) picture was shown since the last real-mode text mode set: video memory 0+ holds its pixels, not text.</summary>
     public bool GuiSinceText;
 
@@ -404,6 +408,7 @@ public sealed class Vga
         // probe); draws into the back buffer keep running across the frame end. Everything else joins as before (X86_NVFRAMEJOIN=1: always).
         // Code outside the card that reads Ram between frames calls RamSync (BIOS services, PcSession.TextScreen, --vramdump).
         if (Nv != null) { if (Nv.Enhanced && (Gr[6] & 1) != 0 && !NvFrameJoin) Nv.ScanoutSync(); else Nv.RasterJoin("frame"); }
+        if (Overlay is { Active: false }) { Overlay = null; if (PicCopy.Plant != 10) { S3?.InvalidateLines(); _txtSerial = -10; } }   // the 3D card has let go of the monitor: its pixels are still in Frame
         RenderSerial++;
         FrameCount++;
         if (S3 != null && (S3.DispiOn || S3.Enhanced && (Gr[6] & 1) != 0)) { S3.Render(); GuiSinceText = true; return; }
