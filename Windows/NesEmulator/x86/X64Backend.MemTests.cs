@@ -1398,6 +1398,41 @@ public sealed unsafe partial class I386
         }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); Fn(img, 0x248800, 0x1A1A1A1A); },
         d => !wtc || d.WtNat >= 2500 ? null : $"stores through the limited ES to the code page that stayed native {d.WtNat} (want 2500)");
 
+        // V8 / V9. As V4 / V5, but the store to F's immediate is NATIVE long before F is first called, so no interpreted store ever tells
+        //     the compiler that the immediate changes (it would make it a live immediate and hide the error): V4 / V5 let the planted
+        //     errors 46 / 47 through, these must not
+        T4("rev-user-late", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            a.Db(0xB8).D32(0x30).Db(0x0F, 0x00, 0xD8);
+            a.Db(0x6A, 0x2B, 0x68).D32(RvUStack).Db(0x6A, 0x02, 0x6A, 0x23, 0x68).Abs("U").Db(0xCF);
+            RvHandlers(a);
+            a.L("U").Db(0xB8).D32(0x2B).Db(0x8E, 0xD8, 0x8E, 0xC0);
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            a.Db(0x89, 0x0D).D32(0x66801);                                     // mov [F + 1], ecx
+            a.Db(0x81, 0xF9).D32(1500); JaOver(a, () => { CallAbs(a, 0x66800); a.Db(0x01, 0xC3); });   // cmp ecx, 1500; ja skip; call F; add ebx, eax
+            a.Loop(top);
+            a.Db(0xCD, 0x30);
+            a.L("H30");
+        }, (img, a) =>
+        {
+            RvGate(img, 14, a["Hrec"], 0x8E); RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 0x30, a["H30"], 0xEE);
+            Fn(img, 0x66800, 0x0E0E0E0E);
+        });
+        T4("rev-hi-late", a =>
+        {
+            a.Db(0x0F, 0x01, 0x15).D32(RvGdtr).Db(0x0F, 0x01, 0x1D).D32(RvIdtr);
+            JmpM(a, () => RvHandlers(a), out int jpos);
+            a.L("M").Db(0xB8).D32(0x58).Db(0x8E, 0xC0).Db(0xB9).D32(3000);     // mov eax, 58h; mov es, ax; mov ecx, 3000
+            uint top = a.Here;
+            a.Db(0x26, 0x89, 0x0D).D32(0x5C801);                               // mov es:[F + 1], ecx
+            a.Db(0x81, 0xF9).D32(1500); JaOver(a, () => { CallAbs(a, 0x5C800); a.Db(0x01, 0xC3); });
+            a.Loop(top);
+            a.Db(0xB8).D32(0x10).Db(0x8E, 0xC0);
+            FixM(a, jpos);
+        }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); Fn(img, 0x5C800, 0x0F0F0F0F); });
+
         // V7. random programs (X86_REVRAND=first,count; default 1,16): four functions on four frames (90h..93h, at offset 800h), four
         //     alias pages (A0h..A3h) that move between the frames (PTE + INVLPG, sometimes a CR3 load), stores of every width to the
         //     frames through the identity pages and the aliases (lines without code, the functions' immediates, a store that begins
