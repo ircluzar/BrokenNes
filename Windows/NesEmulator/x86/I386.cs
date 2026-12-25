@@ -1056,6 +1056,7 @@ public sealed unsafe partial class I386
             if (!CallIsr(no, false, 1)) Abort("interrupt delivery failed");
         }
         if (Halt) return;
+        if (PubAny) JitPubStep(); else   // HUNT200 hook (I386.JitPub.cs)
         if (!_jitDone.IsEmpty) JitDrain();
         if (FnPtr) FpTick();
         if (SuperTier) SuperSample();   // (I386.Super.cs: which block is hot)

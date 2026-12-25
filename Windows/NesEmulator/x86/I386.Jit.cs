@@ -995,6 +995,8 @@ public sealed partial class I386
             System.Threading.Interlocked.Add(ref JitEmitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             _jitDone.Enqueue((code, key, up));
         }
+        if (PubAny) JitPubPost(code, key, up);   // HUNT200 hook (I386.JitPub.cs)
+        if (PubInline) Work(); else   // HUNT200 hook
         if (up) JitWorker.PostLow(Work); else JitWorker.Post(this, start, Work);
     }
 
@@ -1031,8 +1033,14 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void JitDrain()
     {
+        if (PubOn) { JitPubAll(); return; }   // HUNT200 hook (I386.JitPub.cs: only JitFlush comes here under a publish rule)
         if (JitDelay > 0) { int r; lock (_jitDelayRng) r = _jitDelayRng.Next(JitDelay); if (r != 0) return; }   // X86_JITDELAY: install at a random later batch
-        while (_jitDone.TryDequeue(out var d))
+        while (_jitDone.TryDequeue(out var d)) JitDrainOne(d);
+    }
+
+    /// <summary>One finished region (JitDrain's body; HUNT200: also called by the publish rule of I386.JitPub.cs).</summary>
+    private void JitDrainOne((JitCode, ulong, bool) d)
+    {
         {
             var (code, key, up) = d;
             if (up) _superPend--; else { _jitPending--; JitHotUpdate(); }
@@ -1045,6 +1053,7 @@ public sealed partial class I386
                 e.Pending = false; e.Visits = 0;
                 if (code.Fn == null && pa == code.Start) e.Failed = true;
             }
+            if (PubAny) JitPubLogP(code, ok);   // HUNT200 hook
             if (ok) JitInstall(code, key); else { JitDropped++; if (up) SuperDropped++; }
         }
     }
