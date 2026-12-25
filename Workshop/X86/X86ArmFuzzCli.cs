@@ -711,6 +711,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
             for (int b = 0; b < p.Batch.Length; b++)
             {
                 int n = p.Batch[b];
+                if (tap != null && CutAt is { } cut && cut.Point == points) n = Math.Min(n, cut.N);   // NETGAP, X86_ARMFUZZ_CUT=point:n with --dump: that batch stops after n steps (find by halving where two arms part when single steps show nothing)
                 if (p.Irq[b]) cpu.RaiseIrq();
                 bool fine = tap != null && tap.Fine == points;
                 try
@@ -767,6 +768,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         return (h, points, instr, end, applied);
     }
 
+    private static readonly (int Point, int N)? CutAt = Environment.GetEnvironmentVariable("X86_ARMFUZZ_CUT") is { } cs && cs.Split(':') is { Length: 2 } cp ? (int.Parse(cp[0]), int.Parse(cp[1])) : null;
     private static readonly bool BgWait = Environment.GetEnvironmentVariable("X86_ARMFUZZ_BGWAIT") == "1" && Environment.GetEnvironmentVariable("X86_ARMFUZZ_BG") == "1";
     private static ulong Win(I386 c) => c.ArmMemHash(Data, Data + 0x10000) ^ c.ArmMemHash(0x7E000, 0x80000) * 3 ^ c.ArmMemHash(0x6000, 0x8000) * 5;
 
