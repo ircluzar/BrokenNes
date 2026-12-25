@@ -12,6 +12,11 @@ namespace NesEmulator.X86;
 public static class PicCopy
 {
     public static readonly bool Fast = Environment.GetEnvironmentVariable("X86_PICFAST") == "1";
+    /// <summary>TEST ONLY (lane PIC200): X86_PICPLANT=N plants one error in the fast copy, to prove that the picture checks catch it. 0 = none.
+    /// 1 the receiver ignores DrawnAll; 2 ignores a missed picture; 3 Forget does nothing; 4 drops the last line of each drawn run; 5 ignores the
+    /// 3D card; 6 copies without the opaque alpha; 7 Pal8 takes pixel 7 of each 8 from pixel 6; 8 ignores a new buffer or size;
+    /// 9 (S3Trio64) the hardware cursor's lines are not marked as drawn.</summary>
+    public static readonly int Plant = int.TryParse(Environment.GetEnvironmentVariable("X86_PICPLANT"), out int pl) ? pl : 0;
 
     /// <summary>dst[i] = 0xff000000 | src[i] for every pixel.</summary>
     private static void Opaque(ReadOnlySpan<int> src, Span<uint> dst)
@@ -19,7 +24,7 @@ public static class PicCopy
         int n = src.Length; var s = MemoryMarshal.Cast<int, uint>(src); var d = dst[..n];
         int v = Vector<uint>.Count, i = 0;
         ref uint s0 = ref MemoryMarshal.GetReference(s); ref uint d0 = ref MemoryMarshal.GetReference(d);
-        var a = new Vector<uint>(0xff000000u);
+        var a = new Vector<uint>(Plant == 6 ? 0u : 0xff000000u);
         for (; i <= n - v; i += v) (Vector.LoadUnsafe(ref s0, (nuint)i) | a).StoreUnsafe(ref d0, (nuint)i);
         for (; i < n; i++) d[i] = 0xff000000u | s[i];
     }
@@ -29,25 +34,35 @@ public static class PicCopy
     public sealed class Receiver
     {
         private long _serial = -10; private int[]? _src; private uint[]? _dst; private int _w, _h;
+        /// <summary>Counted for the checks (X86_SESSIONHASH prints them): copies of drawn lines only, copies of the whole picture, lines copied by the first kind.</summary>
+        public long Partials, Fulls, PartialLines;
         /// <summary>The receiver's buffer was written by something else: the next copy is a full one.</summary>
-        public void Forget() => _serial = -10;
+        public void Forget() { if (Plant != 3) _serial = -10; }
         public void Copy(PcMachine m, uint[] dst, int w, int h)
         {
             var v = m.Vga; var src = v.Frame; long serial = v.RenderSerial;
-            if (m.S3 is { } s3 && m.Voodoo == null && s3.DrawnSerial == serial && !s3.DrawnAll && s3.Drawn.Length >= h
+            if (Plant != 0 ? PlantedPartial(m, src, dst, w, h, serial)
+                : m.S3 is { } s3 && m.Voodoo == null && s3.DrawnSerial == serial && !s3.DrawnAll && s3.Drawn.Length >= h
                 && _serial == serial - 1 && _src == src && _dst == dst && _w == w && _h == h)
             {
-                var d = s3.Drawn;
+                var d = m.S3!.Drawn; Partials++;
                 for (int y = 0; y < h; y++)
                 {
                     if (!d[y]) continue;
                     int y0 = y; while (y < h && d[y]) y++;
-                    Opaque(src.AsSpan(y0 * w, (y - y0) * w), dst.AsSpan(y0 * w, (y - y0) * w));
+                    int y1 = Plant == 4 && y - y0 > 1 ? y - 1 : y; PartialLines += y - y0;
+                    Opaque(src.AsSpan(y0 * w, (y1 - y0) * w), dst.AsSpan(y0 * w, (y1 - y0) * w));
                 }
             }
-            else Opaque(src.AsSpan(0, w * h), dst.AsSpan(0, w * h));
+            else { Fulls++; Opaque(src.AsSpan(0, w * h), dst.AsSpan(0, w * h)); }
             _serial = serial; _src = src; _dst = dst; _w = w; _h = h;
         }
+        /// <summary>TEST ONLY: the partial-copy test with one of its conditions left out (X86_PICPLANT 1, 2, 5, 8). Memory safety is kept: the
+        /// lines copied always lie inside both buffers.</summary>
+        private bool PlantedPartial(PcMachine m, int[] src, uint[] dst, int w, int h, long serial)
+            => m.S3 is { } s3 && (m.Voodoo == null || Plant == 5) && s3.DrawnSerial == serial && (!s3.DrawnAll || Plant == 1) && s3.Drawn.Length >= h
+               && (_serial == serial - 1 || (Plant == 2 && _serial >= 0)) && ((_src == src && _dst == dst && _w == w && _h == h) || (Plant == 8 && _dst != null))
+               && src.Length >= w * h && dst.Length >= w * h;
     }
 
     /// <summary>dst[i] = pal[src[i]] (an 8 bpp line through its 256-entry palette).</summary>
@@ -63,7 +78,7 @@ public static class PicCopy
             o = Unsafe.Add(ref p, (int)(byte)b); Unsafe.Add(ref o, 1) = Unsafe.Add(ref p, (int)(byte)(b >> 8));
             Unsafe.Add(ref o, 2) = Unsafe.Add(ref p, (int)(byte)(b >> 16)); Unsafe.Add(ref o, 3) = Unsafe.Add(ref p, (int)(byte)(b >> 24));
             Unsafe.Add(ref o, 4) = Unsafe.Add(ref p, (int)(byte)(b >> 32)); Unsafe.Add(ref o, 5) = Unsafe.Add(ref p, (int)(byte)(b >> 40));
-            Unsafe.Add(ref o, 6) = Unsafe.Add(ref p, (int)(byte)(b >> 48)); Unsafe.Add(ref o, 7) = Unsafe.Add(ref p, (int)(b >> 56));
+            Unsafe.Add(ref o, 6) = Unsafe.Add(ref p, (int)(byte)(b >> 48)); Unsafe.Add(ref o, 7) = Unsafe.Add(ref p, Plant == 7 ? (int)(byte)(b >> 48) : (int)(b >> 56));
         }
         for (; i < n; i++) dst[i] = pal[src[i]];
     }
