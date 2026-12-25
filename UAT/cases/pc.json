@@ -143,6 +143,51 @@
                                  }
                   },
                   {
+                      "id":  "pc-sc98-picsame",
+                      "description":  "StarCraft on x64 with X86_PICSAME=1 (the S3 picture drawn only where something changed): every picture as with the full drawing.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86"
+                               ],
+                      "rom":  "{pcstates}/sc98_st_sbingame2.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_scpairC_256.img",
+                                    "{pcstates}/hd_scpairD.img",
+                                    "{pccds}/starcraft_xp_cd1.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_scpairC_256.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_scpairD.img",
+                                   "--cd",
+                                   "{pccds}/starcraft_xp_cd1.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_PICSAME":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "4A1EF875B3040C80",
+                                     "allFramesHash":  "4A4BE49D808E6D6E",
+                                     "stateSha256":  "6F4DF644A6AB2677",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
                       "id":  "pc-aoe-il",
                       "description":  "Age of Empires in game (Win98 P166), 300 frames from st_a23, IL block compiler (x87-heavy).",
                       "kind":  "pc-run",
@@ -263,6 +308,51 @@
                       "env":  {
                                   "X86_BACKEND":  "x64",
                                   "X86_JITSYNC":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "156E844BFBE22C84",
+                                     "allFramesHash":  "073DDD82F906EA11",
+                                     "stateSha256":  "324660B81B1C9F50",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-aoe-picsame",
+                      "description":  "Age of Empires on x64 with X86_PICSAME=1 (the S3 picture drawn only where something changed): every picture as with the full drawing.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86"
+                               ],
+                      "rom":  "{pcstates}/aoe_st_a23.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_aoeC.img",
+                                    "{pcstates}/hd_aoeD.img",
+                                    "{pccds}/age_of_empires.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_aoeC.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_aoeD.img",
+                                   "--cd",
+                                   "{pccds}/age_of_empires.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITSYNC":  "1",
+                                  "X86_PICSAME":  "1"
                               },
                       "frames":  300,
                       "expect":  {
