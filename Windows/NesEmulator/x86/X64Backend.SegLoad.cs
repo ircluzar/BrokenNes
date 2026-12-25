@@ -58,6 +58,8 @@ public sealed unsafe partial class I386
             string? v = Environment.GetEnvironmentVariable("X86_X64SEGLOAD");
             if (v is null or "" or "0") return false;
             if (v != "1") throw new InvalidOperationException($"X86_X64SEGLOAD: unknown value '{v}' (1)");
+            if (LinkCfg.AnySpec)
+            { Console.Error.WriteLine("x86 x64 backend: X86_X64SEGLOAD=1 REFUSED with X86_X64LINK=anyspec / every: its chains hold only while no segment register changes inside native code; native segment loads stay OFF in this process"); return false; }
             if (!LiveSegOn || SegPart != 1 || !ReachSelOn || !ReachFwaitOn || !MemNativeOk || RunsOn || RunGc || FpuHelperOnly)
             { Console.Error.WriteLine("x86 x64 backend: X86_X64SEGLOAD=1 REFUSED: it needs X86_X64LIVESEG=1, X86_X64SEGPART=1, X86_X64REACH=1 (or SEL and FWAIT), the default TLB tags, native x87, no X86_X64RUNS and no X86_X64RUN=gc; native segment loads stay OFF in this process"); return false; }
             Console.Error.WriteLine($"x86 x64 backend: X86_X64SEGLOAD=1: segment loads natively through a descriptor replay table: MOV DS / ES / FS / GS{(ReachOn ? ", MOV SS, POP Sreg, LDS / LES / LFS / LGS / LSS" : " (X86_X64FORMS is off: no other form)")}");

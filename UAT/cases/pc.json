@@ -2276,6 +2276,88 @@
                           "exitCode": 0,
                           "verdict": "ARMS interp vs x64: IDENTICAL"
                       }
+                  },
+                  {
+                      "id": "pc-link-segload-x64",
+                      "kind": "pc-run",
+                      "tags": [
+                          "pc",
+                          "x86",
+                          "pc-x64",
+                          "pc-net"
+                      ],
+                      "description": "Lane SEGLOAD: native segment loads (X86_X64SEGLOAD=1 on top of BEST6): MOV Sreg, POP Sreg, Lxx, stacks, faults, CPL 3, evicted descriptor pages.",
+                      "rom": "{uat}/pc16/d16.bin",
+                      "tool": [
+                          "--x86link",
+                          "test",
+                          "--arm",
+                          "interp,x64",
+                          "--only",
+                          "k1-seg,sl-mov,sl-pop,sl-far,sl-walk,sl-ring3,sl-ss",
+                          "--seeds",
+                          "60"
+                      ],
+                      "env": {
+                          "X86_X64CHAIN": "2",
+                          "X86_X64LIVESEG": "1",
+                          "X86_X64REACH": "1",
+                          "X86_X64LINK": "all",
+                          "X86_X64DOS": "lim,skip,sr,shd",
+                          "X86_X64SEGPART": "1",
+                          "X86_X64GATE": "1",
+                          "X86_TIER": "1",
+                          "X86_X64RUNFAST": "1",
+                          "X86_M7CPG": "1",
+                          "X86_JITEDGE": "1",
+                          "X86_X64ABAFIX": "1",
+                          "X86_X64ARENA": "1024",
+                                            "X86_X64SEGLOAD": "1"
+                      },
+                      "timeoutSeconds": 600,
+                      "expect": {
+                          "exitCode": 0,
+                          "verdict": "ARMS interp vs x64: IDENTICAL"
+                      }
+                  },
+                  {
+                      "id": "pc-segldtest-x64",
+                      "kind": "pc-run",
+                      "tags": [
+                          "pc",
+                          "x86",
+                          "pc-x64",
+                          "pc-net"
+                      ],
+                      "description": "Lane SEGLOAD: the directed test of the native segment load: registers, record, TLB slots with all tags and page tables against LoadSegChecked.",
+                      "rom": "{uat}/pc16/d16.bin",
+                      "tool": [
+                                            "--x86link",
+                                            "segldtest",
+                                            "1000000",
+                                            "7"
+                                        ],
+                      "env": {
+                          "X86_X64CHAIN": "2",
+                          "X86_X64LIVESEG": "1",
+                          "X86_X64REACH": "1",
+                          "X86_X64LINK": "all",
+                          "X86_X64DOS": "lim,skip,sr,shd",
+                          "X86_X64SEGPART": "1",
+                          "X86_X64GATE": "1",
+                          "X86_TIER": "1",
+                          "X86_X64RUNFAST": "1",
+                          "X86_M7CPG": "1",
+                          "X86_JITEDGE": "1",
+                          "X86_X64ABAFIX": "1",
+                          "X86_X64ARENA": "1024",
+                                            "X86_X64SEGLOAD": "1"
+                      },
+                      "timeoutSeconds": 600,
+                      "expect": {
+                          "exitCode": 0,
+                          "verdict": "VERDICT PASS"
+                      }
                   }
               ],
     "goldenGeneratedUtc":  "2026-12-22T11:41:22Z"

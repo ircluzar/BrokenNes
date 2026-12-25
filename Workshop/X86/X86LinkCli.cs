@@ -121,7 +121,8 @@ internal static class X86LinkCli
         if (mode == "segldtest")   // lane K1: the directed test of X86_X64SEGLOAD, [steps] [seed]
         {
             int krc = X86Arms.Apply("x86link", "x64", 2, false); if (krc != 0) return krc;
-            return I386.SegLdSelfTest(args.Length > 2 && long.TryParse(args[2], out long ks) ? ks : 3000000, args.Length > 3 && int.TryParse(args[3], out int kd) ? kd : 0);
+            krc = I386.SegLdSelfTest(args.Length > 2 && long.TryParse(args[2], out long ks) ? ks : 3000000, args.Length > 3 && int.TryParse(args[3], out int kd) ? kd : 0);
+            Console.WriteLine($"x86link: VERDICT {(krc == 0 ? "PASS" : "FAIL")} segldtest"); return krc;   // (the line the suite reads)
         }
         if (mode is "runfasttest" or "segparttest")   // Join W5 (REV-RUN200 issue 2): the directed tests of X86_X64RUNFAST / X86_X64SEGPART, [steps] [seed]. They were a side effect of a game run and could end with exit code 0 and no verdict
         {
