@@ -997,6 +997,9 @@ public sealed partial class I386
             System.Threading.Interlocked.Add(ref JitEmitTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             _jitDone.Enqueue((code, key, up));
         }
+        if (PubAny) JitPubPost(code, key, up);   // HUNT200 hook (I386.JitPub.cs)
+        if (PubPoison) { JitPubPoison(code, Work); return; }   // HUNT200 hook
+        if (PubInline) Work(); else   // HUNT200 hook
         if (up) JitWorker.PostLow(Work); else JitWorker.Post(this, start, Work);
     }
 
@@ -1033,8 +1036,14 @@ public sealed partial class I386
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void JitDrain()
     {
+        if (PubOn) { JitPubAll(); return; }   // HUNT200 hook (I386.JitPub.cs: only JitFlush comes here under a publish rule)
         if (JitDelay > 0) { int r; lock (_jitDelayRng) r = _jitDelayRng.Next(JitDelay); if (r != 0) return; }   // X86_JITDELAY: install at a random later batch
-        while (_jitDone.TryDequeue(out var d))
+        while (_jitDone.TryDequeue(out var d)) JitDrainOne(d);
+    }
+
+    /// <summary>One finished region (JitDrain's body; HUNT200: also called by the publish rule of I386.JitPub.cs).</summary>
+    private void JitDrainOne((JitCode, ulong, bool) d)
+    {
         {
             var (code, key, up) = d;
             if (up) _superPend--; else { _jitPending--; JitHotUpdate(); }
@@ -1047,6 +1056,7 @@ public sealed partial class I386
                 e.Pending = false; e.Visits = 0;
                 if (code.Fn == null && pa == code.Start) e.Failed = true;
             }
+            if (PubAny) JitPubLogP(code, ok);   // HUNT200 hook
             if (ok) JitInstall(code, key); else { JitDropped++; if (up) SuperDropped++; }
         }
     }
@@ -1105,7 +1115,7 @@ public sealed partial class I386
             // half the host threads (at most 6): a game's start asks for ~1000 blocks at once
             for (int i = 0; i < Threads; i++)
                 new System.Threading.Thread(() => { if (JitHotQ) for (;;) TakeHot()(); else if (SuperTier) for (;;) { System.Collections.Concurrent.BlockingCollection<Action>.TakeFromAny(QAll, out var a); a!(); } else foreach (var a in Q.GetConsumingEnumerable()) a(); })
-                { IsBackground = true, Name = "x86 block compiler", Priority = NormalPrio ? System.Threading.ThreadPriority.Normal : System.Threading.ThreadPriority.BelowNormal }.Start();
+                { IsBackground = true, Name = "x86 block compiler", Priority = NormalPrio || PubOn /* HUNT200: the CPU thread waits for them under a publish rule */ ? System.Threading.ThreadPriority.Normal : System.Threading.ThreadPriority.BelowNormal }.Start();
         }
         /// <summary>Compile one waiting region on the caller's thread (X86_AHEADWAIT); false = nothing waits.</summary>
         public static bool HelpOne() { if (JitHotQ || !Q.TryTake(out var a)) return false; a(); return true; }
@@ -1158,8 +1168,8 @@ public sealed partial class I386
     }
 
     private JitFn Emit(uint start, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, out int ilBytes,
-        int[]? extraCost = null, System.Reflection.Emit.ModuleBuilder? into = null, string? intoName = null, bool intoOpt = false, SuperInfo? sup = null)
-    {   // (extraCost: JitExtraCost per instruction, taken on the CPU's thread; into: emit a static method into that module instead, X86_JITCACHE, I386.JitCache.cs)
+        int[] extraCost, System.Reflection.Emit.ModuleBuilder? into = null, string? intoName = null, bool intoOpt = false, SuperInfo? sup = null)
+    {   // (extraCost: JitExtraCost per instruction, from the region's own copy of its bytes (JitCosts) or taken on the CPU's thread; into: emit a static method into that module instead, X86_JITCACHE, I386.JitCache.cs)
         var mm = JitMethods.Value;
         string? optName = null;
         DynamicMethod? dm = null; System.Reflection.Emit.TypeBuilder? tb = null;
@@ -1543,7 +1553,7 @@ public sealed partial class I386
         for (int k = 0; k < n; k++)
         {
             var e = ins[k];
-            cost[k] = 1 + (extraCost != null ? extraCost[k] : JitExtraCost(pas[k], e.Kind, e.Reg, e.Bits, DcHasModrm(e.Kind) && e.Mod != 3));
+            cost[k] = 1 + extraCost[k];   // (never from guest RAM: this may be a compiler thread, see JitCosts)
             if (!UsePend || k == 0 || pas[k - 1] + ins[k - 1].Len != pas[k] || ins[k - 1].Kind is DK_JMP or DK_CALL or DK_RET or DK_INTERP or DK_REPSTR) continue;
             P[k] = P[k - 1] + cost[k - 1]; Q[k] = Q[k - 1] + 1;
             if (P[k] > 1 << 20) { P[k] = 0; Q[k] = 0; }
