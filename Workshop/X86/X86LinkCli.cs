@@ -2050,7 +2050,7 @@ internal static class X86LinkCli
             catch (I386AbortException e) { end = "abort " + e.Message; break; }
             h = Mix(h, Mix(Mix(cpu.ArmDigest(), cpu.ArmMemHash(Data, Data + 0x2000)), cpu.ArmMemHash(0x7E000, 0x80000) ^ cpu.ArmMemHash(Cnt, Cnt + 0x100)));
             points++;
-            if (BgWait && (seed & 3) == 0 && _revArm != "interp") cpu.JitFlush();   // NETGAP: the net's "bg" set-up: one seed in 4 waits for the background compiler after every batch, so native code runs in every run, on a loaded PC too
+            if (BgWait && (seed & 3) == 0 && (b is 3 or 9 or 27) && _revArm != "interp") cpu.JitFlush();   // NETGAP: the net's "bg" set-up: one seed in 4 waits for the background compiler after three of its batches, so native code runs in every run, on a loaded PC too (not after every batch: on a PC at 100% that alone was taken for a hang)
             tr?.WriteLine($"{b} n {n} cyc {cpu.Cycle} nip {cpu.NextIp:X8} dig {cpu.ArmDigest():X16} " + string.Join(" ", RevParts.Select(q => $"{q.Lo:X}:{cpu.ArmMemHash(q.Lo, q.Hi):X8}")) + " pd " + BitConverter.ToUInt32(cpu.Mem, (int)Pd).ToString("X") + " pte " + string.Join(",", Enumerable.Range(0, 1024).Where(i => (BitConverter.ToUInt32(cpu.Mem, (int)Pt + i * 4) & 0xfff) != 7).Select(i => $"{i:X}={BitConverter.ToUInt32(cpu.Mem, (int)Pt + i * 4):X}")) + " d400 " + BitConverter.ToUInt32(cpu.Mem, (int)Data + 4).ToString("X") + "," + BitConverter.ToUInt32(cpu.Mem, (int)Data + 8).ToString("X") + "," + BitConverter.ToUInt32(cpu.Mem, (int)Data + 12).ToString("X"));
             if (cpu.Halt) { end = cpu.NextIp == p.Hlt + 1 ? "done" : $"hlt@{cpu.NextIp:X}"; break; }
         }

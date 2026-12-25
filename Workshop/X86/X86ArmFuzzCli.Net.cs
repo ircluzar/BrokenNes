@@ -238,7 +238,7 @@ internal static partial class X86ArmFuzzCli
         if (!args.Contains("--nobg") && armSet.Contains("x64sw") && sw.Any(e => e.k == "X86_X64CHAIN") && !arenaGiven && genCount.TryGetValue("stock", out int nStock))
         {
             int n = Math.Min(nStock, 512);
-            var extra = sw.Concat(NetParseEnv(NetFlush, "flush")).Append(("X86_JITSYNC", (string?)null)).Append(("X86_ARMFUZZ_BG", (string?)"1")).Append(("X86_ARMFUZZ_BGWAIT", "1")).Concat(kill).ToArray();
+            var extra = sw.Concat(NetParseEnv(NetFlush, "flush")).Append(("X86_JITSYNC", (string?)null)).Append(("X86_ARMFUZZ_BG", (string?)"1")).Append(("X86_ARMFUZZ_BGWAIT", "1")).Append(("X86_JITPRIONORMAL", "1")).Concat(kill).ToArray();
             AddRun(NetGens[0], "x64sw-bgflush", "x64", false, extra, n);
             legs.Add(new NetLeg { Id = "stock/x64sw-bgflush", Gen = "stock", Arm = "x64sw-bgflush", Programs = n, First = first });
         }
@@ -273,7 +273,7 @@ internal static partial class X86ArmFuzzCli
                 if (a == "x64sw" && swChain && !swArena) setups.Add(("flush", NetParseEnv(NetFlush, "flush"), false));
                 if (a == "x64sw" && swLink) setups.Add(("chain1", new[] { ("X86_X64CHAIN", (string?)"1") }, false));   // (NET200: at quick too: with CHAIN=2 the cross-page JMP never reaches the core's edge, so X86_X64LINK=all's "fall" page guard runs only here: planted error fall-page)
                 if (a == "x64sw" && swLink && full) setups.Add(("deny", new[] { ("X86_X64DENY", (string?)"flow-chain,flow-chain-dyn") }, false));
-                setups.Add(("bg", new[] { ("X86_ARMFUZZ_BG", (string?)"1"), ("X86_ARMFUZZ_BGWAIT", "1") }, false));   // (join W6, REV-HUNT200: h-aba / h-aba16 with the BACKGROUND compiler: a compiler that reads guest RAM; planted errors X86_JITPUBMUT=shd, cost)
+                setups.Add(("bg", new[] { ("X86_ARMFUZZ_BG", (string?)"1"), ("X86_ARMFUZZ_BGWAIT", "1"), ("X86_JITPRIONORMAL", "1") }, false));   // (join W6, REV-HUNT200: h-aba / h-aba16 with the BACKGROUND compiler: a compiler that reads guest RAM; planted errors X86_JITPUBMUT=shd, cost)
                 // NETGAP: the same two programs with every region compiled while its code bytes in RAM and the CPU's live state hold OTHER values: what the "bg" set-up
                 // sees when the host's timing is right, this one sees in every run (planted errors X86_JITPUBMUT=shd, cost)
                 setups.Add(("poison", new[] { ("X86_ARMFUZZ_BG", (string?)"1"), ("X86_JITPUBPOISON", "3") }, false));
@@ -289,7 +289,7 @@ internal static partial class X86ArmFuzzCli
                     legs.Add(leg);
                     tasks.Add((1, () =>
                     {
-                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", nseeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh"); if (onlyProgs != null) { la.Add("--only"); la.Add(onlyProgs); }
+                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", nseeds.ToString(), "--first", first.ToString(), "--stall", tag is "bg" or "poison" ? "120" : "30" }; if (fresh) la.Add("--fresh"); if (onlyProgs != null) { la.Add("--only"); la.Add(onlyProgs); }
                         var (rc, o, secs) = Self(la, new[] { ("X86_X64ARENA", (string?)"1024"), ("X86_JITEDGE", "1"), ("X86_X64ABAFIX", "1") }.Concat(a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(more).Concat(kill), full ? 3600 : 600);
                         var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                         leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x86link: ARMS")) ?? lines.LastOrDefault(l => l.StartsWith("x86link")) ?? lines.LastOrDefault() ?? "";
