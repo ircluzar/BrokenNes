@@ -1,0 +1,10 @@
+# NET200 final pass on bin n8: the two HARD errors whose verdict changed with the last fixes (floppy legs 300 s, whole-shard time limit, --bg opt-in)
+CONTROL||X86_X64ARENA=2;X86_X64FULL=flush;X86_X64FLUSHGAP=0|x64sw|
+HARD|X86_X64HARDMUT=2|X86_X64ARENA=2;X86_X64FULL=flush;X86_X64FLUSHGAP=0|x64sw|
+CONTROL||X86_X64CHAIN=2;--bg|x64sw|
+HARD|X86_X64HARDMUT=6|X86_X64CHAIN=2;--bg|x64sw|stock/x64sw-bgflush
+HARD|X86_X64HARDMUT=6|X86_X64CHAIN=2;--bg|x64sw|stock/x64sw-bgflush
+HARD|X86_X64HARDMUT=6|X86_X64CHAIN=2;--bg|x64sw|stock/x64sw-bgflush
+CONTROL||X86_X64CHAIN=2;X86_X64LINK=all|x64sw|
+CONTROL||X86_X64CHAIN=2|x64sw|
+CONTROL||BEST|x64sw|
