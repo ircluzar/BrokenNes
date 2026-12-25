@@ -1,0 +1,5 @@
+# NET200: planted errors in the NET ITSELF (never in use): each must be CAUGHT, and never by a time limit of the script.
+NET|X86_ARMFUZZ_CAPTEST=5||x64|
+NET|X86_ARMFUZZ_HANGTEST=5||x64|
+NET|X86_LINK_HANGTEST=tab-ring:3||x64|link/
+NET|X86_LINK_INVTEST=1||x64|link/

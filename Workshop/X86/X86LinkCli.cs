@@ -25,7 +25,7 @@ namespace BrokenNes.Workshop.X86;
 
 internal static class X86LinkCli
 {
-    private const int LinkGen = 7;
+    private const int LinkGen = 7;   // NET200: 6 (the join x64-w3) + cslim, cslimhot; the 35 older programs and their seeds are unchanged; join 5 / 6: + the programs of lanes B1-dos, GATE200 and REV-W4 at the end
     private const int MemSize = 0x400000;
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x7000, Cnt = 0x7100, Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000,
         Code = 0x100000, FarA = 0x140000, FarB = 0x141000, FarC = 0x142000, FarD = 0x143000, Data = 0x200000, Slot = 0x201000, Lin = 0x300000;
@@ -1485,9 +1485,13 @@ internal static class X86LinkCli
         string? only = X86Arms.Arg(args, "--only");
         int seeds = int.Parse(X86Arms.Arg(args, "--seeds") ?? "40"), first = int.Parse(X86Arms.Arg(args, "--first") ?? "1");
         bool fresh = args.Contains("--fresh");
-        using var w = new StreamWriter(outPath);
+        using var w = new StreamWriter(outPath) { AutoFlush = true };   // NET200: every line at once, so that a parent can see a child that hangs (--stall)
         var bus = new Bus(); I386? cpu = null; int uses = 0; long total = 0; int notDone = 0;
         _revArm = arms[0];
+        // NET200, planted errors in the TEST TOOL ITSELF (never in use; "--x86net" must FAIL its link leg under each):
+        //   X86_LINK_HANGTEST=name:seed   every arm but the interpreter never returns from that program (the parent's --stall must kill it)
+        //   X86_LINK_INVTEST=1            the x64 arm reports its run as INVALID
+        string? hangTest = arms[0] != "interp" ? Environment.GetEnvironmentVariable("X86_LINK_HANGTEST") : null;
         bool x64 = arms[0] == "x64"; var never = new List<string>(); var noTab = new List<string>();
         foreach (string name in TestNames)
         {
@@ -1497,6 +1501,7 @@ internal static class X86LinkCli
             {
                 if (cpu == null || fresh || uses >= 64) { cpu = NewCpu(arms[0], bus); uses = 0; }
                 uses++;
+                if (hangTest == name + ":" + s) System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);
                 string line = RunProg(cpu, bus, Make(name, s), s, out long ins);
                 total += ins; pins += ins; if (!line.Contains(" end done ")) notDone++;
                 w.WriteLine(line);
@@ -1514,6 +1519,7 @@ internal static class X86LinkCli
                 }
             }
         }
+        if (x64 && Environment.GetEnvironmentVariable("X86_LINK_INVTEST") == "1") w.WriteLine($"{X86Arms.InvalidTag}arm x64: X86_LINK_INVTEST=1 (a planted error of the test tool: the net must fail this leg)");
         if (never.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: NO native block ran in program(s) {string.Join(", ", never)}: those lines compare the interpreter with itself");
         if (noTab.Count > 0) w.WriteLine($"{X86Arms.InvalidTag}arm x64: X86_X64LINK has step and run, and NO step was re-dispatched to another block in program(s) {string.Join(", ", noTab)}: the table resume after a step is not tested");
         var st = arms[0] == "x64" ? I386.LinkStats() : new long[8];

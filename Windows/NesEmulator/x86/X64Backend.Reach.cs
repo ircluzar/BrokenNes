@@ -149,7 +149,10 @@ public sealed unsafe partial class I386
         /// memory value back, 12 POP [esp + d] addresses with the old ESP, 13 BT.. imm: the neighbouring bit, 14 BSF / BSR of zero:
         /// ZF not set, 16 BT.. m, r: the address moves in bytes, 15 a decoder-only form with a memory operand costs one clock unit more, 21 MMX: no CR0.TS test, 22 MMX: the tags
         /// are not made valid, 23 MMX: the register's exponent word is not set, 24 PADDW adds bytes, 31 the flags routine: OF after DEC from the wrong value,
-        /// 32 (W3 fix pass) resume without the test that the next instruction is at its physical address (the defect --x86link test tab-cs found).</summary>
+        /// 32 (W3 fix pass) resume without the test that the next instruction is at its physical address (the defect --x86link test tab-cs found).
+        /// NET200 (test only, taken from the review branch x64-rev-S3, where they are X86_X64REVMUT 116 and 126, so that the standard net can be judged
+        /// on them in the join): 116 the flags routine: AF after NEG from the low three bits only, 126 the resume keeps the old TLB record (no
+        /// supervisor / user choice) over a privilege change.</summary>
         internal static readonly int ReachMut = ReachMutParse();
         private static int ReachMutParse()
         {
@@ -651,7 +654,7 @@ public sealed unsafe partial class I386
                         case Cc.SBB: a.MovRM(4, t, Src2); a.AluRM(X64Alu.Cmp, 4, t, Src1); a.Cmc(); Carry(); AfArith(); OfSub(); break;
                         case Cc.NEG8: case Cc.NEG16: case Cc.NEG32:
                             a.AluMI(X64Alu.Cmp, 4, Dst, 1); a.Cmc(); Carry();
-                            a.TestMI(4, Dst, 0xf); Bit(X64Cc.NE, 4); a.AluMI(X64Alu.Cmp, 4, Dst, sign); Bit(X64Cc.E, 11); break;
+                            a.TestMI(4, Dst, ReachMut == 116 ? 0x7 : 0xf); Bit(X64Cc.NE, 4); a.AluMI(X64Alu.Cmp, 4, Dst, sign); Bit(X64Cc.E, 11); break;   // (116: NET200, test only)
                         case Cc.DEC8: case Cc.DEC16: case Cc.DEC32:
                             a.MovRM(4, t, Dst); a.AluRI(X64Alu.And, 4, t, 0xf); a.AluRI(X64Alu.Cmp, 4, t, 0xf); Bit(X64Cc.E, 4);
                             a.AluMI(X64Alu.Cmp, 4, Dst, ReachMut == 31 ? top - 1 : top); Bit(X64Cc.E, 11); break;
@@ -740,7 +743,7 @@ public sealed unsafe partial class I386
                 if (cpu._spm != sp.Spm) { ReachResumeNo[5]++; return false; }
             }
             *(long*)(h + XCycle) = cpu.Cycle; *(int*)(h + XSteps) = st;
-            *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));
+            if (ReachMut != 126) *(nint*)(h + XTlbR) = (nint)(cpu._tlbTag + (cpu.Cpl == 3 ? 2 * TlbSize : 0));   // (126: NET200, test only)
             if (LiveSegOn || ReachRec) ReachSync(cpu, h);
             if (FlowChain != 0) FlowChainResume(cpu, h);
             at = bi.Native + bi.Entry[k1];

@@ -109,8 +109,40 @@ internal static class X86Arms
     public sealed record ChildResult(string Arm, int Rc, string Out, double Seconds);
 
     /// <summary>Run this exe again with <paramref name="args"/> under the arm's environment (plus <paramref name="extra"/>).</summary>
-    public static ChildResult RunChild(string arm, IEnumerable<string> args, int hot, bool stat, IEnumerable<(string k, string? v)>? extra = null, int timeoutSec = 0)
+    /// <summary>NET200: exit code given to a child that the PARENT stopped because its result file did not grow for the stall time (a child that
+    /// loops in native code cannot stop itself: its own watchdog thread never gets to run its exit).</summary>
+    public const int RcParentKill = 68, RcParentLate = 69;
+
+    /// <summary>Run this exe again with <paramref name="args"/> under the arm's environment (plus <paramref name="extra"/>).
+    /// NET200: with <paramref name="watchFile"/> and <paramref name="stallSec"/> the parent watches the child's result file; when it has not grown for
+    /// stallSec seconds the child (and its own children) is killed and the result's Rc is <see cref="RcParentKill"/>.</summary>
+    public static ChildResult RunChild(string arm, IEnumerable<string> args, int hot, bool stat, IEnumerable<(string k, string? v)>? extra = null, int timeoutSec = 0, string? watchFile = null, int stallSec = 0)
     {
+        if (watchFile != null && stallSec > 0)
+        {
+            var psiW = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            foreach (var a in args) psiW.ArgumentList.Add(a);
+            foreach (var (k, v) in Env(arm, hot, stat).Concat(extra ?? Array.Empty<(string, string?)>()))
+                if (v == null) psiW.Environment.Remove(k); else psiW.Environment[k] = v;
+            var swW = Stopwatch.StartNew();
+            using var pw = Process.Start(psiW)!;
+            var errW = pw.StandardError.ReadToEndAsync(); var outW = pw.StandardOutput.ReadToEndAsync();
+            long len = -1; var since = Stopwatch.StartNew(); bool killed = false, late = false;
+            while (!pw.WaitForExit(250))
+            {
+                // (NET200: the child's whole time limit: a child that still writes lines, but crawls, is stopped too)
+                if (timeoutSec > 0 && swW.Elapsed.TotalSeconds > timeoutSec) { killed = late = true; try { pw.Kill(true); } catch { } pw.WaitForExit(10000); break; }
+                long now = -1; try { var fi = new FileInfo(watchFile); if (fi.Exists) now = fi.Length; } catch { }
+                if (now != len) { len = now; since.Restart(); continue; }
+                if (since.Elapsed.TotalSeconds < stallSec) continue;
+                killed = true; try { pw.Kill(true); } catch { }
+                pw.WaitForExit(10000); break;
+            }
+            if (!killed) pw.WaitForExit();
+            string oW = (outW.Wait(20000) ? outW.Result : "") + (errW.Wait(20000) ? errW.Result : "");
+            if (late) return new ChildResult(arm, RcParentLate, oW + $"\n(still running after its whole time limit of {timeoutSec} s: killed by the parent)\n", swW.Elapsed.TotalSeconds);
+            return killed ? new ChildResult(arm, RcParentKill, oW + $"\n(no result line for {stallSec} s: killed by the parent)\n", swW.Elapsed.TotalSeconds) : new ChildResult(arm, pw.ExitCode, oW, swW.Elapsed.TotalSeconds);
+        }
         var psi = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         foreach (var a in args) psi.ArgumentList.Add(a);
         foreach (var (k, v) in Env(arm, hot, stat).Concat(extra ?? Array.Empty<(string, string?)>()))
@@ -140,10 +172,20 @@ internal static class X86Arms
             }
             var files = arms.Select((a, i) => Path.Combine(dir, $"{i}_{a}.txt")).ToArray();
             var res = new ChildResult[2];
-            Parallel.For(0, 2, i => res[i] = RunChild(arms[i], pass.Concat(new[] { "--arm", arms[i], "--armout", files[i] }), hot, stat));
+            // NET200: --stall SEC: an arm whose result file does not grow for SEC seconds is killed by this parent and the comparison FAILS (exit 3),
+            // naming the last line the arm wrote. (The tool's child must flush every result line.)
+            int stall = int.TryParse(Arg(args, "--stall"), out int stl) ? stl : 0;
+            { int si = pass.FindIndex(x => x.Equals("--stall", StringComparison.OrdinalIgnoreCase)); if (si >= 0) pass.RemoveRange(si, Math.Min(2, pass.Count - si)); }
+            Parallel.For(0, 2, i => res[i] = RunChild(arms[i], pass.Concat(new[] { "--arm", arms[i], "--armout", files[i] }), hot, stat, null, 0, stall > 0 ? files[i] : null, stall));
             for (int i = 0; i < 2; i++)
             {
                 Console.WriteLine($"{tool}: arm {arms[i]} rc {res[i].Rc}, {res[i].Seconds:F1} s");
+                if (res[i].Rc == RcParentKill)
+                {
+                    string[] got = File.Exists(files[i]) ? File.ReadAllLines(files[i]) : Array.Empty<string>();
+                    Console.WriteLine($"{tool}: ARMS {arms[0]} vs {arms[1]}: HUNG: arm {arms[i]} wrote no result line for {stall} s and was killed by the parent after {got.Count(x => !x.StartsWith('#'))} lines (last: {(got.LastOrDefault(x => !x.StartsWith('#')) is string ll ? (ll.Length > 60 ? ll[..60] : ll) : "none")}). This is a FAILED comparison, not a skipped one (exit 3)");
+                    return 3;
+                }
                 foreach (var l in res[i].Out.Split('\n').Select(x => x.TrimEnd()).Where(x => x.Length > 0).TakeLast(6)) Console.WriteLine($"  [{arms[i]}] {l}");
                 if (res[i].Rc == RcRefused) { Console.WriteLine($"{tool}: ARMS {arms[0]} vs {arms[1]}: REFUSED (arm {arms[i]} cannot run in this build); nothing was compared"); return RcRefused; }
                 if (!File.Exists(files[i])) { Console.WriteLine($"{tool}: arm {arms[i]} wrote no result file (rc {res[i].Rc})"); return 2; }
