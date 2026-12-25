@@ -29,7 +29,7 @@
 //
 // --kill "K=V": the PLANTED-ERROR mode. The switches are set on every arm but the interpreter (a planted error of a back end);
 // the legs run in seed order and the run stops at the first shard that differs: "x86net: KILL K=V: CAUGHT by <leg> seed <n>".
-// With no difference: "SURVIVED". Exit 0 = caught, 1 = survived. (The table of every lane's planted errors: tools/x64sprint/t1.)
+// With no difference: "SURVIVED". Exit 0 = caught, 1 = survived, 2 = not caught, but a leg was INVALID (NETGAP: an INVALID leg is "not judged", never a catch). (The table of every lane's planted errors: tools/x64sprint/t1.)
 //
 // NET200 (the net taken into the join x64-w3; reports/NET200.md):
 //   --sw best     = the join's BEST switch list (NetBest below). With no --sw and no --arms the standard command of a join runs:
@@ -41,6 +41,7 @@
 //   pinned legs   pinw3a / pinw3b: the reviewers' templates (REVS1=31 + the review of S3's own programs) on the seed bases that bite under the
 //                 join's planted errors (8710001, 8500001); their seeds do not move with --first.
 //   il legs       template 2 of the generator t1 is LEFT OUT (X86_ARMFUZZ_T1SKIP=2) and said so in the output: see NetIlSkipWhy.
+//   NETGAP        link set-ups poison / af / bf / alias, the legs mem/* (--x64memtest; --nomem leaves them out), bgflush a standard leg (--nobg leaves it out).
 //   bgflush       stock/x64sw-bgflush: the switch list + the flush list with the BACKGROUND compiler (the one leg that does not compile on the CPU's thread).
 //   overdue child the parent kills a child whose result file stops growing (cap + 20 s) and counts that program as capped on the arm alone = FAIL.
 //
@@ -76,7 +77,7 @@ internal static partial class X86ArmFuzzCli
     private static readonly string[] NetTemplateKeys =
     {
         "X86_ARMFUZZ_FLOW", "X86_ARMFUZZ_FLOWPCT", "X86_ARMFUZZ_FLOWONLY", "X86_ARMFUZZ_FLOWLIM", "X86_ARMFUZZ_FLOWFAR", "X86_ARMFUZZ_REACH", "X86_ARMFUZZ_REACHPCT", "X86_ARMFUZZ_REACHONLY",
-        "X86_ARMFUZZ_REVS3", "X86_ARMFUZZ_REVS3PCT", "X86_ARMFUZZ_REVS3ONLY", "X86_ARMFUZZ_FLAGS", "X86_ARMFUZZ_FLAGSPCT", "X86_ARMFUZZ_REVS1", "REVS1", "X86_ARMFUZZ_REVS2", "X86_REVGEN", "X86_ARMFUZZ_T1", "X86_ARMFUZZ_T1PCT", "X86_ARMFUZZ_T1ONLY", "X86_ARMFUZZ_T1SKIP", "X86_ARMFUZZ_BG",
+        "X86_ARMFUZZ_REVS3", "X86_ARMFUZZ_REVS3PCT", "X86_ARMFUZZ_REVS3ONLY", "X86_ARMFUZZ_FLAGS", "X86_ARMFUZZ_FLAGSPCT", "X86_ARMFUZZ_REVS1", "REVS1", "X86_ARMFUZZ_REVS2", "X86_REVGEN", "X86_ARMFUZZ_T1", "X86_ARMFUZZ_T1PCT", "X86_ARMFUZZ_T1ONLY", "X86_ARMFUZZ_T1SKIP", "X86_ARMFUZZ_BG", "X86_ARMFUZZ_BGWAIT", "X86_ARMFUZZ_F16",
         "X86_ARMFUZZ_REVRUN", "X86_ARMFUZZ_REVRUNPCT", "X86_ARMFUZZ_REVRUNONLY", "X86_ARMFUZZ_REVB2", "X86_ARMFUZZ_REVB2PCT", "X86_ARMFUZZ_REVB2ONLY", "X86_ARMFUZZ_CLK", "X86_ARMFUZZ_REVCLK", "X86_ARMFUZZ_CLKT", "X86_ARMFUZZ_CLKTPCT", "X86_ARMFUZZ_CLKTONLY",   // (join W6: the templates of join 5 and of lane CLK)
         "X86_ARMFUZZ_TAPSEED", "X86_ARMFUZZ_TAPAT", "X86_ARMFUZZ_TAPFINE", "X86_ARMFUZZ_TAPMEM", "X86_ARMFUZZ_TAPFINEAT",
     };
@@ -104,13 +105,14 @@ internal static partial class X86ArmFuzzCli
         new("pinw3a", new[] { ("REVS1", "31"), ("X86_ARMFUZZ_REVS3", "v1") }, 384, 2000, false, 0, "the reviewers' templates as the join ran them, seeds 8710001.. (X86_X64W3MUT=5 bites at 8710353)", 8710001),
         new("pinw3b", new[] { ("REVS1", "31"), ("X86_ARMFUZZ_REVS3", "v1") }, 128, 2000, false, 0, "the same, seeds 8500001.. (X86_X64W3MUT=3 bites here)", 8500001),
         new("mix", new[] { ("X86_ARMFUZZ_FLOW", "1"), ("X86_ARMFUZZ_REACH", "1"), ("X86_ARMFUZZ_REVS3", "1"), ("X86_ARMFUZZ_REVS2", "1"), ("X86_ARMFUZZ_REVS1", "29") }, 512, 4096, true, 96, "flow + reach + revs3 + revs2 + revs1 in one program"),
+        new("f16", new[] { ("X86_ARMFUZZ_F16", "1"), ("X86_X64C16", "1") }, 384, 4096, false, 48, "NETGAP: 16-bit protected-mode code, 16 <-> 32-bit far calls, call gates, rings 0 and 3, LDT, both stack sizes (arm x64: 16-bit regions native; x64sw: chaining declines them to il)"),
     };
 
     private sealed class NetLeg
     {
         public string Id = "", Gen = "", Arm = "", Kind = "fuzz"; public bool Fresh; public int Programs, First = 1, Killed; public string Ref = "interp"; public bool Invalid;
         public int Equal, Different, Missing, Capped, CapAlone; public List<int> CapSeeds = new(); public string Note = "", Fail = "", Skip = ""; public List<int> BadSeeds = new(); public double Secs; public string Ends = "";
-        public bool Ok => Fail.Length == 0 && Skip.Length == 0;
+        public bool Ok => Fail.Length == 0 && Skip.Length == 0; public string NotJudged = "";   // NETGAP: --kill mode: why this leg says nothing about the planted error (its run was INVALID)
     }
 
     private static (string k, string? v)[] NetParseEnv(string? s, string opt) =>
@@ -192,7 +194,7 @@ internal static partial class X86ArmFuzzCli
                             try { File.Move(tmp, cf, false); } catch { try { File.Delete(tmp); } catch { } }
                         }
                     }
-                    lock (ar) { foreach (var kv in r.Lines) ar.Lines[kv.Key] = kv.Value; ar.Stats.AddRange(r.Stats); ar.Capped.AddRange(r.Capped); ar.Killed.AddRange(r.Killed); ar.Notes.AddRange(r.Notes); ar.Err += r.Err; }
+                    lock (ar) { foreach (var kv in r.Lines) ar.Lines[kv.Key] = kv.Value; ar.Stats.AddRange(r.Stats); ar.Capped.AddRange(r.Capped); ar.Killed.AddRange(r.Killed); ar.Notes.AddRange(r.Notes); ar.Err += r.Err; ar.Inval += r.Inval; ar.FlushLeft += r.FlushLeft; }
                 }));
             }
         }
@@ -227,13 +229,14 @@ internal static partial class X86ArmFuzzCli
         // the only place where an arena flush can come due on a compiler thread (lane S6's "must be 0" counter; planted error X86_X64HARDMUT=6):
         // RunArm fails a child that prints the lane's line for it. Results are compared as everywhere: compiled code must equal the interpreter
         // whenever it arrives.
-        // OPT-IN (--bg), not a standard leg: its result depends on the host's timing. Measured on ZIRCON (NET200.md): the planted error is seen in some
-        // runs only, and WITHOUT any planted error up to 22 of 256 programs differed in 2 runs of 10 (REV-NET200). The cause was lane HUNT200's: the compiler read code
-        // bytes from guest RAM on its own thread; the fix is in since join W6. In --kill mode only the compiler-thread COUNTER counts as a catch here.
-        if (args.Contains("--bg") && armSet.Contains("x64sw") && sw.Any(e => e.k == "X86_X64CHAIN") && !arenaGiven && genCount.TryGetValue("stock", out int nStock))
+        // A STANDARD LEG since NETGAP (it was opt-in, --bg; --nobg leaves it out). It used to see the planted error in half of the runs: the arena was full only when the
+        // background compiler happened to have delivered enough before the programs were over. Now every second program waits for the compiler between
+        // its passes (X86_ARMFUZZ_BGWAIT), so the 2 MB fill in every run, and the leg says so itself: a healthy build must report flushes that a
+        // compiler thread saw due and LEFT ALONE; none = the situation was never there = INVALID. In --kill mode only the compiler-thread COUNTER counts as a catch.
+        if (!args.Contains("--nobg") && armSet.Contains("x64sw") && sw.Any(e => e.k == "X86_X64CHAIN") && !arenaGiven && genCount.TryGetValue("stock", out int nStock))
         {
-            int n = Math.Min(nStock, 1024);   // (join W6: 256 at quick before: the interpreter can be through 256 programs before the background compiler has delivered its first region = INVALID, 1 run of 30)
-            var extra = sw.Concat(NetParseEnv(NetFlush, "flush")).Append(("X86_JITSYNC", (string?)null)).Append(("X86_ARMFUZZ_BG", (string?)"1")).Concat(kill).ToArray();
+            int n = Math.Min(nStock, 512);
+            var extra = sw.Concat(NetParseEnv(NetFlush, "flush")).Append(("X86_JITSYNC", (string?)null)).Append(("X86_ARMFUZZ_BG", (string?)"1")).Append(("X86_ARMFUZZ_BGWAIT", "1")).Concat(kill).ToArray();
             AddRun(NetGens[0], "x64sw-bgflush", "x64", false, extra, n);
             legs.Add(new NetLeg { Id = "stock/x64sw-bgflush", Gen = "stock", Arm = "x64sw-bgflush", Programs = n, First = first });
         }
@@ -269,14 +272,22 @@ internal static partial class X86ArmFuzzCli
                 if (a == "x64sw" && swLink) setups.Add(("chain1", new[] { ("X86_X64CHAIN", (string?)"1") }, false));   // (NET200: at quick too: with CHAIN=2 the cross-page JMP never reaches the core's edge, so X86_X64LINK=all's "fall" page guard runs only here: planted error fall-page)
                 if (a == "x64sw" && swLink && full) setups.Add(("deny", new[] { ("X86_X64DENY", (string?)"flow-chain,flow-chain-dyn") }, false));
                 setups.Add(("bg", new[] { ("X86_ARMFUZZ_BG", (string?)"1") }, false));   // (join W6, REV-HUNT200: h-aba / h-aba16 with the BACKGROUND compiler: a compiler that reads guest RAM; planted errors X86_JITPUBMUT=shd, cost)
+                // NETGAP: the same two programs with every region compiled while its code bytes in RAM and the CPU's live state hold OTHER values: what the "bg" set-up
+                // sees when the host's timing is right, this one sees in every run (planted errors X86_JITPUBMUT=shd, cost)
+                setups.Add(("poison", new[] { ("X86_ARMFUZZ_BG", (string?)"1"), ("X86_JITPUBPOISON", "3") }, false));
+                // NETGAP: the page-end programs under the other two limit masks (X86_ACCFIXMASK; the default 12F is in "hist"): X86_JITEDGEMUT=3 shows under BF only, 4 under AF only
+                if (a == "x64sw" || full) { setups.Add(("af", new[] { ("X86_ACCFIXMASK", (string?)"AF") }, false)); setups.Add(("bf", new[] { ("X86_ACCFIXMASK", (string?)"BF") }, false)); }
+                // NETGAP: the fetch-page programs with many seeds: X86_X64ABAMUT=5 (the slow exits do not note the linear side) shows in 4% of rvpf-alias's seeds only
+                if (a == "x64sw" && swChain) setups.Add(("alias", Array.Empty<(string, string?)>(), false));
                 foreach (var (tag, more, fresh) in setups)
                 {
-                    int nseeds = tag == "bg" ? Math.Max(200, seeds * 2) : seeds;   // (join W6: the bg leg runs two programs only: at 40 seeds on a loaded machine they were over before the background compiler had delivered its first region = INVALID, no native block ran)
+                    string? onlyProgs = tag is "bg" or "poison" ? "h-aba,h-aba16" : tag is "af" or "bf" ? X86LinkCli.PageEndPrograms : tag == "alias" ? "rvpf-alias,pf-find,pf-aba" : null;
+                    int nseeds = tag == "alias" ? Math.Max(1000, seeds * 10) : tag == "bg" ? Math.Max(200, seeds * 2) : seeds;   // (join W6: the bg leg runs two programs only: at 40 seeds on a loaded machine they were over before the background compiler had delivered its first region = INVALID, no native block ran)
                     var leg = new NetLeg { Id = $"link/{a}-{tag}", Gen = "link", Arm = a, Kind = "link", Fresh = fresh, Programs = nseeds };
                     legs.Add(leg);
                     tasks.Add((1, () =>
                     {
-                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", nseeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh"); if (tag == "bg") { la.Add("--only"); la.Add("h-aba,h-aba16"); }
+                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", nseeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh"); if (onlyProgs != null) { la.Add("--only"); la.Add(onlyProgs); }
                         var (rc, o, secs) = Self(la, new[] { ("X86_X64ARENA", (string?)"1024"), ("X86_JITEDGE", "1"), ("X86_X64ABAFIX", "1") }.Concat(a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(more).Concat(kill), full ? 3600 : 600);
                         var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                         leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x86link: ARMS")) ?? lines.LastOrDefault(l => l.StartsWith("x86link")) ?? lines.LastOrDefault() ?? "";
@@ -288,11 +299,32 @@ internal static partial class X86ArmFuzzCli
                         leg.Fail = rc == X86Arms.RcInvalid || (inv != null && !dm.Success) ? "INVALID link test: " + (inv ?? "rc 65") : rc == 3 ? "an arm HUNG and was killed by the parent" : rc == -9 ? $"time limit: the whole leg was killed by the parent after {secs:F0} s" : dm.Success ? $"{dm.Groups[1].Value} of {dm.Groups[2].Value} lines differ" : $"rc {rc}";
                         if (leg.Fail.StartsWith("INVALID")) { leg.Invalid = true; if (leg.Fail.Length > 300) leg.Fail = leg.Fail[..300]; }
                         leg.Different = dm.Success ? int.Parse(dm.Groups[1].Value) : 1;
+                        if (killMode && leg.Invalid) { leg.NotJudged = leg.Fail; leg.Fail = ""; leg.Different = 0; return; }   // NETGAP: an INVALID leg proves nothing about a planted error
                         if (killMode && !killAll) cts.Cancel();
                     }));
                 }
             }
         }
+        // NETGAP: lane MEM's directed tests (--x64memtest = tools/x64memtest: 135 programs, batch lengths by seed) as a leg. Nothing else in the net sees X86_M7CPGMUT 46 and
+        // 47 (a write tag on a page that has just become a code page). In two halves, side by side.
+        if (!args.Contains("--nomem") && (only == null || only.Contains("mem")))
+            foreach (string a in armSet.Where(a => a != "il"))
+                for (int part = 0; part < 2; part++)
+                {
+                    int pt = part; var leg = new NetLeg { Id = $"mem/{a}-{pt + 1}of2", Gen = "mem", Arm = a, Kind = "mem", Programs = 0 }; legs.Add(leg);
+                    tasks.Add((1, () =>
+                    {
+                        var (rc, o, secs) = Self(new[] { "--x64memtest", $"seed={first - 1}", $"part={pt}/2" }, new[] { ("X86_BACKEND", (string?)"x64"), ("X86_X64COUNT", "1"), ("X86_JITSYNC", "1"), ("X86_JITHOT", "16") }.Concat(a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(kill), 600);
+                        var lines = o.Split('\n').Select(x => x.Trim()).ToArray(); var bad = lines.Where(l => l.StartsWith("FAIL ")).ToList();
+                        leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x64 mem self-test: ") && l.Contains(" passed, ")) ?? "(no result line)"; if (leg.Note.Length > 120) leg.Note = leg.Note[..120];
+                        if (rc == 0 && System.Text.RegularExpressions.Regex.IsMatch(leg.Note, @"^x64 mem self-test: ([1-9]\d*) of \1 passed, 0 FAILED")) { leg.Equal = 1; return; }
+                        var real = bad.Where(l => !l.Contains("did not reach what it is for")).ToList(); leg.Different = Math.Max(1, real.Count);
+                        leg.Fail = rc == -9 ? $"time limit: killed by the parent after {secs:F0} s" : real.Count > 0 ? $"{real.Count} directed tests failed, first: {(real[0].Length > 200 ? real[0][..200] : real[0])}" : bad.Count > 0 ? $"INVALID: {bad.Count} directed tests did not reach what they are for, first: {(bad[0].Length > 200 ? bad[0][..200] : bad[0])}" : $"rc {rc}: {string.Join(" | ", lines.Where(l => l.Length > 0).TakeLast(2).Select(l => l.Length > 200 ? l[..200] : l))}";
+                        leg.Invalid = leg.Fail.StartsWith("INVALID") || rc == 90;
+                        if (killMode && leg.Invalid) { leg.NotJudged = leg.Fail; leg.Fail = ""; leg.Different = 0; return; }
+                        if (killMode && !killAll) cts.Cancel();
+                    }));
+                }
         string? pc16 = Arg(args, "--pc16");
         if (pc16 == null) for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null && pc16 == null; d = d.Parent) { if (File.Exists(Path.Combine(d.FullName, "pc16", "d16.bin"))) pc16 = Path.Combine(d.FullName, "pc16"); else if (File.Exists(Path.Combine(d.FullName, "UAT", "pc16", "d16.bin"))) pc16 = Path.Combine(d.FullName, "UAT", "pc16"); }
         var pcState = new ConcurrentDictionary<string, string>();
@@ -339,7 +371,7 @@ internal static partial class X86ArmFuzzCli
             {
                 if (!runs.TryGetValue(leg.Gen + "|" + leg.Arm, out var ra) || !runs.TryGetValue(leg.Gen + "|" + leg.Ref, out var rb)) continue;
                 KeyValuePair<int, string>[] la; lock (ra) la = ra.Lines.ToArray();
-                string err; lock (ra) err = ra.Err;
+                string err; lock (ra) err = ra.Inval.Length > 0 ? "" : ra.Err;   // (NETGAP: a child whose run is INVALID for its arm is not a catch; a program that differs still is)
                 if (leg.Arm == NetBgArm) { if (err.Contains(NetBgCounter)) { killHit ??= $"{leg.Id}: {NetBgCounter}"; cts.Cancel(); return; } continue; }   // (REV-NET200 issue 1)
                 lock (rb) foreach (var kv in la) if (rb.Lines.TryGetValue(kv.Key, out var lb) && lb != kv.Value && !IsCap(lb)) { killHit ??= $"{leg.Id} seed {kv.Key}{(IsCap(kv.Value) ? (ra.Killed.Contains(kv.Key) ? " (the arm never came back: its child was killed by the parent)" : " (the arm hit the time cap alone)") : "")}"; cts.Cancel(); return; }
                 if (err.Length > 0) { killHit ??= $"{leg.Id}: a child failed: {err.Trim()}"; cts.Cancel(); return; }
@@ -370,6 +402,7 @@ internal static partial class X86ArmFuzzCli
                 if (la == lb) leg.Equal++; else { leg.Different++; leg.BadSeeds.Add(s); }
             }
             if (cts.IsCancellationRequested) { leg.Missing = 0; }   // (a stopped run: what was not run is not "missing")
+            if (killMode && ra.Inval.Length > 0) leg.NotJudged = "INVALID: " + ra.Inval.Trim();
             string? invalidWhy = null; string note = ra.Stats.Count > 0 ? ArmNote(arm, ra, out invalidWhy) : "(no counters)";
             // NET200: the bgflush leg compiles in the BACKGROUND, so whether a region is ready while its program still runs is the host's timing: on a busy
             // PC none may ever be entered. That leg's own test (no flush on a compiler thread, results equal whenever code arrives) needs the COMPILES, not
@@ -384,11 +417,14 @@ internal static partial class X86ArmFuzzCli
             leg.Note = note;
             if (!cts.IsCancellationRequested)
             {
+                // NETGAP: the bgflush leg's own proof that its situation was there (not in the planted-error mode: error 6 is the code that does not count it)
+                if (leg.Arm == NetBgArm && !killMode) { note = leg.Note = $"flushes a compiler thread saw due and left to the CPU's thread: {ra.FlushLeft}; " + note; if (ra.FlushLeft == 0 && invalidWhy == null) invalidWhy = "no compiler thread ever saw a flush due (the arena never filled): the leg did not test what it is for"; }
                 if (leg.Different > 0) leg.Fail = $"{leg.Different} different (seeds {string.Join(",", leg.BadSeeds.Take(8))}{(leg.BadSeeds.Count > 8 ? ",..." : "")})";
                 else if (leg.CapAlone > 0) leg.Fail = $"{leg.CapAlone} programs hit the time cap on the arm ALONE, the interpreter finished them (seeds {string.Join(",", leg.CapSeeds.Take(8))}{(leg.CapSeeds.Count > 8 ? ",..." : "")}){(leg.Killed > 0 ? $"; {leg.Killed} of them never came back: the child was KILLED BY THE PARENT (seeds {string.Join(",", ra.Killed.Take(8))})" : "")}";
                 else if (leg.Missing > 0) leg.Fail = $"{leg.Missing} programs without a result";
+                else if (killMode && leg.NotJudged.Length > 0) { }
                 else if (ra.Err.Length + rb.Err.Length > 0) leg.Fail = "a child failed: " + (ra.Err + rb.Err).Trim();
-                else if (invalidWhy != null && arm == "x64") { leg.Fail = "INVALID as an x64 run: " + invalidWhy; invalid++; }
+                else if (invalidWhy != null && arm == "x64") { if (killMode) leg.NotJudged = "INVALID as an x64 run: " + invalidWhy; else { leg.Fail = "INVALID as an x64 run: " + invalidWhy; invalid++; } }   // (NETGAP: --kill: not judged, never a catch)
                 else if (leg.Capped * 100 > leg.Programs) leg.Fail = $"{leg.Capped} of {leg.Programs} programs hit the time cap (over 1%)";
             }
             if (killMode && leg.Arm == NetBgArm)
@@ -403,6 +439,9 @@ internal static partial class X86ArmFuzzCli
 
         if (killMode)
         {
+            var notJudged = legs.Where(l => l.NotJudged.Length > 0).ToList();   // NETGAP
+            foreach (var l in notJudged) Say($"x86net:   NOT JUDGED {l.Id}: {(l.NotJudged.Length > 260 ? l.NotJudged[..260] : l.NotJudged)}");
+            string njText = notJudged.Count == 0 ? "" : $"; {notJudged.Count} legs NOT JUDGED (INVALID runs, no evidence either way): {string.Join(" ", notJudged.Select(l => l.Id))}";
             if (killHit == null) { var f = legs.FirstOrDefault(l => l.Kind != "fuzz" && l.Fail.Length > 0); if (f != null) killHit = $"{f.Id}: {f.Fail}"; }
             if (killHit == null) { var f = legs.FirstOrDefault(l => l.Kind == "fuzz" && (l.Different > 0)); if (f != null) killHit = $"{f.Id} seed {f.BadSeeds.FirstOrDefault()}"; }
             if (killHit == null) { var f = legs.FirstOrDefault(l => l.Kind == "fuzz" && l.CapAlone > 0); if (f != null) killHit = $"{f.Id} seed {f.CapSeeds[0]} ({(f.Killed > 0 ? "the arm never came back: its child was killed by the parent" : "the arm hit the time cap alone")})"; }
@@ -413,18 +452,18 @@ internal static partial class X86ArmFuzzCli
                 long progs = cf.Sum(l => (long)l.Different), caps = cf.Sum(l => (long)l.CapAlone); int nf = legs.Count(l => l.Kind == "fuzz");
                 string how = progs + caps + co.Count + ce.Count == 0 ? "SURVIVED" : progs > 0 ? "CAUGHT" : co.Count > 0 ? "CAUGHT-OTHER" : caps > 0 ? "CAUGHT-CAP" : "CAUGHT-CRASH";
                 long kills = cf.Sum(l => (long)l.Killed);
-                Say($"x86net: KILLALL {killText}: {how} at level {level}: {progs} programs differ and {caps} hit the cap on the arm alone, on {cf.Count} of {nf} fuzz legs [{string.Join(" ", cf.OrderByDescending(l => l.Different + l.CapAlone).Select(l => $"{l.Id}:{l.Different + l.CapAlone}"))}]; {kills} of the capped were children killed by the parent; other legs failing {co.Count} [{string.Join(" ", co.Select(l => l.Id + (l.Kind == "link" ? ":" + l.Different : "")))}]; fuzz legs failing without a compare {ce.Count} [{string.Join(" ", ce.Select(l => l.Id + ": " + (l.Fail.Length > 60 ? l.Fail[..60] : l.Fail)))}]; {totalPrograms} programs compared; {swAll.Elapsed.TotalSeconds:F0} s");
+                Say($"x86net: KILLALL {killText}: {how} at level {level}: {progs} programs differ and {caps} hit the cap on the arm alone, on {cf.Count} of {nf} fuzz legs [{string.Join(" ", cf.OrderByDescending(l => l.Different + l.CapAlone).Select(l => $"{l.Id}:{l.Different + l.CapAlone}"))}]; {kills} of the capped were children killed by the parent; other legs failing {co.Count} [{string.Join(" ", co.Select(l => l.Id + (l.Kind == "link" ? ":" + l.Different : "")))}]; fuzz legs failing without a compare {ce.Count} [{string.Join(" ", ce.Select(l => l.Id + ": " + (l.Fail.Length > 60 ? l.Fail[..60] : l.Fail)))}]; {totalPrograms} programs compared{njText}; {swAll.Elapsed.TotalSeconds:F0} s");
                 try { Directory.Delete(dir, true); } catch { }
                 if (Arg(args, "--out") is string kap) File.WriteAllText(kap, report.ToString());
-                return how == "SURVIVED" ? 1 : 0;
+                return how == "SURVIVED" ? (notJudged.Count > 0 ? 2 : 1) : 0;
             }
             foreach (var leg in legs.Where(l => l.Skip.Length > 0)) Say($"x86net:   SKIP {leg.Id,-22} {leg.Skip}");
             Say(killHit != null
                 ? $"x86net: KILL {killText}: CAUGHT at level {level} by {killHit}; {swAll.Elapsed.TotalSeconds:F0} s"
-                : $"x86net: KILL {killText}: SURVIVED level {level} ({totalPrograms} programs equal on {legs.Count(l => l.Kind == "fuzz")} fuzz legs, {legs.Count(l => l.Kind != "fuzz" && l.Ok)} other legs equal, {legs.Count(l => l.Skip.Length > 0)} skipped); {swAll.Elapsed.TotalSeconds:F0} s");
+                : $"x86net: KILL {killText}: {(notJudged.Count > 0 ? "NOT CAUGHT, NOT FULLY JUDGED" : "SURVIVED")} level {level} ({totalPrograms} programs equal on {legs.Count(l => l.Kind == "fuzz")} fuzz legs, {legs.Count(l => l.Kind != "fuzz" && l.Ok)} other legs equal, {legs.Count(l => l.Skip.Length > 0)} skipped{njText}); {swAll.Elapsed.TotalSeconds:F0} s");
             try { Directory.Delete(dir, true); } catch { }
             if (Arg(args, "--out") is string kop) File.WriteAllText(kop, report.ToString());
-            return killHit != null ? 0 : 1;
+            return killHit != null ? 0 : notJudged.Count > 0 ? 2 : 1;   // (NETGAP: 2 = nothing caught it, but some legs gave no evidence: run it again)
         }
 
         foreach (var leg in legs)

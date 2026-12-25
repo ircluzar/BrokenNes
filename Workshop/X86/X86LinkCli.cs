@@ -223,6 +223,8 @@ internal static class X86LinkCli
         // lanes PE200 / PEFIX2 and their reviews: they need X86_JITEDGE=1 and X86_X64ABAFIX=1 on the x64 arm (without: pf-aba, rvpf-*, pf-find differ)
         "pe-loop", "pe-end", "pe-jcc", "pe-lim",
         "rvpe-remap", "rvpe-invlpg", "rvpe-ptwrite", "rvpe-pgoff", "rvpe-smc", "rvpe-stale", "rvpe-mix", "rvpe-spin", "rvpe-abit", "rvpe-desc", "rvpe-tf", "rvpe-c16", "rvpe-limfall", "pf-aba", "rvpf-soup", "rvpf-soup9f", "rvpf-9f", "rvpf-alias", "pf-find" };   // REV-PE200 (the review's programs)   // PE200 (X86_JITEDGE: code in the last 16 bytes of a page), after the others   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+    /// <summary>NETGAP: the page-end programs (the net's link legs af / bf run them under X86_ACCFIXMASK=AF / BF).</summary>
+    internal const string PageEndPrograms = "pe-loop,pe-end,pe-jcc,pe-lim,rvpe-remap,rvpe-invlpg,rvpe-ptwrite,rvpe-pgoff,rvpe-smc,rvpe-stale,rvpe-mix,rvpe-spin,rvpe-abit,rvpe-desc,rvpe-tf,rvpe-c16,rvpe-limfall";
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 

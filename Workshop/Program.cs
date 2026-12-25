@@ -80,6 +80,7 @@ internal static class Program
         if (args.Length > 0 && args[0].Equals("--x86armfuzz", StringComparison.OrdinalIgnoreCase)) return X86.X86ArmFuzzCli.Run(args);
         if (args.Length > 0 && args[0].Equals("--x86tierdir", StringComparison.OrdinalIgnoreCase)) return X86.X86TierDirCli.Run(args);   // REV-COLD200 / REV-COLDI3: directed programs for X86_TIER
         if (args.Length > 0 && args[0].Equals("--x86net", StringComparison.OrdinalIgnoreCase)) return X86.X86ArmFuzzCli.RunNet(args);   // T1-tests: the standard test net (quick | full)
+        if (args.Length > 0 && args[0].Equals("--x64memtest", StringComparison.OrdinalIgnoreCase)) return NesEmulator.X86.I386.X64MemSelfTest(args[1..]);   // NETGAP: lane MEM's directed tests in this exe (the net's memtest legs; tools/x64memtest runs the same). Needs X86_BACKEND=x64 X86_X64COUNT=1 X86_JITSYNC=1 X86_JITHOT=16; exit code = failed tests
         if (args.Length > 0 && args[0].Equals("--x86link", StringComparison.OrdinalIgnoreCase)) return X86.X86LinkCli.Run(args);   // W3-S4-link
         if (args.Length > 0 && args[0].Equals("--x86tier", StringComparison.OrdinalIgnoreCase)) return X86.X86TierCli.Run(args);   // COLDI3 (directed tests of X86_TIER)
         if (args.Length > 0 && args[0].Equals("--x86p6", StringComparison.OrdinalIgnoreCase)) return X86.X86P6Cli.Run(args);

@@ -123,6 +123,12 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         T("t_ret_imm", S_RETIMM, b => b ^ 4, "RET n releases 4 bytes too few / too many");
         T("t_loop_loope", S_LOOP, b => 0xE1, "LOOP emitted as LOOPE (reads ZF)");
         T("t_mmx_op", S_MMX, b => b ^ 1, "MMX operation of the neighbouring element width / kind");
+        T("t_f16_66", S_66, b => 0x3E, "F16 programs: operand-size prefix lost (a DS prefix in its place)");
+        T("t_f16_67", S_67, b => 0x3E, "F16: address-size prefix lost");
+        T("t_f16_sel", S_SEL, b => b ^ 8, "F16: the neighbouring descriptor loaded / called");
+        T("t_f16_wc", S_WC, b => b ^ 1, "F16: a call gate copies one parameter too many / too few");
+        T("t_f16_db", S_DB, b => b ^ 0x40, "F16: a descriptor's D / B bit taken wrong (code or stack size)");
+        T("t_f16_acc", S_ACC, b => (b & 1) == 0 ? b | 1 : -1, "F16: the accessed bit is not written back by a segment load");
         S("s_cycle", 1, "instruction clock one too many (budget accounting)");
         S("s_cf", 2, "CF wrong at a sync point"); S("s_pf", 3, "PF wrong"); S("s_af", 4, "AF wrong"); S("s_zf", 5, "ZF wrong"); S("s_sf", 6, "SF wrong");
         S("s_df", 7, "DF wrong"); S("s_of", 8, "OF wrong");
@@ -142,7 +148,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
 
     private sealed class Prog
     {
-        public int Seed; public byte[] Img = Array.Empty<byte>(); public bool Paging, Dev, Xd;
+        public int Seed; public byte[] Img = Array.Empty<byte>(); public bool Paging, Dev, Xd, Strict;
         public readonly List<(int kind, uint addr)> Sites = new();
         public readonly List<(uint at, uint end, string name)> Funcs = new();
         public int[] Batch = Array.Empty<int>(); public bool[] Irq = Array.Empty<bool>();
@@ -468,6 +474,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
 
     private static Prog Generate(int seed)
     {
+        if (F16On != 0) return Generate16(seed);   // NETGAP: 16-bit protected-mode programs (X86ArmFuzzCli.F16.cs)
         var rng = new Random(seed * 2654435 + 17);
         var p = new Prog { Seed = seed, Img = new byte[MemSize], Paging = rng.Next(4) != 0, Dev = rng.Next(2) == 0, Xd = rng.Next(5) == 0 };
         var m = p.Img;
@@ -663,10 +670,10 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
     {
         public readonly Bus Bus = new(); public I386 Cpu = null!; public int Uses; public string Arm = "";
         public long JitInstr, Compiled, Declines, Invalid, RunX64, RunIl;
-        public void Fresh(bool dev)
+        public void Fresh(bool dev, bool strict = false)
         {
             if (Cpu != null) Bank();
-            Bus.Dev = dev; Cpu = new I386(CpuModel.PentiumII, MemSize, Bus); Uses = 0;
+            Bus.Dev = dev; Cpu = new I386(strict ? CpuModel.PentiumII with { Strict = true } : CpuModel.PentiumII, MemSize, Bus); Uses = 0;
             if (!Cpu.SetArm(Arm, out string why)) throw new InvalidOperationException(why);
         }
         public void Bank() { if (Cpu == null) return; if (I386.JitStats) { JitInstr += Cpu.JitInstrsTotal; var (x, i) = Cpu.ArmRunInstrs(); RunX64 += x; RunIl += i; } Compiled += Cpu.JitCompiled; Declines += Cpu.JitDeclines; Invalid += Cpu.JitInvalid; }
@@ -752,10 +759,15 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
             if (tOn) cpu.Mem[tAddr] ^= (byte)(tOld ^ tNew);
             h = Mix(h, full);
             if (tap != null) tap.W!.WriteLine($"passend {pass} end {end} cycle {cpu.Cycle} ram {full:X16}");
+            // NETGAP, X86_ARMFUZZ_BGWAIT=1 (only with the background compiler, the net's bgflush leg): after a pass of every SECOND program wait until the compiler
+            // thread has delivered everything it was asked for. So the next pass runs that code whatever the host's load, and the arena fills in every run.
+            // The other programs run on freely (code arrives in the middle of a program).
+            if (BgWait && (p.Seed & 1) == 0) cpu.JitFlush();
         }
         return (h, points, instr, end, applied);
     }
 
+    private static readonly bool BgWait = Environment.GetEnvironmentVariable("X86_ARMFUZZ_BGWAIT") == "1" && Environment.GetEnvironmentVariable("X86_ARMFUZZ_BG") == "1";
     private static ulong Win(I386 c) => c.ArmMemHash(Data, Data + 0x10000) ^ c.ArmMemHash(0x7E000, 0x80000) * 3 ^ c.ArmMemHash(0x6000, 0x8000) * 5;
 
     private static void StateMutate(I386 c, int st, Random r)
@@ -824,12 +836,12 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         // --fresh: a new CPU for every program (no compiled blocks left by earlier ones). A mutant run always does: its catches must not come from
         // the history. The campaign reuses a CPU for 256 programs on purpose (stale blocks must be thrown away correctly).
         bool fresh = args.Contains("--fresh") || mut != null;
-        var rigs = new[] { new Rig { Arm = arm }, new Rig { Arm = arm } };
+        var rigs = new[] { new Rig { Arm = arm }, new Rig { Arm = arm }, new Rig { Arm = arm } };   // (NETGAP: [2] = strict)
         using var w = new StreamWriter(outPath);
         if (Arg(args, "--dump") is string ds)
         {
             w.AutoFlush = true;   // (review of S3: a run that never ends still leaves its trace)
-            var p = Generate(int.Parse(ds)); var rig = rigs[0]; rig.Fresh(p.Dev);
+            var p = Generate(int.Parse(ds)); var rig = rigs[0]; rig.Fresh(p.Dev, p.Strict);
             var tap = new Tap { W = w, At = int.Parse(Arg(args, "--at") ?? "-1"), Fine = int.Parse(Arg(args, "--fine") ?? "-1"), MemOut = Arg(args, "--memout") };
             // the same history as the campaign run is NOT replayed (a fresh CPU): a difference that needs blocks left by earlier seeds shows as "no difference when replayed alone"
             RunCase(rig, p, passes, mut, tap);
@@ -843,8 +855,8 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
         for (int s = first; s < first + seeds; s++)
         {
             var p = Generate(s);
-            var rig = rigs[p.Dev ? 1 : 0];
-            if (rig.Cpu == null || rig.Uses >= 256 || fresh) rig.Fresh(p.Dev);
+            var rig = rigs[p.Strict ? 2 : p.Dev ? 1 : 0];
+            if (rig.Cpu == null || rig.Uses >= 256 || fresh) rig.Fresh(p.Dev, p.Strict);
             rig.Uses++;
             Tap? rtap = null;   // (review of S3) X86_ARMFUZZ_TAPSEED=n: the trace of seed n INSIDE its shard (with the blocks earlier seeds left), to <armout>.tap
             if (int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_TAPSEED"), out int tsd) && tsd == s)
@@ -885,6 +897,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
     public static int Run(string[] args)
     {
         if (args.Contains("--mutant") && Arg(args, "--mutant") == "list") { foreach (var m in Mutants) Console.WriteLine($"{m.Kind} {m.Name,-22} {m.What}"); return 0; }
+        if (args.Contains("--f16reach")) return F16Reach(args);
         var arms = X86Arms.Parse(args, "il,interp");
         int hot = int.Parse(Arg(args, "--hot") ?? "2"); bool stat = !args.Contains("--nostat");
         if (args.Contains("--child"))
@@ -921,7 +934,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
 
     private sealed record Cfg(string[] Arms, int Hot, bool Stat, int Passes, string Dir, int Jobs, int Shard, bool FreshA = false, int Cap = 30, (string, string?)[]? EnvA = null);
 
-    private sealed class ArmRun { public readonly Dictionary<int, string> Lines = new(); public readonly List<string> Stats = new(); public readonly List<int> Capped = new(); public readonly List<int> Killed = new(); public readonly List<string> Notes = new(); public string Err = ""; }
+    private sealed class ArmRun { public readonly Dictionary<int, string> Lines = new(); public readonly List<string> Stats = new(); public readonly List<int> Capped = new(); public readonly List<int> Killed = new(); public readonly List<string> Notes = new(); public string Err = "", Inval = ""; public long FlushLeft; }   // NETGAP: Inval = why a child says its run is no result for its arm; FlushLeft = flushes a compiler thread saw due and left alone
     private static bool IsCap(string? l) => l != null && l.EndsWith(" cap");
 
     /// <summary>One arm over [first, first + seeds), in shards of child processes; extraEnv / mut for a mutant arm.</summary>
@@ -953,6 +966,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                 int capped = -1;
                 // NET200: lane S6's "must be 0" counter, read here: a child that says an arena flush ran on a compiler thread has failed, whatever it computed
                 if (r.Out.Contains("AN ARENA FLUSH RUNS ON A COMPILER THREAD")) lock (res) res.Err += $"[{arm} shard {sh.f}: an arena flush ran on a COMPILER THREAD (lane S6-hard: must be 0)] ";
+                { var fm = System.Text.RegularExpressions.Regex.Match(r.Out, @"flush left to the CPU thread by a compile-only pass (\d+)"); if (fm.Success) lock (res) res.FlushLeft += long.Parse(fm.Groups[1].Value); }   // NETGAP
                 lock (res)
                 {
                     if (File.Exists(file))
@@ -986,6 +1000,7 @@ internal static partial class X86ArmFuzzCli   // T1-tests: partial (the directed
                         if (++stops >= ShardStops) { res.Err += $"[{arm} shard {sh.f}: GIVEN UP after {stops} programs that hit the time cap or were killed by the parent (last: {capped}); {f + n - (capped + 1)} programs of the shard were not run] "; break; }
                         n = f + n - (capped + 1); f = capped + 1; continue;
                     }
+                    if (r.Rc == RcArenaFull) res.Inval += $"[{arm} shard {sh.f}: the native arena filled up, regions fell back to il] ";   // NETGAP: said apart: still a FAIL, but no catch of a planted error
                     if (r.Rc != 0 && !(r.Rc == RcCapped && capped >= f)) res.Err += $"[{arm} shard {sh.f}: rc {r.Rc}: {string.Join(" | ", r.Out.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).TakeLast(4))}] ";
                 }
                 if (r.Rc != RcCapped || capped < f) break;

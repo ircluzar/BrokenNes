@@ -130,11 +130,32 @@ public sealed unsafe partial class I386
             for (int k = 0; k < 256; k++)
             {
                 long v = Interp[k, (int)X64Why.MemShape];
-                if (k is DK_PUSH or DK_POP or DK_LEAVE or DK_STKOP or DK_CALL or DK_RET) stack += v + (k is DK_PUSH or DK_POP or DK_LEAVE or DK_STKOP ? Interp[k, (int)X64Why.Declined] : 0); else modrm += v;
+                // NETGAP: CALL and RET are NOT in the rule. Lane Flow refuses them itself (EmitCall / EmitRet: "!c.FlowStack32 -> MemShape") BEFORE it asks a memory
+                // service, so no per-reason count can move for them. They used to be counted here and passed only because a PUSH / POP of the same region was refused
+                // by the service too. With X86_X64LIVESEG=1 and paging OFF that is not so: test "segs" has the region of its caller loop (one CALL, compiled for the
+                // 16-bit stack) and the region of the subroutine apart (regions through a call, X86_SUPERB, exist with paging on only); the subroutine's
+                // specialisation failed once, so it is compiled for a LIVE stack segment, where the stack size is a run-time test (MemSlow), not a refusal at
+                // compile time. What must be reached there is now said by the test itself (SegsReach).
+                if (k is DK_CALL or DK_RET) continue;
+                if (k is DK_PUSH or DK_POP or DK_LEAVE or DK_STKOP) stack += v + Interp[k, (int)X64Why.Declined]; else modrm += v;
             }
             if (modrm > 0 && Modrm == 0) return $"{modrm} interpreter steps were ModRM operands refused at compile time (MemShape), but the per-reason count of ModRM refusals did not move";
             if (stack > 0 && Sites == 0) return $"{stack} interpreter steps were stack forms refused at compile time, but no per-reason count moved";
             return null;
+        }
+        /// <summary>Steps of a stack form that native code handed to the interpreter because of the STACK: refused at compile time (Declined, MemShape) or by the
+        /// run-time test of a live / limited stack segment (MemSlow).</summary>
+        public long StackStop(int kind) => Itp(kind, X64Why.Declined) + Itp(kind, X64Why.MemShape) + Itp(kind, X64Why.MemSlow);
+        /// <summary>NETGAP, what "segs" is for in its loop D: 2,000 calls of a subroutine on a 16-bit stack, under code that was compiled for a 32-bit one or compiled
+        /// anew. EVERY stack form of the subroutine (4 PUSH, 4 POP, 2 PUSHF / PUSHA / POPA forms, LEAVE, RET) and the CALL must have been stopped, one way or the
+        /// other, in at least 1,900 of the 2,000 rounds (the region is hot after 16; LEAVE: 2,400 more from the #SS loop C). A build that lets one of them run
+        /// natively on the wrong stack size, or a test that never gets there, does not pass.</summary>
+        public string? SegsReach()
+        {
+            string? r = null;
+            void Want(int kind, long n) { long v = StackStop(kind); if (v < n) r = (r == null ? "" : r + "; ") + $"{DkName(kind)} stopped for the 16-bit stack {v} times (want {n})"; }
+            Want(DK_PUSH, 4 * 1900); Want(DK_POP, 4 * 1900); Want(DK_STKOP, 2 * 1900); Want(DK_LEAVE, 1900 + 2400); Want(DK_CALL, 1900); Want(DK_RET, 1900);
+            return r ?? CountRule();
         }
     }
 
@@ -174,7 +195,7 @@ public sealed unsafe partial class I386
             if (!a.SetArm("interp", out string why) || !b.SetArm("x64", out why)) { Console.WriteLine($"  FAIL {tag}: {why}"); return 1; }
             foreach (var c in new[] { a, b }) { Buffer.BlockCopy(img, 0, c.Mem, 0, MtMem); c.ResetPm(MtCode); c.Cycle = 0; c.Intr = false; }
             var c0 = MtCounts.Now();
-            var rnd = new Random(12345); long done = 0; int batch = 0;
+            var rnd = new Random(12345 + MtSeed); long done = 0; int batch = 0;
             while (!(a.Halt && b.Halt) && done < 4_000_000)
             {
                 int n = 1 + rnd.Next(1500);
@@ -287,7 +308,7 @@ public sealed unsafe partial class I386
             if (!a.SetArm("interp", out string why) || !b.SetArm("x64", out why)) { Console.WriteLine($"  FAIL {tag}: {why}"); return 1; }
             foreach (var c in new[] { a, b }) { Buffer.BlockCopy(img, 0, c.Mem, 0, MtMem); c.ResetPm(MtCode); c.Cycle = 0; c.Intr = false; }
             var c0 = MtCounts.Now();
-            var rnd = new Random(fine != 0 ? 777 : 12345); long done = 0; int batch = 0; byte[][]? wtSaved = null; bool wtLoaded = false;
+            var rnd = new Random((fine != 0 ? 777 : 12345) + MtSeed); long done = 0; int batch = 0; byte[][]? wtSaved = null; bool wtLoaded = false;
             while (!(a.Halt && b.Halt) && done < 40_000_000)
             {
                 int n = 1 + rnd.Next(fine != 0 ? fine : 1500);
@@ -335,10 +356,17 @@ public sealed unsafe partial class I386
         catch (Exception e) { Console.WriteLine($"  FAIL {tag}: {e.GetType().Name}: {e.Message}"); return 1; }
     }
 
-    /// <summary>The lane's directed tests (see the file header). Arguments: only=&lt;name part&gt;, verbose. Returns the number of failed tests.</summary>
+    // NETGAP (the net's memtest legs): seed=N moves every test's batch lengths (0 = as always); part=I/N runs every N-th test from the I-th (I = 0..N-1),
+    // so that a parent can run the list in several processes side by side. Each test has its own two CPUs: the parts do not depend on each other.
+    private static int MtSeed, _mtPart, _mtParts = 1, _mtIndex;
+    private static bool MtMine() => _mtIndex++ % _mtParts == _mtPart;
+
+    /// <summary>The lane's directed tests (see the file header). Arguments: only=&lt;name part&gt;, verbose, seed=N, part=I/N. Returns the number of failed tests.</summary>
     public static int X64MemSelfTest(string[] args)
     {
         string? only = args.FirstOrDefault(x => x.StartsWith("only="))?[5..]; bool verbose = args.Contains("verbose");
+        MtSeed = int.TryParse(args.FirstOrDefault(x => x.StartsWith("seed="))?[5..], out int mts) ? mts : 0; _mtIndex = 0; _mtPart = 0; _mtParts = 1;
+        if (args.FirstOrDefault(x => x.StartsWith("part=")) is string mtp) { var q = mtp[5..].Split('/'); _mtPart = int.Parse(q[0]); _mtParts = Math.Max(1, int.Parse(q[1])); }
         Console.WriteLine($"x64 mem self-test (lane L5): X86_BACKEND={Environment.GetEnvironmentVariable("X86_BACKEND")} X86_X64COUNT={Environment.GetEnvironmentVariable("X86_X64COUNT")} X86_JITSYNC={Environment.GetEnvironmentVariable("X86_JITSYNC")} X86_JITHOT={Environment.GetEnvironmentVariable("X86_JITHOT")} X86_X64MEMMUT={X64Backend.MemMut} X86_X64LIVESEG={(X64Backend.LiveSegOn ? 1 : 0)} X86_X64PTED={(X64Backend.PteDirtyOn ? 1 : 0)} X86_NOSEGSPEC={Environment.GetEnvironmentVariable("X86_NOSEGSPEC")} X86_M7CPG={Environment.GetEnvironmentVariable("X86_M7CPG")} (mode {M7CpgMode}) X86_M7CPGMUT={CpgMut} X86_M7CPGAUDIT={(CpgAuditOn ? 1 : 0)}");
         if (ArmBackendEnv != "x64" || !X64Backend.CountOn || !ArmAvailable("x64", out string why0))
         {
@@ -346,7 +374,7 @@ public sealed unsafe partial class I386
             return 90;
         }
         int fails = 0, ran = 0;
-        void T(string name, bool paging, Action<MtProg> body, Func<MtCounts, string?> expect) { if (only != null && !name.Contains(only)) return; ran++; fails += MtOne(name, paging, body, expect, verbose); }
+        void T(string name, bool paging, Action<MtProg> body, Func<MtCounts, string?> expect) { if (only != null && !name.Contains(only) || !MtMine()) return; ran++; fails += MtOne(name, paging, body, expect, verbose); }
         bool live = X64Backend.LiveSegOn, nospec = Environment.GetEnvironmentVariable("X86_NOSEGSPEC") != null;
         bool cpg = Environment.GetEnvironmentVariable("X86_M7CPG") != null;   // (pages with code leave the write tags: the store misses the TLB test instead of the code-line test)
         bool memNative = (!nospec || live) && Environment.GetEnvironmentVariable("X86_X64GUARD") != "force";   // (X86_X64GUARD=force: every guard fails, nothing completes natively;    without a specialisation and without live segments no memory operand is native: then only equality is tested)
@@ -453,7 +481,7 @@ public sealed unsafe partial class I386
         void T2(string name, bool paging, Action<RvA> body, Action<byte[], RvA>? patch = null, Func<MtCounts, string?>? expect = null, bool io = false)
         {
             if (only != null && !name.Contains(only)) return;
-            foreach (int fine in new[] { 0, 9 }) { ran++; fails += RvOne(name, paging, fine, body, patch, expect, io, verbose); }
+            foreach (int fine in new[] { 0, 9 }) { if (!MtMine()) continue; ran++; fails += RvOne(name, paging, fine, body, patch, expect, io, verbose); }
         }
 
         // E. the guest clears a PTE's dirty bit without flushing the TLB, then stores to the page again
@@ -604,7 +632,7 @@ public sealed unsafe partial class I386
                 RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E);
                 for (uint i = 0x2F0000; i < 0x300000; i += 4) RvW32(img, i, 0x9E3779B9u * i + 77);
                 for (uint i = 0x27F000; i < 0x280000; i += 4) RvW32(img, i, 0x51ED270Bu * i + 5);
-            });
+            }, d => memNative ? d.SegsReach() : d.CountRule());
 
         // C. stores onto the RUNNING block through PUSH / PUSH r16 / MOV [m], Sreg / PUSHF / PUSHA, and a store whose LAST byte
         //    only is on a code line and changes an opcode
@@ -898,7 +926,7 @@ public sealed unsafe partial class I386
         void T4(string name, Action<RvA> body, Action<byte[], RvA>? patch = null, Func<MtCounts, string?>? expect = null, long saveAt = 0, long loadAt = 0)
         {
             if (only != null && !name.Contains(only)) return;
-            foreach (int fine in new[] { 0, 9 }) { ran++; fails += RvOne(name, true, fine, body, patch, expect, false, verbose, saveAt, loadAt); }
+            foreach (int fine in new[] { 0, 9 }) { if (!MtMine()) continue; ran++; fails += RvOne(name, true, fine, body, patch, expect, false, verbose, saveAt, loadAt); }
         }
         void CallAbs(RvA a, uint target) { a.Db(0xE8); a.D32(target - (a.Here + 4)); }
 
