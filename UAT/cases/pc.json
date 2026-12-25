@@ -54,6 +54,50 @@
                                  }
                   },
                   {
+                      "id":  "pc-sc98-il-poison",
+                      "description":  "Lane HUNT200: pc-sc98-il with the BACKGROUND compiler (no X86_JITSYNC) and X86_JITPUBPOISON=1: every region is compiled while its code bytes in RAM and the CPU\u0027s live state hold other values. A compiler that reads live guest state on its thread (the Win98 cold start that differed once in 58 runs) changes this case in every run. Same golden as pc-sc98-il on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-il",
+                                   "x86"
+                               ],
+                      "rom":  "{pcstates}/sc98_st_sbingame2.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_scpairC_256.img",
+                                    "{pcstates}/hd_scpairD.img",
+                                    "{pccds}/starcraft_xp_cd1.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_scpairC_256.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_scpairD.img",
+                                   "--cd",
+                                   "{pccds}/starcraft_xp_cd1.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "il",
+                                  "X86_JITPUBPOISON":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "4A1EF875B3040C80",
+                                     "allFramesHash":  "4A4BE49D808E6D6E",
+                                     "stateSha256":  "6F4DF644A6AB2677",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
                       "id":  "pc-sc98-x64",
                       "description":  "The same run on the native x64 block compiler: the golden is the IL case\u0027s, plus \u0027native code really ran\u0027.",
                       "kind":  "pc-run",
@@ -129,6 +173,50 @@
                       "env":  {
                                   "X86_BACKEND":  "il",
                                   "X86_JITSYNC":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "156E844BFBE22C84",
+                                     "allFramesHash":  "073DDD82F906EA11",
+                                     "stateSha256":  "324660B81B1C9F50",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
+                      "id":  "pc-aoe-il-poison",
+                      "description":  "Lane HUNT200: pc-aoe-il with the BACKGROUND compiler (no X86_JITSYNC) and X86_JITPUBPOISON=1: every region is compiled while its code bytes in RAM and the CPU\u0027s live state hold other values. A compiler that reads live guest state on its thread (the Win98 cold start that differed once in 58 runs) changes this case in every run. Same golden as pc-aoe-il on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-il",
+                                   "x86"
+                               ],
+                      "rom":  "{pcstates}/aoe_st_a23.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_aoeC.img",
+                                    "{pcstates}/hd_aoeD.img",
+                                    "{pccds}/age_of_empires.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_aoeC.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_aoeD.img",
+                                   "--cd",
+                                   "{pccds}/age_of_empires.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "il",
+                                  "X86_JITPUBPOISON":  "1"
                               },
                       "frames":  300,
                       "expect":  {
@@ -769,6 +857,57 @@
                                  }
                   },
                   {
+                      "id":  "pc-sc98-x64-best4-poison",
+                      "description":  "Lane HUNT200: pc-sc98-x64-best4 with the BACKGROUND compiler (no X86_JITSYNC) and X86_JITPUBPOISON=3: every region is compiled while its code bytes in RAM and the CPU\u0027s live state hold other values. A compiler that reads live guest state on its thread (the Win98 cold start that differed once in 58 runs) changes this case in every run. Same golden as pc-sc98-x64-best4 on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-x64-best4"
+                               ],
+                      "rom":  "{pcstates}/sc98_st_sbingame2.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_scpairC_256.img",
+                                    "{pcstates}/hd_scpairD.img",
+                                    "{pccds}/starcraft_xp_cd1.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_scpairC_256.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_scpairD.img",
+                                   "--cd",
+                                   "{pccds}/starcraft_xp_cd1.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITPUBPOISON":  "3",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "4A1EF875B3040C80",
+                                     "allFramesHash":  "4A4BE49D808E6D6E",
+                                     "stateSha256":  "6F4DF644A6AB2677",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
                       "id":  "pc-aoe-x64-best4",
                       "description":  "Join W4: Age of Empires under BEST4 (see pc-sc98-x64-best4). Same golden as the il case.",
                       "kind":  "pc-run",
@@ -801,6 +940,57 @@
                       "env":  {
                                   "X86_BACKEND":  "x64",
                                   "X86_JITSYNC":  "1",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "156E844BFBE22C84",
+                                     "allFramesHash":  "073DDD82F906EA11",
+                                     "stateSha256":  "324660B81B1C9F50",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-aoe-x64-best4-poison",
+                      "description":  "Lane HUNT200: pc-aoe-x64-best4 with the BACKGROUND compiler (no X86_JITSYNC) and X86_JITPUBPOISON=3: every region is compiled while its code bytes in RAM and the CPU\u0027s live state hold other values. A compiler that reads live guest state on its thread (the Win98 cold start that differed once in 58 runs) changes this case in every run. Same golden as pc-aoe-x64-best4 on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-x64-best4"
+                               ],
+                      "rom":  "{pcstates}/aoe_st_a23.bin",
+                      "needs":  [
+                                    "{pcstates}/hd_aoeC.img",
+                                    "{pcstates}/hd_aoeD.img",
+                                    "{pccds}/age_of_empires.iso"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/hd_aoeC.img",
+                                   "--hdd2",
+                                   "{pcstates}/hd_aoeD.img",
+                                   "--cd",
+                                   "{pccds}/age_of_empires.iso",
+                                   "--loadstate",
+                                   "{rom}",
+                                   "--apu",
+                                   "SB16_D072"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITPUBPOISON":  "3",
                                   "X86_X64CHAIN":  "2",
                                   "X86_X64LIVESEG":  "1",
                                   "X86_X64REACH":  "1",
@@ -936,6 +1126,44 @@
                                  }
                   },
                   {
+                      "id":  "pc-qdemo-il-poison",
+                      "description":  "Lane HUNT200: pc-qdemo-il with the BACKGROUND compiler (no X86_JITSYNC) and X86_JITPUBPOISON=1: every region is compiled while its code bytes in RAM and the CPU\u0027s live state hold other values. A compiler that reads live guest state on its thread (the Win98 cold start that differed once in 58 runs) changes this case in every run. Same golden as pc-qdemo-il on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-il",
+                                   "x86",
+                                   "pc-qdemo"
+                               ],
+                      "rom":  "{pcstates}/qdos_p166_demo1_f1600.bin",
+                      "needs":  [
+                                    "{pcstates}/qdos_quakedos.img"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/qdos_quakedos.img",
+                                   "--loadstate",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "il",
+                                  "X86_JITPUBPOISON":  "1",
+                                  "X86_NONIC":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "843D4ADA95C97AA1",
+                                     "allFramesHash":  "7BB33F04D6E83288",
+                                     "stateSha256":  "578D4CE2FB2D4363",
+                                     "backend":  "il",
+                                     "x64Native":  "n/a"
+                                 }
+                  },
+                  {
                       "id":  "pc-qdemo-x64-best",
                       "description":  "Join W4: Quake 1.06 timedemo demo1 under FreeDOS (P166), 300 frames from qdos_p166_demo1_f1600 (inside the demo: a DOS extender, 32-bit code under a CS limit below 4 GB, the ground of lane B1-dos), back end x64 with X86_X64CHAIN=2 X86_X64LIVESEG=1 X86_X64REACH=1 X86_X64LINK=all, synchronous compile. One golden for the three qdemo cases: il\u0027s.",
                       "kind":  "pc-run",
@@ -1004,6 +1232,51 @@
                       "env":  {
                                   "X86_BACKEND":  "x64",
                                   "X86_JITSYNC":  "1",
+                                  "X86_NONIC":  "1",
+                                  "X86_X64CHAIN":  "2",
+                                  "X86_X64LIVESEG":  "1",
+                                  "X86_X64REACH":  "1",
+                                  "X86_X64LINK":  "all",
+                                  "X86_X64DOS":  "lim,skip,sr,shd",
+                                  "X86_X64SEGPART":  "1"
+                              },
+                      "frames":  300,
+                      "expect":  {
+                                     "exitCode":  0,
+                                     "frames":  300,
+                                     "frameBufferHash":  "843D4ADA95C97AA1",
+                                     "allFramesHash":  "7BB33F04D6E83288",
+                                     "stateSha256":  "578D4CE2FB2D4363",
+                                     "backend":  "x64",
+                                     "x64Native":  "True"
+                                 }
+                  },
+                  {
+                      "id":  "pc-qdemo-x64-best4-poison",
+                      "description":  "Lane HUNT200: pc-qdemo-x64-best4 with the BACKGROUND compiler (no X86_JITSYNC) and X86_JITPUBPOISON=3: every region is compiled while its code bytes in RAM and the CPU\u0027s live state hold other values. A compiler that reads live guest state on its thread (the Win98 cold start that differed once in 58 runs) changes this case in every run. Same golden as pc-qdemo-x64-best4 on purpose.",
+                      "kind":  "pc-run",
+                      "tags":  [
+                                   "pc",
+                                   "pc-x64",
+                                   "x86",
+                                   "pc-qdemo",
+                                   "pc-x64-best4"
+                               ],
+                      "rom":  "{pcstates}/qdos_p166_demo1_f1600.bin",
+                      "needs":  [
+                                    "{pcstates}/qdos_quakedos.img"
+                                ],
+                      "args":  [
+                                   "--machine",
+                                   "WIN98-P166",
+                                   "--hdd",
+                                   "{pcstates}/qdos_quakedos.img",
+                                   "--loadstate",
+                                   "{rom}"
+                               ],
+                      "env":  {
+                                  "X86_BACKEND":  "x64",
+                                  "X86_JITPUBPOISON":  "3",
                                   "X86_NONIC":  "1",
                                   "X86_X64CHAIN":  "2",
                                   "X86_X64LIVESEG":  "1",
