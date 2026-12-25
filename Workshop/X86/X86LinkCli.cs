@@ -25,7 +25,7 @@ namespace BrokenNes.Workshop.X86;
 
 internal static class X86LinkCli
 {
-    private const int LinkGen = 8;   // 8 = join W6: 6 (the join x64-w3) + the programs of lane B1-dos, GATE200, REV-W4 and REV-W5 at the end (join 5 and lane NET200 had both called their different lists 7); the older programs and their seeds are unchanged
+    private const int LinkGen = 8;   // 8 = join W6: 6 (the join x64-w3) + the programs of lane B1-dos, GATE200, REV-W4, REV-W5 and REV-HUNT200 at the end (join 5 and lane NET200 had both called their different lists 7); the older programs and their seeds are unchanged
     private const int MemSize = 0x400000;
     private const uint Gdt = 0x1000, Idt = 0x2000, Stubs = 0x3000, Sys = 0x7000, Cnt = 0x7100, Pd = 0x10000, Pt = 0x11000, StackTop = 0x7F000,
         Code = 0x100000, FarA = 0x140000, FarB = 0x141000, FarC = 0x142000, FarD = 0x143000, Data = 0x200000, Slot = 0x201000, Lin = 0x300000;
@@ -218,7 +218,8 @@ internal static class X86LinkCli
         "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm", "rg-base", "rg-lim", "rg-ed", "rg-null", "rg-inl", "rg-smc", "rg-remap", "rg-pgoff", "rg-ptea", "rg-ss",
         "w4-desc", "w4-limmix", "w4-shd16",
         // REV-W5, the review of join 5. KNOWN: r5-mode differs on --arm interp,il (seeds 2, 5, 8, ...: an expand-down segment read after CR0.PE is switched off; a separate il defect, x64 is right)
-        "r5-limspec", "r5-mode", "r5-modeed", "r5-spec3" };   // (last: REV-W4, the review of join 4)   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "r5-limspec", "r5-mode", "r5-modeed", "r5-spec3",
+        "h-aba", "h-aba16" };   // REV-HUNT200: a test of live reads only with the background compiler (X86_ARMFUZZ_BG=1)   // (last: REV-W4, the review of join 4)   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -1527,6 +1528,41 @@ internal static class X86LinkCli
                 P32(m, S3, x.At);
                 x.DecMem(Inner); x.Jnz(it);
                 x.B(0xFA).MovEaxImm(0x10).B(0x8E, 0xD0, 0xBC).D(StackTop).B(0xFB);
+                break;
+            }
+            case "h-aba": case "h-aba16":
+            {   // REV-HUNT200: code that is A, then B, then A again, for thousands of rounds, while the BACKGROUND compiler works (X86_ARMFUZZ_BG=1). A region
+                // built from A is compiled at a moment when RAM often holds B and installed when it holds A again: a compiler that reads RAM keeps
+                // B's clock or B's SHLD / SHRD operands for good. Every slot is 4 bytes in both forms, so only the content changes, never the shape
+                // of the region. No poison switch needed. h-aba16: the same routine in a 16-bit code segment (the Win98 case). With
+                // X86_JITSYNC the program is only a self-modifying-code test.
+                bool c16 = name == "h-aba16"; int n = 4 + rng.Next(9); var bodyA = new byte[n * 4]; var bodyB = new byte[n * 4];
+                byte[] Slot4() => rng.Next(9) switch
+                {
+                    0 => new byte[] { 0x0F, 0xA4, 0xD0, (byte)(1 + rng.Next(15)) },        // shld eax, edx, c
+                    1 => new byte[] { 0x0F, 0xAC, 0xC2, (byte)(1 + rng.Next(15)) },        // shrd edx, eax, c
+                    2 => new byte[] { 0x0F, 0xA4, 0xC5, (byte)(1 + rng.Next(15)) },        // shld ebp, eax, c
+                    3 => new byte[] { 0x0F, 0xAF, 0xC2, 0x40 },                            // imul eax, edx; inc eax
+                    4 => new byte[] { 0xF7, 0xE2, 0x40, 0x90 },                            // mul edx; inc eax; nop
+                    5 => new byte[] { 0x01, 0xD0, 0xD1, 0xC2 },                            // add eax, edx; rol edx, 1
+                    6 => new byte[] { 0x03, 0x07, 0x11, 0xC2 },                            // add eax, [edi] / [bx]; adc edx, eax
+                    7 => new byte[] { 0x0F, 0xB6, 0xEA, 0x42 },                            // movzx ebp, dl; inc edx
+                    _ => new byte[] { 0x87, 0xD5, 0xF9, 0x90 },                            // xchg ebp, edx; stc; nop
+                };
+                for (int i = 0; i < n; i++) { Slot4().CopyTo(bodyA, i * 4); (rng.Next(3) == 0 ? bodyA[(i * 4)..(i * 4 + 4)] : Slot4()).CopyTo(bodyB, i * 4); }
+                uint r0 = FarA + (off & ~3u);
+                Array.Copy(bodyA, 0, m, r0, n * 4);
+                var t = new Asm(m, r0 + (uint)n * 4);
+                if (c16) t.B(0x66, 0xCB); else t.B(0xC3);
+                byte[] d16 = { 0xFF, 0xFF, 0x00, 0x00, 0x14, 0x9B, 0x8F, 0x00 };           // GDT 20h: base FarA, D = 0
+                Array.Copy(d16, 0, m, Gdt + 0x20, 8);
+                P32(m, top - 6, 6000);                                                     // rounds
+                void CallR() { if (c16) x.B(0x9A).D(r0 - FarA).B(0x20, 0x00); else x.Call(r0); x.B(0x01, 0x05).D(Acc).B(0x01, 0x15).D(Acc + 4).B(0x01, 0x2D).D(Acc + 8); }
+                void Flip() { for (int i = 0; i < n; i++) { uint a = BitConverter.ToUInt32(bodyA, i * 4) ^ BitConverter.ToUInt32(bodyB, i * 4); if (a != 0) x.XorMemImm(r0 + (uint)i * 4, a); } }
+                x.B(0xBF).D(Data + 0x40);                                                  // mov edi, Data + 40h
+                CallR(); Flip();
+                int mid = rng.Next(3); if (mid == 1) CallR(); else if (mid == 2) { x.B(0xB9).D((uint)(1 + rng.Next(40))); uint w = x.At; x.B(0x49).Jnz(w); }   // B runs too / RAM holds B for a while / neither
+                Flip();
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);

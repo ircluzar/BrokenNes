@@ -258,7 +258,7 @@ internal static partial class X86ArmFuzzCli
             // NET200: the link test (LinkGen 8) at 40 seeds (quick) / 100 (full), in the join's set-ups. Each set-up is one pair of processes (interpreter, x64).
             bool swLink = sw.Any(e => e.k == "X86_X64LINK"), swChain = sw.Any(e => e.k == "X86_X64CHAIN"), swArena = sw.Concat(kill).Any(e => e.k is "X86_X64ARENA" or "X86_X64FULL");
             int seeds = Math.Max(2, (int)((full ? 100 : 40) * scale));
-            // (join W6: X86_X64ARENA=1024 under every set-up that does not name its own arena: 40 seeds of the 62 programs fill the default 64 MB, and from
+            // (join W6: X86_X64ARENA=1024 under every set-up that does not name its own arena: 40 seeds of the 64 programs fill the default 64 MB, and from
             // there on every region is IL code: reports/PEFIX.md section 3)
             foreach (string a in armSet.Where(a => a != "il"))
             {
@@ -268,13 +268,14 @@ internal static partial class X86ArmFuzzCli
                 if (a == "x64sw" && swChain && !swArena) setups.Add(("flush", NetParseEnv(NetFlush, "flush"), false));
                 if (a == "x64sw" && swLink) setups.Add(("chain1", new[] { ("X86_X64CHAIN", (string?)"1") }, false));   // (NET200: at quick too: with CHAIN=2 the cross-page JMP never reaches the core's edge, so X86_X64LINK=all's "fall" page guard runs only here: planted error fall-page)
                 if (a == "x64sw" && swLink && full) setups.Add(("deny", new[] { ("X86_X64DENY", (string?)"flow-chain,flow-chain-dyn") }, false));
+                setups.Add(("bg", new[] { ("X86_ARMFUZZ_BG", (string?)"1") }, false));   // (join W6, REV-HUNT200: h-aba / h-aba16 with the BACKGROUND compiler: a compiler that reads guest RAM; planted errors X86_JITPUBMUT=shd, cost)
                 foreach (var (tag, more, fresh) in setups)
                 {
                     var leg = new NetLeg { Id = $"link/{a}-{tag}", Gen = "link", Arm = a, Kind = "link", Fresh = fresh, Programs = seeds };
                     legs.Add(leg);
                     tasks.Add((1, () =>
                     {
-                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", seeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh");
+                        var la = new List<string> { "--x86link", "test", "--arm", "interp,x64", "--seeds", seeds.ToString(), "--first", first.ToString(), "--stall", "30" }; if (fresh) la.Add("--fresh"); if (tag == "bg") { la.Add("--only"); la.Add("h-aba,h-aba16"); }
                         var (rc, o, secs) = Self(la, new[] { ("X86_X64ARENA", (string?)"1024") }.Concat(a == "x64sw" ? sw : Array.Empty<(string, string?)>()).Concat(more).Concat(kill), full ? 3600 : 600);
                         var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                         leg.Secs = secs; leg.Note = lines.LastOrDefault(l => l.StartsWith("x86link: ARMS")) ?? lines.LastOrDefault(l => l.StartsWith("x86link")) ?? lines.LastOrDefault() ?? "";

@@ -94,7 +94,8 @@
                                      "allFramesHash":  "4A4BE49D808E6D6E",
                                      "stateSha256":  "6F4DF644A6AB2677",
                                      "backend":  "il",
-                                     "x64Native":  "n/a"
+                                     "x64Native":  "n/a",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -226,7 +227,8 @@
                                      "allFramesHash":  "073DDD82F906EA11",
                                      "stateSha256":  "324660B81B1C9F50",
                                      "backend":  "il",
-                                     "x64Native":  "n/a"
+                                     "x64Native":  "n/a",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -904,7 +906,8 @@
                                      "allFramesHash":  "4A4BE49D808E6D6E",
                                      "stateSha256":  "6F4DF644A6AB2677",
                                      "backend":  "x64",
-                                     "x64Native":  "True"
+                                     "x64Native":  "True",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -1006,7 +1009,8 @@
                                      "allFramesHash":  "073DDD82F906EA11",
                                      "stateSha256":  "324660B81B1C9F50",
                                      "backend":  "x64",
-                                     "x64Native":  "True"
+                                     "x64Native":  "True",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -1160,7 +1164,8 @@
                                      "allFramesHash":  "7BB33F04D6E83288",
                                      "stateSha256":  "578D4CE2FB2D4363",
                                      "backend":  "il",
-                                     "x64Native":  "n/a"
+                                     "x64Native":  "n/a",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -1293,7 +1298,8 @@
                                      "allFramesHash":  "7BB33F04D6E83288",
                                      "stateSha256":  "578D4CE2FB2D4363",
                                      "backend":  "x64",
-                                     "x64Native":  "True"
+                                     "x64Native":  "True",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -1401,7 +1407,8 @@
                                      "allFramesHash":  "4A4BE49D808E6D6E",
                                      "stateSha256":  "6F4DF644A6AB2677",
                                      "backend":  "x64",
-                                     "x64Native":  "True"
+                                     "x64Native":  "True",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -1509,7 +1516,8 @@
                                      "allFramesHash":  "073DDD82F906EA11",
                                      "stateSha256":  "324660B81B1C9F50",
                                      "backend":  "x64",
-                                     "x64Native":  "True"
+                                     "x64Native":  "True",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -1689,7 +1697,8 @@
                                      "allFramesHash":  "7BB33F04D6E83288",
                                      "stateSha256":  "578D4CE2FB2D4363",
                                      "backend":  "x64",
-                                     "x64Native":  "True"
+                                     "x64Native":  "True",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -1879,7 +1888,8 @@
                                      "allFramesHash":  "4A4BE49D808E6D6E",
                                      "stateSha256":  "6F4DF644A6AB2677",
                                      "backend":  "x64",
-                                     "x64Native":  "True"
+                                     "x64Native":  "True",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -1989,7 +1999,8 @@
                                      "allFramesHash":  "073DDD82F906EA11",
                                      "stateSha256":  "324660B81B1C9F50",
                                      "backend":  "x64",
-                                     "x64Native":  "True"
+                                     "x64Native":  "True",
+                                     "poisonRan":  "True"
                                  }
                   },
                   {
@@ -2173,8 +2184,80 @@
                                      "allFramesHash":  "7BB33F04D6E83288",
                                      "stateSha256":  "578D4CE2FB2D4363",
                                      "backend":  "x64",
-                                     "x64Native":  "True"
+                                     "x64Native":  "True",
+                                     "poisonRan":  "True"
                                  }
+                  },
+                  {
+                      "id": "pc-link-haba-il-bg",
+                      "kind": "pc-run",
+                      "tags": [
+                          "pc",
+                          "x86",
+                          "pc-il",
+                          "pc-net"
+                      ],
+                      "description": "REV-HUNT200: code that changes A, B, A for thousands of rounds under the BACKGROUND compiler: a compiler that reads guest RAM at compile time keeps B's clock or operands (planted errors X86_JITPUBMUT=cost, shd).",
+                      "rom": "{uat}/pc16/d16.bin",
+                      "tool": [
+                          "--x86link",
+                          "test",
+                          "--arm",
+                          "interp,il",
+                          "--only",
+                          "h-aba,h-aba16",
+                          "--seeds",
+                          "50"
+                      ],
+                      "env": {
+                          "X86_ARMFUZZ_BG": "1"
+                      },
+                      "timeoutSeconds": 600,
+                      "expect": {
+                          "exitCode": 0,
+                          "verdict": "ARMS interp vs il: IDENTICAL"
+                      }
+                  },
+                  {
+                      "id": "pc-link-haba-x64-best6-bg",
+                      "kind": "pc-run",
+                      "tags": [
+                          "pc",
+                          "x86",
+                          "pc-x64",
+                          "pc-net"
+                      ],
+                      "description": "REV-HUNT200: code that changes A, B, A for thousands of rounds under the BACKGROUND compiler: a compiler that reads guest RAM at compile time keeps B's clock or operands (planted errors X86_JITPUBMUT=cost, shd). BEST6.",
+                      "rom": "{uat}/pc16/d16.bin",
+                      "tool": [
+                          "--x86link",
+                          "test",
+                          "--arm",
+                          "interp,x64",
+                          "--only",
+                          "h-aba,h-aba16",
+                          "--seeds",
+                          "50"
+                      ],
+                      "env": {
+                          "X86_X64CHAIN": "2",
+                          "X86_X64LIVESEG": "1",
+                          "X86_X64REACH": "1",
+                          "X86_X64LINK": "all",
+                          "X86_X64DOS": "lim,skip,sr,shd",
+                          "X86_X64SEGPART": "1",
+                          "X86_X64GATE": "1",
+                          "X86_TIER": "1",
+                          "X86_X64RUNFAST": "1",
+                          "X86_M7CPG": "1",
+                          "X86_X64ARENA": "1024",
+                          "X86_ARMFUZZ_BG": "1"
+                      },
+                      "timeoutSeconds": 600,
+                      "expect": {
+                          "exitCode": 0,
+                          "verdict": "ARMS interp vs x64: IDENTICAL"
+                      }
                   }
               ],
     "goldenGeneratedUtc":  "2026-12-22T11:41:22Z"

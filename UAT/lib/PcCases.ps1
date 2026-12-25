@@ -22,6 +22,8 @@
     - the code arena never filled under policy il (the run's "ARENA FULL ... MIXES the two compilers" line).
   The share itself is shown in the row (it moves with every emitter change, so it is not a golden value); the floor is.
 
+  "poisonRan" (join W6): True when a case with X86_JITPUBPOISON really compiled regions under the poison; n/a for every other case.
+
   "tool": [...]  (T1-tests) the case runs that tool of the exe, not --x86boot: expect = exitCode and verdict; "timeoutSeconds": N its own limit.
   "padTo": N  (the directed 16-bit floppy, UAT/pc16): `rom` is a trimmed image; the run gets a copy padded with zeros to N bytes.
   Root {uat} is the UAT folder of this checkout.
@@ -117,16 +119,22 @@ function Invoke-PcRunCase {
             elseif ($share -lt $floor) { $why = "native share $share% is under the floor $floor%" }
             $native = if ($why) { 'False' } else { 'True' }
         }
+        # join W6 (REV-HUNT200): a case that asks for X86_JITPUBPOISON must SHOW that the poison ran (it does nothing under X86_JITSYNC): "poisonRan": "True" in its expect,
+        # and without that field the exit code itself is spoiled, so such a case can never pass unpoisoned
+        $poison = 'n/a'
+        if ([string]$set['X86_JITPUBPOISON'] -match '^[1-9]') { $poison = if ($e -match 'X86_JITPUBPOISON: (\d+) regions compiled while' -and [long]$Matches[1] -gt 0) { 'True' } else { 'False' } }
+        $exit = if ($poison -eq 'False') { "$($r.ExitCode) (X86_JITPUBPOISON set but NO region was compiled under it)" } else { $r.ExitCode }
         [pscustomobject]@{
             Raw      = $r
             Observed = [pscustomobject]@{
-                exitCode        = $r.ExitCode
+                exitCode        = $exit
                 frames          = $frames
                 frameBufferHash = $last
                 allFramesHash   = $pic
                 stateSha256     = $state
                 backend         = $asked
                 x64Native       = $native
+                poisonRan       = $poison
             }
             Display  = "exit={0} {1} frames last {2} all {3} state {4} backend {5} native {6}{7}" -f $r.ExitCode, $frames, $last, $pic, $state, $asked, $native, $(if ($asked -eq 'x64') { " (native share $share%, floor $floor%$(if ($why) { ': ' + $why }))" } else { '' })
         }
