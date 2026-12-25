@@ -1029,7 +1029,7 @@ public sealed partial class I386
     {
         for (;;)
         {
-            var fn = Emit(code.Start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, out int il, xc, sup: sup);
+            var fn = Emit(code.Start, pas, ins, lo, hi, c16, memSize, ioMem, pg, spec, out int il, xc ?? JitCosts(pas, ins, code.Bytes, code.RunAt, code.RunLen), sup: sup);
             int n = pas.Length;
             if (JitIlMax == 0 || il <= JitIlMax || n <= 8 || xc != null) return fn;
             int m = Math.Clamp((int)((long)n * JitIlMax / il * 31 / 32), 8, n - 1);
@@ -1182,8 +1182,8 @@ public sealed partial class I386
     }
 
     private JitFn Emit(uint start, uint[] pas, DEntry[] ins, uint lo, uint hi, bool c16, uint memSize, bool ioMem, bool pg, SegSpec? spec, out int ilBytes,
-        int[]? extraCost = null, System.Reflection.Emit.ModuleBuilder? into = null, string? intoName = null, bool intoOpt = false, SuperInfo? sup = null)
-    {   // (extraCost: JitExtraCost per instruction, taken on the CPU's thread; into: emit a static method into that module instead, X86_JITCACHE, I386.JitCache.cs)
+        int[] extraCost, System.Reflection.Emit.ModuleBuilder? into = null, string? intoName = null, bool intoOpt = false, SuperInfo? sup = null)
+    {   // (extraCost: JitExtraCost per instruction, from the region's own copy of its bytes (JitCosts) or taken on the CPU's thread; into: emit a static method into that module instead, X86_JITCACHE, I386.JitCache.cs)
         var mm = JitMethods.Value;
         string? optName = null;
         DynamicMethod? dm = null; System.Reflection.Emit.TypeBuilder? tb = null;
@@ -1563,7 +1563,7 @@ public sealed partial class I386
         for (int k = 0; k < n; k++)
         {
             var e = ins[k];
-            cost[k] = 1 + (extraCost != null ? extraCost[k] : JitExtraCost(pas[k], e.Kind, e.Reg, e.Bits, DcHasModrm(e.Kind) && e.Mod != 3));
+            cost[k] = 1 + extraCost[k];   // (never from guest RAM: this may be a compiler thread, see JitCosts)
             if (!UsePend || k == 0 || pas[k - 1] + ins[k - 1].Len != pas[k] || ins[k - 1].Kind is DK_JMP or DK_CALL or DK_RET or DK_INTERP or DK_REPSTR) continue;
             P[k] = P[k - 1] + cost[k - 1]; Q[k] = Q[k - 1] + 1;
             if (P[k] > 1 << 20) { P[k] = 0; Q[k] = 0; }
