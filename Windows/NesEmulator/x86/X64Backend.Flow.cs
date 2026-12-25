@@ -236,7 +236,7 @@ public sealed unsafe partial class I386
                 byte* e = (byte*)p;
                 uint la = cpu.SegBase[SEG_CS] + ipd + *(uint*)(e + 24), pa = (uint)*(ulong*)e;
                 ulong lpage = la & ~4095ul;
-                if (cpu._ifLaddr != lpage) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
+                if (cpu._ifLaddr != lpage || AbaFix && cpu._ifXaddr != (pa ^ la) /* PEFIX, see AbaFix */) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
             }
             return fc.Infos[idx]!;
         }

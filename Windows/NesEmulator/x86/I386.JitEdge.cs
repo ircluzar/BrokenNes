@@ -24,7 +24,9 @@
 // X86_JITEDGEPROBE=<hex physical page>[,<page>...] wall time of everything Exec1 does while the next instruction is on one of those
 // physical pages (the probe of test 2; changes no guest state); X86_JITEDGEMUT=n planted errors (tests only): 1 the walk takes an
 // instruction that crosses the page end, 2 an instruction in the last 16 bytes folds with the JZ / JNZ after it (also one read from
-// the next physical page), 3 the lookup does not test that the page is the cached fetch page, 4 the lookup does not test the CS limit.
+// the next physical page), 3 the lookup does not test that the page is the cached fetch page, 4 the lookup does not test the CS limit,
+// 5 (lane PEFIX) LinkFind takes a target in the last 16 bytes of the cached fetch page from the TLB (the old test; caught by rvpe-stale), 6 LinkFind without
+// the CS-limit tests (EdgeLinkOk: proven equal, must stay IDENTICAL).
 
 using System.Runtime.CompilerServices;
 
@@ -41,7 +43,7 @@ public sealed unsafe partial class I386
     // of the cached fetch page that end inside the page, 3 that cross its end, 4 length unknown, 5 edge lookups, 6 lookups that ran a block,
     // 7 regions built, 8 regions that hold an instruction of the last 16 bytes, 9 such instructions in regions, 10 instructions in regions,
     // 11 walk: refused (crosses the page end), 12 walk: fold withheld, 13 lookups refused by the CS limit, 14 slow steps on another page / not cached
-    internal static readonly long[] EdgeN = new long[16];
+    internal static readonly long[] EdgeN = new long[18];
     private static readonly Dictionary<uint, long> EdgeAt = new();
     private static int _edgeHook;
     private void EdgeHookExit() { if (System.Threading.Interlocked.Exchange(ref _edgeHook, 1) == 0) AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { EdgeReport(); } catch (Exception ex) { Console.Error.WriteLine("edge: report failed: " + ex.Message); } }; }
@@ -76,6 +78,36 @@ public sealed unsafe partial class I386
     /// <summary>The region walk: no fold for an instruction of the last 16 bytes (the interpreter's TryJcc8 does nothing on the slow fetch path).</summary>
     private bool EdgeNoFold(uint pa) { if (EdgeMut == 2) return false; if (EdgeStat) EdgeN[12]++; return true; }
 
+    /// <summary>Lane PEFIX. LinkFind (X64Backend.Link.cs), a target in the last 16 bytes of the cached fetch page: may it be entered? The same two
+    /// CS-limit tests as EdgeTry, so that the two ways into such a block ask the same questions.
+    /// They are not needed for the result: LinkFind gets here only under a 4 GB limit or after DosLimFind, which under part 80 refused every page
+    /// that runs past the limit. So LimPage is false (4 GB limit: except an Ip whose page wraps past 4 GB, where no byte of an instruction that ends
+    /// inside the page is past the limit), and LimNear can only be true because the limit lies in the first bytes of the NEXT page; the region holds
+    /// only instructions that end inside this page, so all their bytes are inside the limit, and LimNear's only effect (fetch byte by byte, no fold)
+    /// is what an instruction of the last 16 bytes gets anyway. X86_JITEDGEMUT=6 takes the test out: every program must stay IDENTICAL.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool EdgeLinkOk(uint ip, uint laddr)
+    {
+        if (!(LimNear(ip) || LimPage(ip, laddr)) || EdgeMut == 6) { if (EdgeStat) EdgeStatLink(laddr); return true; }
+        if (EdgeStat) EdgeN[13]++;
+        return false;
+    }
+    /// <summary>Counts only: 15 LinkFind targets in the last 16 bytes of the cached fetch page; of them [16] the TLB disagrees with that page, [17] not in the TLB.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void EdgeStatLink(uint laddr)
+    {
+        if (_edgeHook == 0) EdgeHookExit();
+        uint lp = laddr >> 12; int ix = TlbIdx(lp); EdgeN[15]++;
+        if ((Cr0 & CR0_PG) == 0) return;
+        if (_tlbLpgno[ix] != lp) EdgeN[17]++; else if (_tlbXaddr[ix] != _ifXaddr) EdgeN[16]++;
+    }
+
+    /// <summary>Lane PEFIX, a second finding (NOT part of X86_JITEDGE, any page offset): X86_X64ABAFIX=1. A native run that chains from linear page A to B
+    /// and back to A leaves with the fetch page still cached as A, so FlowChainExitSlow / LinkExitSlow keep its OLD physical page; when the TLB entry
+    /// of A changed under the running code (a PTE written and not flushed, its TLB entry pushed out and read again), the interpreter, which cached B
+    /// in between, takes A from the TLB. With the switch the physical page is compared too. Program pf-aba.</summary>
+    internal static readonly bool AbaFix = Environment.GetEnvironmentVariable("X86_X64ABAFIX") == "1";
+
     // ---- counters and probe (no guest state)
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void EdgeStatSlow(uint laddr)
@@ -98,7 +130,7 @@ public sealed unsafe partial class I386
     }
     private void EdgeReport()
     {
-        Console.Error.WriteLine($"edge: X86_JITEDGE={(JitEdge ? 1 : 0)} mut {EdgeMut}; interpreted steps {EdgeN[0]}, on the slow fetch path {EdgeN[1]} (another page or not cached {EdgeN[14]}); last 16 bytes of the cached page: end inside {EdgeN[2]}, cross the end {EdgeN[3]}, length unknown {EdgeN[4]}; edge lookups {EdgeN[5]}, ran a block {EdgeN[6]}, refused by the CS limit {EdgeN[13]}; regions built {EdgeN[7]} ({EdgeN[10]} instructions), with an instruction of the last 16 bytes {EdgeN[8]} ({EdgeN[9]} instructions); walk refused (crosses) {EdgeN[11]}, folds withheld {EdgeN[12]}");
+        Console.Error.WriteLine($"edge: X86_JITEDGE={(JitEdge ? 1 : 0)} mut {EdgeMut}; interpreted steps {EdgeN[0]}, on the slow fetch path {EdgeN[1]} (another page or not cached {EdgeN[14]}); last 16 bytes of the cached page: end inside {EdgeN[2]}, cross the end {EdgeN[3]}, length unknown {EdgeN[4]}; edge lookups {EdgeN[5]}, ran a block {EdgeN[6]}, refused by the CS limit {EdgeN[13]}; regions built {EdgeN[7]} ({EdgeN[10]} instructions), with an instruction of the last 16 bytes {EdgeN[8]} ({EdgeN[9]} instructions); walk refused (crosses) {EdgeN[11]}, folds withheld {EdgeN[12]}; LinkFind targets in the last 16 bytes of the cached page {EdgeN[15]} (the TLB disagrees {EdgeN[16]}, not in the TLB {EdgeN[17]})");
         foreach (var kv in EdgeAt.OrderByDescending(x => x.Value).Take(12)) Console.Error.WriteLine($"edge:   pa {kv.Key:X8}: {kv.Value} interpreted steps");
         if (EdgeProbePages != null)
         {

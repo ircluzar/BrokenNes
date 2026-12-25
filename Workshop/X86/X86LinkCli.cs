@@ -210,7 +210,8 @@ internal static class X86LinkCli
         "ssflip",
         "tab-cs", "tab-ring", "tab-seg", "tab-fp",
         "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm", "rg-base", "rg-lim", "rg-ed", "rg-null", "rg-inl", "rg-smc", "rg-remap", "rg-pgoff", "rg-ptea", "rg-ss",
-        "pe-loop", "pe-end", "pe-jcc", "pe-lim" };   // PE200 (X86_JITEDGE: code in the last 16 bytes of a page), after the others   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "pe-loop", "pe-end", "pe-jcc", "pe-lim",
+        "rvpe-remap", "rvpe-invlpg", "rvpe-ptwrite", "rvpe-pgoff", "rvpe-smc", "rvpe-stale", "rvpe-mix", "rvpe-spin", "rvpe-abit", "rvpe-desc", "rvpe-tf", "rvpe-c16", "rvpe-limfall", "pf-aba" };   // REV-PE200 (the review's programs)   // PE200 (X86_JITEDGE: code in the last 16 bytes of a page), after the others   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -224,8 +225,11 @@ internal static class X86LinkCli
     private static Prog Make(string name, int seed)
     {
         var rng = new Random(seed * 7919 + name.Length * 31 + name[0]);
+        string name0 = name; bool rvEdge = false;   // REV-PE200: rvpe-remap / -invlpg / -ptwrite / -pgoff / -smc are the old programs with the far function in the last 16 bytes of its page
+        bool rvLimFall = name == "rvpe-limfall"; if (rvLimFall) name = "cslim";   // REV-PE200: cslim with a function whose first instruction ends ON the page's last byte (3 of 4) or crosses it (1 of 4) and whose RET / JMP is the first byte of the next page: native code falls off the page end under a CS limit
+        if (name is "rvpe-remap" or "rvpe-invlpg" or "rvpe-ptwrite" or "rvpe-pgoff" or "rvpe-smc") { name = name == "rvpe-smc" ? "smc-far" : name.Substring(5); rvEdge = true; }
         var m = new byte[MemSize];
-        var p = new Prog { Name = name, Img = m };
+        var p = new Prog { Name = name0, Img = m };
         const uint Acc = Data, Rounds = Data + 0x10, Inner = Data + 0x14, Back = Slot + 8, Tmp = Data + 0x20;
         int rounds = 4 + rng.Next(4), inner = 5 + rng.Next(8), kind = rng.Next(4);
         uint pad = (uint)rng.Next(0x40);
@@ -248,6 +252,7 @@ internal static class X86LinkCli
             else { a.MovMemImm(Back, a.At + 10 + (kind == 2 ? 10u + 6u : 5u)); if (kind == 2) { a.MovMemImm(Slot, to); a.JmpMem(Slot); } else a.Jmp(to); }
         }
         bool jb = kind >= 2;
+        if (rvEdge) off = 0xFF0 + (jb ? 0u : (uint)rng.Next(6));   // REV-PE200 (ADD [Acc], imm32 + RET = 11 bytes; + JMP [Back] = 16 bytes: ends on the page's last byte)
         // the inner loop: `inner` uses of the edge to `to`
         void Loop(Asm a, uint to)
         {
@@ -957,6 +962,7 @@ internal static class X86LinkCli
                 uint lp = Code + 0x4000 + (uint)rng.Next(0x700);
                 uint f = same ? (lp & ~0xfffu) + 0xC00 + (uint)rng.Next(0x300) : FarA + off;
                 if (name == "pe-lim") f = FarA + 0xFF0 + (uint)rng.Next(jmp ? 2 : 6);   // PE200: the function lies in the last 16 bytes of its page (its RET may be the page's last byte); the limits below then cut it there
+                if (rvLimFall) f = FarA + 0xFF6 + (rng.Next(4) == 0 ? 2u : 0u);   // REV-PE200
                 uint fI = f - cb;
                 uint pageEnd = (f | 0xfff) - cb;
                 uint lim = rng.Next(7) switch { 0 => fI + 3, 1 => fI + 9, 2 => fI - 1, 3 => pageEnd, 4 => pageEnd + 0x2000, 5 => pageEnd - 1, _ => pageEnd + 1 };
@@ -1357,6 +1363,207 @@ internal static class X86LinkCli
                 var h2 = new Asm(m, FarB); h2.B(0x74, 0x03, 0x83, 0xC6, 0x05, 0x01, 0x35).D(Acc + 8).B(0xC3);  // (physical neighbour: JZ)
                 Loop(x, f0);
                 x.B(0x01, 0x05).D(Acc + 4).B(0x01, 0x15).D(Acc + 12);                      // add [Acc + 4], eax; add [Acc + 12], edx
+                break;
+            }
+            case "rvpe-stale":
+            {   // REV-PE200, issue 1. The cached fetch page and the TLB disagree about linear page Lin (as in ptwrite: a PTE written and
+                // not flushed): W, running on Lin (frame FarA), points Lin's PTE at FarB, pushes Lin's TLB entry out (a read at
+                // Lin + 01000000h: the same TLB slot) and reads Lin again (the TLB now says FarB), then JMP ECX to the page-end
+                // function at Lin + eo. The interpreter fetches it from the cached fetch page: FarA's function (+1). A table lookup
+                // that takes the physical address from the TLB runs FarB's (+100h), which is hot and published through Lin + 1000h.
+                kind = rng.Next(2); jb = false;
+                uint pteL = Pt + (Lin >> 12) * 4;
+                P32(m, Pd + 4 * 4, Pt | 7);
+                P32(m, pteL, FarA | 0x67); P32(m, pteL + 4, FarB | 0x67);
+                bool ctl = rng.Next(4) == 0; uint eoC = 0xC00 + (uint)rng.Next(0x300), eoE = 0xFF0 + (uint)rng.Next(6);
+                if (Environment.GetEnvironmentVariable("X86_RVPE_STALE") is string rvs) ctl = rvs == "ctl";   // (ctl: every seed is the control; edge: none is)
+                uint eo = ctl ? eoC : eoE;   // (1 in 4: the control, a function 16+ bytes before the page end)
+                new Asm(m, FarA + eo).AddMemImm(Acc, 1).B(0xC3);
+                new Asm(m, FarB + eo).AddMemImm(Acc, 0x100).B(0xC3);
+                uint wo = 0x400 + (uint)rng.Next(0x700);
+                new Asm(m, FarA + wo).B(0x89, 0x16, 0x8B, 0x07, 0x8B, 0x45, 0x00, 0xFF, 0xE1);   // mov [esi], edx; mov eax, [edi]; mov eax, [ebp]; jmp ecx
+                m[FarA + 0x200] = 0xC3;
+                Loop(x, Lin + 0x1000 + eo);
+                x.MovMemImm(Inner, (uint)inner); x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0xBE).D(pteL).B(0xBA).D(FarA | 0x67).B(0xBF).D(0x01000000 + Lin).B(0xBD).D(Lin).B(0xB9).D(Lin + 0x200);
+                x.Call(Lin + wo);
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0xBE).D(pteL).B(0xBA).D(FarB | 0x67).B(0xBF).D(0x01000000 + Lin).B(0xBD).D(Lin).B(0xB9).D(Lin + eo);
+                x.Call(Lin + wo);
+                x.MovMemImm(pteL, FarA | 0x67); x.ReloadCr3();
+                break;
+            }
+            case "pf-aba":
+            {   // PEFIX: rvpe-stale's changed TLB entry, but the code leaves page Lin for another page (FarD: JMP EBX) and comes back to
+                // Lin + t: the interpreter now takes Lin from the TLB (FarB). The function there leaves native code in its middle
+                // (CLI / STI); its second half must still be FarB's.
+                kind = rng.Next(2); jb = false;
+                uint pteL = Pt + (Lin >> 12) * 4, t = 0x500 + (uint)rng.Next(0xA00), wo = 0x300 + (uint)rng.Next(0x100), bo = 0x100 + (uint)rng.Next(0xD00);
+                P32(m, Pd + 4 * 4, Pt | 7);
+                P32(m, pteL, FarA | 0x67); P32(m, pteL + 4, FarB | 0x67);
+                new Asm(m, FarA + t).AddMemImm(Acc, 1).B(0xFA, 0xFB).AddMemImm(Acc, 0x20000).B(0xFA, 0xFB, 0xC3);
+                new Asm(m, FarB + t).AddMemImm(Acc, 0x100).B(0xFA, 0xFB).AddMemImm(Acc, 0x10000).B(0xFA, 0xFB, 0xC3);
+                new Asm(m, FarA + wo).B(0x89, 0x16, 0x8B, 0x07, 0x8B, 0x45, 0x00, 0xFF, 0xE1);   // mov [esi], edx; mov eax, [edi]; mov eax, [ebp]; jmp ecx
+                new Asm(m, FarD + bo).B(0xFF, 0xE3);                                           // jmp ebx
+                m[FarA + 0x200] = 0xC3;
+                x.B(0xBB).D(Lin + 0x1000 + t);
+                Loop(x, FarD + bo);                                                            // FarB's function and the JMP EBX are hot and published
+                x.B(0xBB).D(Lin + 0x200);
+                x.MovMemImm(Inner, (uint)inner); x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0xBE).D(pteL).B(0xBA).D(FarA | 0x67).B(0xBF).D(0x01000000 + Lin).B(0xBD).D(Lin).B(0xB9).D(FarD + bo);
+                x.Call(Lin + wo);
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0xBE).D(pteL).B(0xBA).D(FarB | 0x67).B(0xBF).D(0x01000000 + Lin).B(0xBD).D(Lin).B(0xB9).D(FarD + bo).B(0xBB).D(Lin + t);
+                x.Call(Lin + wo);
+                x.MovMemImm(pteL, FarA | 0x67); x.ReloadCr3();
+                break;
+            }
+            case "rvpe-mix":
+            {   // REV-PE200. One of nine small functions, slid over the end of linear page Lin (FarA) byte by byte: k bytes of it are
+                // inside the page, the rest on the next linear page (FarC). The physical neighbour FarB is all HLT. So across seeds
+                // every instruction boundary is the page end once, every instruction crosses it once, and every form is in the last
+                // 16 bytes: LOOP, near Jcc, REP STOS / MOVS, CALL with its return site at or after the page end, CMP / TEST + Jcc
+                // on both sides of the 16-byte line, prefixes, out-of-line forms (SHLD, CLI, STI, PUSHFD), a store into the
+                // function's own later instruction, JMP reg to a target in the last 16 bytes.
+                kind = rng.Next(2); jb = false;
+                P32(m, Pt + (Lin >> 12) * 4, FarA | 7); P32(m, Pt + ((Lin >> 12) + 1) * 4, FarC | 7);
+                for (uint i = 0; i < 0x1000; i++) m[FarB + i] = 0xF4;
+                int v = rng.Next(9), n = 3 + rng.Next(40);
+                new Asm(m, FarD + 0x80).B(0x42, 0xC3);                                     // G: inc edx; ret
+                byte[] Body(uint b0)
+                {
+                    var c = new List<byte>();
+                    void E(params int[] b) { foreach (int q in b) c.Add((byte)q); }
+                    void E4(uint q) { c.Add((byte)q); c.Add((byte)(q >> 8)); c.Add((byte)(q >> 16)); c.Add((byte)(q >> 24)); }
+                    void CallG() { E(0xE8); E4(FarD + 0x80 - (b0 + (uint)c.Count + 4)); }
+                    switch (v)
+                    {
+                        case 0: E(0xB9); E4((uint)n); E(0x01, 0xC8, 0xE2, 0xFC, 0xC3); break;                                  // mov ecx, n; L: add eax, ecx; loop L; ret
+                        case 1: E(0xB9); E4((uint)n); E(0x01, 0xC8, 0x49, 0x0F, 0x85); E4(unchecked((uint)-9)); E(0xC3); break;   // ...; dec ecx; jnz near L; ret
+                        case 2:
+                            E(0xBF); E4(Data + 0x100); E(0xB9); E4((uint)n); E(0xB0, 0x5A, 0xF3, 0xAA);                         // mov edi, D; mov ecx, n; mov al, 5Ah; rep stosb
+                            E(0xBE); E4(Data + 0x100); E(0xBF); E4(Data + 0x180); E(0xB9); E4((uint)n); E(0xF3, 0xA4);          // mov esi, D; mov edi, D + 80h; mov ecx, n; rep movsb
+                            E(0x03, 0x05); E4(Data + 0x180); E(0xC3); break;                                                    // add eax, [D + 80h]; ret
+                        case 3: E(0x40); CallG(); E(0x40); CallG(); E(0x01, 0x15); E4(Acc + 8); CallG(); E(0xC3); break;        // inc eax; call G; inc eax; call G; add [Acc + 8], edx; call G; ret
+                        case 4: E(0xB9); E4((uint)n); E(0x49, 0xF7, 0xC1); E4(1); E(0x74, 0x01, 0x40, 0x83, 0xF9, 0x00, 0x75, 0xF1, 0xC3); break;   // mov ecx, n; L: dec ecx; test ecx, 1; jz +1; inc eax; cmp ecx, 0; jnz L; ret
+                        case 5:
+                            E(0x66, 0x05, 0x34, 0x12, 0x9C, 0x5A, 0x01, 0x15); E4(Acc + 8);                                     // add ax, 1234h; pushfd; pop edx; add [Acc + 8], edx
+                            E(0x0F, 0xA4, 0xD8, 0x03, 0xFA, 0x43, 0xFB, 0x0F, 0xB6, 0xC8, 0x8D, 0x44, 0x08, 0x05);              // shld eax, ebx, 3; cli; inc ebx; sti; movzx ecx, al; lea eax, [eax + ecx + 5]
+                            E(0x87, 0xD9, 0xF7, 0xE1, 0x0F, 0xAF, 0xC3, 0xC3); break;                                           // xchg ecx, ebx; mul ecx; imul eax, ebx; ret
+                        case 6:
+                        {   // mov ecx, n; L: inc dword [imm of the ADD]; add eax, imm32; dec ecx; jnz L; ret
+                            E(0xB9); E4((uint)n); E(0xFF, 0x05); E4(b0 + 12); E(0x05); E4(0x1000); E(0x49, 0x75, 0xF2, 0xC3); break;
+                        }
+                        case 7: E(0xBA); E4(b0 + 8); E(0xFF, 0xE2, 0xF4, 0x40, 0xC3); break;                                    // mov edx, L2; jmp edx; hlt; L2: inc eax; ret
+                        default: E(0xB9); E4((uint)n); E(0xBA); E4(b0 + 10); E(0x01, 0xC8, 0x49, 0x74, 0x02, 0xFF, 0xE2, 0xC3); break;   // mov ecx, n; mov edx, L; L: add eax, ecx; dec ecx; jz +2; jmp edx; ret
+                    }
+                    return c.ToArray();
+                }
+                int len = Body(0).Length;
+                int k = 1 + rng.Next(len + 14);
+                if (Environment.GetEnvironmentVariable("X86_RVPE_SAY") == "1") Console.Error.WriteLine($"rvpe-mix seed {seed}: form {v}, n {n}, length {len}, {k} bytes inside the page");
+                uint f0 = Lin + 0x1000 - (uint)k;
+                byte[] code = Body(f0);
+                for (int i = 0; i < len; i++) { uint la = f0 + (uint)i; m[la < Lin + 0x1000 ? FarA + (la - Lin) : FarC + (la - Lin - 0x1000)] = code[i]; }
+                Loop(x, f0);
+                x.B(0x01, 0x05).D(Acc + 4).B(0x01, 0x15).D(Acc + 12).B(0x01, 0x0D).D(Data + 0x50).B(0x01, 0x1D).D(Data + 0x54);   // add [Acc + 4], eax; add [Acc + 12], edx; add [Data + 50h], ecx; add [Data + 54h], ebx
+                break;
+            }
+            case "rvpe-spin":
+            {   // REV-PE200. A spin (CMP dword [Cnt], 0; JZ back to the CMP) at the end of a page, waiting for an interrupt (every
+                // IRQ counts into [Cnt]). 16+ bytes before the page end the interpreter folds the JZ and skips the spin; inside the
+                // last 16 bytes it does neither: every pass is two steps.
+                kind = 0; jb = false;
+                for (int g = 0x21; g <= 0x27; g++) SetGate(m, g, Stubs + 0x20 * 8, 0x8E);
+                int slack = rng.Next(14), pre = rng.Next(4);
+                var f = new Asm(m, FarA + 0x1000 - (uint)slack - (uint)pre - 10);
+                uint f0 = f.At;
+                for (int i = 0; i < pre; i++) f.B(0x42);
+                f.B(0x83, 0x3D).D(Cnt).B(0x00, 0x74, 0xF7, 0xC3);
+                x.MovMemImm(Cnt, 0);
+                x.Call(f0);
+                x.B(0x01, 0x15).D(Acc + 8).IncMem(Acc);
+                break;
+            }
+            case "rvpe-abit":
+            {   // REV-PE200. The accessed bit of the code page's PTE: cleared and flushed (CR3 reload or INVLPG), then the page is
+                // entered at a function in its last 16 bytes: the fetch's page walk sets it again. Then cleared and NOT flushed: it
+                // stays clear. The PTE is read into [Acc + 8] / [Acc + 12].
+                kind = rng.Next(2); jb = false;
+                uint pteL = Pt + (Lin >> 12) * 4; P32(m, pteL, FarA | 7);
+                uint eo = 0xFF0 + (uint)rng.Next(6);
+                new Asm(m, FarA + eo).AddMemImm(Acc, 1).B(0xC3);
+                x.AndMemImm(pteL, ~0x60u);
+                if (rng.Next(2) == 0) x.ReloadCr3(); else x.Invlpg(Lin);
+                Loop(x, Lin + eo);
+                x.B(0xA1).D(pteL).B(0x01, 0x05).D(Acc + 8);
+                x.AndMemImm(pteL, ~0x60u);
+                Loop(x, Lin + eo);
+                x.B(0xA1).D(pteL).B(0x01, 0x05).D(Acc + 12);
+                break;
+            }
+            case "rvpe-desc":
+            {   // REV-PE200. The accessed bit of a code descriptor: CALL FAR through GDT 40 (flat code, accessed bit cleared before
+                // every call) to a function in the last 16 bytes of its page that ends in RETF. The descriptor's type byte is read
+                // into [Acc + 8] after every call.
+                Put8(m, Gdt + 0x40, 0xFF, 0xFF, 0, 0, 0, 0x9A, 0xCF, 0); P32(m, Sys, 0x47 | Gdt << 16);
+                uint eo = 0xFF0 + (uint)rng.Next(6);
+                new Asm(m, FarA + eo).AddMemImm(Acc, 1).B(0xCB);
+                P32(m, Slot + 0x10, FarA + eo); m[Slot + 0x14] = 0x40; m[Slot + 0x15] = 0;
+                x.MovMemImm(Inner, (uint)inner); x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x80, 0x25).D(Gdt + 0x45).B(0xFE);
+                x.B(0xFF, 0x1D).D(Slot + 0x10);
+                x.B(0x0F, 0xB6, 0x05).D(Gdt + 0x45).B(0x01, 0x05).D(Acc + 8);
+                x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "rvpe-tf":
+            {   // REV-PE200. Single step (TF) over a function in the last 16 bytes of its page, after it ran hot without TF.
+                // Handler 1 counts into [Cnt + 60h] and returns.
+                const uint Hnd1 = 0x7400;
+                new Asm(m, Hnd1).IncMem(Cnt + 0x60).B(0xCF); SetGate(m, 1, Hnd1, 0x8E);
+                int slack = rng.Next(4);
+                var f = new Asm(m, FarA + 0x1000 - (uint)slack - 12);
+                uint f0 = f.At;
+                f.B(0x40, 0x01, 0xC3, 0x83, 0xFB, 0x00, 0x74, 0x01, 0x42, 0x85, 0xC0, 0xC3);   // inc eax; add ebx, eax; cmp ebx, 0; jz +1; inc edx; test eax, eax; ret
+                kind = 0; jb = false;
+                Loop(x, f0);
+                x.MovMemImm(Inner, (uint)inner); x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0x9C, 0x81, 0x0C, 0x24).D(0x100).B(0x9D);                              // pushfd; or dword [esp], 100h; popfd
+                x.Call(f0);
+                x.B(0x9C, 0x81, 0x24, 0x24).D(~0x100u).B(0x9D);                            // pushfd; and dword [esp], ~100h; popfd
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0x01, 0x05).D(Acc + 4).B(0x01, 0x15).D(Acc + 12).B(0x01, 0x1D).D(Data + 0x54);
+                break;
+            }
+            case "rvpe-c16":
+            {   // REV-PE200. 16-bit code (GDT 48: base FarA + 1000h - 10000h, limit FFFFh) in the last bytes of the segment, which
+                // are the last bytes of physical page FarA. v0: it ends in JMP SHORT at FFFE: Ip wraps to d. v1: its last
+                // instruction ends at FFFF and falls through: whatever the interpreter does at Ip 10000h (#GP: handler 13 adds
+                // 10000h to [Acc]; or a wrap to offset 0). Both ways come back to 32-bit code through JMP 0008:ret.
+                const uint Hnd = 0x7400, SaveEsp = Data + 0x30;
+                uint cb = FarA + 0x1000 - 0x10000;
+                Put8(m, Gdt + 0x48, 0xFF, 0xFF, cb & 0xff, cb >> 8 & 0xff, cb >> 16 & 0xff, 0x9B, 0x00, cb >> 24); P32(m, Sys, 0x4f | Gdt << 16);
+                int v = rng.Next(2), k = 2 + rng.Next(13); uint d = 0x10 + (uint)rng.Next(0x40);
+                var f = new Asm(m, FarA + 0x1000 - (uint)k);
+                for (int i = 0; i < k - 2; i++) f.B(0x40 + (i & 3));                      // inc ax / cx / dx / bx
+                if (v == 0) f.B(0xEB, (int)d); else f.B(0x40, 0x43);
+                x.B(0x89, 0x25).D(SaveEsp);
+                x.MovMemImm(Inner, (uint)inner); x.B(0xEB, 0x00);
+                uint it = x.At;
+                x.B(0xEA).D(0x10000 - (uint)k).B(0x48, 0x00);
+                uint ret = x.At;
+                x.B(0x40);
+                x.DecMem(Inner); x.Jnz(it);
+                x.B(0x01, 0x05).D(Acc + 4).B(0x01, 0x15).D(Acc + 12).B(0x01, 0x1D).D(Data + 0x54);
+                foreach (uint at in new[] { cb + d, cb }) new Asm(m, at).B(0x66, 0xEA).D(ret).B(0x08, 0x00);
+                var hd = new Asm(m, Hnd);
+                hd.AddMemImm(Acc, 0x10000).B(0x8B, 0x25).D(SaveEsp).B(0x68).D(0x202).B(0x9D).B(0x6A, 0x08).B(0x68).D(ret).B(0xCB);
+                SetGate(m, 13, Hnd, 0x8E);
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);

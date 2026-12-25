@@ -332,6 +332,11 @@ public sealed unsafe partial class I386
             uint la = cpu.SegBase[SEG_CS] + nextIp, pa; bool cross = false, pg = (cpu.Cr0 & CR0_PG) != 0;
             if (DosCfg.Lim && DosLimFind(cpu, nextIp, la)) return false;   // W3B-B1-dos: X86_X64DOS=lim (the target's page runs past the CS limit)
             if (((ulong)la ^ cpu._ifLaddr) < 4096 - 16) pa = cpu._ifXaddr ^ la;           // the fetch page is cached for it: Step1's fast path
+            else if (JitEdge && ((ulong)la ^ cpu._ifLaddr) < 4096 && EdgeMut != 5)
+            {   // COV-PEFIX hook (X86_JITEDGE=1): the last 16 bytes of the CACHED fetch page: Peek8 reads there without asking the TLB, so the block is the one of that page, whatever the TLB says by now
+                if (!cpu.EdgeLinkOk(nextIp, la)) { LinkN[LnRunNoEntry]++; return false; }
+                pa = cpu._ifXaddr ^ la;
+            }
             else
             {   // another page: lane Flow's level 2 (FlowCross): the read tag of this CPL holds the target's linear page
                 if (!FlowCross || !pg) { LinkN[LnRunNoCross]++; return false; }
@@ -412,7 +417,7 @@ public sealed unsafe partial class I386
                 byte* e = (byte*)p;
                 uint la = cpu.SegBase[SEG_CS] + ipd + *(uint*)(e + 24), pa = (uint)*(ulong*)e;
                 ulong lpage = la & ~4095ul;
-                if (cpu._ifLaddr != lpage) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
+                if (cpu._ifLaddr != lpage || AbaFix && cpu._ifXaddr != (pa ^ la) /* PEFIX, see AbaFix */) { cpu._ifLaddr = lpage; cpu._ifXaddr = pa ^ la; if (AccLimX) cpu._ifLim = false; FlowCrossExits++; }
             }
             lc.CurP = p; lc.CurRun = cpu._linkRun;
             return lc.CurBi = fc.Infos[idx]!;
