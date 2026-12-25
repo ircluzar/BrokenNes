@@ -67,11 +67,11 @@ internal static class X86PicSameCli
                     case 0: op = "engine fill"; E(0xa6e8, r.Next(65536)); E(0xa6e8, r.Next(65536)); E(0xbae8, r.Next(3) == 0 ? 0x25 : 0x27); E(0x9ae8, 0x40f1); break;
                     case 1:
                     {   // screen to screen: whole rows (mix 67h); sometimes twice, so that the second finds its rows equal; sometimes only the row's last byte differs
-                        op = "engine copy"; int ty = Math.Min(4095 - ch, row + r.Next(h - ch)), tx = r.Next(w - cw); E(0xbae8, 0x67); E(0x8ae8, ty); E(0x8ee8, tx); E(0x9ae8, 0xc0f1);
+                        op = "engine copy"; int ty = Math.Min(4095 - ch, row + r.Next(h - ch)), tx = r.Next(w - cw); E(0xbae8, 0x67); E(0x8ae8, ty); E(0x8ee8, tx); Copy(x, y, tx, ty, cw, ch, pitch);
                         if (r.Next(2) == 0)
                         {
                             int o = (y * pitch + x + cw) * bpp - 1; if (o < s3.VramBytes) { Lin(true); m.MemWrite8(LFB + (uint)o, (byte)(ram[o] ^ 0x55)); Render("engine copy, first"); }
-                            E(0x82e8, y); E(0x86e8, x); E(0x8ae8, ty); E(0x8ee8, tx); E(0x9ae8, 0xc0f1);
+                            E(0x82e8, y); E(0x86e8, x); E(0x8ae8, ty); E(0x8ee8, tx); Copy(x, y, tx, ty, cw, ch, pitch);
                         }
                         break;
                     }
@@ -112,6 +112,16 @@ internal static class X86PicSameCli
         }
         Console.WriteLine($"{name}: pictures {pics}, DIFFERENT {bad}; nothing drawn in {still}; receiver lines-only {rx.Partials}, whole {rx.Fulls}; changes: " + string.Join(", ", System.Linq.Enumerable.Select(ops, kv => $"{kv.Key} {kv.Value}")));
         return bad;
+
+        // the copy command, then video memory (which the guest can read back) against a copy made pixel by pixel
+        void Copy(int x, int y, int tx, int ty, int cw, int ch, int pitch)
+        {
+            var want = (byte[])ram.Clone();
+            for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) for (int b = 0; b < bpp; b++)
+            { long a = (((long)y + j) * pitch + x + i) * bpp, d = (((long)ty + j) * pitch + tx + i) * bpp; if (d + bpp <= want.Length) want[d + b] = a + bpp <= want.Length ? want[a + b] : (byte)0; }
+            E(0x9ae8, 0xc0f1);
+            if (!want.AsSpan().SequenceEqual(ram)) { if (bad++ < 4) Console.WriteLine($"  {name}: VIDEO MEMORY DIFFERENT after an engine copy {cw}x{ch} from {x},{y} to {tx},{ty}, {bpp * 8} bpp, before picture {pics + 1}"); }
+        }
 
         void Render(string op)
         {

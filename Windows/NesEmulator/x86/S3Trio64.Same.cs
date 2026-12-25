@@ -122,11 +122,12 @@ public sealed partial class S3Trio64
     // ---- X86_PICSAME=check ----
     private int[] _chk = Array.Empty<int>();
     /// <summary>Check mode, all machines of the process: pictures checked, of them called unchanged as a whole, lines called unchanged, lines that differ from a full drawing.</summary>
-    public static long ChkPics, ChkStill, ChkLines, ChkBad;
+    public static long ChkPics, ChkStill, ChkLines, ChkBad, ChkUnder;
     private static int _chkHook;
     private void CheckSame(int[] fr, int w, int h, int stride, int bpp, int start, bool r555k, bool looked)
     {
         if (Interlocked.Exchange(ref _chkHook, 1) == 0) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine(CheckLine());
+        if (_v.Overlay != null) { Interlocked.Increment(ref ChkUnder); return; }   // a 3D card shows its own picture and writes over this one; when it stops, everything is drawn again (Vga.Render)
         if (_chk.Length != w * h) _chk = new int[w * h];
         var ram = _v.Ram; int lineBytes = w * bpp;
         for (int y = 0; y < h; y++)
@@ -146,5 +147,5 @@ public sealed partial class S3Trio64
         Interlocked.Increment(ref ChkPics); if (!any) Interlocked.Increment(ref ChkStill);
         Interlocked.Add(ref ChkLines, still); Interlocked.Add(ref ChkBad, bad);
     }
-    public static string CheckLine() => $"picsame check: {ChkPics} pictures drawn twice, {ChkStill} of them called unchanged; {ChkLines} lines called unchanged; lines DIFFERENT {ChkBad}; plant {SamePlant}";
+    public static string CheckLine() => $"picsame check: {ChkPics} pictures drawn twice, {ChkStill} of them called unchanged; {ChkLines} lines called unchanged; lines DIFFERENT {ChkBad}; not compared because a 3D card covers them {ChkUnder}; plant {SamePlant}";
 }
