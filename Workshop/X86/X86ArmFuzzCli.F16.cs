@@ -27,6 +27,9 @@ namespace BrokenNes.Workshop.X86;
 // NOT covered: real mode, virtual-8086 mode, task switches and task gates, conforming code, 286 TSS, turning protection or paging on / off in the middle, rings 1 and
 // 2, SYSENTER, self-modifying 16-bit code, MMX and x87 arithmetic in 16-bit code, an instruction or a data item that itself lies over the 64 KB wrap (jumps over it are covered), single step / debug registers, device memory
 // from 16-bit code, SP wrapping at 0 of a 16-bit stack.
+// KNOWN (found by this generator, not repaired by lane NETGAP): --arm x64,interp with X86_X64C16=1 and a resume after an interpreter step (X86_X64RESUME, X86_X64REACH or
+// X86_X64LINK with step) differs in 14% of the programs (seed 200001): both resume tests take the block for 32-bit code (reports/NETGAP.md). The net's f16 leg on arm x64
+// has no resume, on arm x64sw chaining sends 16-bit code to il: both are clean.
 internal static partial class X86ArmFuzzCli
 {
     private static readonly int F16On = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_F16"), out int f16v) ? f16v : 0;
