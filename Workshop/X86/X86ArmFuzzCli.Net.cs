@@ -232,7 +232,7 @@ internal static partial class X86ArmFuzzCli
         // bytes from guest RAM on its own thread; the fix is in since join W6. In --kill mode only the compiler-thread COUNTER counts as a catch here.
         if (args.Contains("--bg") && armSet.Contains("x64sw") && sw.Any(e => e.k == "X86_X64CHAIN") && !arenaGiven && genCount.TryGetValue("stock", out int nStock))
         {
-            int n = Math.Min(nStock, full ? 1024 : 256);
+            int n = Math.Min(nStock, 1024);   // (join W6: 256 at quick before: the interpreter can be through 256 programs before the background compiler has delivered its first region = INVALID, 1 run of 30)
             var extra = sw.Concat(NetParseEnv(NetFlush, "flush")).Append(("X86_JITSYNC", (string?)null)).Append(("X86_ARMFUZZ_BG", (string?)"1")).Concat(kill).ToArray();
             AddRun(NetGens[0], "x64sw-bgflush", "x64", false, extra, n);
             legs.Add(new NetLeg { Id = "stock/x64sw-bgflush", Gen = "stock", Arm = "x64sw-bgflush", Programs = n, First = first });
