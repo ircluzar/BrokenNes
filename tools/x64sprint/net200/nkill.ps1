@@ -1,7 +1,7 @@
 param([string]$Bin, [string]$List, [string]$Level = 'quick', [string]$Tag = '', [int]$Limit = 900, [int]$First = 1, [switch]$All, [string]$X = 'C:\brokennes\x86\x64s\NET200')
 # NET200: the planted-error table. One line of <List> = FAMILY|K=V|switch list|arms|expected catcher(s)
 #   K=V empty = the CONTROL (the net itself with that switch list, no error). Switch list "BEST" = the join's BEST. Arms default: x64, or x64sw with a switch list.
-#   A token "--nopc16" in the switch list is passed to --x86net as an option (the two 16-bit floppy legs left out: say why in the list).
+#   A token "--nopc16" in the switch list is passed to --x86net as an option (the two 16-bit floppy legs left out: say why in the list), "--bg" likewise (the opt-in background-compiler leg).
 #   expected catcher(s): leg-name prefixes, comma separated (link, t1ring, pinw3a, ...). With -All (--killall, no early stop: every catching leg is
 #   counted) the result line ends with "EXPECTED yes [legs]" or "EXPECTED NO" (caught, but not by the test written for it = a catch by luck).
 # Each line runs "--x86net <Level> --arms .. [--sw ..] --kill K=V" on bin <Bin>; one result line each -> out\kill_<Tag>.txt

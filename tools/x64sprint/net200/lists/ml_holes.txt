@@ -21,7 +21,11 @@ CONTROL||X86_X64CHAIN=2|x64sw|
 HARD|X86_X64HARDMUT=1|X86_X64CHAIN=2|x64sw|link/x64sw-flush
 CONTROL||X86_X64CHAIN=2;X86_X64ARENA=2;X86_X64FULL=flush;X86_X64FLUSHGAP=0|x64sw|
 HARD|X86_X64HARDMUT=1|X86_X64CHAIN=2;X86_X64ARENA=2;X86_X64FULL=flush;X86_X64FLUSHGAP=0|x64sw|link/
-HARD|X86_X64HARDMUT=6|X86_X64CHAIN=2|x64sw|stock/x64sw-bgflush
+# HARDMUT=6 needs the background compiler: only the OPT-IN leg (--bg) can see it, and not in every run (timing). Three lines = three tries.
+CONTROL||X86_X64CHAIN=2;--bg|x64sw|
+HARD|X86_X64HARDMUT=6|X86_X64CHAIN=2;--bg|x64sw|stock/x64sw-bgflush
+HARD|X86_X64HARDMUT=6|X86_X64CHAIN=2;--bg|x64sw|stock/x64sw-bgflush
+HARD|X86_X64HARDMUT=6|X86_X64CHAIN=2;--bg|x64sw|stock/x64sw-bgflush
 CONTROL||X86_X64ARENA=2;X86_X64FULL=flush;X86_X64FLUSHGAP=0|x64sw|
 HARD|X86_X64HARDMUT=2|X86_X64ARENA=2;X86_X64FULL=flush;X86_X64FLUSHGAP=0|x64sw|
 # Lane S1's two: 8 acts only with superruns (X86_X64RUNX=1), 9 only with twins (X86_X64TWIN=1, never with CHAIN). --nopc16: with X86_X64RUNS=2 the two
