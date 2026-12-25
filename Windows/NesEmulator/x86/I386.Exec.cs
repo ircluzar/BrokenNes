@@ -60,6 +60,7 @@ public sealed partial class I386
             if (IdleProf) { uint la0 = SegBase[SEG_CS] + NextIp; long c0 = Cycle; _profPa = 0; r = Step1(true); ProfStep(la0, c0); }
             else if (_pq != null) r = PqStep1(true);   // 8088 / 8086 / V20 / V30 / 286: the prefetch queue (I386.Queue.cs)
             else if (InterpCensus) r = Step1Icen();   // COV-L10 hook
+            else if (EdgeProbe) r = Step1EdgeProbe();   // COV-PE200 hook (I386.JitEdge.cs, X86_JITEDGEPROBE; off: a constant false)
             else r = PcMachine.TimeProbe ? Step1Timed() : Census ? Step1Census() : Step1(true);
             if (r == OK) continue;
             if (r == FAIL) return false;
@@ -124,8 +125,11 @@ public sealed partial class I386
                     }
                     _ifPaddr = paddr + 1;
                 }
+                else if (JitEdge && jit) { int er = EdgeTry(laddr); if (er != JIT_DECLINE) return er == JIT_END ? END : er; }   // COV-PE200 hook (I386.JitEdge.cs, X86_JITEDGE=1: a block from the last 16 bytes of the cached page; off: nothing)
+                if (EdgeStat && jit) EdgeStatSlow(laddr);   // COV-PE200 hook (counts only)
                 NextIp++;
             }
+            if (EdgeStat && jit) EdgeN[0]++;   // COV-PE200 hook (counts only)
             Cycle++;
             _opsz16 = _c16; _adsz16 = _c16; _rep = 0; _curSeg = -1;
             bool lockPfx = false;
