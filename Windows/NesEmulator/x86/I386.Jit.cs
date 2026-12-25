@@ -362,14 +362,14 @@ public sealed partial class I386
     /// <summary>X86_PEND: pending clock / step counts in compiled blocks (see Emit). Opt-in: A/B 2026-11-20 in StarCraft MEASURED SLOWER
     /// (+38% ns per retired instruction in the hot blocks: the per-exit constants grow the code more than the per-instruction adds cost).</summary>
     private static readonly bool UsePend = Environment.GetEnvironmentVariable("X86_PEND") != null;
-    /// <summary>X86_CLKFIX=1 (lane CLK, default off: the compiled code is the same IL without it): a memory-mapped device access made from
+    /// <summary>X86_CLKFIX (lane CLK, default ON since 2026-12-24; =0 restores the old compiled code): a memory-mapped device access made from
     /// compiled code sees the exact instruction clock. The interpreter has Cycle current when the bus is called (Step1's Cycle++, the opcode
     /// cost, DecodeModrm's memory cost: all before the access); compiled code keeps the clock in a local and wrote the field only at exits, so a
     /// device that reads the machine clock (PcMachine.Clock = Cycle + idle: the VGA status the NV / S3 register mirrors read, CGA snow) saw the
     /// clock of the block's entry. With the switch the local is stored to Cycle before every call that can reach the bus: the slow-memory
     /// helpers (never taken for plain RAM) and the out-of-line bodies of the interpreter (ClkCalls). Plain RAM accesses are unchanged.</summary>
-    internal static readonly bool ClkFix = Environment.GetEnvironmentVariable("X86_CLKFIX") == "1" && ClkFixSay();
-    private static bool ClkFixSay() { Console.Error.WriteLine("x86: X86_CLKFIX=1: compiled code stores the instruction clock before every call that can reach the bus (lane CLK)"); return true; }
+    internal static readonly bool ClkFix = Environment.GetEnvironmentVariable("X86_CLKFIX") != "0" || ClkFixSay();
+    private static bool ClkFixSay() { Console.Error.WriteLine("x86: X86_CLKFIX=0: compiled code may show a device a slightly old instruction clock (the behaviour before 2026-12-24)"); return false; }
     /// <summary>X86_CLKMUT=n (TEST ONLY, with X86_CLKFIX=1): a PLANTED DEFECT of the clock fix, to show the clock device of --x86armfuzz catches it.
     /// 1 no clock before the slow loads (JRdSlow / JRdLin), 2 none before the slow stores, 3 none before the interpreter's bodies (stack, groups, x87, MMX),
     /// 4 the clock of the instruction's start (one too early), 5 MUL / DIV with a memory operand keep the clock with their own cost in it;
