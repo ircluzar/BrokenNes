@@ -34,7 +34,7 @@ internal static class X86PicSameCli
         void Start(int s) { start = s & ~3; if (dispi) { start = 0; Disp(9, s / stride); start = s3.StartByte; return; } int sa = start / 4; cr[0x0d] = (byte)sa; cr[0x0c] = (byte)(sa >> 8); cr[0x69] = (byte)((sa >> 16) & 0x1f); }
         void Mode()
         {
-            (w, h) = r.Next(3) switch { 0 => (320, 200), 1 => (640, 480), _ => (512, 384) }; bpp = r.Next(3) switch { 0 => 1, 1 => 2, _ => 4 }; if (virge && bpp == 4) bpp = 3;
+            (w, h) = r.Next(4) switch { 0 => (320, 200), 1 => (640, 480), 2 => (640, 400), _ => (512, 384) }; bpp = r.Next(3) switch { 0 => 1, 1 => 2, _ => 4 }; if (virge && bpp == 4) bpp = 3;
             stride = w * bpp + (dispi || bpp == 3 ? 0 : 8 * r.Next(3)); if (stride % 8 != 0) stride = (stride + 7) & ~7;
             if (dispi) { Disp(4, 0); Disp(1, w); Disp(2, h); Disp(3, bpp * 8); Disp(4, 0x41 | (r.Next(2) == 0 ? 0x80 : 0)); start = 0; return; }
             cr[0x31] = 8; v.Gr[6] |= 1; v.Sr[4] |= 8; cr[1] = (byte)(w / 8 - 1); cr[0x5d] = 0; cr[9] = 0; int hh = h - 1;
@@ -107,7 +107,11 @@ internal static class X86PicSameCli
             else if (k < 95) { op = "BIOS write"; v.RamSync(); int a = At(16); if (a >= 0) r.NextBytes(ram.AsSpan(a, 16)); }
             else if (k < 96) { op = "state saved"; saved = m.SaveState(); }
             else if (k < 97 && saved != null) { op = "state loaded"; m.LoadState(saved); w = s3.Width; h = s3.Height; bpp = s3.BytesPerPixel; stride = s3.Stride; start = s3.StartByte; }
-            else if (k < 99) { op = "text picture in between"; if (!dispi) { byte g6 = v.Gr[6], c1 = cr[0x31]; v.Gr[6] &= 0xfe; cr[0x31] = 0; v.Ensure(w, h); v.Render(); v.Gr[6] = g6; cr[0x31] = c1; if (v.Frame.Length != w * h) v.Ensure(w, h); } }
+            else if (k < 99) { op = "text picture in between"; if (!dispi)
+                {   // 80x25 with 8-dot characters = 640x400: over a 640x400 picture the same frame buffer, so only the picture count tells
+                    var c0 = (byte[])cr.Clone(); byte g6 = v.Gr[6], s1 = v.Sr[1]; Array.Copy(Vga.Mode3.crtc, cr, 25); cr[0x31] = 0; v.Gr[6] &= 0xfe; v.Sr[1] |= 1; v.Render();
+                    Array.Copy(c0, cr, 256); v.Gr[6] = g6; v.Sr[1] = s1;
+                } }
             ops[op] = ops.GetValueOrDefault(op) + 1; Render(op);
         }
         Console.WriteLine($"{name}: pictures {pics}, DIFFERENT {bad}; nothing drawn in {still}; receiver lines-only {rx.Partials}, whole {rx.Fulls}; changes: " + string.Join(", ", System.Linq.Enumerable.Select(ops, kv => $"{kv.Key} {kv.Value}")));
