@@ -128,15 +128,15 @@ internal static partial class X86ArmFuzzCli
             {
                 case 0: case 1: case 2: { int op = R.Next(8), dir = R.Next(2); if (mem) { Mem(size, dir == 0 && op != 7, WReg(size), op << 3 | dir << 1 | w); } else { RegOp(size, WReg(size), WReg(size), op << 3 | dir << 1 | w); G.Site(S_RR, G.MrAt); } G.Site(S_ALU, G.OpAt); break; }
                 case 3: { int op = R.Next(8); bool s8 = size != 0 && One(2); int o = size == 0 ? 0x80 : s8 ? 0x83 : 0x81; if (mem) Mem(size, op != 7, op, o); else RegOp(size, op, WReg(size), o); G.Site(S_GRP1, G.MrAt); Imm(s8 ? 0 : size, G.Imm(size)); break; }
-                case 4: case 5: case 6: { int dir = R.Next(2); if (mem) Mem(size, dir == 0, WReg(size), 0x88 | dir << 1 | w); else RegOp(size, WReg(size), WReg(size), 0x88 | dir << 1 | w); break; }
+                case 4: case 5: case 6: { int dir = R.Next(2); if (mem) Mem(size, dir == 0, WReg(size), 0x88 | dir << 1 | w); else { RegOp(size, WReg(size), WReg(size), 0x88 | dir << 1 | w); G.Site(S_DIR, G.OpAt); } break; }
                 case 7: MovR(size, WReg(size), G.Imm(size)); break;
                 case 8: { int s = 1 + R.Next(2), o = (One(2) ? 0xB6 : 0xBE) | R.Next(2); if (mem) Mem(s, false, R.Next(4), 0x0F, o); else RegOp(s, R.Next(4), R.Next(4), 0x0F, o); G.Site(S_MOVX, G.OpAt + 1); break; }
                 case 9: { int s = 1 + R.Next(2), a32 = R.Next(2); P67(a32); P66(s); if (a32 == 1) G.Db(0x8D, 0x44 | R.Next(4) << 3, R.Next(4) << 6 | R.Next(4) << 3 | R.Next(4), R.Next(256)); else G.Db(0x8D, 0x40 | R.Next(4) << 3 | R.Next(8), R.Next(256)); break; }
                 case 10: { int s = 1 + R.Next(2); if (One(2)) { P66(s); G.Site(S_INCDEC, G.B.Count); G.Db(0x40 | R.Next(2) << 3 | R.Next(4)); } else Mem(size, true, R.Next(2), size == 0 ? 0xFE : 0xFF); break; }
                 case 11: { int op = R.Next(8), k = R.Next(3), o = (k == 0 ? 0xD0 : k == 1 ? 0xD2 : 0xC0) | w; if (mem) Mem(size, true, op, o); else RegOp(size, op, WReg(size), o); G.Site(S_SHIFT, G.MrAt); if (k == 2) G.Db(R.Next(33)); break; }
                 case 12: { int op = 2 + R.Next(4); if (mem) Mem(size, op < 4, op, 0xF6 | w); else RegOp(size, op, WReg(size), 0xF6 | w); G.Site(S_GRP3, G.MrAt); break; }
-                case 13: { int cc = R.Next(16); if (One(2)) RegOp(0, 0, R.Next(8), 0x0F, 0x90 | cc); else { int s = 1 + R.Next(2); RegOp(s, R.Next(4), R.Next(4), 0x0F, 0x40 | cc); } break; }
-                case 14: { int s = 1 + R.Next(2), k = R.Next(4); if (mem) Mem(s, k != 0, 4 + k, 0x0F, 0xBA); else RegOp(s, 4 + k, R.Next(4), 0x0F, 0xBA); G.Db(R.Next(32)); break; }
+                case 13: { int cc = R.Next(16); if (One(2)) { RegOp(0, 0, R.Next(8), 0x0F, 0x90 | cc); G.Site(S_SETCC, G.OpAt + 1); } else { int s = 1 + R.Next(2); RegOp(s, R.Next(4), R.Next(4), 0x0F, 0x40 | cc); G.Site(S_CMOV, G.OpAt + 1); } break; }
+                case 14: { int s = 1 + R.Next(2), k = R.Next(4); if (mem) Mem(s, k != 0, 4 + k, 0x0F, 0xBA); else RegOp(s, 4 + k, R.Next(4), 0x0F, 0xBA); G.Site(S_BT, G.MrAt); G.Db(R.Next(32)); break; }
                 case 15: { if (mem) Mem(size, true, WReg(size), 0x86 | w); else { int s = 1 + R.Next(2); P66(s); G.Site(S_CDQ, G.B.Count); G.Db(0x98 | R.Next(2)); } break; }
                 default: { if (One(3)) { Mem(0, false, 0, 0xD9); Mem(0, true, 3, One(2) ? 0xD9 : 0xDD); } else G.Db(new[] { 0xF8, 0xF9, 0xF5, 0x9F, 0x9E, 0xD6, 0x90 }[R.Next(7)]); break; }   // fld m32, fstp m32 / m64 | flag operations
             }
@@ -200,7 +200,7 @@ internal static partial class X86ArmFuzzCli
             int s = 1 + R.Next(2);
             switch (R.Next(9))
             {
-                case 0: P66(s); G.Db(0x50 | R.Next(8)); P66(s); G.Db(0x58 | R.Next(4)); break;
+                case 0: P66(s); G.Site(S_PUSHPOP, G.B.Count); G.Db(0x50 | R.Next(8)); P66(s); G.Site(S_PUSHPOP, G.B.Count); G.Db(0x58 | R.Next(4)); break;
                 case 1: P66(s); G.Db(0x6A, R.Next(256)); Alu1(); P66(s); G.Db(0x58 | R.Next(4)); break;
                 case 2: P66(s); G.Db(0x60); Alu(); P66(s); G.Db(0x61); break;                                                  // PUSHA .. POPA
                 case 3: P66(s); G.Db(0x9C); if (One(2)) { P66(s); G.Db(0x58 | R.Next(4)); } else { Alu1(); P66(s); G.Db(0x9D); } break;
@@ -220,7 +220,7 @@ internal static partial class X86ArmFuzzCli
             if ((Valid & 1) == 0) { LoadSeg(0, One(2) ? DA : DB); Valid = Valid & ~0x10 | 1; }
             int size = Size(), w = size == 0 ? 0 : 1, a32 = R.Next(2); int[] ops = { 0xA4, 0xA6, 0xAA, 0xAC, 0xAE }; int op = ops[R.Next(5)]; bool rep = !One(3), std = One(8);
             if (std) G.Db(0xFD); if (rep) MovR(a32 == 1 || One(2) ? 2 : 1, 1, (uint)R.Next(24)); int seg = One(4) && (Valid & 0x66) != 0 && op is 0xA4 or 0xAC && (Valid & 2) != 0 ? 0x64 : 0;
-            if (seg != 0) G.Db(seg); P67(a32); P66(size); if (rep) G.Db(One(4) && op is 0xA6 or 0xAE ? 0xF2 : 0xF3); G.Site(S_STR, G.B.Count); G.Db(op | w); if (std) G.Db(0xFC);
+            if (seg != 0) G.Db(seg); P67(a32); P66(size); if (rep) G.Site(S_REP, G.B.Count); if (rep) G.Db(One(4) && op is 0xA6 or 0xAE ? 0xF2 : 0xF3); G.Site(S_STR, G.B.Count); G.Db(op | w); if (std) G.Db(0xFC);
         }
 
         // ---- transfers
@@ -407,7 +407,7 @@ internal static partial class X86ArmFuzzCli
             bool fr = rng.Next(4) != 0; if (fr) Prologue(true); x.SetPointers();
             int items = 4 + rng.Next(16); for (int k = 0; k < items && g.B.Count < 0x900; k++) x.Item();
             if (fr) Epilogue();
-            x.P66(f.Ro); if (f.Far) { if (f.Par > 0) { g.Db(0xCA); g.D16((uint)(f.Par * f.Ro * 2)); } else g.Db(0xCB); } else g.Db(0xC3);
+            x.P66(f.Ro); if (f.Far) { if (f.Par > 0) { g.Db(0xCA); g.Site(S_RETIMM, g.B.Count); g.D16((uint)(f.Par * f.Ro * 2)); } else g.Db(0xCB); } else g.Db(0xC3);
             g.B.CopyTo(m, (int)at); cur[f.Seg] = g.Here + 1 + (uint)rng.Next(0x100); p.Funcs.Add((at, g.Here, $"f{i} d{(f.D + 1) * 16} ring{f.Ring} ss{(f.Sk + 1) * 16} frame{f.Ro * 16} {(f.Far ? "far" : "near")} par{f.Par}{(f.Gate != 0 ? " gate" : "")}"));
         }
 
