@@ -30,6 +30,8 @@ namespace BrokenNes.Workshop.X86;
 // KNOWN (found by this generator, not repaired by lane NETGAP): --arm x64,interp with X86_X64C16=1 and a resume after an interpreter step (X86_X64RESUME, X86_X64REACH or
 // X86_X64LINK with step) differs in 14% of the programs (seed 200001): both resume tests take the block for 32-bit code (reports/NETGAP.md). The net's f16 leg on arm x64
 // has no resume, on arm x64sw chaining sends 16-bit code to il: both are clean.
+// KNOWN, --arm il,interp (and any arm that hands 16-bit code to il): 1 program in 10,000 (seed 303069): after a far CALL / JMP whose target OFFSET equals the offset
+// of the next instruction, but under another CS base, compiled il code goes on in the OLD segment (I386.Jit.cs JStill does not test the CS base).
 internal static partial class X86ArmFuzzCli
 {
     private static readonly int F16On = int.TryParse(Environment.GetEnvironmentVariable("X86_ARMFUZZ_F16"), out int f16v) ? f16v : 0;
