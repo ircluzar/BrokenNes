@@ -209,7 +209,8 @@ internal static class X86LinkCli
         "rv-collide", "rv-ss16", "rv-intn", "rv-pfmid", "rv-lds", "rv-cslim", "rv-ring3", "rv-invself", "rv-cr3self", "rv-cslim2",   // REV-S4 (the review's programs, taken in the fix pass)
         "ssflip",
         "tab-cs", "tab-ring", "tab-seg", "tab-fp",
-        "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm", "rg-base", "rg-lim", "rg-ed", "rg-null", "rg-inl", "rg-smc", "rg-remap", "rg-pgoff", "rg-ptea", "rg-ss" };   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
+        "cslim", "cslimhot", "shdsr", "rvlim", "rvops", "rvtop", "rvnopg", "skipon", "gate-ro", "gate-spm", "rg-base", "rg-lim", "rg-ed", "rg-null", "rg-inl", "rg-smc", "rg-remap", "rg-pgoff", "rg-ptea", "rg-ss",
+        "pe-loop", "pe-end", "pe-jcc", "pe-lim" };   // PE200 (X86_JITEDGE: code in the last 16 bytes of a page), after the others   // (join W4: lane B1-dos and its review; after the W3 programs, whose places and seeds stay)   // W3 fix pass (review REV-W3, issue 1): an interpreter step changes what lane S3's record holds; tab-cs / tab-ring: and its next instruction is in ANOTHER block
     /// <summary>W3 fix pass: programs that are only a test when S4 re-dispatched a step to another block (X86_X64LINK with step and run).</summary>
     private static readonly string[] TabNames = { "tab-cs", "tab-ring" };
 
@@ -942,7 +943,7 @@ internal static class X86LinkCli
                 x.B(0x01, 0x05).D(Acc);                                                    // add [Acc], eax
                 break;
             }
-            case "cslim": case "cslimhot": case "shdsr":
+            case "cslim": case "cslimhot": case "shdsr": case "pe-lim":
             {   // W3B-B1-dos. The loop and its far function run under CS 08 (flat, 4 GB) and under CS 38 (base cb, a byte-granular
                 // limit) in turn: the same physical code, compiled, published and chained under the flat segment first. The limit
                 // is drawn from the seed: inside the function's first instruction, before its RET, before the function, exactly at
@@ -955,6 +956,7 @@ internal static class X86LinkCli
                 uint cb = Code + (rng.Next(2) == 0 ? 0u : 0x10u * (uint)rng.Next(0x100));
                 uint lp = Code + 0x4000 + (uint)rng.Next(0x700);
                 uint f = same ? (lp & ~0xfffu) + 0xC00 + (uint)rng.Next(0x300) : FarA + off;
+                if (name == "pe-lim") f = FarA + 0xFF0 + (uint)rng.Next(jmp ? 2 : 6);   // PE200: the function lies in the last 16 bytes of its page (its RET may be the page's last byte); the limits below then cut it there
                 uint fI = f - cb;
                 uint pageEnd = (f | 0xfff) - cb;
                 uint lim = rng.Next(7) switch { 0 => fI + 3, 1 => fI + 9, 2 => fI - 1, 3 => pageEnd, 4 => pageEnd + 0x2000, 5 => pageEnd - 1, _ => pageEnd + 1 };
@@ -1283,6 +1285,78 @@ internal static class X86LinkCli
                 if (name == "rg-ss") { x.B(0x8B, 0x0D).D(0x31F004); x.B(0x01, 0x0D).D(Sum + 4); x.B(0x8B, 0x0D).D(0x00F004); x.B(0x01, 0x0D).D(Sum + 8); }
                 if (name == "rg-ptea") { x.B(0x8B, 0x0D).D(pte); x.B(0x01, 0x0D).D(Acc + 12); }
                 x.DecMem(Inner); x.Jnz(it);
+                break;
+            }
+            case "pe-loop":
+            {   // PE200. A function that lies wholly in the last 16 bytes of its page (after 0 to 11 bytes of INC EDX before it), with
+                // a counted loop in it: mov ecx, n; L: inc eax; dec ecx; test ecx, ecx; jnz L; ret. The interpreter runs every one of
+                // these on its slow fetch path, where TEST + JNZ does not fold. X86_JITEDGE=1 compiles them: the same steps and clock.
+                // Planted error X86_JITEDGEMUT=2 folds the JNZ (one step and one clock unit short per taken jump).
+                kind = rng.Next(2); jb = false;
+                int pre = rng.Next(12), slack = rng.Next(3), n = 2 + rng.Next(5);
+                var f = new Asm(m, FarA + 0x1000 - 12 - (uint)pre - (uint)slack);
+                uint f0 = f.At;
+                for (int i = 0; i < pre; i++) f.B(0x42);
+                f.B(0xB9).D((uint)n).B(0x40, 0x49, 0x85, 0xC9, 0x75, 0xFA, 0xC3);
+                Loop(x, f0);
+                x.B(0x01, 0x05).D(Acc + 4).B(0x01, 0x15).D(Acc + 8);                       // add [Acc + 4], eax; add [Acc + 8], edx
+                break;
+            }
+            case "pe-end":
+            {   // PE200. Linear page Lin maps FarA. v0: the function's RET is the LAST BYTE of the page and the next linear page is
+                // not present: nothing may touch it. v1: the function's last instruction (MOV EDX, imm32) CROSSES the page end; the
+                // next linear page maps FarC, which is not the next physical page (FarB holds another immediate), and in the last
+                // round it is unmapped: the interpreter then raises #PF on the fetch (the image's handler halts). A walk that takes
+                // the crossing instruction (planted error X86_JITEDGEMUT=1) reads the immediate from FarB and never faults.
+                kind = rng.Next(2); jb = false;
+                int v = rng.Next(2), pre = rng.Next(8);
+                uint pteN = Pt + ((Lin >> 12) + 1) * 4;
+                P32(m, Pt + (Lin >> 12) * 4, FarA | 7);
+                const uint Left = Data + 0x40;
+                if (v == 0)
+                {
+                    P32(m, pteN, 0);
+                    var f = new Asm(m, FarA + 0x1000 - 12 - (uint)pre);
+                    uint f0 = f.At - FarA + Lin;
+                    for (int i = 0; i < pre; i++) f.B(0x42);
+                    f.AddMemImm(Acc, 3).B(0x40, 0xC3);                                     // add [Acc], 3; inc eax; ret (the page's last byte)
+                    Loop(x, f0);
+                }
+                else
+                {
+                    P32(m, pteN, FarC | 7);
+                    int c = 1 + rng.Next(4);                                               // bytes of the MOV that are inside the page
+                    var f = new Asm(m, FarA + 0x1000 - 7 - (uint)c - (uint)pre);
+                    uint f0 = f.At - FarA + Lin;
+                    for (int i = 0; i < pre; i++) f.B(0x42);
+                    f.B(0x40, 0x83, 0xFB, 0x00, 0x74, 0x01, 0xC3);                         // inc eax; cmp ebx, 0; jz X; ret   (ebx is 0: always X)
+                    byte[] mov = { 0xBA, 0x11, 0x22, 0x33, 0x44 }, bad = { 0xBA, 0xEE, 0xEE, 0xEE, 0xEE };
+                    for (int i = 0; i < 5; i++) { if (i < c) m[FarA + 0x1000 - c + i] = mov[i]; else { m[FarC + i - c] = mov[i]; m[FarB + i - c] = bad[i]; } }
+                    foreach (uint pgb in new[] { FarC, FarB }) { var t = new Asm(m, pgb + 5 - (uint)c); t.B(0x01, 0x15).D(Acc + 8).B(0xC3); }   // add [Acc + 8], edx; ret
+                    P32(m, Left, (uint)rounds);
+                    Loop(x, f0);
+                    x.DecMem(Left); x.B(0x83, 0x3D).D(Left).B(0x01, 0x75, 16);             // dec [Left]; cmp dword [Left], 1; jnz +16
+                    x.MovMemImm(pteN, 0); x.ReloadCr3();                                   // before the last round: the next linear page is gone
+                }
+                x.B(0x01, 0x05).D(Acc + 4).B(0x01, 0x15).D(Acc + 12);                      // add [Acc + 4], eax; add [Acc + 12], edx
+                break;
+            }
+            case "pe-jcc":
+            {   // PE200. TEST EBX, 2 ends exactly at the end of linear page Lin (FarA); the JNZ after it is the first byte of the next
+                // linear page (FarC). The next PHYSICAL page (FarB) starts with a JZ instead. The interpreter runs the TEST on its
+                // slow path (no fold) and then the JNZ of FarC. A fold that reads the bytes after the TEST from physical memory
+                // (planted error X86_JITEDGEMUT=2) takes FarB's JZ.
+                kind = rng.Next(2); jb = false;
+                int pre = rng.Next(9);
+                P32(m, Pt + (Lin >> 12) * 4, FarA | 7); P32(m, Pt + ((Lin >> 12) + 1) * 4, FarC | 7);
+                var f = new Asm(m, FarA + 0x1000 - 7 - (uint)pre);
+                uint f0 = f.At - FarA + Lin;
+                for (int i = 0; i < pre; i++) f.B(0x42);
+                f.B(0x43, 0xF7, 0xC3).D(2);                                                // inc ebx; test ebx, 2
+                var g = new Asm(m, FarC); g.B(0x75, 0x03, 0x83, 0xC6, 0x05, 0x01, 0x35).D(Acc + 8).B(0xC3);   // jnz +3; add esi, 5; add [Acc + 8], esi; ret
+                var h2 = new Asm(m, FarB); h2.B(0x74, 0x03, 0x83, 0xC6, 0x05, 0x01, 0x35).D(Acc + 8).B(0xC3);  // (physical neighbour: JZ)
+                Loop(x, f0);
+                x.B(0x01, 0x05).D(Acc + 4).B(0x01, 0x15).D(Acc + 12);                      // add [Acc + 4], eax; add [Acc + 12], edx
                 break;
             }
             default: throw new ArgumentException("test: no program " + name);
