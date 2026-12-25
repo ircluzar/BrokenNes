@@ -1133,8 +1133,10 @@ public sealed unsafe partial class I386
             a.L("U").Db(0xB8).D32(0x2B).Db(0x8E, 0xD8, 0x8E, 0xC0);            // mov eax, 2Bh; mov ds, ax; mov es, ax
             a.Db(0xB9).D32(2000);
             uint top = a.Here;
+            a.Db(0x8B, 0x15).D32(0x65014).Db(0x01, 0xD3);                      // mov edx, [65014h]; add ebx, edx   (a ring-3 READ translation of 65h, then ...)
             a.Db(0xCD, 0x31);                                                  // int 31h
-            a.Rec("Ra").Db(0x89, 0x0D).D32(0x64030);                           // mov [64030h], ecx      (supervisor only: #PF)
+            a.Rec("Rc").Db(0x89, 0x0D).D32(0x65034);                           // mov [65034h], ecx      (... the first native ring-3 store after the IRET: read only, #PF)
+            a.L("Rc").Rec("Ra").Db(0x89, 0x0D).D32(0x64030);                   // mov [64030h], ecx      (supervisor only: #PF)
             a.L("Ra").Db(0x8B, 0x15).D32(0x65010).Db(0x01, 0xD3);              // mov edx, [65010h]; add ebx, edx   (read only: a load may)
             a.Rec("Rb").Db(0x89, 0x0D).D32(0x65030);                           // mov [65030h], ecx      (read only: #PF)
             a.L("Rb").Db(0x89, 0x0D).D32(MtData + 0x200);                      // mov [data + 200h], ecx
@@ -1151,8 +1153,8 @@ public sealed unsafe partial class I386
             RvW32(img, MtPt + 4 * 0x64, 0x64000 | 0x63); RvW32(img, MtPt + 4 * 0x65, 0x65000 | 0x65);
             img[0x64800] = 0xB8; RvW32(img, 0x64801, 0x33333333); img[0x64805] = 0xC3;
             img[0x65800] = 0xB8; RvW32(img, 0x65801, 0x44444444); img[0x65805] = 0xC3;
-        }, d => !memNative || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 3500 && (!wtc || d.WtNat >= 1500 && d.CpSets >= 2000) ? null
-            : $"stores sent to the interpreter by the tag tests {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 3500: the two that fault); stores to a writable code page that stayed native {d.WtNat} (want 1500), marked tags set {d.CpSets} (want 2000)");
+        }, d => !memNative || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 5000 && (!wtc || d.WtNat >= 1500 && d.CpSets >= 2000) ? null
+            : $"stores sent to the interpreter by the tag tests {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 5000: the three that fault); stores to a writable code page that stayed native {d.WtNat} (want 1500), marked tags set {d.CpSets} (want 2000)");
 
         // C2. the dirty bit on a code page: page 4Fh holds F; a store to it (stays native through the stub), the guest clears the
         //     PTE's dirty bit without a flush, the next store must go to the interpreter, which sets the bit again: planted error 37
@@ -1214,6 +1216,22 @@ public sealed unsafe partial class I386
         }, (img, a) => { RvGate(img, 13, a["Hrec"], 0x8E); RvGate(img, 12, a["Hrec"], 0x8E); RvGate(img, 14, a["Hpf"], 0x8E); img[0x600] = 0xB8; RvW32(img, 0x601, 0x77777777); img[0x605] = 0xC3; },
         d => !memNative || live || d.Itp(DK_MOVEG, X64Why.MemSlow) >= 5000 && (!wtc || d.WtNat >= 2000) ? null
             : $"stores under 64 KB through ES sent to the interpreter {d.Itp(DK_MOVEG, X64Why.MemSlow)} (want 5000); stores to the code page that stayed native {d.WtNat} (want 2000)");
+
+        // C5. as W11, but the page holds code on both frames (F at 4E800h, another immediate on each frame): the stores stay native
+        //     through the stub; after the state is loaded back they must go to the frame of the loaded page table
+        T4("cpg-state-code", a =>
+        {
+            a.Db(0xB9).D32(3000);
+            uint top = a.Here;
+            CallAbs(a, 0x4E800); a.Db(0x01, 0xC3);                             // call F; add ebx, eax
+            a.Db(0x89, 0x0D).D32(0x4E010);                                     // mov [4E010h], ecx
+            a.Db(0x81, 0xF9).D32(1500).Db(0x75, 17);                           // cmp ecx, 1500; jne skip
+            a.Db(0xC7, 0x05).D32(MtPt + 4 * 0x4E).D32(0x55067);                // mov dword [pte 4Eh], 55067h
+            a.Db(0x0F, 0x01, 0x3D).D32(0x4E000);                               // invlpg [4E000h]
+            a.Db(0x8B, 0x15).D32(0x54010).Db(0x01, 0xD3, 0x8B, 0x15).D32(0x55010).Db(0x01, 0xD3);   // skip: add ebx, [54010h] and [55010h]
+            a.Loop(top);
+        }, (img, a) => { RvW32(img, MtPt + 4 * 0x4E, 0x54000 | 0x67); img[0x54800] = 0xB8; RvW32(img, 0x54801, 0x01010101); img[0x54805] = 0xC3; img[0x55800] = 0xB8; RvW32(img, 0x55801, 0x02020202); img[0x55805] = 0xC3; },
+        d => !wtc || d.WtNat >= 2500 ? null : $"stores to the code page that stayed native {d.WtNat} (want 2500)", saveAt: 9000, loadAt: 27000);
 
         Console.WriteLine($"x64 mem self-test: {ran - fails} of {ran} passed, {fails} FAILED{(X64Backend.MemMut != 0 ? $" (with the planted error X86_X64MEMMUT={X64Backend.MemMut}: a failure is the expected result for the tests that cover it)" : "")}{(CpgMut != 0 ? $" (with the planted error X86_M7CPGMUT={CpgMut}: a failure is the expected result for the tests that cover it)" : "")}");
         Console.WriteLine(X64Backend.MemSummary());
