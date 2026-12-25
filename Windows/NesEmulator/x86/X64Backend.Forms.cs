@@ -89,7 +89,7 @@ public sealed unsafe partial class I386
 
         /// <summary>Compile-time sites: 0 STI, 1 PAUSE, 2 timer IN, 3 timer latch, 4 slow stub MOV store, 5 slow stub MOV load, 6 slow stub x87, 7 POPF.</summary>
         internal static readonly long[] FormsSites = new long[8];
-        /// <summary>Run-time calls of the slow MOV helper: 0 stores, 1 loads, 2 faults, 3 left (the block's code changed).</summary>
+        /// <summary>Run-time calls of the slow MOV helper: 0 stores, 1 loads (faults included), 2 faults, 3 left (the block's code changed).</summary>
         internal static readonly long[] FormsSlowRuns = new long[4];
         /// <summary>Run-time calls of the timer helpers: 0 reads, 1 latches, 2 of them through the ordinary bus call, 3 of them that left as a step (HStepped), 4 I/O permission faults.</summary>
         internal static readonly long[] FormsPitRuns = new long[5];
@@ -267,17 +267,16 @@ public sealed unsafe partial class I386
             cpu.Cycle = FormsMut == 19 ? cyc - b.Cost[k] : cyc;
             if (FormsMut == 21) _formsMutSkip = true;
             cpu.JPrep(b.Ip(cpu, k), b.NextIp(cpu, k), b.Pa(k) + e.Len, e.O16, e.A16, e.Seg, e.Mod, e.Reg, e.Rm, HelperEa(cpu, e));
+            FormsSlowRuns[e.Kind == DK_MOVEG ? 0 : 1]++;
             if (e.Kind == DK_MOVEG)
             {
                 if (!cpu.TranslateE(bits, 2)) { FormsSlowRuns[2]++; return HFail; }
                 cpu.WriteE(bits, cpu.LReg(bits, FormsMut == 6 ? e.Rm : e.Reg));
-                FormsSlowRuns[0]++;
                 if (b.CodeSame(cpu)) return HOk;
                 FormsSlowRuns[3]++; return HLeave;
             }
             if (!cpu.TranslateE(bits, 1)) { FormsSlowRuns[2]++; return HFail; }
             cpu.SReg(bits, FormsMut == 9 ? (e.Reg + 1) & 7 : e.Reg, cpu.ReadE(bits));
-            FormsSlowRuns[1]++;
             return HOk;
         }
 
