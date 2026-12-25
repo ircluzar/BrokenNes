@@ -996,6 +996,7 @@ public sealed partial class I386
             _jitDone.Enqueue((code, key, up));
         }
         if (PubAny) JitPubPost(code, key, up);   // HUNT200 hook (I386.JitPub.cs)
+        if (PubPoison) { JitPubPoison(code, Work); return; }   // HUNT200 hook
         if (PubInline) Work(); else   // HUNT200 hook
         if (up) JitWorker.PostLow(Work); else JitWorker.Post(this, start, Work);
     }

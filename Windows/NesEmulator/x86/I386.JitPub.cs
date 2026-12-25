@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace NesEmulator.X86;
 
@@ -23,6 +24,12 @@ namespace NesEmulator.X86;
 //   X86_JITPUBINLINE=1     (with SEED or REPLAY) compile on the CPU's own thread at the request, hold the code until its Step: the worker
 //                          thread does not exist for this run. Same seed, different result with and without it = the worker read live CPU state.
 //   X86_JITPUBHALT=K       (with SEED or REPLAY, diagnosis) stop publishing after request number K: every later region stays interpreted.
+//   X86_JITPUBPOISON=1     (any mode, also alone) compile on the CPU's own thread at the request, with the region's code bytes in guest RAM and the
+//                          CPU's live mode / segments / registers OVERWRITTEN with other values for exactly the time of the compile, then put back.
+//                          A compiler that reads only what it was handed makes the same code; one that reads live state (what a guest that changes its
+//                          code during a background compile does once in many runs) goes wrong in EVERY run. No seed, no load, one run answers.
+//   X86_JITPUBMUT=cost,shd (planted errors, test only) the two live reads this found, put back: the clock costs / x64's native SHLD form. With
+//                          cost, every instruction whose live bytes gave another cost than the region's copy is counted and the first 20 written out.
 // One line on stderr at exit ("hunt: ...") with the counts, so a run can be checked. Step numbers count Step calls that reach the drain
 // (not halted), so they are the same in every run that is the same up to there.
 public sealed partial class I386
@@ -43,6 +50,49 @@ public sealed partial class I386
     private static readonly long[] PubDelayHist = new long[40];   // log2 buckets of (publish Step - request Step)
     private static Dictionary<int, (long step, int seq, uint start)>? _pubPlan;   // replay: request number -> where
     private static bool _pubInit;
+    private static readonly bool PubPoison = Environment.GetEnvironmentVariable("X86_JITPUBPOISON") == "1" && JitAsync;
+    private static readonly string PubMut = Environment.GetEnvironmentVariable("X86_JITPUBMUT") ?? "";
+    private static readonly bool PubMutCost = PubMut.Split(',').Contains("cost"), PubMutShd = PubMut.Split(',').Contains("shd");
+    private static long PubPoisoned, PubLiveDiff;
+
+    private void JitPubPoison(JitCode code, Action work)
+    {
+        if (PubPoisoned++ == 0) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"hunt: X86_JITPUBPOISON: {PubPoisoned} regions compiled while their code bytes and the live CPU state held other values");
+        int[] ro = code.RunAt, rl = code.RunLen; var keep = new byte[ro.Length][]; ulong r = PubMix(code.Start);
+        for (int i = 0; i < ro.Length; i++)
+        {   // (straight into RAM: no code-line mark, no generation moves; every byte becomes another one)
+            var s = Mem.AsSpan(ro[i], rl[i]); keep[i] = s.ToArray();
+            for (int k = 0; k < s.Length; k++) { r = PubMix(r); s[k] ^= (byte)((r & 0xff) | 1); }
+        }
+        uint[] sel = (uint[])SegSel.Clone(), bas = (uint[])SegBase.Clone(), lim = (uint[])SegLimit.Clone(), flg = (uint[])SegFlags.Clone();
+        bool c16 = _c16; var cpl = Cpl; uint cr0 = Cr0, ip = Ip, spm = _spm, fl = _h.Flags;
+        for (int i = 0; i < SegBase.Length; i++) { SegSel[i] ^= 0x5a5a; SegBase[i] ^= 0x00a5a5a0; SegLimit[i] ^= 0x0ff0ff0f; SegFlags[i] ^= 0x00c0f0ff; }
+        _c16 = !c16; Cpl = cpl == 3 ? 0 : 3; Cr0 ^= CR0_PG | 1u; Ip ^= 0x5a5a5; _spm ^= 0xffff0000; _h.Flags ^= 0x00020cd5;
+        try { work(); }   // (counts its own failures; the finished region waits in _jitDone as from the worker)
+        finally
+        {
+            for (int i = 0; i < ro.Length; i++) keep[i].CopyTo(Mem.AsSpan(ro[i]));
+            sel.CopyTo(SegSel, 0); bas.CopyTo(SegBase, 0); lim.CopyTo(SegLimit, 0); flg.CopyTo(SegFlags, 0);
+            _c16 = c16; Cpl = cpl; Cr0 = cr0; Ip = ip; _spm = spm; _h.Flags = fl;
+        }
+    }
+
+    /// <summary>X86_JITPUBMUT=cost: the clock costs as before the fix, from guest RAM at compile time; every one that differs from the copy's is counted.</summary>
+    private int[] JitCostsLive(uint[] pas, DEntry[] ins, byte[] bytes, int[] runAt, int[] runLen)
+    {
+        var c = new int[pas.Length];
+        for (int k = 0; k < c.Length; k++)
+        {
+            var e = ins[k]; bool mem = DcHasModrm(e.Kind) && e.Mod != 3;
+            c[k] = JitExtraCost(pas[k], e.Kind, e.Reg, e.Bits, mem);
+            int want = JitExtraCost(bytes, JitByteAt(pas[k], runAt, runLen), e.Kind, e.Reg, e.Bits, mem);
+            if (c[k] == want) continue;
+            long n = System.Threading.Interlocked.Increment(ref PubLiveDiff);
+            if (n == 1) AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"hunt: X86_JITPUBMUT=cost: {PubLiveDiff} instructions got the clock of bytes that were not theirs");
+            if (n <= 20) Console.Error.WriteLine($"hunt: live cost: region {pas[0]:X8} n {pas.Length} instruction {pas[k]:X8}: {c[k]} from RAM ({Mem[pas[k]]:X2} {Mem[pas[k] + 1]:X2}), {want} from the region's bytes ({bytes[JitByteAt(pas[k], runAt, runLen)]:X2}); step {_pubStep} cycle {Cycle}");
+        }
+        return c;
+    }
 
     private long _pubStep; private int _pubPost;
     private readonly Dictionary<JitCode, (int post, long step, long at, int seq)> _pubOf = PubAny ? new() : null!;

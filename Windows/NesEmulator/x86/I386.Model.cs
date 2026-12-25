@@ -408,6 +408,7 @@ public sealed partial class I386
     {
         var c = new int[pas.Length];
         if (_opCost == null) return c;
+        if (PubMutCost) return JitCostsLive(pas, ins, bytes, runAt, runLen);   // HUNT200 hook (I386.JitPub.cs; test only)
         for (int k = 0; k < c.Length; k++)
         {
             ref readonly var e = ref ins[k];
