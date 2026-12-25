@@ -1441,8 +1441,15 @@ internal static class X86LinkCli
     private static readonly bool RevShort = Environment.GetEnvironmentVariable("X86_REVSHORT") == "1";   // REV-S4
     private static ulong Mix(ulong h, ulong v) { h ^= v; h *= 1099511628211UL; return h ^ h >> 29; }
 
+    // REV-W4: X86_REVW4TRACE=<dir> + X86_REVW4SEEDS=<seed,seed>: one line per compare point of those seeds (the parts of the hash apart), per arm
+    private static readonly string? RevTrace = Environment.GetEnvironmentVariable("X86_REVW4TRACE");
+    private static readonly HashSet<int> RevTraceSeeds = new((Environment.GetEnvironmentVariable("X86_REVW4SEEDS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse));
+    private static string _revArm = "";
+    private static readonly (uint Lo, uint Hi)[] RevParts = { (0, 0x1000), (0x1000, 0x3000), (0x3000, 0x10000), (0x10000, 0x12000), (0x12000, 0x7E000), (0x7E000, 0x100000), (0x100000, 0x140000), (0x140000, 0x200000), (0x200000, 0x202000), (0x202000, 0x400000) };
+
     private static string RunProg(I386 cpu, Bus bus, Prog p, int seed, out long instr)
     {
+        StreamWriter? tr = RevTrace != null && RevTraceSeeds.Contains(seed) ? new StreamWriter(Path.Combine(RevTrace, $"{_revArm}_{p.Name}_{seed}.txt")) : null;
         var rng = new Random(seed * 104729 + 3);
         Buffer.BlockCopy(p.Img, 0, cpu.Mem, 0, MemSize);
         bus.Irqs = 0;
@@ -1457,9 +1464,11 @@ internal static class X86LinkCli
             catch (I386AbortException e) { end = "abort " + e.Message; break; }
             h = Mix(h, Mix(Mix(cpu.ArmDigest(), cpu.ArmMemHash(Data, Data + 0x2000)), cpu.ArmMemHash(0x7E000, 0x80000) ^ cpu.ArmMemHash(Cnt, Cnt + 0x100)));
             points++;
+            tr?.WriteLine($"{b} n {n} cyc {cpu.Cycle} nip {cpu.NextIp:X8} dig {cpu.ArmDigest():X16} " + string.Join(" ", RevParts.Select(q => $"{q.Lo:X}:{cpu.ArmMemHash(q.Lo, q.Hi):X8}")) + " pd " + BitConverter.ToUInt32(cpu.Mem, (int)Pd).ToString("X") + " pte " + string.Join(",", Enumerable.Range(0, 1024).Where(i => (BitConverter.ToUInt32(cpu.Mem, (int)Pt + i * 4) & 0xfff) != 7).Select(i => $"{i:X}={BitConverter.ToUInt32(cpu.Mem, (int)Pt + i * 4):X}")) + " d400 " + BitConverter.ToUInt32(cpu.Mem, (int)Data + 4).ToString("X") + "," + BitConverter.ToUInt32(cpu.Mem, (int)Data + 8).ToString("X") + "," + BitConverter.ToUInt32(cpu.Mem, (int)Data + 12).ToString("X"));
             if (cpu.Halt) { end = cpu.NextIp == p.Hlt + 1 ? "done" : $"hlt@{cpu.NextIp:X}"; break; }
         }
         h = Mix(h, cpu.ArmMemHash(0, MemSize));
+        tr?.Dispose();
         instr = cpu.Cycle;
         uint acc = BitConverter.ToUInt32(cpu.Mem, (int)Data);
         return $"{p.Name} {seed} points {points} instr {cpu.Cycle} end {end} acc {acc:X8} {h:X16}";
@@ -1476,6 +1485,7 @@ internal static class X86LinkCli
         bool fresh = args.Contains("--fresh");
         using var w = new StreamWriter(outPath);
         var bus = new Bus(); I386? cpu = null; int uses = 0; long total = 0; int notDone = 0;
+        _revArm = arms[0];
         bool x64 = arms[0] == "x64"; var never = new List<string>(); var noTab = new List<string>();
         foreach (string name in TestNames)
         {
