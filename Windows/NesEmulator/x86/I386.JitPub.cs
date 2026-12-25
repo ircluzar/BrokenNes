@@ -144,4 +144,23 @@ public sealed partial class I386
         if (ok) PubPublished++; else PubDropped++;
         if (_pubLog != null) lock (_pubLock) _pubLog.WriteLine($"P {q.post} {_pubStep} {Cycle} {code.Start:X8} {(code.Fn == null ? 'F' : code.Native ? 'N' : 'I')} {(ok ? 1 : 0)} {delay}");
     }
+
+    // X86_PTEDWATCH=1 (test only, default off; counts, changes nothing): a write translation that finds its PTE's dirty bit CLEAR although
+    // this very TLB entry set it before = the guest cleared the bit and did not flush the entry. The interpreter sets it again there; a
+    // compiled store that trusts its write tag does not (reports/S6-hard.md section 4), so from such a moment on the PTE depends on which
+    // of the two ran the store. A count at exit and the first 40 events on stderr. Run it with X86_NOJIT=1 to see every store.
+    internal static readonly bool PteDWatch = Environment.GetEnvironmentVariable("X86_PTEDWATCH") == "1";
+    private readonly bool[] _pdwSet = PteDWatch ? new bool[TlbSize] : null!; private readonly uint[] _pdwPg = PteDWatch ? new uint[TlbSize] : null!; private readonly int[] _pdwPte = PteDWatch ? new int[TlbSize] : null!;
+    private static long PdwEvents, PdwWrites; private static bool _pdwInit;
+    private void PteDWatchHit(int e, uint laddr)
+    {
+        if (!_pdwInit) { _pdwInit = true; AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"hunt: X86_PTEDWATCH: {PdwWrites} write translations, {PdwEvents} found the dirty bit cleared by the guest under a live TLB entry"); }
+        PdwWrites++;
+        uint pg = laddr >> 12; bool d = (Mem[_tlbPpte[e]] & 0x40) != 0;
+        if (_pdwSet[e] && _pdwPg[e] == pg && _pdwPte[e] == _tlbPpte[e] && !d)
+        {
+            if (PdwEvents++ < 40) Console.Error.WriteLine($"hunt: ptedwatch: cycle {Cycle} linear {laddr:X8} pte at {_tlbPpte[e]:X8} = {Mem[_tlbPpte[e]]:X2} cs:eip {SegSel[SEG_CS]:X4}:{Ip:X8} cpl {Cpl}");
+        }
+        _pdwSet[e] = true; _pdwPg[e] = pg; _pdwPte[e] = _tlbPpte[e];
+    }
 }

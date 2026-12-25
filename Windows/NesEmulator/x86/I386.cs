@@ -405,7 +405,7 @@ public sealed unsafe partial class I386
         uint pte = PRead32Safe(pteAddr);
         if ((pte & 1) == 0) return false;
         _refillPde = pdeAddr; _refillPte = pteAddr;   // the accessed bits are set once the access passes the protection check (a 386 sets no A bit on a faulting walk; test386 POST 11h)
-        _tlbLpgno[e] = lpgno; TagClear(e); if (HardMutArena != 8) _tlbD[e] = false;   // W3-S6 (X86_PTEDCACHE; X86_X64HARDMUT=8, TEST ONLY: the mark is kept)
+        _tlbLpgno[e] = lpgno; TagClear(e); if (HardMutArena != 8) _tlbD[e] = false; if (PteDWatch) _pdwSet[e] = false; /* HUNT200 (test only) */   // W3-S6 (X86_PTEDCACHE; X86_X64HARDMUT=8, TEST ONLY: the mark is kept)
         _tlbXaddr[e] = (pte & ~0xfffu) ^ (lpgno << 12);
         pte &= (pde & 7) | 0xfffffff8;
         _tlbLookup[e] = ((Cr0 & CR0_WP) != 0 ? 4 : 0) + (int)((pte >> 1) & 3);
@@ -444,6 +444,7 @@ public sealed unsafe partial class I386
         int tg = (cpl == 3 ? 2 * TlbSize : 0) + e;
         bool m8ok = !M8Ram || M8RamPg(paddr);   // (X86_M8RAM: only plain-RAM pages get compiled-code tags: a hit then needs no RAM test)
         if (m8ok) TagSet(tg, lpgno);
+        if (PteDWatch && (rwm & 2) != 0) PteDWatchHit(e, laddr);   // HUNT200 hook (I386.JitPub.cs; test only)
         if ((rwm & 2) != 0) { if (!PteDCache || !_tlbD[e] /* W3-S6: X86_PTEDCACHE */) { Mem[_tlbPpte[e]] |= 1 << 6; CodeWr1((uint)_tlbPpte[e]); if (PteDCache) _tlbD[e] = true; } if (m8ok && (!M7Cpg || paddr >= MemSize || _pgCode[paddr >> 12] == 0)) TagSet(tg + TlbSize, lpgno); } // dirty (M7-1: never on a code page)
         return true;
     }
