@@ -1,7 +1,7 @@
 // T1-tests: THE STANDARD TEST NET of the x64 megasprint. One command, one verdict line.
 //
 //   BrokenNes.Workshop.exe --x86net quick|full [--sw "K=V;K=V"] [--arms il,x64,x64sw] [--only GEN,GEN] [--first S] [--scale F]
-//                          [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--bg] [--kill "K=V;K=V"] [--refcache DIR] [--work DIR] [--out FILE]
+//                          [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--nomem] [--nobg] [--kill "K=V;K=V"] [--refcache DIR] [--work DIR] [--out FILE]
 //
 // It runs EVERY program generator the sprint has against the interpreter, on the il arm, the x64 arm and (with --sw) the x64 arm with
 // that switch list, each on a FRESH CPU per program and on a CPU that keeps its HISTORY (256 programs per CPU), split over the cores
@@ -17,11 +17,13 @@
 //   flags     lane S2-flags' templates          revs2    the review of S2's templates (stretches entered in the middle)
 //   revs1     the review of S1's templates (spin loops, long stretches, SMC, segment / paging changes, CLI / STI / HLT)
 //   mix       flow + reach + revs3 + revs2 + revs1 (without the long stretches) in one program
+//   f16       NETGAP: 16-bit protected-mode code and the traffic between 16- and 32-bit code (X86ArmFuzzCli.F16.cs says what it does not cover)
+//   mem       NETGAP: lane MEM's 135 directed tests (--x64memtest), in two halves
 //   link      the directed programs of --x86link test (lane S4-link, its review, lane B1-dos): a separate tool, run as a leg
 //   pc16      the directed 16-bit floppies of lane S6-hard (UAT/pc16/d16.bin, d16pte.bin, d16wj.bin) through --x86boot: end states against
 //             the interpreter's and against the recorded ones
 //
-// LEVELS: quick = under 5 minutes on a fleet PC (4 threads); full = every generator on every arm, fresh and with history.
+// LEVELS: quick = 6 to 9 minutes on a fleet PC (4 threads, by the seeds); full = every generator on every arm, fresh and with history.
 // --scale F multiplies the program counts. --first S moves the seed range (default 1: the same programs every time).
 //
 // VERDICT: PASS only when every leg compared every program equal, no child failed, no x64 leg ran without native code, and under
@@ -121,8 +123,8 @@ internal static partial class X86ArmFuzzCli
     public static int RunNet(string[] args)
     {
         string level = args.Length > 1 ? args[1].ToLowerInvariant() : "";
-        if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} (il {g.QuickIl,3}) full {g.Full,5} (il {g.Full / 8,4})  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test, LinkGen 9 (S4-link, its review, the join's tab-cs / tab-ring / tab-seg / tab-fp, B1-dos's cslim): 40 seeds quick, 100 full; set-ups hist, every, flush (+ fresh, deny, chain1 at full)\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
-        if (level is not ("quick" or "full")) { Console.WriteLine("--x86net quick|full|list [--sw \"K=V;K=V\"] [--arms il,x64,x64sw] [--only GEN,..] [--first S] [--scale F] [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--kill \"K=V\" [--killall]] [--work DIR] [--out FILE]"); return 2; }
+        if (level == "list") { foreach (var g in NetGens) Console.WriteLine($"{g.Name,-9} quick {g.Quick,4} (il {g.QuickIl,3}) full {g.Full,5} (il {g.Full / 8,4})  {string.Join(" ", g.Env.Select(e => e.k + "=" + e.v)),-70} {g.What}"); Console.WriteLine("link      --x86link test, LinkGen 9 (S4-link, its review, the join's tab-cs / tab-ring / tab-seg / tab-fp, B1-dos's cslim): 40 seeds quick, 100 full; set-ups hist, every, flush, chain1, bg, poison, af, bf, alias (+ fresh, deny at full)\nmem       --x64memtest (lane MEM's directed tests), two halves; bgflush: stock under the background compiler with a 2 MB arena\npc16      UAT/pc16 floppies through --x86boot (S6-hard)"); return 0; }
+        if (level is not ("quick" or "full")) { Console.WriteLine("--x86net quick|full|list [--sw \"K=V;K=V\"] [--arms il,x64,x64sw] [--only GEN,..] [--first S] [--scale F] [--jobs J] [--cap SEC] [--pc16 DIR] [--nolink] [--nopc16] [--nomem] [--nobg] [--kill \"K=V\" [--killall]] [--work DIR] [--out FILE]"); return 2; }
         bool full = level == "full";
         // NET200: --sw best = the join's BEST; no --sw and no --arms = the standard command of a join (BEST as the switch-list arm; il at full only)
         string? swArg = Arg(args, "--sw"); bool stdCmd = swArg == null && Arg(args, "--arms") == null;

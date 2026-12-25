@@ -1,0 +1,11 @@
+# NETGAP: the gaps of the net (nkill.ps1 -List ml_gap.txt). Every line must be CAUGHT, with every -First. Third field BEST = NetBest.
+CPG|X86_M7CPGMUT=46|BEST||mem/
+CPG|X86_M7CPGMUT=47|BEST||mem/
+ABA|X86_X64ABAMUT=5|BEST||link/
+HARD|X86_X64HARDMUT=6|BEST||stock/x64sw-bgflush
+PUB|X86_JITPUBMUT=shd|BEST||link/
+PUB|X86_JITPUBMUT=cost|BEST||link/
+EDGE|X86_JITEDGEMUT=3|BEST||link/x64sw-bf
+EDGE|X86_JITEDGEMUT=4|BEST||link/x64sw-af
+# the net itself: an INVALID link run is no catch: this line must END WITH 'NOT CAUGHT, NOT FULLY JUDGED' (exit 2); it is why ml_net.txt's INVTEST line no longer reads CAUGHT
+NET|X86_LINK_INVTEST=1|BEST||link/

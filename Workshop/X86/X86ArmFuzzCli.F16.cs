@@ -25,7 +25,7 @@ namespace BrokenNes.Workshop.X86;
 //   probes     faults on purpose in one round (not present, limit, null, privilege, wrong stack selector, wrong code selector, page, #UD, #DE); the handler counts them
 //              and goes on with the next round, so the code after a fault runs too
 // NOT covered: real mode, virtual-8086 mode, task switches and task gates, conforming code, 286 TSS, turning protection or paging on / off in the middle, rings 1 and
-// 2, SYSENTER, self-modifying 16-bit code, MMX and x87 arithmetic in 16-bit code, code or data at the 64 KB wrap, single step / debug registers, device memory
+// 2, SYSENTER, self-modifying 16-bit code, MMX and x87 arithmetic in 16-bit code, an instruction or a data item that itself lies over the 64 KB wrap (jumps over it are covered), single step / debug registers, device memory
 // from 16-bit code, SP wrapping at 0 of a 16-bit stack.
 internal static partial class X86ArmFuzzCli
 {
@@ -343,7 +343,7 @@ internal static partial class X86ArmFuzzCli
         // descriptors: 08 flat code, 10 flat data (both ring 0, always), the rest at random places of the two tables
         Put(Gdt + 8, 0xFF, 0xFF, 0, 0, 0, 0x9B, 0xCF, 0); Put(Gdt + 0x10, 0xFF, 0xFF, 0, 0, 0, 0x93, 0xCF, 0);
         Put(Gdt + 0x18, 0xFF, 0x0F, (int)(F16Ldt & 0xff), (int)(F16Ldt >> 8), 0, 0x82, 0, 0); Put(Gdt + 0x20, 0x67, 0, (int)(F16Tss & 0xff), (int)(F16Tss >> 8), 0, 0x89, 0, 0);
-        x.F16TssSel = 0x20; x.SegBase[0] = 0x110000 + (uint)rng.Next(0x200) * (rng.Next(3) == 0 ? 1u : 16u); x.SegBase[1] = 0x120000 + (uint)rng.Next(0x200) * 16;
+        x.F16TssSel = 0x20; x.SegBase[0] = 0x110000 + (uint)rng.Next(0x200) * (rng.Next(3) == 0 ? 1u : 16u); x.SegBase[1] = 0x130000 + (uint)rng.Next(0x200) * 16;
         for (int s = 0; s < 2; s++) for (int d = 0; d < 2; d++) for (int r = 0; r < 2; r++)
             x.CSel[s, d, r] = flat && d == 1 ? x.Alloc(0, 0xFFFFF, r == 0 ? 0x9B : 0xFB, true, true) : x.Alloc(x.SegBase[s], 0xFFFF, r == 0 ? 0x9B : 0xFB, d == 1, false);
         for (int r = 0; r < 2; r++)
@@ -373,7 +373,7 @@ internal static partial class X86ArmFuzzCli
         }
 
         // the functions, last first
-        int nf = 5 + rng.Next(5); x.ProbeOn = rng.Next(2) == 0; x.Rounds = 3 + rng.Next(4); x.F = new Fn16[nf];
+        int nf = 5 + rng.Next(5); x.ProbeOn = rng.Next(2) == 0; x.Rounds = 3 + rng.Next(4); x.F = new Fn16[nf + 1];
         for (int i = 0; i < nf; i++)
         {
             var f = new Fn16 { I = i, D = rng.Next(5) < 3 ? 0 : 1, Ring = rng.Next(2) * 3, Sk = rng.Next(2), Seg = rng.Next(2), Far = rng.Next(4) != 0, Ro = 1 + rng.Next(2) };
@@ -381,6 +381,15 @@ internal static partial class X86ArmFuzzCli
             if (f.Far) f.Par = rng.Next(5);
             if (f.Far && f.Ring == 0 && rng.Next(3) != 0) { f.Gate = f.Ro == 1 ? 4 : 12; f.Sk = x.Sk0; }
             x.F[i] = f;
+        }
+        {   // the last one: 16-bit code whose jumps go over the end of the segment, forward (FFxx to 00xx) and back
+            int ws = rng.Next(2); var f = x.F[nf] = new Fn16 { I = nf, D = 0, Ring = rng.Next(2) * 3, Sk = rng.Next(2), Seg = ws, Far = true, Ro = flat ? 2 : 1 + rng.Next(2), At = x.SegBase[ws] + 0xFFC0 + (uint)rng.Next(8) };
+            var a = new Gen(rng, f.At, p); a.Db(0xB9).D16((uint)(2 + rng.Next(20))); uint top = a.Here; int n = 1 + rng.Next(4); while (n-- > 0) a.Db(new[] { 0x40, 0x43, 0x4A }[rng.Next(3)]);   // mov cx, n; top: inc ax / inc bx / dec dx
+            uint to = 0x10 + (uint)rng.Next(0x10); int jk = rng.Next(3);
+            if (jk == 0) { a.Db(0xE9); a.D16(to - (a.Here + 2 - x.SegBase[ws])); } else if (jk == 1) { a.Db(0xEB); a.Db((int)(to + 0x10000 - (a.Here + 1 - x.SegBase[ws]))); } else { a.Db(0x09, 0xC9, 0x0F, 0x85); a.D16(to - (a.Here + 2 - x.SegBase[ws])); a.Db(0xF4); }
+            a.B.CopyTo(m, (int)f.At); p.Funcs.Add((f.At, a.Here, $"wrap ring{f.Ring} far"));
+            var b = new Gen(rng, x.SegBase[ws] + to, p); b.Db(0x01, 0xD8, 0x49, 0x0F, 0x85); b.D16(top - (b.Here + 2)); if (f.Ro == 2) b.Db(0x66); b.Db(0xCB);                     // add ax, bx; dec cx; jnz top (back over offset 0); retf
+            b.B.CopyTo(m, (int)b.Org); p.Funcs.Add((b.Org, b.Here, "wrap, second half"));
         }
         foreach (var f in x.F) if (f.Gate != 0) f.GateSel = 0;
         var cur = new uint[] { x.SegBase[0] + 0x1000 + (uint)rng.Next(0x100), x.SegBase[1] + 0x100 + (uint)rng.Next(0x100) };
@@ -492,6 +501,7 @@ internal static partial class X86ArmFuzzCli
                     if (stub) { uint v = (cpu.NextIp - Stubs) / 8 & 63; faults[v]++; if (fAt++ < 1) { faulty++; if (fl.Count < 12) fl.Add($"seed {s} vector {v} at {lin:X} op {op:X2} {nx:X2} err {cpu.Excerr:X} ({p.Funcs.Where(f => lin >= f.at && lin < f.end).Select(f => f.name).FirstOrDefault() ?? "?"}) after {string.Join(" ", hist.TakeLast(int.Parse(Arg(args, "--hist") ?? "3")))}"); } }
                     else if (op == 0x9A || ff && (nx >> 3 & 7) == 3) N("CALL far " + to); else if (op is 0xCA or 0xCB) N("RETF " + to); else if (op == 0xCF) N("IRET " + to); else if (op == 0xEA) N("JMP far " + to); else if (op == 0xCD) N("INT " + to);
                     else if (cpu.Code16 != c16 || cpu.Cpl != cpl) N("interrupt " + to);
+                    if (op is 0xE9 or 0xEB or 0x0F && c16 && !stub && Math.Abs((int)(cpu.NextIp - (lin - cpu.SegBase[1]))) > 0xF000 && cpu.SegBase[1] != 0) N("16-bit jump over the 64 KB wrap");
                     if (cpu.SpMask != ssm) N($"stack {(ssm == 0xffff ? "16->32" : "32->16")} by {(op == 0x8E ? "MOV SS" : op == 0x0F && nx == 0xB2 ? "LSS" : "a transfer")}");
                     if ((op == 0x8E || op is 0x07 or 0x1F or 0xC4 or 0xC5 || op == 0x0F && nx is 0xA1 or 0xA9 or 0xB4 or 0xB5) && !stub) N($"segment load in {cs}-bit code");
                     if (!stub && (es != 0 && cpu.SegSel[0] < 4 || fs != 0 && cpu.SegSel[4] < 4 || gs != 0 && cpu.SegSel[5] < 4)) N(cpu.Cpl > cpl ? "DPL 0 segment nulled by a return to ring 3" : "null selector loaded");
@@ -507,7 +517,7 @@ internal static partial class X86ArmFuzzCli
         foreach (var l in fl) Console.WriteLine("  first fault: " + l);
         string[] want = { "CALL far 16->32 ring 0->0", "CALL far 32->16 ring 0->0", "CALL far 16->32 ring 3->3", "CALL far 32->16 ring 3->3", "CALL far 16->16 ring 3->0", "CALL far 16->32 ring 3->0", "CALL far 32->16 ring 3->0", "CALL far 32->32 ring 3->0", "RETF 16->16 ring 0->3", "RETF 16->32 ring 0->3",
             "RETF 32->16 ring 0->3", "RETF 32->32 ring 0->3", "IRET 16->16 ring 0->3", "IRET 16->32 ring 0->3", "IRET 32->16 ring 0->3", "IRET 32->32 ring 0->3", "RETF 16->32 ring 0->0", "RETF 32->16 ring 0->0", "JMP far 16->32", "JMP far 32->16", "INT 16->32 ring 3->0", "INT 16->16 ring 3->0", "stack 16->32 by MOV SS", "stack 32->16 by MOV SS", "stack 16->32 by LSS", "stack 32->16 by LSS",
-            "stack 16->32 by a transfer", "stack 32->16 by a transfer", "null selector loaded", "DPL 0 segment nulled", "accessed bit set", "accessed bit cleared", "prefix 66 in 16", "prefix 66 in 32", "prefix 67 in 16", "prefix 67 in 32", "code16 ring3 ss32", "code32 ring3 ss16", "code16 ring0 ss32", "code32 ring0 ss16" };
+            "stack 16->32 by a transfer", "stack 32->16 by a transfer", "null selector loaded", "DPL 0 segment nulled", "accessed bit set", "accessed bit cleared", "prefix 66 in 16", "prefix 66 in 32", "prefix 67 in 16", "prefix 67 in 32", "code16 ring3 ss32", "code32 ring3 ss16", "code16 ring0 ss32", "code32 ring0 ss16", "16-bit jump over" };
         var miss = want.Where(k => !c.Any(e => e.Key.StartsWith(k))).ToList(); bool bad = miss.Count > 0 || F16On == 2 && faulty > 0 || ends.Any(e => e.Key != "done" && e.Key != "cap");
         Console.WriteLine(miss.Count > 0 ? "NOT REACHED: " + string.Join(" | ", miss) : $"all {want.Length} wanted events reached"); return bad ? 1 : 0;
     }
