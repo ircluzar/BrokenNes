@@ -89,7 +89,7 @@ function Invoke-PcRunCase {
         $r = Invoke-Workshop -Arguments $a -TimeoutMs (([int](Get-Prop $Case 'timeoutSeconds' $TimeoutSeconds)) * 1000)
         if ($tool.Count -gt 0) {
             $verdict = '(none)'
-            foreach ($ln in ([string]$r.StdOut -split "`n")) { if ($ln.Trim() -match '^x86\w+: (VERDICT \w+|ARMS [^:]*: \w+)') { $verdict = $Matches[1] } }
+            foreach ($ln in ([string]$r.StdOut -split "`n")) { if ($ln.Trim() -match '^x86\w+: (VERDICT \w+|ARMS [^:]*: \w+|(?:PASS|FAIL)$)') { $verdict = $Matches[1] } }
             return [pscustomobject]@{ Raw = $r; Observed = [pscustomobject]@{ exitCode = $r.ExitCode; verdict = $verdict }; Display = "exit=$($r.ExitCode) $verdict" }
         }
 

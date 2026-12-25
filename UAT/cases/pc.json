@@ -3223,7 +3223,7 @@
                       "timeoutSeconds": 600,
                       "expect": {
                         "exitCode": 0,
-                        "verdict": "x86picsame: PASS"
+                        "verdict": "PASS"
                       }
                     }
 ],
