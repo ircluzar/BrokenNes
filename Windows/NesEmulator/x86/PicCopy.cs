@@ -1,7 +1,7 @@
 // The frame's picture on its way out: the pixel loops between the video card and the desktop, written for speed (offthread2d, 2026-12-11).
 // Measured first (X86_2DPROBE + X86_SESSIONWORK, warm frames): the plain element loops cost 2-3% of a Win98 game's frame per full copy, more than
 // the S3's drawing engine, the sound card's mixing or the AdLib. They are copies, so they are made cheap where they are instead of moved to a thread.
-// X86_PICFAST=1 turns the fast loops on; 0 keeps the old ones. The pixels are the same either way.
+// On by default since 2026-12-25; X86_PICFAST=0 restores the old loops. The pixels are the same either way.
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -11,9 +11,9 @@ namespace NesEmulator.X86;
 
 public static class PicCopy
 {
-    public static readonly bool Fast = Environment.GetEnvironmentVariable("X86_PICFAST") == "1";
+    public static readonly bool Fast = Environment.GetEnvironmentVariable("X86_PICFAST") != "0";
     /// <summary>TEST ONLY (lane PIC200): X86_PICPLANT=N plants one error in the fast copy, to prove that the picture checks catch it. 0 = none.
-    /// 1 and 6 change nothing by design (DrawnAll means every line is marked; every card writes opaque pixels): those two guards are spare.
+    /// 1 changes nothing by design (DrawnAll means every line is marked). 6 does: before the first picture the card's frame is all zero, so the opaque guard is needed.
     /// 1 the receiver ignores DrawnAll; 2 ignores a missed picture; 3 Forget does nothing; 4 drops the last line of each drawn run; 5 ignores the
     /// 3D card; 6 copies without the opaque alpha; 7 Pal8 takes pixel 7 of each 8 from pixel 6; 8 ignores a new buffer or size;
     /// 9 (S3Trio64) the hardware cursor's lines are not marked as drawn.</summary>
