@@ -163,4 +163,28 @@ public sealed partial class I386
         }
         _pdwSet[e] = true; _pdwPg[e] = pg; _pdwPte[e] = _tlbPpte[e];
     }
+
+    // X86_GCSTRESS=MS (test only, default off): a thread forces a blocking, COMPACTING full collection every MS milliseconds (0 = back to back)
+    // and keeps a changing set of small arrays alive between them, so every object that is not pinned moves many times a second. Managed code
+    // does not care. Native code (the x64 back end) that holds the address of a managed object it did not pin reads or writes the old place:
+    // on a loaded PC that happens once in many runs, with this switch it happens at once. One line on stderr at exit with the count.
+    private static readonly int GcStressMs = int.TryParse(Environment.GetEnvironmentVariable("X86_GCSTRESS"), out int gs) && gs >= 0 ? gs : -1;
+    private static long GcStressN; private static int _gcStressOn;
+    internal static void GcStressStart()
+    {
+        if (GcStressMs < 0 || System.Threading.Interlocked.Exchange(ref _gcStressOn, 1) != 0) return;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Console.Error.WriteLine($"hunt: X86_GCSTRESS={GcStressMs}: {System.Threading.Interlocked.Read(ref GcStressN)} forced compacting collections");
+        new System.Threading.Thread(() =>
+        {
+            var keep = new byte[64][]; ulong r = 88172645463325252UL;
+            for (;;)
+            {
+                for (int k = 0; k < 16; k++) { r = PubMix(r); keep[(int)(r & 63)] = new byte[64 + (int)((r >> 8) & 0x3fff)]; }
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+                System.Threading.Interlocked.Increment(ref GcStressN);
+                if (GcStressMs > 0) System.Threading.Thread.Sleep(GcStressMs);
+            }
+        }) { IsBackground = true, Name = "x86 gc stress (test)" }.Start();
+    }
 }
