@@ -149,7 +149,9 @@ internal enum X64Why : byte
     KnownBad = 11,
     /// <summary>Run time, X86_X64RUNS only (lane S1-clock): the step budget did not cover the run this instruction starts (or is entered in): the interpreter runs it.</summary>
     Budget = 12,   // W3-S1
-    Count = 13,
+    /// <summary>Run time, X86_X64SEGLOAD only (lane SEGLOAD): a native segment load the replay table does not hold: the interpreter does it, the table keeps it.</summary>
+    SegLd = 13,
+    Count = 14,
 }
 
 public sealed unsafe partial class I386
@@ -1266,6 +1268,7 @@ public sealed unsafe partial class I386
                         if (CountOn) ReachStep(cpu, bi, k, w, cyc == cyc0 && st == st0);   // W3-S3
                         if (T0Probe) T0Mark(T0StepPre);
                         int r = HardDevMut != 0 ? HardDevStep(cpu, ipd + (uint)rec.Arg0, cyc, st) /* W3-S6 */ : cpu.JInterp(ipd + (uint)rec.Arg0, cyc, st);                        // as the IL's out-of-line instruction; then back to Exec1
+                        if (SegLdOn && w == (int)X64Why.SegLd && r == OK) SegLdStepped(cpu, bi, k);   // SEGLOAD (X86_X64SEGLOAD): the load is kept for the next time
                         if (T0Probe) { T0Mark(T0StepBody); T0Cur = T0StepGo; }
                         // W3 join (S3 x S4): both lanes go on natively after an interpreter step. S4's first (it also finds another block), then S3's. When S4 says no, the
                         // X-record, bi, ipd and at are as before; on two of its "no" exits it has already set cpu._c16 = false and cpu._spm = cpu.SpMask (what Step1 does at its

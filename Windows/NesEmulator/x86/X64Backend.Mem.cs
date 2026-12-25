@@ -165,10 +165,10 @@ public sealed unsafe partial class I386
             if (r == null)
             {
                 var rec = _segRecs.GetValue(cpu, _ => new SegRec { P = (nint)NativeMemory.AllocZeroed((nuint)(SegLdOn ? SlSize + 64 : SpSize)) }   /* W3-S3: SxSize = SrSize + lane S3's fields; P200: + the per-segment inputs (SpIn) */);
-                r = (byte*)(SegLdOn ? rec.P + 63 & ~63 : rec.P); *(nint*)(h + XSeg) = (nint)r;   // K1: 64-byte aligned with X86_X64SEGLOAD
+                r = (byte*)(SegLdOn ? rec.P + 63 & ~63 : rec.P); *(nint*)(h + XSeg) = (nint)r;   // SEGLOAD: longer, 64-byte aligned
+                if (SegLdOn) SegLdInit(cpu, r);
             }
             SegSyncs++;
-            if (SegLdOn) SegLdSync(cpu, r);   // K1 (X86_X64SEGLOAD)
             *(uint*)(r + SrSpm) = cpu._spm;
             uint mode = ((cpu._h.Flags >> 16) & 2) | (cpu.Cr0 & 1);
             if (*(uint*)(r + SrValid) != 0 && *(uint*)(r + SrGen) == cpu.SegGen && *(uint*)(r + SrMode) == mode) return;
