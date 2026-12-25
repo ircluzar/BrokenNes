@@ -827,7 +827,7 @@ public sealed unsafe partial class I386
                 }
                 var a = c.A;
                 int size = a.Length;
-                var bi = new BlockInfo { R = r, Spec = r.Spec != null && r.Spec.Mask != 0 ? r.Spec : null, Entry = new int[n], IpRel = new uint[n], NextRel = new uint[n], Cost = c.Cost, Bytes = size };
+                var bi = new BlockInfo { R = r, Spec = r.Spec != null && r.Spec.Mask != 0 ? r.Spec : null, Entry = new int[n], IpRel = new uint[n], NextRel = new uint[n], Cost = c.Cost, RfSlow = c.RfSlow, Bytes = size };
                 for (int k = 0; k < n; k++) { bi.IpRel[k] = r.Pas[k] + c.D[k]; bi.NextRel[k] = r.Pas[k] + r.Ins[k].Len + c.D[k]; }
                 if (r.C16) HardC16Block(bi);   // W3-S6
                 if (RunsOn) c.S1Info(bi);   // W3-S1
@@ -1267,6 +1267,11 @@ public sealed unsafe partial class I386
                         {   // lane REFILL (X86_X64REFILL): the TLB entry was filled: the same instruction again (nothing of it was done or counted)
                             at = bi.Native + bi.Entry[RfMutant == 6 && k + 1 < bi.Entry.Length ? k + 1 : k]; if (T0Probe) T0Cur = T0StepGo;
                             continue;
+                        }
+                        if ((uint)rec.Arg1 >> 24 != 0 && bi.RfSlow is { } sl && sl[k] != 0)
+                        {   // lane REFILL's seam for FORMS7: refused, or no longer asked: the slow-memory helper instead of the interpreter step
+                            rec.Arg0 = (ulong)(bi.Native + (nint)(uint)sl[k]); rec.Arg1 = (uint)k | (uint)(sl[k] >> 32) << 16;
+                            goto case XC_HELPER;
                         }
                         RunInterp[bi.R.Ins[k].Kind, w < (int)X64Why.Count ? w : 0]++; RunSteps++;
                         if (DosCfg.Sizes) DosStepCensus(cpu, bi, k);   // W3B-B1-dos (X86_X64DOS=sizes)

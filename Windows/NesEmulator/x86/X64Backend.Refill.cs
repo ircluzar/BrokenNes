@@ -27,6 +27,10 @@
 // descriptor (always refused, known at compile time); an instruction refused as Device RfStopAt times with no refill between stops asking for
 // the life of its block (BlockInfo.RfDev). Both then take the exit and the interpreter step of the switch off, whatever they touch later:
 // a refusal is always exact, so asking less can not change a result. X86_X64REFILLSTOP=n: another limit; 0 = as before (asks for ever, x87 stores too).
+// SEAM FOR LANE FORMS7 (X86_X64SLOWH: helpers 224 / 225 do a slow-memory MOV or x87 form without an interpreter step). A refused try, and one
+// that is no longer made, goes on to the helper Ctx.RfSlowId names for the instruction: the dispatcher takes its own XC_HELPER case with
+// BlockInfo.RfSlow's return address, with no extra trip through native code. Without FORMS7 RfSlowId says 0 and nothing changes.
+// The join: reports/REFILL.md, "Join with FORMS7".
 // An instruction with two accesses comes back at most twice: the second one never evicts, so the first stays filled.
 
 using System.Runtime.CompilerServices;
@@ -45,7 +49,9 @@ public sealed unsafe partial class I386
         internal static long RfStopped, RfStopSites;
         private static readonly Dictionary<(RfNo, uint, int), long> _rfBySite = new();
         internal sealed partial class BlockInfo { /// <summary>Per instruction: Device refusals since its last refill (up to RfStopAt).</summary>
-            public byte[]? RfDev; }
+            public byte[]? RfDev;
+            /// <summary>Per instruction: where the code goes on after a slow-memory helper (offset from Native) | helper id &lt;&lt; 32; 0 = none.</summary>
+            public ulong[]? RfSlow; }
         internal static readonly bool LineOn = LineMark && !GuardForce && !RunsOn;
         /// <summary>X86_X64LINEMARK=1,count: CpgRun is counted (write-tag hits, misses on a writable code page, of them stayed native).</summary>
         internal static readonly bool LineCount = LineOn && Environment.GetEnvironmentVariable("X86_X64LINEMARK") == "1,count";
@@ -190,6 +196,16 @@ public sealed unsafe partial class I386
                 return join;
             }
 
+            /// <summary>SEAM FOR LANE FORMS7: the whole-instruction helper that takes instruction k when its memory access can not stay native; 0 = the interpreter step.</summary>
+            private int RfSlowId(int k) => 0;
+            internal ulong[]? RfSlow;
+            /// <summary>The code behind a slow-memory helper: the next instruction of the region, or out (as c.Helper and FORMS7's stub go on).</summary>
+            private void RfSlowAfter(int k)
+            {
+                uint pa = R.Pas[k], pe = pa + R.Ins[k].Len;
+                if (Index.TryGetValue(pe, out int j) && (pe >> 12) == (pa >> 12) && D[j] == D[k] && (j == k + 1 || Join[j])) A.Jmp(B[j]);
+                else { A.MovRI(4, X64Map.ExitArg0, pa + D[k]); A.MovRI(4, X64Map.ExitArg1, pe + D[k]); A.MovRI(4, X64Map.ExitCode, XC_LEAVE); A.JmpTo(Rt.ExitStub); }
+            }
             /// <summary>EMITTER HOOK (EmitRegion's cold loop, entries of kind 2 and 3; the label is bound).</summary>
             internal void RfCold(int k, int kind, uint v)
             {
@@ -203,11 +219,19 @@ public sealed unsafe partial class I386
                     A.LeaRip(T1, ret); A.Jmp(stub);
                     A.Bind(ret); A.Jmp(join);           // passed: 5 bytes; not passed: the routine comes back behind them, T3 as it was
                 }
+                int slow = RfSlowId(k);
+                if (slow != 0 && d == 0)
+                {   // (X86_X64LINEMARK without X86_X64REFILL: no try is made, the helper's exit at once)
+                    int after = A.NewLabel();
+                    A.LeaRip(X64Map.ExitArg0, after); A.MovRI(4, X64Map.ExitArg1, k | slow << 16); A.MovRI(4, X64Map.ExitCode, XC_HELPER); A.JmpTo(Rt.ExitStub);
+                    A.Bind(after); RfSlowAfter(k); return;
+                }
                 if (d != 0) A.ShiftRI(X64Sh.Shl, 8, T3, 32);
                 A.MovRI(4, X64Map.ExitArg0, R.Pas[k] + D[k]);
                 if (d != 0) A.AluRR(X64Alu.Or, 8, X64Map.ExitArg0, T3);
                 A.MovRI(4, X64Map.ExitArg1, unchecked((int)((uint)k | (uint)X64Why.MemSlow << 16 | d << 24))); A.MovRI(4, X64Map.ExitCode, XC_STEP);
                 A.JmpTo(Rt.ExitStub);
+                if (slow != 0) { (RfSlow ??= new ulong[N])[k] = (uint)A.Length | (ulong)(uint)slow << 32; RfSlowAfter(k); }   // (the dispatcher comes back here after the helper)
             }
 
             /// <summary>EMITTER HOOK (after the cold loop): the region's line-mark routines, one per access size and tag half. In: T1 = the
