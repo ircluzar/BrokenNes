@@ -336,7 +336,7 @@ public sealed class S3Trio64
             var line = ram.AsSpan(src, lineBytes); var sh = _shadow.AsSpan(y * lineBytes, lineBytes);
             bool cursorLine = (y >= cTop && y < cBot) || (y >= _curTop && y < _curBot);
             if (valid && !cursorLine && line.SequenceEqual(sh)) continue;
-            Drawn[y] = true;
+            Drawn[y] = PicCopy.Plant != 9 || !cursorLine || !valid || !line.SequenceEqual(sh);   // (TEST ONLY, X86_PICPLANT=9: a line redrawn for the hardware cursor alone is not marked)
             if (PcProbe.On2D) PcProbe.RLines++;
             line.CopyTo(sh);
             switch (bpp)
