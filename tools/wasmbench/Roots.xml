@@ -1,0 +1,24 @@
+<linker>
+  <!-- lean mode: what the core library reaches by reflection only (CoreRegistry, NullProviderRegistry, the NES save state's field walk). FMC is there because Bus starts on it before a core is chosen. -->
+  <assembly fullname="BrokenNes.Core">
+    <type fullname="NesEmulator.CPU_FIX*" preserve="all" />
+    <type fullname="NesEmulator.PPU_FIX*" preserve="all" />
+    <type fullname="NesEmulator.APU_FIX*" preserve="all" />
+    <type fullname="NesEmulator.*PU_SPD" preserve="all" />
+    <type fullname="NesEmulator.*PU_SPD/*" preserve="all" />
+    <type fullname="NesEmulator.*PU_LOW" preserve="all" />
+    <type fullname="NesEmulator.*PU_LOW/*" preserve="all" />
+    <type fullname="NesEmulator.*PU_FMC" preserve="all" />
+    <type fullname="NesEmulator.*PU_FMC/*" preserve="all" />
+    <type fullname="NesEmulator.*PU_NOFR" preserve="all" />
+    <type fullname="NesEmulator.*PU_NOFR/*" preserve="all" />
+    <type fullname="NesEmulator.CPU_BAT_NOFR" preserve="all" />
+    <type fullname="NesEmulator.CpuSharedState" preserve="all" />
+    <type fullname="NesEmulator.PpuSharedState" preserve="all" />
+    <type fullname="NesEmulator.NES/NesState" preserve="all" />
+    <type fullname="NesEmulator.Mapper*" preserve="all" />
+    <type fullname="NesEmulator.DiscreteMapperBase*" preserve="all" />
+    <type fullname="NesEmulator.RegisterMapperBase*" preserve="all" />
+    <type fullname="NesEmulator.NullProviders.*" preserve="all" />
+  </assembly>
+</linker>
