@@ -20,6 +20,9 @@ shared-tree changes made for plugin mode are additive:
 - a direct call instead of reflection in `NES.SetApuChannelEnableMask`;
 - cached addressing-mode delegates in `CPU_FIX`.
 
+`-p:BrokenNesSlim=true` builds a small library for Web Worker hosts instead (NES and Game Boy, listed cores only, trimmed):
+see [`docs/slim-library.md`](../docs/slim-library.md). It is off by default and changes nothing below.
+
 ## What is in it
 
 - **Every core:**

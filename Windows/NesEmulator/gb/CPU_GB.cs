@@ -245,6 +245,7 @@ public sealed class CPU_GB : IGbCpu
 
     private void Dispatch()
     {
+#if !BROKENNES_SLIM || BNSLIM_GB_CPU_GNUB   // the slim library leaves this rule out (its source is GPL-2+) unless GB_CPU_GNUB is named
         if (FreeDispatch && UntimedWrite != null)
         {
             Ime = false;
@@ -256,6 +257,7 @@ public sealed class CPU_GB : IGbCpu
             PC = (ushort)(0x40 + b * 8);
             return;
         }
+#endif
         // Five M-cycles: three without a bus access, then the two pushes (gambatte oamdma_src0000_busyint0002: the OAM DMA
         // bus conflict shows the high byte going out in the 4th cycle and the low byte in the 5th; busyrst0002 has RST's in
         // its 3rd and 4th).

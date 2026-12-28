@@ -1,0 +1,9 @@
+<Project>
+  <!-- Imported into every project of the bench build (CustomAfterMicrosoftCommonTargets); acts on the core library only, so the measured tree is not edited. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)'=='BrokenNes.Core' And !$(DefineConstants.Contains('BROKENNES_LITE'))">
+    <DefineConstants>$(DefineConstants);BROKENNES_LITE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)'=='BrokenNes.Core' And '$(BenchMode)'=='lean'">
+    <EmbeddedResource Remove="ILLink.Descriptors.xml" />
+  </ItemGroup>
+</Project>

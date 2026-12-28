@@ -384,11 +384,21 @@ namespace NesEmulator
 		// Diagnostic: current mapper state (bank selections, IRQ counter, etc.) - useful for tools
 		// investigating bank-switching/timing bugs without needing a mapper-specific debug UI.
 		public object GetMapperState() => cartridge?.mapper?.GetMapperState() ?? new object();
+#if BROKENNES_SLIM   // refuses, by name, a core the slim library does not hold (the setters below return false for one)
+		public void SetCpuCore(Bus.CpuCore core) { NesEmulator.Systems.SlimLibrary.Require(NesEmulator.Systems.ConsoleKind.Nes, NesEmulator.Systems.CoreSlot.Cpu, core.ToString()); bus?.SetCpuCore(core); }
+		public void SetPpuCore(Bus.PpuCore core) { NesEmulator.Systems.SlimLibrary.Require(NesEmulator.Systems.ConsoleKind.Nes, NesEmulator.Systems.CoreSlot.Ppu, core.ToString()); SetPpuCore(core.ToString()); }
+#else
 		public void SetCpuCore(Bus.CpuCore core) { try { bus?.SetCpuCore(core); } catch { } }
 		public void SetPpuCore(Bus.PpuCore core) { try { bus?.SetPpuCore(core); } catch { } }
+#endif
 		// Generic reflection-based core selection (suffix id strings)
 		public bool SetCpuCore(string suffixId) { return bus!=null && bus.SetCpuCoreById(suffixId); }
+#if BROKENNES_SLIM
+		private long busStartCycle;   // the CPU clock when this game's board was made (the clock runs on from game to game)
+		public bool SetPpuCore(string suffixId) { if (bus != null && globalCpuCycle != busStartCycle) bus.firstPpuChoice = false; return bus!=null && bus.SetPpuCoreById(suffixId); }
+#else
 		public bool SetPpuCore(string suffixId) { return bus!=null && bus.SetPpuCoreById(suffixId); }
+#endif
 		public bool SetApuCore(string suffixId)
 		{
 			if (bus == null) return false;
@@ -696,6 +706,9 @@ namespace NesEmulator
 				if (root.TryGetProperty("apuCoreId", out var apidEl) && apidEl.ValueKind==System.Text.Json.JsonValueKind.String) st.apuCoreId = apidEl.GetString() ?? string.Empty;
 			} catch { st=null; }
 			if (st == null) return;
+#if BROKENNES_SLIM
+			NesEmulator.Systems.SlimLibrary.RequireNes(st.cpuCoreId, st.ppuCoreId, st.apuCoreId);   // a state made on a core this build does not hold is refused by name, not loaded into another core
+#endif
 			// If ROM data was saved and either no cartridge loaded or ROM differs, rebuild cartridge+bus
 			bool needNewCartridge = false;
 			if (st.romData != null && st.romData.Length >= 16) {
@@ -714,6 +727,9 @@ namespace NesEmulator
 					if (st.romData == null || st.romData.Length == 0) return; // cannot rebuild without ROM bytes
 					cartridge = new Cartridge(st.romData);
 					bus = new Bus(cartridge);
+#if BROKENNES_SLIM
+				busStartCycle = globalCpuCycle;
+#endif
 					bus.cpu.Reset(); // establish baseline then overwrite with state
 				} catch { return; }
 			}
@@ -873,6 +889,9 @@ namespace NesEmulator
 				var prevApuEnum = bus?.GetActiveApuCore() ?? Bus.ApuCore.Jank;
 				cartridge = new Cartridge(romData);
 				bus = new Bus(cartridge);
+#if BROKENNES_SLIM
+				busStartCycle = globalCpuCycle;
+#endif
 				if (string.IsNullOrEmpty(RomName)) RomName = "(ROM)"; // fallback label if UI doesn't set
 				// Perform hard reset (recreates core triad and clears latches)
 				bus.HardResetAPUs();
@@ -2063,6 +2082,9 @@ namespace NesEmulator
 		public void SetApuCore(ApuCore core)
 		{
 			if (bus==null) return;
+#if BROKENNES_SLIM
+			NesEmulator.Systems.SlimLibrary.Require(NesEmulator.Systems.ConsoleKind.Nes, NesEmulator.Systems.CoreSlot.Apu, core switch { ApuCore.Modern => "FIX", ApuCore.QuickNes => "QN", _ => "FMC" });
+#endif
 			var currentIsSoundFontCore = bus.ActiveAPU is NesEmulator.APU_WF || bus.ActiveAPU is NesEmulator.APU_MNES;
 			if (currentIsSoundFontCore)
 			{

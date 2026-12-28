@@ -69,6 +69,9 @@ public static class Consoles
 
     public static bool IsAvailable(ConsoleKind k) => k switch
     {
+#if BROKENNES_SLIM
+        _ when !SlimLibrary.HasConsole(k) => false,   // the slim library holds the NES and the Game Boy only
+#endif
         ConsoleKind.MasterSystem => MasterSystemReady || SegaPreview,
         ConsoleKind.GameGear => GameGearReady || SegaPreview,
         ConsoleKind.Genesis => GenesisReady || SegaPreview,
@@ -527,7 +530,11 @@ public static class CoreCatalog
     {
         var key = (console, slot, Consoles.WideMessEnabled);
         lock (cache) if (cache.TryGetValue(key, out var hit)) return hit;
+#if BROKENNES_SLIM
+        var arranged = Arrange(console, slot, SlimLibrary.OnlyBuilt(console, slot, RawOptions(console, slot)));   // throws for a console the slim library does not hold
+#else
         var arranged = Arrange(console, slot, RawOptions(console, slot));
+#endif
         lock (cache) cache[key] = arranged;
         return arranged;
     }

@@ -1,0 +1,83 @@
+<Project>
+
+  <!-- ==========================================================================
+       BrokenNesSlim=true: the core library for a Web Worker host (WebAssembly AOT, full trim). docs/slim-library.md is the guide.
+
+       Always in: the NES board with every mapper, the FIX cores (the board code names them), the stock Game Boy / Game Boy Color.
+       BrokenNesSlimCores: the other cores to compile in, separated by ; (or , on a command line: MSBuild splits there at ;).
+       Nothing else is compiled, so no foreign (GPL, LGPL, non-commercial) core is in the file unless it is named here.
+       ========================================================================== -->
+
+  <PropertyGroup>
+    <BrokenNesSlimCores Condition="'$(BrokenNesSlimCores)'==''">CPU_SPD;PPU_SPD;APU_SPD</BrokenNesSlimCores>
+    <!-- its own name: a property given on the command line or by a ProjectReference cannot be changed here -->
+    <BnSlimList>$([MSBuild]::Unescape($(BrokenNesSlimCores.Replace(',', ';').Replace(' ', ''))))</BnSlimList>
+    <!-- BROKENNES_LITE: what every WebAssembly build defines. BROKENNES_SLIM: this library. BNSLIM_<core>: a core named in the list. -->
+    <DefineConstants>$(DefineConstants);BROKENNES_LITE;BROKENNES_SLIM;BNSLIM_$([MSBuild]::Unescape($(BnSlimList.Replace(';', ';BNSLIM_'))))</DefineConstants>
+    <!-- its own output folders, so a slim and a full build of one tree never meet -->
+    <OutputPath Condition="'$(UseArtifactsOutput)'!='true'">bin\Slim\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath Condition="'$(UseArtifactsOutput)'!='true'">obj\Slim\$(Configuration)\</IntermediateOutputPath>
+    <!-- the [JSExport] calls work in the browser (and node) only -->
+    <NoWarn>$(NoWarn);CA1416;CS0109;CS0649</NoWarn>
+  </PropertyGroup>
+
+  <!-- Every core the list may name, its files and its licence class (THIRD_PARTY_NOTICES.md is the ledger). -->
+  <ItemGroup>
+    <BnSlimKnown Include="CPU_SPD" Files="cpus\CPU_SPD.cs" />
+    <BnSlimKnown Include="PPU_SPD" Files="ppus\PPU_SPD.cs" />
+    <BnSlimKnown Include="APU_SPD" Files="apus\APU_SPD.cs" />
+    <BnSlimKnown Include="CPU_LOW" Files="cpus\CPU_LOW.cs" />
+    <BnSlimKnown Include="PPU_LOW" Files="ppus\PPU_LOW.cs" />
+    <BnSlimKnown Include="APU_LOW" Files="apus\APU_LOW.cs" />
+    <BnSlimKnown Include="CPU_FMC" Files="cpus\CPU_FMC.cs" />
+    <BnSlimKnown Include="PPU_FMC" Files="ppus\PPU_FMC.cs" />
+    <BnSlimKnown Include="APU_FMC" Files="apus\APU_FMC.cs" />
+    <BnSlimKnown Include="CPU_BAT_NOFR" Files="cpus\CPU_BAT.cs" Files2="mix\BlobCpuState.cs" Licence="LGPL-2 (nofrendo); the same file also holds rules from FCEUX (GPL-2+), InfoNES (Apache-2.0) and PocketNES (no licence stated)" />
+    <BnSlimKnown Include="PPU_NOFR" Files="ppus\PPU_NOFR.cs" Files2="ppus\HarvestPpuState.cs" Licence="LGPL-2 (nofrendo)" />
+    <BnSlimKnown Include="APU_NOFR" Files="apus\APU_NOFR.cs" Files2="apus\NofrendoApu.cs" Licence="LGPL-2 (nofrendo)" />
+    <BnSlimKnown Include="GB_CPU_GNUB" Files="" Licence="GPL-2+ (gnuboy)" />
+    <BnSlimKnown Include="GB_APU_GNUB" Files="gb\APU_GNUB.cs" Files2="gb\GnubSound.cs" Licence="GPL-2 (gnuboy)" />
+    <BnSlimKnown Include="GB_APU_VBA" Files="gb\APU_VBA.cs" Files2="gb\VbaGbSound.cs" Licence="GPL-2 (VisualBoyAdvance)" />
+    <BnSlimKnown Include="GB_APU_MGB" Files="gb\APU_MGB.cs" Files2="gb\MinigbApu.cs" Licence="MIT (minigb_apu)" />
+    <BnSlimKnown Include="GB_PPU_SB01" Files="gb\SameBoyV01Display.cs" Licence="MIT (SameBoy v0.1)" />
+    <BnSlimKnown Include="GB_PPU_PGB" Files="gb\PeanutGbDisplay.cs" Licence="MIT (Peanut-GB)" />
+
+    <BnSlimUnknown Include="$(BnSlimList)" />
+    <BnSlimUnknown Remove="CPU_FIX;PPU_FIX;APU_FIX;@(BnSlimKnown)" />
+    <!-- the known cores that were asked for, and their files -->
+    <BnSlimOther Include="@(BnSlimKnown)" />
+    <BnSlimOther Remove="$(BnSlimList)" />
+    <BnSlimPicked Include="@(BnSlimKnown)" />
+    <BnSlimPicked Remove="@(BnSlimOther)" />
+    <BnSlimFile Include="@(BnSlimPicked->'%(Files)');@(BnSlimPicked->'%(Files2)')" />
+  </ItemGroup>
+
+  <Target Name="BrokenNesSlimCheck" BeforeTargets="BeforeBuild;CoreCompile">
+    <Error Condition="'@(BnSlimUnknown)'!=''" Text="BrokenNesSlimCores names cores the slim library cannot build: @(BnSlimUnknown). It knows: CPU_FIX, PPU_FIX, APU_FIX (always in), @(BnSlimKnown, ', '). For any other core build the full library (leave BrokenNesSlim off)." />
+    <Message Importance="high" Condition="'%(BnSlimPicked.Licence)'!=''" Text="BrokenNesSlim: %(BnSlimPicked.Identity) brings the licence %(BnSlimPicked.Licence) into this build (THIRD_PARTY_NOTICES.md)" />
+  </Target>
+
+  <ItemGroup>
+    <!-- Slim\ILLink.Descriptors.xml keeps what the library reaches by reflection only: the cores, the mappers, the save state classes. -->
+    <EmbeddedResource Include="Slim\ILLink.Descriptors.xml" LogicalName="ILLink.Descriptors.xml" />
+
+    <!-- the full library's own additions to this folder (instruments, plugin hosts) are not part of it -->
+    <Compile Remove="*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="$(NesRoot)board\NES.cs;$(NesRoot)board\Bus.cs;$(NesRoot)board\Cartridge.cs;$(NesRoot)board\CoreRegistry.cs;$(NesRoot)board\CpuSharedState.cs;$(NesRoot)board\PpuSharedState.cs;$(NesRoot)board\Input.cs;$(NesRoot)board\ApuExtensions.cs;$(NesRoot)board\SpeedConfig.cs;$(NesRoot)board\InstructionTracer.cs" LinkBase="NesEmulator\board" />
+    <Compile Include="$(NesRoot)cpus\ICPU.cs;$(NesRoot)cpus\IApuCycleScaler.cs;$(NesRoot)cpus\CPU_FIX.cs" LinkBase="NesEmulator\cpus" />
+    <Compile Include="$(NesRoot)ppus\IPPU.cs;$(NesRoot)ppus\ExtPicture.cs;$(NesRoot)ppus\LayerPainter.cs;$(NesRoot)ppus\PPU_FIX.cs" LinkBase="NesEmulator\ppus" />
+    <Compile Include="$(NesRoot)apus\I*.cs;$(NesRoot)apus\ApuJsonState.cs;$(NesRoot)apus\APU_FIX.cs" Exclude="$(NesRoot)apus\InfoNesApu.cs" LinkBase="NesEmulator\apus" />
+    <Compile Include="$(NesRoot)mappers\**\*.cs" LinkBase="NesEmulator\mappers" />
+    <Compile Include="$(NesRoot)expansion\**\*.cs" LinkBase="NesEmulator\expansion" />
+    <Compile Include="$(NesRoot)gb\I*.cs;$(NesRoot)gb\BOARD_GB.cs;$(NesRoot)gb\CPU_GB.cs;$(NesRoot)gb\PPU_GB.cs;$(NesRoot)gb\APU_GB.cs;$(NesRoot)gb\GbCartridge.cs;$(NesRoot)gb\GbColour.cs;$(NesRoot)gb\GbCompatPalettes.cs;$(NesRoot)gb\GbDebugHooks.cs" LinkBase="NesEmulator\gb" />
+    <Compile Include="$(NesRoot)systems\ConsoleSessions.cs;$(NesRoot)systems\ConsoleStates.cs;$(NesRoot)systems\ConsoleSystems.cs;$(NesRoot)systems\DpadGuard.cs" LinkBase="NesEmulator\systems" />
+    <Compile Include="$(NesRoot)mix\EngineState.cs;$(NesRoot)mix\BridgeCounters.cs;$(NesRoot)mix\GbLook.cs;$(NesRoot)mix\NesPalette.cs" LinkBase="NesEmulator\mix" />
+    <Compile Include="$(NesRoot)corruption\Butcher.cs;$(NesRoot)corruption\ButcherCatalog.cs" LinkBase="NesEmulator\corruption" />
+    <Compile Include="$(NesRoot)nullproviders\INullProvider.cs;$(NesRoot)nullproviders\NullProviderRegistry.cs;$(NesRoot)nullproviders\RandomNullProvider.cs;$(NesRoot)nullproviders\StaticNullProvider.cs;$(NesRoot)nullproviders\BlackNullProvider.cs" LinkBase="NesEmulator\nullproviders" />
+    <Compile Include="@(BnSlimFile->'$(NesRoot)%(Identity)')" LinkBase="NesEmulator\cores" />
+  </ItemGroup>
+
+</Project>
