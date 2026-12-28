@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The core library's stable calls (docs/slim-library.md), every one called on a tiny game made here (no ROM file needed). A renamed or changed member breaks this build or this run,
+       not a host in another repository. Run it on both libraries: dotnet run -c Release  and  dotnet run -c Release -p:BrokenNesSlim=true  (or run.sh, which does everything) -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants Condition="'$(BrokenNesSlim)'=='true'">$(DefineConstants);SLIM</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;TinyRoms.cs" />
+    <ProjectReference Include="..\..\Core\BrokenNes.Core.csproj" />
+  </ItemGroup>
+</Project>

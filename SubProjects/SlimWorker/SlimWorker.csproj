@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!-- The smallest host of the slim core library: publish it and load wwwroot/worker.js as a module Web Worker. docs/slim-library.md explains it; copy it to start your own. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RunAOTCompilation Condition="'$(Configuration)'=='Release' And '$(RunAOTCompilation)'==''">true</RunAOTCompilation>
+    <WasmEnableSIMD>true</WasmEnableSIMD>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <WasmFingerprintAssets>false</WasmFingerprintAssets>
+    <OverrideHtmlAssetPlaceholders>false</OverrideHtmlAssetPlaceholders>
+    <!-- the cores beside FIX and the Game Boy (docs/slim-library.md lists them and their licences) -->
+    <BrokenNesSlimCores Condition="'$(BrokenNesSlimCores)'==''">CPU_SPD,PPU_SPD,APU_SPD</BrokenNesSlimCores>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\BrokenNes.Core.csproj" AdditionalProperties="BrokenNesSlim=true;BrokenNesSlimCores=$(BrokenNesSlimCores)" />
+  </ItemGroup>
+</Project>
