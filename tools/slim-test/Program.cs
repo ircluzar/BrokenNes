@@ -88,6 +88,21 @@ foreach (var set in classes.Select(t => t.Name).Where(t => t.StartsWith("CPU_"))
     Check(n.IsCrashed() && n.GetCrashInfo().Contains("not supported"), "an unsupported mapper: IsCrashed and GetCrashInfo say so");
 }
 
+{
+    // the memory the first chosen picture core starts with is part of every save state, so it has to be the same in both libraries: 2 KB of video memory (also on a four-screen cartridge) and this palette
+    var four = TinyRoms.Nes(); four[6] |= 8;
+    var n = new NES();
+    for (int game = 0; game < 2; game++)
+    {
+        n.LoadROM(four); n.SetCpuCore("SPD"); n.SetPpuCore("SPD"); n.SetApuCore("SPD");
+        using var doc = System.Text.Json.JsonDocument.Parse(n.SaveState());
+        using var ppu = System.Text.Json.JsonDocument.Parse(doc.RootElement.GetProperty("ppu").GetString()!);
+        Check(ppu.RootElement.GetProperty("vram").GetBytesFromBase64().Length == 2048, $"game {game}: the video memory SPD starts with is 2 KB, is {ppu.RootElement.GetProperty("vram").GetBytesFromBase64().Length}");
+        Check(ppu.RootElement.GetProperty("palette").ToString().Contains("15,20,36,52") || ppu.RootElement.GetProperty("palette").ToString().Contains("15, 20, 36, 52"), $"game {game}: the palette SPD starts with: {ppu.RootElement.GetProperty("palette")}");
+        n.RunFrame(); n.RunFrame();
+    }
+}
+
 // ---- the Game Boy
 foreach (var k in new[] { ConsoleKind.GameBoy, ConsoleKind.GameBoyColor })
 {

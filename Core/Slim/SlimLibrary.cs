@@ -83,6 +83,9 @@ public static class SlimLibrary
         ppu.SetState(s);
     }
 
+    /// <summary>The start state's video memory as PPU_FMC hands it to the first chosen core: 2 KB. PPU_FIX makes it 4 KB on a four-screen cartridge, and another core would keep that size.</summary>
+    internal static void PowerOnMemory(object state) { if (state is PpuSharedState { vram.Length: > 2048 } s) s.vram = new byte[2048]; }
+
     /// <summary>The cores a NES save state names (type names such as CPU_FIX; empty in a state older than them).</summary>
     public static void RequireNes(string cpu, string ppu, string apu)
     {

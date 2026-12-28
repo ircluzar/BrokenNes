@@ -670,14 +670,23 @@ public class Bus : IBus
 		newCpu.IgnoreInvalidOpcodes = ignoreInvalid;
 		activeCpu = newCpu; cpu = activeCpu; return true;
 	}
+#if BROKENNES_SLIM
+	internal bool firstPpuChoice = true;   // until a picture core is chosen; NES clears it once the machine has run (SlimLibrary.PowerOnMemory)
+#endif
 	public bool SetPpuCoreById(string id)
 	{
 		if (string.IsNullOrWhiteSpace(id)) return false;
 		id = CoreRegistry.MigratePpuId(id);   // a retired id (DMGX ...) is its successor, never "no such core" (a save state, a setting, the HTTP API)
 		var newPpu = GetOrCreatePpu(id);
 		if (newPpu == null) return false;
+#if BROKENNES_SLIM
+		bool first = firstPpuChoice; firstPpuChoice = false;
+#endif
 		if (ReferenceEquals(newPpu, activePpu)) { ppu = activePpu; return true; }
 		var prevState = activePpu.GetState();
+#if BROKENNES_SLIM
+		if (first) NesEmulator.Systems.SlimLibrary.PowerOnMemory(prevState);
+#endif
 		// Drop large transient buffers on the PPU before switching to reduce memory
 		try { if (activePpu != null) activePpu.ClearBuffers(); } catch { }
 		try { newPpu.SetState(prevState); } catch { }
