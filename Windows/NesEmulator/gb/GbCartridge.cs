@@ -76,6 +76,9 @@ public sealed class GbCartridge
     public static GbCartridge Load(byte[] rom) => new(rom);
 
     public byte ReadRom(ushort a) => mapper.ReadRom(a);
+    /// <summary>The ROM index of the 16 KiB the CPU sees at $0000 (<paramref name="high"/> false) or $4000 (true), until the next write below $8000
+    /// or state load: <see cref="ReadRom"/> of a is Rom[RomWindow(a &gt;= 0x4000) + (a &amp; 0x3FFF)].</summary>
+    public int RomWindow(bool high) => mapper.RomWindow(high);
     /// <summary>For the debugger: the ROM index the CPU address reads now, or -1 when this mapper does not say (MBC1/2/3/5 and plain ROMs do).</summary>
     public int DebugRomIndex(ushort a) => mapper.DebugRomIndex(a);
     /// <summary>For the debugger: the cartridge RAM index $A000-$BFFF reaches now, or -1 (RAM disabled, a clock register, or a mapper that does not say).</summary>
@@ -99,6 +102,7 @@ public sealed class GbCartridge
         protected GbMapper(GbCartridge c) { Cart = c; RomMask = c.Rom.Length / 0x4000 - 1; RamMask = Math.Max(c.Ram == null ? 0 : 0, 0); }
         public abstract byte ReadRom(ushort a);
         public abstract void WriteRom(ushort a, byte v);
+        public abstract int RomWindow(bool high);
         public abstract byte ReadRam(ushort a);
         public abstract void WriteRam(ushort a, byte v);
         public virtual void SaveState(BinaryWriter w) { }
@@ -127,6 +131,7 @@ public sealed class GbCartridge
     {
         public RomOnly(GbCartridge c) : base(c) { }
         public override byte ReadRom(ushort a) => Cart.Rom[a & 0x7FFF];
+        public override int RomWindow(bool high) => high ? 0x4000 : 0;
         public override int DebugRomIndex(ushort a) => (a & 0x7FFF) < Cart.Rom.Length ? a & 0x7FFF : -1;
         public override int DebugRamIndex(ushort a) => RamIndex(0, a);
         public override void WriteRom(ushort a, byte v) { }
@@ -140,6 +145,7 @@ public sealed class GbCartridge
         public WisdomTree(GbCartridge c) : base(c) { }
         // A write to $0000-$3FFF selects the 32 KiB bank named by the low byte of the address.
         public override byte ReadRom(ushort a) => Cart.Rom[((bank << 15) | (a & 0x7FFF)) & (Cart.Rom.Length - 1)];
+        public override int RomWindow(bool high) => ((bank << 15) | (high ? 0x4000 : 0)) & (Cart.Rom.Length - 1);
         public override void WriteRom(ushort a, byte v) { if (a < 0x4000) bank = a & 0xFF; }
         public override byte ReadRam(ushort a) => 0xFF;
         public override void WriteRam(ushort a, byte v) { }
@@ -153,6 +159,7 @@ public sealed class GbCartridge
         private bool ir; private int romBank = 1, ramBank;
         public Huc1(GbCartridge c) : base(c) { }
         public override byte ReadRom(ushort a) => a < 0x4000 ? RomAt(0, a) : RomAt(romBank, a);
+        public override int RomWindow(bool high) => RomIndex(high ? romBank : 0, 0);
         public override void WriteRom(ushort a, byte v)
         {
             switch (a >> 13)
@@ -191,6 +198,7 @@ public sealed class GbCartridge
             }
         }
         public override byte ReadRom(ushort a) => a < 0x4000 ? RomAt(0, a) : RomAt(romBank, a);
+        public override int RomWindow(bool high) => RomIndex(high ? romBank : 0, 0);
         public override void WriteRom(ushort a, byte v)
         {
             switch (a >> 13)
@@ -241,6 +249,7 @@ public sealed class GbCartridge
         public Mbc7(GbCartridge c) : base(c) { }
         private static readonly bool Log = Environment.GetEnvironmentVariable("GB_MBC7_LOG") == "1";
         public override byte ReadRom(ushort a) => a < 0x4000 ? RomAt(0, a) : RomAt(romBank, a);
+        public override int RomWindow(bool high) => RomIndex(high ? romBank : 0, 0);
         public override void WriteRom(ushort a, byte v)
         {
             if (a < 0x2000) en1 = v == 0x0A;
@@ -366,6 +375,7 @@ public sealed class GbCartridge
         public override byte ReadRom(ushort a) => a < 0x4000
             ? RomAt(mode ? bank2 << Shift : 0, a)
             : RomAt(bank2 << Shift | Low, a);
+        public override int RomWindow(bool high) => high ? RomIndex(bank2 << Shift | Low, 0) : RomIndex(mode ? bank2 << Shift : 0, 0);
         public override void WriteRom(ushort a, byte v)
         {
             switch (a >> 13)
@@ -391,6 +401,7 @@ public sealed class GbCartridge
         private bool ramg; private int bank = 1;
         public Mbc2(GbCartridge c) : base(c) { }
         public override byte ReadRom(ushort a) => a < 0x4000 ? RomAt(0, a) : RomAt(bank, a);
+        public override int RomWindow(bool high) => RomIndex(high ? bank : 0, 0);
         public override int DebugRomIndex(ushort a) => RomIndex(a < 0x4000 ? 0 : bank, a);
         public override int DebugRamIndex(ushort a) => ramg ? a & 0x1FF : -1;
         public override bool DebugRamGateOpen => ramg;
@@ -420,6 +431,7 @@ public sealed class GbCartridge
             romBits = c.Rom.Length > 0x200000 ? 0xFF : 0x7F;
         }
         public override byte ReadRom(ushort a) => a < 0x4000 ? RomAt(0, a) : RomAt(romBank, a);
+        public override int RomWindow(bool high) => RomIndex(high ? romBank : 0, 0);
         public override int DebugRomIndex(ushort a) => RomIndex(a < 0x4000 ? 0 : romBank, a);
         public override int DebugRamIndex(ushort a) => ramg && sel <= ramSelMax ? RamIndex(sel, a) : -1;
         public override bool DebugRamGateOpen => ramg;
@@ -457,6 +469,7 @@ public sealed class GbCartridge
         public bool Rumble { get; private set; }
         public Mbc5(GbCartridge c, bool rumble) : base(c) { rumbleCart = rumble; }
         public override byte ReadRom(ushort a) => a < 0x4000 ? RomAt(0, a) : RomAt(romBank, a);
+        public override int RomWindow(bool high) => RomIndex(high ? romBank : 0, 0);
         public override int DebugRomIndex(ushort a) => RomIndex(a < 0x4000 ? 0 : romBank, a);
         public override int DebugRamIndex(ushort a) => ramg ? RamIndex(ramBank, a) : -1;
         public override bool DebugRamGateOpen => ramg;

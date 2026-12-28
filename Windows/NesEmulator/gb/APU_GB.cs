@@ -286,6 +286,155 @@ public sealed class APU_GB : IGbApu
         }
     }
 
+    /// <summary>
+    /// <paramref name="calls"/> times Tick(<paramref name="tPerCall"/>) at once (2 or 4 T-cycles a call), with bit-identical samples
+    /// and state: the board lets the unit fall behind and calls this before anything looks at it or changes it. It goes from one
+    /// channel event to the next instead of from one M-cycle to the next, and only a noise step that reaches the output is an event.
+    ///
+    /// The mix is summed in doubles from products "level x T-cycles" rounded to float. Every level is a multiple of 2^-27 and at most
+    /// 4 (see Remix), so the double sums are exact in any order and grouping, and so are the products by 1, 2 and 4. The one rounding
+    /// that shows is a product by 3: it happens at single speed only, when a sample ends 1 or 3 T-cycles into an M-cycle that no
+    /// event split in two. <see cref="AccumulateRun"/> adds that rounding error back.
+    /// </summary>
+    internal void TickMany(int calls, int tPerCall)
+    {
+        if (riseLeft > 0 && !externalRise || Butcher != null || tPerCall != 2 && tPerCall != 4) { while (calls-- > 0) Tick(tPerCall); return; }
+        // A running sweep calculation (up to 19 ticks) can switch channel 1 off, and a delayed noise start (6 ticks) begins a channel:
+        // these stay M-cycle by M-cycle, because where a channel's timer stops depends on it. Both start in a register write or a
+        // DIV-APU event, never on the way.
+        while (calls > 0 && power && (SweepCalcRunning || noiseDelayedStart > 0)) { Tick(tPerCall); calls--; }
+        int ticks = calls * tPerCall >> 1, at = 0;   // at: 2 MHz ticks since the first M-cycle's start
+        bool byFour = tPerCall == 4;
+        while (ticks > 0)
+        {
+            int n = ticks;
+            bool noiseRuns = false;
+            if (power)
+            {
+                if (enabled[0] && sqCountdown[0] < n) n = sqCountdown[0] + 1;
+                if (enabled[1] && sqCountdown[1] < n) n = sqCountdown[1] + 1;
+                if (enabled[2] && waveTimer < n) n = waveTimer;
+                if (enabled[3] || Dmg)
+                {
+                    noiseRuns = true;
+                    if (noiseCountdown == 0) noiseCountdown = NoiseDivisor();
+                    if (enabled[3]) n = Math.Min(n, TicksToNoiseStep());
+                }
+            }
+            if (n < 1) n = 1;
+            AccumulateRun(n * 2, at * 2, byFour, noiseRuns);
+            at += n; ticks -= n;
+            if (!power) continue;
+
+            bool dirty = false;
+            waveFetched = false; noiseReloaded = false;
+            lfDiv ^= n & 1;
+            noiseAlignment += n;
+
+            if (sweepRestartHold > 0) sweepRestartHold = sweepRestartHold > n ? sweepRestartHold - n : 0;
+            for (int c = 0; c < 2; c++)
+            {
+                if (!enabled[c]) continue;
+                if (n > sqCountdown[c])
+                {
+                    sqCountdown[c] = (freq[c] ^ 0x7FF) * 2 + 1;
+                    dutyPos[c] = (dutyPos[c] + 1) & 7;
+                    sqSuppressed[c] = false;
+                    sqDidTick[c] = true;
+                    UpdateSquareSample(c);
+                    dirty = true;
+                }
+                else sqCountdown[c] -= n;
+            }
+
+            if (enabled[2] && (waveTimer -= n) == 0)
+            {
+                waveTimer = 2048 - freq[2];
+                wavePos = (wavePos + 1) & 31;
+                waveBuffer = WaveRam[wavePos >> 1];
+                waveFetched = true;
+                UpdateWaveSample();
+                dirty = true;
+            }
+
+            if (noiseRuns && AdvanceNoise(n)) dirty = true;
+            if (dirty) Remix();
+        }
+    }
+
+    /// <summary>Ticks until the noise counter's reload that steps the LFSR (int.MaxValue: the selected bit never rises).</summary>
+    private int TicksToNoiseStep()
+    {
+        int shift = regs[0x12] >> 4;
+        if (shift > 13) return int.MaxValue;
+        int span = 2 << shift, low = noiseCounter & (span - 1), reloads = (1 << shift) - low;
+        if (reloads <= 0) reloads += span;
+        return reloads == 1 ? noiseCountdown : noiseCountdown + noiseDelta + (reloads - 1) * NoiseDivisor();
+    }
+
+    /// <summary>The noise timer <paramref name="n"/> ticks on, with every reload and LFSR step in them. True when the LFSR stepped.</summary>
+    private bool AdvanceNoise(int n)
+    {
+        if (n < noiseCountdown) { noiseCountdown -= n; return false; }
+        int divisor = NoiseDivisor(), left = n - noiseCountdown, reloads = 1, period = divisor + noiseDelta;
+        noiseDelta = 0;
+        if (left < period) noiseCountdown = period - left;
+        else
+        {
+            left -= period;
+            reloads += 1 + left / divisor; left %= divisor;
+            noiseCountdown = divisor - left;
+        }
+        noiseReloaded = left == 0;
+        int shift = regs[0x12] >> 4, steps = 0;
+        if (shift <= 13)
+        {
+            // Rises of the selected bit: how often the counter passes half a span.
+            int half = 1 << shift, low = noiseCounter & (2 * half - 1);
+            steps = (low + half + reloads >> shift + 1) - (low + half >> shift + 1);
+        }
+        noiseCounter = (noiseCounter + reloads) & 0x3FFF;
+        for (int i = 0; i < steps; i++) StepLfsr((regs[0x12] & 8) != 0);
+        return steps != 0;
+    }
+
+    /// <summary>Accumulate for a run of <paramref name="t"/> T-cycles with one mix, starting <paramref name="start"/> T-cycles after an
+    /// M-cycle boundary, with the float rounding of the M-cycle by M-cycle sum (see <see cref="TickMany"/>).</summary>
+    private void AccumulateRun(int t, int start, bool byFour, bool noiseRuns)
+    {
+        if (t < sampleLeft)
+        {
+            accL += (double)mixL * t; accR += (double)mixR * t; accN += t; sampleLeft -= t;
+            return;
+        }
+        int at = start, end = start + t;
+        while (at < end)
+        {
+            int m = end - at < sampleLeft ? end - at : sampleLeft;
+            accL += (double)mixL * m; accR += (double)mixR * m; accN += m;
+            at += m; sampleLeft -= m;
+            if (sampleLeft != 0) continue;
+            // The M-cycle this sample ends in was summed in pieces of 3 and 1 when it is whole inside this run.
+            int middle = (at & ~3) + 2;
+            bool rounded = byFour && (at & 1) != 0 && middle > start && middle < end && !(noiseRuns && NoiseReloadsAt((middle - start) >> 1));
+            double errL = 0, errR = 0;
+            if (rounded) { errL = (double)(float)(mixL * 3f) - (double)mixL * 3; errR = (double)(float)(mixR * 3f) - (double)mixR * 3; }
+            if (rounded && (at & 3) == 3) { accL += errL; accR += errR; }
+            EmitSample();
+            if (rounded && (at & 3) == 1) { accL += errL; accR += errR; }
+        }
+    }
+
+    /// <summary>The noise counter reloads <paramref name="ticks"/> ticks from now (it splits that M-cycle's sum in two).</summary>
+    private bool NoiseReloadsAt(int ticks)
+    {
+        ticks -= noiseCountdown;
+        if (ticks <= 0) return ticks == 0;
+        int divisor = NoiseDivisor();
+        ticks -= divisor + noiseDelta;
+        return ticks >= 0 && ticks % divisor == 0;
+    }
+
     private bool SweepCalcRunning => sweepCalcCountdown > 0 && ((regs[0x00] & 7) != 0 || sweepUnshifted || sweepCalcCountdown <= 3);
 
     private int NoiseDivisor()

@@ -59,7 +59,8 @@ public sealed class BOARD_GB : IGbCpuBus
     public readonly StringBuilder SerialOut = new();
 
     /// <summary>Called before each instruction with the PC it is about to execute (test runners, tracers).</summary>
-    public Action<ushort>? InstructionHook;
+    public Action<ushort>? InstructionHook { get => instructionHook; set { instructionHook = value; Rewatch(); } }
+    private Action<ushort>? instructionHook;
 
     public long CycleCount { get; private set; }      // M-cycles since power-on
     public bool DoubleSpeed { get; private set; }
@@ -155,8 +156,120 @@ public sealed class BOARD_GB : IGbCpuBus
     {
         long target = Ppu.FrameCount + 1;
         int guard = 0;
+        if (Core is CPU_GB cpu && Apu is APU_GB stock && CanBeLazy(cpu, stock))
+        {
+            try { RunLazyFrame(cpu, target, ref guard); }
+            finally { LeaveLazy(); }
+        }
         while (Ppu.FrameCount < target && guard++ < 2_000_000) StepInstruction();
         RunFrameEndHousekeeping();
+    }
+
+    // =================================================================================== the lazy frame
+    // Cycle() advances every chip at every M-cycle. In most M-cycles nothing can happen that the CPU or the interrupt lines would
+    // notice, so inside RunFrame the board works out how many M-cycles are certain to be quiet (Arm), lets the CPU spend them on
+    // a counter (Read / Write / Idle with budget > 0), and brings the chips up to date in one go (Settle) before anything looks at
+    // them or changes them. An M-cycle with an event, or whose timing is subtle (OAM DMA, HBlank DMA pending, a held-back interrupt, a
+    // timer reload, a serial transfer, a mid-dot write), always goes through Cycle() itself: that stays the one description of
+    // the hardware. The sound unit falls further behind, across those M-cycles too (FlushApu before each access and DIV-APU edge).
+    // Outside RunFrame, and whenever something watches the machine (a hook, a debugger's bus, Butchering mode, a foreign renderer, CPU
+    // or sound chip, another CPU clock), nothing is ever pending and every M-cycle runs as it always did. Exact: same picture,
+    // samples and state bytes (docs/projects/gb-lazy-frame.md).
+    private bool lazy;
+    private bool watched;            // a hook or a DMA tap is armed
+    private int budget, granted;     // quiet M-cycles left / at the last Settle or Arm; granted - budget are not run on the chips yet
+    private int apuDebt;             // M-cycles the sound unit is behind the rest of the board
+    private APU_GB? lazyApu;
+    private int romLow, romHigh;     // Rom index = CPU address + this ($0000-$3FFF, $4000-$7FFF)
+
+    private void Rewatch() => watched = instructionHook != null || debugHook != null || debugTap != null;
+
+    private bool CanBeLazy(CPU_GB cpu, APU_GB apu) => !watched && !cpu.DebugInterposed && !cpu.FreeDispatch && CpuClockFactor == 1.0
+        && Butcher == null && Ppu.Butcher == null && apu.Butcher == null && Ppu.TickObserver == null;
+
+    private void RunLazyFrame(CPU_GB cpu, long target, ref int guard)
+    {
+        MapRom();
+        lazyApu = (APU_GB)Apu; lazy = true; budget = granted = 0;
+        while (Ppu.FrameCount < target && guard++ < 2_000_000)
+        {
+            if (watched || cpu.DebugInterposed) return;   // armed in mid-frame: the rest of the frame runs watched
+            if (cpu.Stopped)
+            {
+                if ((byte)Buttons != 0) cpu.Wake();
+                else { Idle(); continue; }
+            }
+            // A halted CPU with nothing pending sleeps through the quiet M-cycles: the next one that runs is the first that can wake it.
+            if (budget > 0 && (cpu.Halted && (ie & iflag & 0x1F) == 0 || cpu.Locked)) budget = 0;
+            cpu.Step();
+        }
+    }
+
+    private void LeaveLazy() { Settle(); FlushApu(); lazy = false; budget = granted = 0; }
+
+    private void MapRom() { romLow = Cart.RomWindow(false); romHigh = Cart.RomWindow(true) - 0x4000; }
+
+    /// <summary>Run the M-cycles the CPU has spent since the last call on the timer and the picture chip (the sound unit's are noted).</summary>
+    private void Settle()
+    {
+        int k = granted - budget;
+        if (k == 0) return;
+        granted = budget;
+        int dots = DoubleSpeed ? k * 2 : k * 4;
+        CycleCount += k; clockAccumulator += dots;
+        int div = divCounter, after = div + 4 * k;          // Arm: no DIV-APU edge on the way, so no wrap either
+        if ((tac & 4) != 0) { int s = TimerBit + 1; tima += (byte)((after >> s) - (div >> s)); }   // Arm: no overflow on the way
+        divCounter = (ushort)after;
+        Ppu.Tick(dots);
+        apuDebt += k;
+    }
+
+    private void FlushApu()
+    {
+        int k = apuDebt;
+        if (k == 0) return;
+        apuDebt = 0;
+        lazyApu!.TickMany(k, DoubleSpeed ? 2 : 4);
+    }
+
+    /// <summary>How many of the next M-cycles are certain to be quiet. Called with nothing pending, after every M-cycle that ran in full.</summary>
+    private void Arm()
+    {
+        if (!lazy) return;
+        budget = granted = 0;
+        if ((irqNew | irqLate | irqLateNow) != 0 || hdmaRequest || hdmaDelay != 0 || preTicked || dmaRunning || dmaPos < 0xA0
+            || timaState != 0 || divFrozen || serialBits != 0 && (sc & 1) != 0) return;
+        int k = Ppu.QuietDots() >> (DoubleSpeed ? 1 : 2);
+        if (k <= 0) return;
+        int half = 1 << ApuBit, div = divCounter;
+        k = Math.Min(k, (half - (div & (half - 1)) - 1) >> 2);          // the next edge of the DIV-APU's bit
+        if ((tac & 4) != 0)
+        {
+            int s = TimerBit + 1;
+            k = Math.Min(k, ((((div >> s) + 256 - tima) << s) - div - 1) >> 2);   // the falling edge that overflows TIMA
+        }
+        if (k > 0) budget = granted = k;
+    }
+
+    private byte ReadQuiet(ushort a)
+    {
+        if (a >= 0xFF80) return a == 0xFFFF ? ie : hram[a - 0xFF80];
+        if (a >= 0xC000 && a < 0xE000) return wram[(a & 0x1000) != 0 ? (wramBank << 12) | (a & 0x0FFF) : a & 0x0FFF];
+        if (a >= 0xA000 && a < 0xC000 && !Cart.HasRtc) return Cart.ReadRam(a);
+        Settle();
+        return ReadBus(a, cpu: true);
+    }
+
+    private void WriteQuiet(ushort a, byte v)
+    {
+        if (a < 0x8000) { if (Cart.HasRtc) Settle(); WriteBus(a, v); MapRom(); return; }
+        if (a >= 0xA000 && a < 0xC000) { if (Cart.HasRtc) Settle(); WriteBus(a, v); return; }
+        if (a == 0xFF00 || a == 0xFF0F || a == 0xFF70) { WriteBus(a, v); return; }   // P1, IF, SVBK: no chip's timing
+        Settle();
+        if (a >= 0xFF10 && a < 0xFF40) { WriteBus(a, v); return; }   // the sound unit never interrupts the CPU
+        HalfDotWrite(a, v);
+        WriteBus(a, v);
+        if (a >= 0xFF00 || preTicked || irqNew != 0) budget = granted = 0;   // timing may have changed: the next M-cycle runs in full and asks again
     }
 
     /// <summary>Per-frame bookkeeping RunFrame does after the frame (the cartridge clock); callers that step the board
@@ -174,16 +287,18 @@ public sealed class BOARD_GB : IGbCpuBus
             if ((byte)Buttons != 0) Core.Wake();
             else { Idle(); return; }
         }
-        InstructionHook?.Invoke(Core.PC);
-        DebugHook?.BeforeInstruction();
+        instructionHook?.Invoke(Core.PC);
+        debugHook?.BeforeInstruction();
         Core.Step();
     }
 
     // ---- the debugger (Windows/NesEmulator/debug); each null unless a debugger armed it ----
     /// <summary>Called before every CPU step (instruction, interrupt dispatch or halted cycle).</summary>
-    public IGbInstructionHook? DebugHook;
+    public IGbInstructionHook? DebugHook { get => debugHook; set { debugHook = value; Rewatch(); } }
+    private IGbInstructionHook? debugHook;
     /// <summary>Every OAM DMA and VRAM DMA byte (the CPU's own accesses are watched through a bus interposed in front of the CPU, <see cref="CPU_GB.DebugInterpose"/>).</summary>
-    public IGbBusDebugTap? DebugTap;
+    public IGbBusDebugTap? DebugTap { get => debugTap; set { debugTap = value; Rewatch(); } }
+    private IGbBusDebugTap? debugTap;
     /// <summary>The work RAM bank at $D000-$DFFF (1-7; 1 on a monochrome Game Boy).</summary>
     public int DebugWramBank => wramBank;
     /// <summary>IE and IF as the CPU sees them.</summary>
@@ -218,18 +333,60 @@ public sealed class BOARD_GB : IGbCpuBus
         if (preTicked) { preTicked = false; pdots--; }   // t016: a mid-dot write already ran this dot
         Ppu.Tick(pdots);
         if (hd > 0 && hdmaDelay > 0) { hdmaDelay -= pdots; if (hdmaDelay <= 0) { hdmaDelay = 0; if (hdmaActive) hdmaRequest = true; } }
-        Apu.Tick(dots);
+        if (lazy) apuDebt++; else Apu.Tick(dots);
     }
 
     // IGbCpuBus -----------------------------------------------------------------------------
     public byte Read(ushort address)
     {
-        if (hdmaRequest) RunHdmaBlock();
-        Cycle();
-        return ReadBus(address, cpu: true);
+        int left = budget;
+        if (left <= 0) return ReadFull(address);
+        budget = left - 1;
+        if (address < 0x8000) return Cart.Rom[address + (address < 0x4000 ? romLow : romHigh)];
+        return ReadQuiet(address);
     }
 
     public void Write(ushort address, byte value)
+    {
+        int left = budget;
+        if (left <= 0) { WriteFull(address, value); return; }
+        budget = left - 1;
+        if (address >= 0xC000 && address < 0xE000) { wram[(address & 0x1000) != 0 ? (wramBank << 12) | (address & 0x0FFF) : address & 0x0FFF] = value; return; }
+        if (address >= 0xFF80) { if (address == 0xFFFF) ie = value; else hram[address - 0xFF80] = value; return; }
+        WriteQuiet(address, value);
+    }
+
+    public void Idle()
+    {
+        int left = budget;
+        if (left > 0) { budget = left - 1; return; }
+        Settle();
+        if (hdmaRequest) RunHdmaBlock();
+        Cycle();
+        Arm();
+    }
+
+    // An M-cycle that runs on every chip.
+    private byte ReadFull(ushort address)
+    {
+        Settle();
+        if (hdmaRequest) RunHdmaBlock();
+        Cycle();
+        byte v = ReadBus(address, cpu: true);
+        Arm();
+        return v;
+    }
+
+    private void WriteFull(ushort address, byte value)
+    {
+        Settle();
+        WriteNow(address, value);
+        if (!lazy) return;
+        if (address < 0x8000) MapRom();
+        Arm();
+    }
+
+    private void WriteNow(ushort address, byte value)
     {
         if (hdmaRequest)
         {
@@ -247,12 +404,6 @@ public sealed class BOARD_GB : IGbCpuBus
         Cycle();
         HalfDotWrite(address, value);
         WriteBus(address, value);
-    }
-
-    public void Idle()
-    {
-        if (hdmaRequest) RunHdmaBlock();
-        Cycle();
     }
 
     public byte PendingInterrupts => (byte)(ie & iflag & ~(Core.Halted ? irqLate : 0) & 0x1F);
@@ -304,12 +455,14 @@ public sealed class BOARD_GB : IGbCpuBus
 
     public void StopOpcode()
     {
+        Settle(); budget = granted = 0;
         stopDivReset = false;
         if (Model == GbModel.Cgb && (key1 & 1) != 0) { SetDiv(0); stopDivReset = true; divHold = 1; divFrozen = true; }
     }
 
     public bool Stop()
     {
+        Settle(); budget = granted = 0;
         bool sw = Model == GbModel.Cgb && (key1 & 1) != 0;
         if (!stopDivReset) { SetDiv(0); if (sw) { divHold = 1; divFrozen = true; } }   // CPU cores without StopOpcode
         stopDivReset = false;
@@ -324,6 +477,7 @@ public sealed class BOARD_GB : IGbCpuBus
             // DoubleSpeed: 3 dots in, 2 back (the 5-dot round trip of t016). Taking it from the picture chip's halfPhase would
             // make that 4 dots after a double-speed LCD-on. No test ROM or golden case is known to tell the two apart.
             int ax = ((DoubleSpeed ? 1 : 0) + (DoubleSpeed ? HalfDotsToSingle : HalfDotsToDouble)) >> 1;
+            FlushApu();   // before the length of an M-cycle changes
             if (ax > 0) Apu.Tick(ax);
             DoubleSpeed = !DoubleSpeed; Ppu.DoubleSpeedClock = DoubleSpeed;
             key1 = 0;
@@ -417,9 +571,9 @@ public sealed class BOARD_GB : IGbCpuBus
             case 0x73: return Model == GbModel.Cgb ? io73 : (byte)0xFF;
             case 0x74: return CgbMode ? io74 : (byte)0xFF;
             case 0x75: return Model == GbModel.Cgb ? (byte)(0x8F | io75) : (byte)0xFF;
-            case 0x76: case 0x77: return Model == GbModel.Cgb ? Apu.ReadPcm(r) : (byte)0xFF;
+            case 0x76: case 0x77: FlushApu(); return Model == GbModel.Cgb ? Apu.ReadPcm(r) : (byte)0xFF;
         }
-        if (r >= 0x10 && r <= 0x3F) return Apu.ReadRegister(r);
+        if (r >= 0x10 && r <= 0x3F) { FlushApu(); return Apu.ReadRegister(r); }
         if (r >= 0x40 && r <= 0x4B || r == 0x4F || r >= 0x68 && r <= 0x6C) return Ppu.ReadRegister(r);
         return 0xFF;
     }
@@ -461,6 +615,7 @@ public sealed class BOARD_GB : IGbCpuBus
         }
         if (r >= 0x10 && r <= 0x3F)
         {
+            FlushApu();
             if (Butcher?.SoundBus != null) { var (r2, v2) = Butcher.SoundBusBend(r - 0x10, v, 6); if (r2 + 0x10 <= 0x3F) r = r2 + 0x10; v = v2; }
             if (Butcher is { SoundActive: true } bs) v = bs.FilterApuWrite((ushort)r, v);
             // Switching the sound unit on while the DIV-APU bit is high skips its first event. The write lands at the end of
@@ -523,6 +678,7 @@ public sealed class BOARD_GB : IGbCpuBus
         divCounter = value;
         if (before && !TimerInput()) IncrementTima();
         bool apuAfter = (divCounter >> ApuBit & 1) != 0;
+        if (apuBefore != apuAfter) FlushApu();
         if (apuBefore && !apuAfter) Apu.FrameSequencerStep();
         else if (!apuBefore && apuAfter) Apu.FrameSequencerRise();
     }

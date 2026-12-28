@@ -48,7 +48,15 @@ public sealed class CPU_GB : IGbCpu
     private bool haltBug;         // HALT with IME=0 and an interrupt pending: next opcode byte is read twice
     private bool eiBeforeThis;    // the instruction being executed directly follows EI
 
-    public CPU_GB(IGbCpuBus bus) { this.bus = bus; }
+    public CPU_GB(IGbCpuBus bus) { this.bus = bus; board = bus as BOARD_GB; }
+
+    // The same bus when it is the Game Boy's own board (it nearly always is): called directly, an interface call for every M-cycle
+    // is a large part of the frame in WebAssembly. Null while the debugger watches, or on another machine's bus.
+    private BOARD_GB? board;
+    private byte Rd(ushort a) { var b = board; return b != null ? b.Read(a) : bus.Read(a); }
+    private void Wr(ushort a, byte v) { var b = board; if (b != null) b.Write(a, v); else bus.Write(a, v); }
+    private void Idle() { var b = board; if (b != null) b.Idle(); else bus.Idle(); }
+    private byte Pending { get { var b = board; return b != null ? b.PendingInterrupts : bus.PendingInterrupts; } }
 
     /// <summary>CPU harvest (gnuboy cpu.c, GPL-2+, rofl0r/gnuboy master): interrupt dispatch costs no time. gnuboy's cpu_emulate pushes PC and jumps
     /// to the vector (PRE_INT / THROW_INT) without adding a cycle, where the SM83 spends 5 M-cycles, so STAT and timer handlers start 20 clocks early.
@@ -66,6 +74,7 @@ public sealed class CPU_GB : IGbCpu
     {
         if (watching != null) { debugRealBus ??= bus; bus = watching; }
         else if (debugRealBus != null) { bus = debugRealBus; debugRealBus = null; }
+        board = bus as BOARD_GB;
     }
 
     public ushort AF { get => (ushort)(A << 8 | F); set { A = (byte)(value >> 8); F = (byte)(value & 0xF0); } }
@@ -94,24 +103,24 @@ public sealed class CPU_GB : IGbCpu
     // ------------------------------------------------------------------ bus helpers
     private byte Fetch()
     {
-        byte v = bus.Read(PC);
+        byte v = Rd(PC);
         if (haltBug) haltBug = false; else PC++;
         return v;
     }
     private ushort Fetch16() { byte lo = Fetch(); return (ushort)(lo | Fetch() << 8); }
-    private void Push(ushort v) { SP--; bus.Write(SP, (byte)(v >> 8)); SP--; bus.Write(SP, (byte)v); }
-    private ushort Pop() { byte lo = bus.Read(SP++); return (ushort)(lo | bus.Read(SP++) << 8); }
+    private void Push(ushort v) { SP--; Wr(SP, (byte)(v >> 8)); SP--; Wr(SP, (byte)v); }
+    private ushort Pop() { byte lo = Rd(SP++); return (ushort)(lo | Rd(SP++) << 8); }
 
     private byte GetR(int r) => r switch
     {
-        0 => B, 1 => C, 2 => D, 3 => E, 4 => H, 5 => L, 6 => bus.Read(HL), _ => A,
+        0 => B, 1 => C, 2 => D, 3 => E, 4 => H, 5 => L, 6 => Rd(HL), _ => A,
     };
     private void SetR(int r, byte v)
     {
         switch (r)
         {
             case 0: B = v; break; case 1: C = v; break; case 2: D = v; break; case 3: E = v; break;
-            case 4: H = v; break; case 5: L = v; break; case 6: bus.Write(HL, v); break; default: A = v; break;
+            case 4: H = v; break; case 5: L = v; break; case 6: Wr(HL, v); break; default: A = v; break;
         }
     }
     private ushort GetRR(int p) => p switch { 0 => BC, 1 => DE, 2 => HL, _ => SP };
@@ -209,18 +218,18 @@ public sealed class CPU_GB : IGbCpu
     /// <summary>Run one instruction, one interrupt dispatch, or one halted M-cycle.</summary>
     public void Step()
     {
-        if (Locked) { bus.Idle(); return; }
+        if (Locked) { Idle(); return; }
         if (Halted)
         {
-            bus.Idle();
-            if (bus.PendingInterrupts != 0) Halted = false;
+            Idle();
+            if (Pending != 0) Halted = false;
             return;
         }
 
         bool enableAfter = imePending;
         imePending = false;
 
-        if (Ime && bus.PendingInterrupts != 0)
+        if (Ime && Pending != 0)
         {
             Dispatch();
             if (enableAfter) Ime = true;
@@ -239,7 +248,7 @@ public sealed class CPU_GB : IGbCpu
         if (FreeDispatch && UntimedWrite != null)
         {
             Ime = false;
-            byte pend = bus.PendingInterrupts;
+            byte pend = Pending;
             SP--; UntimedWrite(SP, (byte)(PC >> 8));
             SP--; UntimedWrite(SP, (byte)PC);
             int b = System.Numerics.BitOperations.TrailingZeroCount(pend);
@@ -251,21 +260,21 @@ public sealed class CPU_GB : IGbCpu
         // bus conflict shows the high byte going out in the 4th cycle and the low byte in the 5th; busyrst0002 has RST's in
         // its 3rd and 4th).
         Ime = false;
-        bus.Idle();
-        bus.Idle();
-        bus.Idle();
-        SP--; bus.Write(SP, (byte)(PC >> 8));
+        Idle();
+        Idle();
+        Idle();
+        SP--; Wr(SP, (byte)(PC >> 8));
         // The vector is chosen after the high byte is pushed: if that push overwrote IE (SP was $0000),
         // the interrupt can be cancelled and the CPU jumps to $0000 (Mooneye ie_push).
-        byte pending = bus.PendingInterrupts;
+        byte pending = Pending;
         ushort ret = PC;
         int bit = pending == 0 ? -1 : System.Numerics.BitOperations.TrailingZeroCount(pending);
         PC = bit < 0 ? (ushort)0x0000 : (ushort)(0x40 + bit * 8);
         SP--;
         // The IF bit is cleared before what the last cycle brings in (an interrupt source that fires again in it stays
         // set: gambatte *_late_retrigger), but after the low byte when that push itself lands on IF (irq_precedence late_if_via_sp_if).
-        if (SP == 0xFF0F) { bus.Write(SP, (byte)ret); if (bit >= 0) bus.AcknowledgeInterrupt(bit); }
-        else { if (bit >= 0) bus.AcknowledgeInterrupt(bit); bus.Write(SP, (byte)ret); }
+        if (SP == 0xFF0F) { Wr(SP, (byte)ret); if (bit >= 0) bus.AcknowledgeInterrupt(bit); }
+        else { if (bit >= 0) bus.AcknowledgeInterrupt(bit); Wr(SP, (byte)ret); }
     }
 
     private void Execute(byte op)
@@ -283,16 +292,16 @@ public sealed class CPU_GB : IGbCpu
         {
             case 0x00: return;                                                        // NOP
             case 0x01: case 0x11: case 0x21: case 0x31: SetRR(op >> 4, Fetch16()); return;
-            case 0x02: bus.Write(BC, A); return;
-            case 0x12: bus.Write(DE, A); return;
-            case 0x22: bus.Write(HL, A); HL++; return;
-            case 0x32: bus.Write(HL, A); HL--; return;
-            case 0x0A: A = bus.Read(BC); return;
-            case 0x1A: A = bus.Read(DE); return;
-            case 0x2A: A = bus.Read(HL); HL++; return;
-            case 0x3A: A = bus.Read(HL); HL--; return;
-            case 0x03: case 0x13: case 0x23: case 0x33: SetRR(op >> 4, (ushort)(GetRR(op >> 4) + 1)); bus.Idle(); return;
-            case 0x0B: case 0x1B: case 0x2B: case 0x3B: SetRR(op >> 4, (ushort)(GetRR(op >> 4) - 1)); bus.Idle(); return;
+            case 0x02: Wr(BC, A); return;
+            case 0x12: Wr(DE, A); return;
+            case 0x22: Wr(HL, A); HL++; return;
+            case 0x32: Wr(HL, A); HL--; return;
+            case 0x0A: A = Rd(BC); return;
+            case 0x1A: A = Rd(DE); return;
+            case 0x2A: A = Rd(HL); HL++; return;
+            case 0x3A: A = Rd(HL); HL--; return;
+            case 0x03: case 0x13: case 0x23: case 0x33: SetRR(op >> 4, (ushort)(GetRR(op >> 4) + 1)); Idle(); return;
+            case 0x0B: case 0x1B: case 0x2B: case 0x3B: SetRR(op >> 4, (ushort)(GetRR(op >> 4) - 1)); Idle(); return;
             case 0x04: case 0x0C: case 0x14: case 0x1C: case 0x24: case 0x2C: case 0x34: case 0x3C:
             {
                 int r = op >> 3 & 7; SetR(r, Inc(GetR(r))); return;
@@ -309,14 +318,14 @@ public sealed class CPU_GB : IGbCpu
             case 0x0F: F = (byte)((A & 1) != 0 ? FC : 0); A = (byte)(A >> 1 | A << 7); return;                         // RRCA
             case 0x17: { int c = (F & FC) != 0 ? 1 : 0; F = (byte)(A >> 7 != 0 ? FC : 0); A = (byte)(A << 1 | c); return; }        // RLA
             case 0x1F: { int c = (F & FC) != 0 ? 1 : 0; F = (byte)((A & 1) != 0 ? FC : 0); A = (byte)(A >> 1 | c << 7); return; }  // RRA
-            case 0x08: { ushort a = Fetch16(); bus.Write(a, (byte)SP); bus.Write((ushort)(a + 1), (byte)(SP >> 8)); return; }
-            case 0x09: case 0x19: case 0x29: case 0x39: AddHL(GetRR(op >> 4)); bus.Idle(); return;
+            case 0x08: { ushort a = Fetch16(); Wr(a, (byte)SP); Wr((ushort)(a + 1), (byte)(SP >> 8)); return; }
+            case 0x09: case 0x19: case 0x29: case 0x39: AddHL(GetRR(op >> 4)); Idle(); return;
             case 0x10: bus.StopOpcode(); Fetch(); if (!bus.Stop()) Stopped = true; return;                                                // STOP
-            case 0x18: { sbyte e = (sbyte)Fetch(); PC = (ushort)(PC + e); bus.Idle(); return; }
+            case 0x18: { sbyte e = (sbyte)Fetch(); PC = (ushort)(PC + e); Idle(); return; }
             case 0x20: case 0x28: case 0x30: case 0x38:
             {
                 sbyte e = (sbyte)Fetch();
-                if (Cond(op >> 3 & 3)) { PC = (ushort)(PC + e); bus.Idle(); }
+                if (Cond(op >> 3 & 3)) { PC = (ushort)(PC + e); Idle(); }
                 return;
             }
             case 0x27: Daa(); return;
@@ -325,44 +334,44 @@ public sealed class CPU_GB : IGbCpu
             case 0x3F: F = (byte)((F & FZ) | ((F & FC) ^ FC)); return;
 
             case 0xC0: case 0xC8: case 0xD0: case 0xD8:
-                bus.Idle();
-                if (Cond(op >> 3 & 3)) { PC = Pop(); bus.Idle(); }
+                Idle();
+                if (Cond(op >> 3 & 3)) { PC = Pop(); Idle(); }
                 return;
-            case 0xC9: PC = Pop(); bus.Idle(); return;
-            case 0xD9: PC = Pop(); bus.Idle(); Ime = true; return;                                                        // RETI
+            case 0xC9: PC = Pop(); Idle(); return;
+            case 0xD9: PC = Pop(); Idle(); Ime = true; return;                                                        // RETI
             case 0xC1: case 0xD1: case 0xE1: BC_DE_HL_Set(op >> 4 & 3, Pop()); return;
             case 0xF1: AF = Pop(); return;
-            case 0xC5: case 0xD5: case 0xE5: bus.Idle(); Push(GetRR(op >> 4 & 3)); return;
-            case 0xF5: bus.Idle(); Push(AF); return;
+            case 0xC5: case 0xD5: case 0xE5: Idle(); Push(GetRR(op >> 4 & 3)); return;
+            case 0xF5: Idle(); Push(AF); return;
             case 0xC2: case 0xCA: case 0xD2: case 0xDA:
             {
                 ushort a = Fetch16();
-                if (Cond(op >> 3 & 3)) { PC = a; bus.Idle(); }
+                if (Cond(op >> 3 & 3)) { PC = a; Idle(); }
                 return;
             }
-            case 0xC3: PC = Fetch16(); bus.Idle(); return;
+            case 0xC3: PC = Fetch16(); Idle(); return;
             case 0xE9: PC = HL; return;
             case 0xC4: case 0xCC: case 0xD4: case 0xDC:
             {
                 ushort a = Fetch16();
-                if (Cond(op >> 3 & 3)) { bus.Idle(); Push(PC); PC = a; }
+                if (Cond(op >> 3 & 3)) { Idle(); Push(PC); PC = a; }
                 return;
             }
-            case 0xCD: { ushort a = Fetch16(); bus.Idle(); Push(PC); PC = a; return; }
+            case 0xCD: { ushort a = Fetch16(); Idle(); Push(PC); PC = a; return; }
             case 0xC7: case 0xCF: case 0xD7: case 0xDF: case 0xE7: case 0xEF: case 0xF7: case 0xFF:
-                bus.Idle(); Push(PC); PC = (ushort)(op & 0x38); return;
+                Idle(); Push(PC); PC = (ushort)(op & 0x38); return;
             case 0xC6: case 0xCE: case 0xD6: case 0xDE: case 0xE6: case 0xEE: case 0xF6: case 0xFE:
                 Alu(op >> 3 & 7, Fetch()); return;
             case 0xCB: ExecuteCb(Fetch()); return;
-            case 0xE0: { byte n = Fetch(); bus.Write((ushort)(0xFF00 | n), A); return; }
-            case 0xF0: { byte n = Fetch(); A = bus.Read((ushort)(0xFF00 | n)); return; }
-            case 0xE2: bus.Write((ushort)(0xFF00 | C), A); return;
-            case 0xF2: A = bus.Read((ushort)(0xFF00 | C)); return;
-            case 0xEA: bus.Write(Fetch16(), A); return;
-            case 0xFA: A = bus.Read(Fetch16()); return;
-            case 0xE8: { sbyte e = (sbyte)Fetch(); SP = SpPlus(e); bus.Idle(); bus.Idle(); return; }
-            case 0xF8: { sbyte e = (sbyte)Fetch(); HL = SpPlus(e); bus.Idle(); return; }
-            case 0xF9: SP = HL; bus.Idle(); return;
+            case 0xE0: { byte n = Fetch(); Wr((ushort)(0xFF00 | n), A); return; }
+            case 0xF0: { byte n = Fetch(); A = Rd((ushort)(0xFF00 | n)); return; }
+            case 0xE2: Wr((ushort)(0xFF00 | C), A); return;
+            case 0xF2: A = Rd((ushort)(0xFF00 | C)); return;
+            case 0xEA: Wr(Fetch16(), A); return;
+            case 0xFA: A = Rd(Fetch16()); return;
+            case 0xE8: { sbyte e = (sbyte)Fetch(); SP = SpPlus(e); Idle(); Idle(); return; }
+            case 0xF8: { sbyte e = (sbyte)Fetch(); HL = SpPlus(e); Idle(); return; }
+            case 0xF9: SP = HL; Idle(); return;
             case 0xF3: Ime = false; imePending = false; return;                                                           // DI
             // EI while IME is already on, or right after an EI that turns it on at the end of this one, does nothing: it does not
             // carry a second enable past an interrupt dispatch (EI;EI then an interrupt: the handler runs with IME off, SameBoy
@@ -378,7 +387,7 @@ public sealed class CPU_GB : IGbCpu
 
     private void Halt()
     {
-        if (Ime || bus.PendingInterrupts == 0) { Halted = true; return; }
+        if (Ime || Pending == 0) { Halted = true; return; }
         // EI; HALT with an interrupt already pending: the interrupt is taken right away and returns to the HALT,
         // which then halts normally (Tail Gator and Quarth do this; treating it as the HALT bug crashes them).
         if (eiBeforeThis) { PC--; return; }

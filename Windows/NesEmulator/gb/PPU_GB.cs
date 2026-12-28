@@ -203,6 +203,7 @@ public sealed class PPU_GB
             {
                 while (dot < target)
                 {
+                    if (bgCount == 0 && fetchDots == 8 && target - dot >= 8 && DrawTiles(target)) continue;
                     if (pendCount != 0) ResolveDue();
                     StepDraw();
                     dot++;
@@ -734,8 +735,15 @@ public sealed class PPU_GB
     private uint CC(byte[] pal, int palette, int index)
     {
         if (Butcher?.PaletteBusFaults == null) return CgbColor(pal, palette, index);
+        return BentColor(pal, palette, index);
+    }
+
+    // Apart from CC on purpose: its lambdas capture a parameter, so the method they are in makes an object at every call, used or
+    // not. Inside CC that was one object per pixel (23,040 a frame, 550 KB).
+    private uint BentColor(byte[] pal, int palette, int index)
+    {
         int o = palette * 8 + index * 2;
-        byte lo = (byte)Butcher.PaletteRead(o, 6, x => pal[x & 63]), hi = (byte)Butcher.PaletteRead(o + 1, 6, x => pal[x & 63]);
+        byte lo = (byte)Butcher!.PaletteRead(o, 6, x => pal[x & 63]), hi = (byte)Butcher.PaletteRead(o + 1, 6, x => pal[x & 63]);
         var tmp = new byte[2] { lo, hi };
         return CgbColor(tmp, 0, 0);
     }
@@ -746,6 +754,104 @@ public sealed class PPU_GB
         int c = pal[o] | pal[o + 1] << 8;
         int r = c & 0x1F, g = c >> 5 & 0x1F, b = c >> 10 & 0x1F;
         return 0xFF000000u | (uint)((r << 3 | r >> 2) << 16 | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2));
+    }
+
+    // =================================================================================== whole tiles (the lazy board)
+    /// <summary>How many dots can pass with certainty before the next line event (interrupt, mode change, HBlank DMA, frame end):
+    /// what BOARD_GB may let the picture chip fall behind while the CPU does not look at it. A lower bound while drawing (objects
+    /// and the window only make a line longer): the board asks again when it is used up.</summary>
+    internal int QuietDots()
+    {
+        if (!LcdOn) return DotsPerLine * Lines - offDots - 1;
+        // No pixel leaves the FIFO in the first 12 dots of drawing, then one per dot at most; the last one ends the drawing.
+        if (drawing) return (m < 12 ? 12 - m : 0) + discard + Width - 1 - lcdX;
+        return nextEvent - dot - 1;
+    }
+
+    private readonly uint[] tileColor = new uint[4];
+    private readonly byte[] tileShade = new byte[4];
+
+    /// <summary>
+    /// Whole background tiles at once, with exactly the state <see cref="StepDraw"/> would leave dot by dot. Only when nothing can
+    /// disturb them: the FIFO is empty and the next tile is fetched and waiting (8 dots and 8 pixels a tile from here), no object is
+    /// due, the window does not start, the line's last pixel is not among them, and all their dots are in the Tick being run, so no
+    /// CPU access can land between them (a Tick of one M-cycle never gets here). Returns false when not even one tile qualifies.
+    /// </summary>
+    private bool DrawTiles(int target)
+    {
+        int tiles = Math.Min((target - dot) >> 3, (Width - 1 - lcdX) >> 3);
+        if (nextSprite < lineSpriteCount) tiles = Math.Min(tiles, (spriteX[nextSprite] - lcdX - 8) >> 3);
+        if (!windowActive && (Lcdc & 0x20) != 0 && windowYTriggered && Wx - 7 >= lcdX) tiles = Math.Min(tiles, (Wx - 7 - lcdX) >> 3);
+        if (tiles <= 0 || spriteFetchDots != 0 || dummyFetch || discard != 0 || !scxLatched || fetchStage != 3 || dot <= 83 || Butcher != null
+            || dot == bgpWriteDot || dot == obp0WriteDot || dot == obp1WriteDot || dot == lcdcWriteDot) return false;
+
+        // The pixels still in the palette stage all come out within these dots.
+        while (pendCount != 0)
+        {
+            int h = pendHead;
+            OutputPixel(pendX[h], pendBc[h], pendOc[h], pendOa[h], pendAttr[h]);
+            pendHead = (h + 1) & 7; pendCount--;
+        }
+
+        bool cgb = Cgb;
+        uint[] colors = tileColor; byte[] shades = tileShade;
+        int shownAttr = -1;
+        for (int t = 0; t < tiles; t++)
+        {
+            int lo = tileLo, hi = tileHi; byte attr = tileAttr;
+            if (fetchWindow) winFetchX++; else fetchX++;
+            FetchTileIndex(); tileLo = FetchTileData(0); tileHi = FetchTileData(1);
+
+            bool objects = false;
+            if (t == 0) for (int i = 0; i < 8; i++) if (objColor[i] != 0) { objects = true; break; }
+            // The last tile's last 5 pixels stay in the palette stage: a register write after this Tick still reaches them.
+            int shown = t == tiles - 1 ? 8 - PaletteDelay : 8;
+            if (objects)
+            {
+                for (int i = 0; i < shown; i++)
+                    OutputPixel(lcdX + i, (hi << i >> 6 & 2) | (lo << i >> 7 & 1), objColor[(objHead + i) & 7], objAttr[(objHead + i) & 7], attr);
+            }
+            else
+            {
+                if (shownAttr != attr)
+                {
+                    shownAttr = attr;
+                    for (int c = 0; c < 4; c++)
+                    {
+                        if (cgb) { colors[c] = CgbColor(BgPalRam, attr & 7, c); shades[c] = (byte)c; }
+                        else
+                        {
+                            int shade = Bgp >> (((Lcdc & 0x01) == 0 ? 0 : c) * 2) & 3;
+                            shades[c] = (byte)shade; colors[c] = CompatMode ? CgbColor(BgPalRam, 0, shade) : DmgColors[shade];
+                        }
+                    }
+                }
+                int o = ly * Width + lcdX;
+                var fb = new Span<uint>(FrameBuffer, o, 8); var sb = new Span<byte>(ShadeBuffer, o, 8);
+                if (shown == 8 && (lo | hi) == 0) { fb.Fill(colors[0]); sb.Fill(shades[0]); }
+                else for (int i = 0; i < shown; i++)
+                {
+                    int c = (hi << i >> 6 & 2) | (lo << i >> 7 & 1);
+                    fb[i] = colors[c]; sb[i] = shades[c];
+                }
+            }
+            if (t == tiles - 1)
+            {
+                // The palette stage's ring as 8 single pushes leave it (the tiles before moved it by whole turns).
+                for (int i = 0; i < 8; i++)
+                {
+                    int s = (pendHead + i) & 7, oh = (objHead + i) & 7;
+                    pendBc[s] = (byte)((hi << i >> 6 & 2) | (lo << i >> 7 & 1)); pendOc[s] = objects ? objColor[oh] : (byte)0; pendOa[s] = objAttr[oh];
+                    pendAttr[s] = attr; pendX[s] = (byte)(lcdX + i); pendDue[s] = dot + i + PaletteDelay;
+                }
+                pendHead = (pendHead + 8 - PaletteDelay) & 7; pendCount = PaletteDelay;
+                bgAttr = attr;
+            }
+            if (objects) Array.Clear(objColor);
+            lcdX += 8; dot += 8; m += 8;
+        }
+        bgLo = bgHi = 0;
+        return true;
     }
 
     // =================================================================================== CPU access
