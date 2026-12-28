@@ -309,6 +309,7 @@ public sealed class APU_GB : IGbApu
         {
             int n = ticks;
             bool noiseRuns = false;
+            int noiseStep = 0, reloads = 0;   // ticks and reloads to the next LFSR step, when it can change the output
             if (power)
             {
                 if (enabled[0] && sqCountdown[0] < n) n = sqCountdown[0] + 1;
@@ -318,7 +319,16 @@ public sealed class APU_GB : IGbApu
                 {
                     noiseRuns = true;
                     if (noiseCountdown == 0) noiseCountdown = NoiseDivisor();
-                    if (enabled[3]) n = Math.Min(n, TicksToNoiseStep());
+                    // At volume 0 the output stays 0 whatever the LFSR does: its steps are caught up with, not waited for.
+                    if (enabled[3] && (volume[3] | samples[3]) != 0)
+                    {
+                        reloads = ReloadsToNoiseStep();
+                        if (reloads != 0)
+                        {
+                            noiseStep = reloads == 1 ? noiseCountdown : noiseCountdown + noiseDelta + (reloads - 1) * NoiseDivisor();
+                            if (noiseStep < n) n = noiseStep;
+                        }
+                    }
                 }
             }
             if (n < 1) n = 1;
@@ -326,7 +336,8 @@ public sealed class APU_GB : IGbApu
             at += n; ticks -= n;
             if (!power) continue;
 
-            bool dirty = false;
+            // A mix only has to be made again when an output moved (or the sound monitor's mute did).
+            bool dirty = DebugMute != mixedMute;
             waveFetched = false; noiseReloaded = false;
             lfDiv ^= n & 1;
             noiseAlignment += n;
@@ -341,8 +352,9 @@ public sealed class APU_GB : IGbApu
                     dutyPos[c] = (dutyPos[c] + 1) & 7;
                     sqSuppressed[c] = false;
                     sqDidTick[c] = true;
+                    int was = samples[c];
                     UpdateSquareSample(c);
-                    dirty = true;
+                    if (samples[c] != was) dirty = true;
                 }
                 else sqCountdown[c] -= n;
             }
@@ -353,29 +365,42 @@ public sealed class APU_GB : IGbApu
                 wavePos = (wavePos + 1) & 31;
                 waveBuffer = WaveRam[wavePos >> 1];
                 waveFetched = true;
+                int was = samples[2];
                 UpdateWaveSample();
-                dirty = true;
+                if (samples[2] != was) dirty = true;
             }
 
-            if (noiseRuns && AdvanceNoise(n)) dirty = true;
+            if (noiseRuns)
+            {
+                int was = samples[3];
+                if (noiseStep != 0 && n == noiseStep)
+                {
+                    noiseCountdown = NoiseDivisor() + (reloads == 1 ? noiseDelta : 0);
+                    noiseDelta = 0;
+                    noiseCounter = (noiseCounter + reloads) & 0x3FFF;
+                    noiseReloaded = true;
+                    StepLfsr((regs[0x12] & 8) != 0);
+                }
+                else AdvanceNoise(n);
+                if (samples[3] != was) dirty = true;
+            }
             if (dirty) Remix();
         }
     }
 
-    /// <summary>Ticks until the noise counter's reload that steps the LFSR (int.MaxValue: the selected bit never rises).</summary>
-    private int TicksToNoiseStep()
+    /// <summary>Which of the noise counter's coming reloads steps the LFSR (1 = the next; 0 = none ever: the selected bit never rises).</summary>
+    private int ReloadsToNoiseStep()
     {
         int shift = regs[0x12] >> 4;
-        if (shift > 13) return int.MaxValue;
-        int span = 2 << shift, low = noiseCounter & (span - 1), reloads = (1 << shift) - low;
-        if (reloads <= 0) reloads += span;
-        return reloads == 1 ? noiseCountdown : noiseCountdown + noiseDelta + (reloads - 1) * NoiseDivisor();
+        if (shift > 13) return 0;
+        int span = 2 << shift, reloads = (1 << shift) - (noiseCounter & (span - 1));
+        return reloads > 0 ? reloads : reloads + span;
     }
 
-    /// <summary>The noise timer <paramref name="n"/> ticks on, with every reload and LFSR step in them. True when the LFSR stepped.</summary>
-    private bool AdvanceNoise(int n)
+    /// <summary>The noise timer <paramref name="n"/> ticks on, with every reload and LFSR step in them.</summary>
+    private void AdvanceNoise(int n)
     {
-        if (n < noiseCountdown) { noiseCountdown -= n; return false; }
+        if (n < noiseCountdown) { noiseCountdown -= n; return; }
         int divisor = NoiseDivisor(), left = n - noiseCountdown, reloads = 1, period = divisor + noiseDelta;
         noiseDelta = 0;
         if (left < period) noiseCountdown = period - left;
@@ -395,7 +420,6 @@ public sealed class APU_GB : IGbApu
         }
         noiseCounter = (noiseCounter + reloads) & 0x3FFF;
         for (int i = 0; i < steps; i++) StepLfsr((regs[0x12] & 8) != 0);
-        return steps != 0;
     }
 
     /// <summary>Accumulate for a run of <paramref name="t"/> T-cycles with one mix, starting <paramref name="start"/> T-cycles after an
@@ -584,8 +608,13 @@ public sealed class APU_GB : IGbApu
 
     private bool PulseNoiseDac(int c) => (regs[c * 5 + 2] & 0xF8) != 0;
 
+    private static readonly float[] DacLevel = Levels();
+    private static float[] Levels() { var t = new float[16]; for (int d = 0; d < 16; d++) t[d] = 1f - d / 7.5f; return t; }
+    private int mixedMute;   // DebugMute as the last Remix saw it
+
     private void Remix()
     {
+        mixedMute = DebugMute;
         float l = 0, r = 0;
         byte nr51 = regs[0x15];
         for (int c = 0; c < 4; c++)
@@ -593,7 +622,7 @@ public sealed class APU_GB : IGbApu
             bool dac = c == 2 ? (regs[0x0A] & 0x80) != 0 : PulseNoiseDac(c);
             if (!dac || !power) continue;
             int d = enabled[c] && (DebugMute & (1 << c)) == 0 ? samples[c] : 0;   // DebugMute: the sound monitor's mute (BrokenDev D8), 0 unless it is open
-            float a = 1f - d / 7.5f;
+            float a = DacLevel[d & 15];
             if ((nr51 & (0x10 << c)) != 0) l += a;
             if ((nr51 & (1 << c)) != 0) r += a;
         }
