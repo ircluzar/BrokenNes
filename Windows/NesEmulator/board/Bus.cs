@@ -385,15 +385,15 @@ public class Bus : IBus
 				{
 					// Mesen 2.1.1's DMA: the byte read on the get cycle goes to $2004 on the put cycle, through the PPU's
 					// own $2004 rules (a put while rendering is lost and only bumps OAMADDR).
-						bool wasIn = insidePreciseTick; insidePreciseTick = true;
-						if (lzOn && lzPpu!.QuietUntil(lzPos))
-						{
-							// PPUDEBT: in the vertical blank the put needs no catch-up (a source page in PPU space levels it by itself, before the put as always)
-							byte q = Read((ushort)((oamDmaPage << 8) | dmaIndex)); lzPpu.WriteOamDmaByteQuiet(q, lzPos);
-							insidePreciseTick = wasIn;
-						}
-						else
-						try { byte b = Read((ushort)((oamDmaPage << 8) | dmaIndex)); if (lzOn) SyncPpu(); ((PPU_FIX)ppu!).WriteOamDmaByte(b); }
+					bool wasIn = insidePreciseTick; insidePreciseTick = true;
+					if (lzOn && lzPpu!.QuietUntil(lzPos))
+					{
+						// PPUDEBT: in the vertical blank the put needs no catch-up (a source page in PPU space levels it by itself, before the put as always)
+						byte q = Read((ushort)((oamDmaPage << 8) | dmaIndex)); lzPpu.WriteOamDmaByteQuiet(q, lzPos);
+						insidePreciseTick = wasIn;
+					}
+					else
+					try { byte b = Read((ushort)((oamDmaPage << 8) | dmaIndex)); if (lzOn) SyncPpu(); ((PPU_FIX)ppu!).WriteOamDmaByte(b); }
 					finally { insidePreciseTick = wasIn; }
 				}
 #if NES_TWIN
@@ -846,15 +846,15 @@ public class Bus : IBus
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 	public byte Read(ushort address)
 	{
-			if (fastTick)   // PPUDEBT: the same cycle, owed instead of run (see LazySlowTick)
-			{
-				long b = lzBase + 3;
-				if (b < lzStop) { lzBase = b; lzPos = b - 3 + PreDotsRead; preciseAccessCycles++; lastPreciseAccessWrite = false; }
-				else LazySlowTick(address, false);
-			}
-			else if (preciseWindow) // see BeginPreciseWindow - normally false, branch is free
-			{
-				preciseReadAddress = address; PreciseTick(false);
+		if (fastTick)   // PPUDEBT: the same cycle, owed instead of run (see LazySlowTick)
+		{
+			long b = lzBase + 3;
+			if (b < lzStop) { lzBase = b; lzPos = b - 3 + PreDotsRead; preciseAccessCycles++; lastPreciseAccessWrite = false; }
+			else LazySlowTick(address, false);
+		}
+		else if (preciseWindow) // see BeginPreciseWindow - normally false, branch is free
+		{
+			preciseReadAddress = address; PreciseTick(false);
 			// PPUSTATUS reads see the PPU StatusReadExtraDots further into their cycle than other reads do,
 			// borrowing them from the next access like a late write (the cycle still totals 3 dots).
 #if NES_TWIN
@@ -865,9 +865,9 @@ public class Bus : IBus
 		}
 		instr.Reads++;
 		// Page table fast path: internal RAM and any future linear mapped regions
-			ref Page page = ref pages[address >> 8];
-			if (page.data != null)
-			{
+		ref Page page = ref pages[address >> 8];
+		if (page.data != null)
+		{
 			// address & 0xFF + page.offset gives direct index (mirroring handled in offset computation)
 			byte v = page.data[page.offset + (address & 0xFF)];
 			lastBusValue = v;
@@ -895,9 +895,9 @@ public class Bus : IBus
 		// PPU registers 0x2000-0x3FFF (mirrored every 8)
 		if (address < 0x4000)
 		{
-				ushort reg = (ushort)(0x2000 + (address & 0x0007));
-				if (lzOn) { if (reg == 0x2002 && fastTick) lzPos += StatusReadExtraDots; SyncPpu(); }   // PPUDEBT: level first (a $2002 read's extra dots: see Read)
-				if (Butcher != null && reg == 0x2002) return Butcher.Sprite0Guard(ppu.ReadPPURegister(reg), ppu);
+			ushort reg = (ushort)(0x2000 + (address & 0x0007));
+			if (lzOn) { if (reg == 0x2002 && fastTick) lzPos += StatusReadExtraDots; SyncPpu(); }   // PPUDEBT: level first (a $2002 read's extra dots: see Read)
+			if (Butcher != null && reg == 0x2002) return Butcher.Sprite0Guard(ppu.ReadPPURegister(reg), ppu);
 			return ppu.ReadPPURegister(reg);
 		}
 		// Controllers are read from 0x4016 (P1) and 0x4017 (P2) on real hardware
@@ -944,19 +944,19 @@ public class Bus : IBus
 #if NES_TWIN
 		twinWriteAddress = address;
 #endif
-			if (fastTick)
-			{
-				long b = lzBase + 3;
-				if (b < lzStop) { lzBase = b; lzPos = b - 3 + PreDotsWrite; preciseAccessCycles++; lastPreciseAccessWrite = true; }
-				else LazySlowTick(address, true);
-			}
-			else if (preciseWindow) PreciseTick(true); // see BeginPreciseWindow - normally false, branch is free
+		if (fastTick)
+		{
+			long b = lzBase + 3;
+			if (b < lzStop) { lzBase = b; lzPos = b - 3 + PreDotsWrite; preciseAccessCycles++; lastPreciseAccessWrite = true; }
+			else LazySlowTick(address, true);
+		}
+		else if (preciseWindow) PreciseTick(true); // see BeginPreciseWindow - normally false, branch is free
 		instr.Writes++;
 		// A write always drives its value onto the data bus, whether or not any device at this
 		// address latches it - so it always updates the open-bus value (see lastBusValue).
 		lastBusValue = value;
-			ref Page page = ref pages[address >> 8];
-			if (page.data != null && page.writable)
+		ref Page page = ref pages[address >> 8];
+		if (page.data != null && page.writable)
 		{
 #if NES_TWIN
 			if (address >= 0x2000 && Twin != null) Twin.OnWrite(this, address, value);   // a write outside RAM that a page takes: the same bus record as one the slow path takes
@@ -980,10 +980,10 @@ public class Bus : IBus
 		{
 			ushort reg = (ushort)(0x2000 + (address & 0x0007));
 			if (Butcher?.VideoBusFaults != null) { var (r2, v2) = Butcher.VideoBusBend(reg & 7, value, 3); reg = (ushort)(0x2000 + (r2 & 7)); value = (byte)v2; }
-				if (lzOn) SyncPpu();
-				ppu.WritePPURegister(reg, value);
-				if (lzOn && reg == 0x2001) LazyRestop();   // rendering switched: the next event may be nearer
-if (Butcher != null && reg <= 0x2001) Butcher.NotePpuRegister(reg, value);
+			if (lzOn) SyncPpu();
+			ppu.WritePPURegister(reg, value);
+			if (lzOn && reg == 0x2001) LazyRestop();   // rendering switched: the next event may be nearer
+			if (Butcher != null && reg <= 0x2001) Butcher.NotePpuRegister(reg, value);
 			// Zero cost when nobody is watching: one null test on a reference field, on a path that
 			// is already the SLOW path (the page table sends every RAM write straight to pages[],
 			// so WriteSlow is only reached for $2000-$3FFF, $4000-$401F and cartridge space). The
@@ -1028,7 +1028,7 @@ if (Butcher != null && reg <= 0x2001) Butcher.NotePpuRegister(reg, value);
 		{
 			int idx = address - 0x4000;
 			if (idx >=0 && idx < apuRegLatch.Length) { apuRegLatch[idx] = value; apuRegLatchWritten |= 1u << idx; }
-				if (ApuWriteTap != null) { if (lzOn) LazyFoldApu(); ApuWriteTap(address, value, ApuClock); }
+			if (ApuWriteTap != null) { if (lzOn) LazyFoldApu(); ApuWriteTap(address, value, ApuClock); }
 			if (Butcher?.SoundBus != null && address != 0x4014 && address <= 0x4015)
 			{
 				var (r2, v2) = Butcher.SoundBusBend(address - 0x4000, value, 5);
@@ -1041,18 +1041,18 @@ if (Butcher != null && reg <= 0x2001) Butcher.NotePpuRegister(reg, value);
 		}
 	// $4020-$4FFF reaches only boards that decode registers there (ILowRegisterMapper: NINA-03/06, Sachen).
 		if (lzOn && address >= 0x4020 && (address >= 0x8000 || address < 0x6000 || !lzPlainWram))
-			{
-				SyncPpu(); ChrMapSeq++; WriteCartridge(address, value); LazyRestop();   // the dots before the write see the old banks; an MMC3 acknowledge is seen by Step's release test at the next access
-				return;
-			}
-			if (address >= 0x4020) ChrMapSeq++;
-			WriteCartridge(address, value);
-		}
-
-		// A CPU write at $4018 and up: the cartridge's (and the debug port's).
-		private void WriteCartridge(ushort address, byte value)
 		{
-if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegisterMapper) cartridge.CPUWrite(address, value); return; }
+			SyncPpu(); ChrMapSeq++; WriteCartridge(address, value); LazyRestop();   // the dots before the write see the old banks; an MMC3 acknowledge is seen by Step's release test at the next access
+			return;
+		}
+		if (address >= 0x4020) ChrMapSeq++;
+		WriteCartridge(address, value);
+	}
+
+	// A CPU write at $4018 and up: the cartridge's (and the debug port's).
+	private void WriteCartridge(ushort address, byte value)
+	{
+	if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegisterMapper) cartridge.CPUWrite(address, value); return; }
 	// Mapper expansion registers (e.g., MMC5 $5000-$5FFF)
 	if (address >= 0x5000 && address < 0x6000)
 	{
@@ -1351,9 +1351,9 @@ if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegiste
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
 	private byte DebugReadSlow(ushort address)
 	{
-			var tap = DebugTap!;
-			if (lzOn) SyncPpu();   // the tap's checks look at the PPU's position (a tap set in the middle of a frame)
-			byte v;
+		var tap = DebugTap!;
+		if (lzOn) SyncPpu();   // the tap's checks look at the PPU's position (a tap set in the middle of a frame)
+		byte v;
 		if (address < 0x2000) v = ram[address & 0x07FF];
 		else { debugTapBusy = true; try { v = ReadSlow(address); } finally { debugTapBusy = false; } }
 		tap.OnRead(address, v);
@@ -1363,9 +1363,9 @@ if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegiste
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
 	private void DebugWriteSlow(ushort address, byte value)
 	{
-			var tap = DebugTap!;
-			if (lzOn) SyncPpu();
-			if (!tap.BeforeWrite(address, ref value)) return;   // the debugger's write hooks: a dropped write lands nowhere
+		var tap = DebugTap!;
+		if (lzOn) SyncPpu();
+		if (!tap.BeforeWrite(address, ref value)) return;   // the debugger's write hooks: a dropped write lands nowhere
 		lastBusValue = value;                               // (a rewritten one drives its new value)
 		if (address < 0x2000) ram[address & 0x07FF] = value;
 		else { debugTapBusy = true; try { WriteSlow(address, value); } finally { debugTapBusy = false; } }
@@ -1405,9 +1405,9 @@ if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegiste
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 	public void SyncApu()
 	{
-			if (lazyApu == null) return;
-			if (lzOn) { LazyFoldApu(); lzStop = long.MinValue; }
-			apuHorizon = -1;
+		if (lazyApu == null) return;
+		if (lzOn) { LazyFoldApu(); lzStop = long.MinValue; }
+		apuHorizon = -1;
 		if (apuDebt != 0) SyncApuSlow();
 	}
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -1569,9 +1569,9 @@ if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegiste
 	public int TwinPlantPixel;
 #endif
 
-		public void StepAPU(int cpuCycles)
-		{
-int apuCycles = cpuCycles;
+	public void StepAPU(int cpuCycles)
+	{
+		int apuCycles = cpuCycles;
 		if (activeCpu is IApuCycleScaler scaler)
 			apuCycles = scaler.ScaleApuCycles(cpuCycles);
 		var lz = lazyApu;
@@ -1623,10 +1623,10 @@ int apuCycles = cpuCycles;
 	private int mmc5Owed;
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 	private void Mmc5Owe(int apuCycles) { mmc5Owed += apuCycles; if (mmc5Owed > 1 << 20) Mmc5Level(); }
-		private void Mmc5Level()
-		{
-			if (lzOn) LazyFoldApu();
-if (mmc5Owed == 0) return;
+	private void Mmc5Level()
+	{
+					if (lzOn) LazyFoldApu();
+		if (mmc5Owed == 0) return;
 		int n = mmc5Owed; mmc5Owed = 0;
 		mmc5Audio?.StepLump(n);
 	}
