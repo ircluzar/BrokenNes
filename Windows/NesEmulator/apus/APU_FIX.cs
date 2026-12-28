@@ -143,6 +143,11 @@ namespace NesEmulator
         public void Step(int cpuCycles)
         {
             if (cpuCycles <= 0) return;
+#if NES_TWIN
+            if (bus.Lazy.ApuRun && cpuCycles > 1 && TwinPlantMuted == 0 && TwinPlantIrqLate == 0 && !twinIrqDue) { StepRuns(cpuCycles); return; }
+#else
+            if (cpuCycles > 1 && bus.Lazy.ApuRun) { StepRuns(cpuCycles); return; }
+#endif
             for (int i = 0; i < cpuCycles; i++)
             {
 #if NES_TWIN
@@ -171,6 +176,71 @@ namespace NesEmulator
                     MixAndStore();
                 }
             }
+        }
+
+        /// <summary>APURUN (VR sprint): <see cref="Step(int)"/>'s loop in runs of cycles in which nothing but the channel timers moves. A run ends with the cycle that stores a
+        /// sample, clocks the DMC's bit timer or comes just before a frame-sequencer event, and lasts one cycle while the DMC waits to fetch; the timers are advanced by
+        /// division, and the outputs (functions of the state alone) are computed once, for the run's last cycle.</summary>
+        private void StepRuns(int cycles)
+        {
+            while (cycles > 0)
+            {
+                if (frameCycle >= nextFrameEventCycle)
+                {
+#if NES_TWIN
+                    twinCycle++; ClockFrameSequencer(); twinCycle--;   // its events carry this cycle's stamp
+#else
+                    ClockFrameSequencer();
+#endif
+                }
+                int n = nextFrameEventCycle - frameCycle; if (n > cycles) n = cycles; if (n < 1) n = 1;
+                if (dmcStartDelay > 0 || (dmc_sampleLengthRemaining != 0 && !dmc_sampleBufferFilled)) n = 1;
+                else if (dmc_timer < n) n = dmc_timer < 1 ? 1 : dmc_timer;
+                int toSample = (CpuFreqInt - samplePhase + audioSampleRate - 1) / audioSampleRate; if (toSample < 1) toSample = 1;
+                if (toSample < n) n = toSample;
+#if NES_TWIN
+                twinCycle += n;
+#endif
+                dmc_timer -= n - 1; dmcCycle += n - 1;   // the run's earlier cycles only count the bit timer down
+                ClockDMC();
+                RunPulse(n, pulse1_timer, ref pulse1_timerCounter, ref pulse1_seqIndex);
+                UpdatePulseOutput(true, SweepWouldMute(pulse1_timer, pulse1_sweepNegate, pulse1_sweepShift, true));
+                RunPulse(n, pulse2_timer, ref pulse2_timerCounter, ref pulse2_seqIndex);
+                UpdatePulseOutput(false, SweepWouldMute(pulse2_timer, pulse2_sweepNegate, pulse2_sweepShift, false));
+                if (n < triangle_timerCounter) triangle_timerCounter -= n;
+                else
+                {
+                    int fires = Fires(n, triangle_timer + 1, ref triangle_timerCounter);
+                    if (triangle_enabled && triangle_lengthCounter != 0 && triangle_linearCounter != 0) triangle_seqIndex = (triangle_seqIndex + fires) & 31;
+                }
+                UpdateTriangleOutput();
+                if (n < noise_timerCounter) noise_timerCounter -= n;
+                else
+                {
+                    int fires = Fires(n, NoisePeriods[noise_periodReg & 0x0F], ref noise_timerCounter);
+                    int sr = noiseShiftRegister, tap = (noise_periodReg & 0x80) != 0 ? 6 : 1;
+                    for (; fires > 0; fires--) sr = (sr >> 1) | (((sr ^ (sr >> tap)) & 1) << 14);
+                    noiseShiftRegister = (ushort)sr;
+                }
+                UpdateNoiseOutput();
+                frameCycle += n; cycles -= n;
+                samplePhase += audioSampleRate * n;
+                while (samplePhase >= CpuFreqInt) { samplePhase -= CpuFreqInt; MixAndStore(); }
+            }
+        }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static void RunPulse(int n, int timer, ref int counter, ref int seq)
+        {
+            if (n < counter) { counter -= n; return; }
+            seq = (seq + Fires(n, (timer + 1) * 2, ref counter)) & 7;
+        }
+        // How often a timer that reloads with period fires in n cycles (it fires on the cycle that brings it to 0 or below, at the first cycle if it is there already); leaves the counter as those cycles do. n >= counter.
+        private static int Fires(int n, int period, ref int counter)
+        {
+            int rest = n - (counter < 1 ? 1 : counter), k = 0;
+            if (rest >= period) { k = rest / period; rest -= k * period; }
+            counter = period - rest;
+            return k + 1;
         }
 
         private void UpdatePulseOutput(bool first, bool sweepMute)

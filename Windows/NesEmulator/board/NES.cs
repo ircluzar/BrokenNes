@@ -1151,6 +1151,8 @@ namespace NesEmulator
 					}
 					// NES-LAZY t001 (NESLAZY_LOOP, off by default): the per-instruction FlushBatch(0) reduced to what it does when nothing is owed.
 					CPU_FIX? lazyFixCpu = precisePpu && bus!.Lazy.Loop && bus!.ZeroFlushIsTrivial ? (CPU_FIX)bus!.cpu! : null;
+					// VR sprint (NESLAZY_PPUDEBT): the same loop with the PPU's dots owed; it returns when the frame is done or the machine is no longer one the debt is exact for.
+					if (lazyFixCpu != null && dbg == null) RunLazyInstructions(frameEndCycle, ref executed);
 					while (globalCpuCycle < frameEndCycle)
 					{
 						for (int i = 0; i < ConfigMaxInstructionsPerBatch && globalCpuCycle < frameEndCycle; i++)
@@ -1405,6 +1407,60 @@ namespace NesEmulator
 		private bool presentedThisRun;
 		private int lastClockScanline = -1;
 		private IPPU? presentClockOwner;
+
+		/// <summary>The precise instruction loop of <see cref="RunFrame"/> on a bus that owes the PPU its dots (Bus, PPUDEBT). Every step is the eager loop's; what
+		/// it leaves out does nothing here (no debugger, no tracer, no pending stall). The debt is run and the mode left around every callback and at every way out,
+		/// a crash included, so nothing outside ever sees a PPU that is behind.</summary>
+		private void RunLazyInstructions(long frameEndCycle, ref int executed)
+		{
+			if (globalCpuCycle >= frameEndCycle || InstructionTracer.Enabled || crashBehavior == CrashBehavior.ImagineFix || !bus!.TryBeginLazyPpu()) return;
+			var b = bus!; var cpu = (CPU_FIX)b.cpu!; var mmc3 = b.cartridge.mapper as Mapper4;
+			bool note = true;   // the first instruction always reports (the PPU may be another one than last frame's)
+			try
+			{
+				while (globalCpuCycle < frameEndCycle)
+				{
+					b.BeginLazyInstruction(globalCpuCycle);
+					int cycles = cpu.ExecuteInstruction();
+					b.EndLazyInstruction(out int accessCycles, out int stallCycles);
+					globalCpuCycle += accessCycles + stallCycles;
+					int owed = cycles - accessCycles;
+					if (owed != 0)
+					{
+						if (owed > 0 && precisePpuDebt > 0)
+						{
+							int pay = owed < precisePpuDebt ? owed : precisePpuDebt;
+							precisePpuDebt -= pay; owed -= pay;
+						}
+						else if (owed < 0) { precisePpuDebt += -owed; owed = 0; }
+						if (owed > 0) globalCpuCycle += b.RunInstructionTail(owed);
+					}
+					bool stall = b.PendingCpuStallCycles != 0;
+					if (!stall)
+					{
+						if (mmc3 != null && cpu.Mmc3IrqHeld && !mmc3.IrqLine) cpu.ReleaseMmc3Irq();
+						b.CountBatchFlush();
+						int sl = b.LazyPpuLine;
+						note |= sl < 240 ? lastClockScanline >= 240 : lastClockScanline < (sl > 240 ? 241 : 240);
+					}
+					if (stall || note)
+					{
+						b.EndLazyPpu();
+						if (stall) FlushBatch(0); else NotePpuProgress();
+						note = false;
+						globalCpuCycle += bus!.RunPendingOamDma();
+						executed += cycles;
+						// a callback may have changed anything (a state load, a core, the debugger): decide again
+						if (InstructionTracer.Enabled || crashBehavior == CrashBehavior.ImagineFix || !bus!.TryBeginLazyPpu()) return;
+						b = bus!; cpu = (CPU_FIX)b.cpu!; mmc3 = b.cartridge.mapper as Mapper4;
+						continue;
+					}
+					globalCpuCycle += b.RunPendingOamDma();
+					executed += cycles;
+				}
+			}
+			finally { b.EndLazyPpu(); }
+		}
 
 		// Called after every PPU catch-up. The check only has to land somewhere between the end of
 		// row 239 and the start of row 0's redraw - about 7500 dots - so once per flush is plenty.
