@@ -2,7 +2,7 @@
 
 `Core/BrokenNes.Core.csproj` normally builds everything. With `BrokenNesSlim=true` it builds a small library for WebAssembly hosts: the NES (all mappers) and the Game Boy / Game Boy Color, with only the cores you list. No page, canvas, audio device, timer or thread is needed. The emulation is the same code, so the picture, the sound and the save states are the same as the full library's.
 
-The switch is off by default. The desktop app, the plugin and the web apps do not use it.
+A published host is about 10 MB before compression, against about 40 MB with the full library. The switch is off by default. The desktop app, the plugin and the web apps do not use it.
 
 ## Build
 
