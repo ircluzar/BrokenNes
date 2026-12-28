@@ -22,4 +22,4 @@ node bench.mjs compare <folder A> <folder B> [--runs 5] [--hashonly | --timeonly
 
 Options: `--game vrun-fix,vrun-spd,vaults` (default all three), or `--rom FILE [--console nes|gb|gbc] [--cores CPU/PPU/APU]` (a Game Boy ROM: `stock`); `--skip N` frames before measuring (600),
 `--frames N` measured (900), `--pad FILE` (lines `<frames> <A+Right>`, `-` for no button, repeated), `--taps N` (how long the default script taps Start and A before it walks about),
-`--roundtrip` (save state: two loads must play the same), `--state-every N` (hash the save state every N frames as well), `--nohash`, `--per-frame FILE`, `--shot FILE` (the last picture, PPM).
+`--roundtrip` (save state: two loads must play the same), `--state-every N` (hash the save state every N frames as well), `--nohash`, `--per-frame FILE`, `--shot FILE` (the last picture, PPM), `--dump-state FILE` (the final save state, to see what differs).

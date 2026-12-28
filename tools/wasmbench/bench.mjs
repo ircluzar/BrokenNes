@@ -46,9 +46,10 @@ function jobs() {
 function one(dir, j, hash) {
   const www = path.join(path.resolve(dir), 'pub', 'wwwroot');
   const o = { rom: path.resolve(roms[j.rom] ?? j.rom), console: j.console, cores: j.cores, frames: +(opt.frames ?? 900), skip: +(opt.skip ?? 600), hash, taps: +(opt.taps ?? j.taps ?? 600), pad: opt.pad ? (opt.pad === 'default' ? 'default' : path.resolve(opt.pad)) : 'default',
-    stateEvery: +(opt['state-every'] ?? 0), roundtrip: !!opt.roundtrip, shot: opt.shot ? path.resolve(opt.shot) : undefined, perFrame: opt['per-frame'] ? path.resolve(opt['per-frame']) : undefined };
+    stateEvery: +(opt['state-every'] ?? 0), roundtrip: !!opt.roundtrip, shot: opt.shot ? path.resolve(opt.shot) : undefined, state: opt['dump-state'] ? path.resolve(opt['dump-state']) : undefined, perFrame: opt['per-frame'] ? path.resolve(opt['per-frame']) : undefined };
   // the harness is always this folder's, whatever the build carries
-  fs.copyFileSync(path.join(here, 'wwwroot', 'run.mjs'), path.join(www, 'run.mjs'));
+  const mine = fs.readFileSync(path.join(here, 'wwwroot', 'run.mjs'), 'utf8'), there = path.join(www, 'run.mjs');
+  if (!fs.existsSync(there) || fs.readFileSync(there, 'utf8') !== mine) fs.writeFileSync(there, mine);
   const r = spawnSync(process.execPath, [path.join(www, 'run.mjs'), JSON.stringify(o)], { encoding: 'utf8', maxBuffer: 1 << 28 });
   const line = (r.stdout ?? '').split('\n').find(l => l.startsWith('@@'));
   if (!line) die(`run failed in ${dir}\n${r.stdout}\n${r.stderr}`);
@@ -74,8 +75,9 @@ else if (cmd === 'run') {
   for (const [name, j] of Object.entries(jobs())) {
     if (!opt.timeonly) {
       const ha = one(a, j, true), hb = one(b, j, true);
-      const same = JSON.stringify([ha.hash, ha.roundtrip]) === JSON.stringify([hb.hash, hb.roundtrip]) && (ha.roundtrip?.same ?? true);
+      const same = JSON.stringify([ha.hash, ha.roundtrip]) === JSON.stringify([hb.hash, hb.roundtrip]);
       console.log(`${name} (${ha.what} / ${hb.what}): ${same ? 'EXACT (picture, sound, state)' : 'DIFFERENT'}`);
+      if (same && ha.roundtrip && !ha.roundtrip.same) console.log('  (in both builds alike, two loads of one save state play differently: the reference does not keep everything in its state)');
       if (!same) {
         for (const k of ['picture', 'sound', 'samples', 'state']) if (ha.hash[k] !== hb.hash[k]) console.log(`  ${k}: ${ha.hash[k]} / ${hb.hash[k]}`);
         if (ha.hash.states) { const i = ha.hash.states.findIndex((s, k) => s !== hb.hash.states[k]); if (i >= 0) console.log(`  first different state hash: stretch ${i} of ${opt['state-every']} frames`); }
@@ -92,4 +94,4 @@ else if (cmd === 'run') {
     console.log(row('B', mb) + `  | ${Math.round(B[0].bytesPerFrame)} B/frame, ${B[0].gcs} GCs`);
     console.log(`  B against A: median ${d('median')}, p95 ${d('p95')}, max ${d('max')}, mean ${d('mean')}  (${n} interleaved pairs; medians per run: A ${A.map(x => x.ms.median.toFixed(2)).join(' ')} | B ${B.map(x => x.ms.median.toFixed(2)).join(' ')})`);
   }
-} else die('usage: node bench.mjs build --out DIR [--tree TREE] [--mode lean|full|slim] [--interp]\n       node bench.mjs run DIR [--game vrun-fix,vrun-spd,vaults | --rom FILE --console nes|gb|gbc --cores CPU/PPU/APU] [--frames N] [--skip N] [--pad FILE] [--taps N] [--nohash] [--roundtrip] [--state-every N] [--per-frame FILE] [--shot FILE]\n       node bench.mjs compare A B [--runs N] [--hashonly | --timeonly] [the same game options]');
+} else die('usage: node bench.mjs build --out DIR [--tree TREE] [--mode lean|full|slim] [--interp]\n       node bench.mjs run DIR [--game vrun-fix,vrun-spd,vaults | --rom FILE --console nes|gb|gbc --cores CPU/PPU/APU] [--frames N] [--skip N] [--pad FILE] [--taps N] [--nohash] [--roundtrip] [--state-every N] [--per-frame FILE] [--shot FILE] [--dump-state FILE]\n       node bench.mjs compare A B [--runs N] [--hashonly | --timeonly] [the same game options]');

@@ -47,6 +47,7 @@ out.bytesPerFrame = bytes.reduce((a, b) => a + b, 0) / bytes.length;
 out.gcs = gcs;
 if (o.perFrame) fs.writeFileSync(o.perFrame, ms.map((m, i) => `${o.skip + i}\t${m.toFixed(4)}\t${bytes[i]}`).join('\n'));
 if (o.shot) fs.writeFileSync(o.shot, B.Picture());
+if (o.state) fs.writeFileSync(o.state, B.StateBytes());
 if (o.hash) {
   const [picture, sound, samples] = B.Hashes().split(' ');
   out.hash = { picture, sound, samples: +samples, state: B.StateHash(), states: states.length ? states : undefined };

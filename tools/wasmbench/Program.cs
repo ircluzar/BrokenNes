@@ -93,6 +93,9 @@ public static partial class Bench
     [JSExport]
     public static string StateHash() => Convert.ToHexString(SHA256.HashData(State())).ToLowerInvariant();
 
+    /// <summary>The save state itself, as hashed (to find what differs).</summary>
+    [JSExport] public static byte[] StateBytes() => State();
+
     private static byte[] kept = Array.Empty<byte>();
     private static byte[] State() => nes != null ? Encoding.UTF8.GetBytes(nes.SaveState()) : ((GbSession)gb!).SaveStatePayload();
     [JSExport] public static int KeepState() { kept = nes != null ? Encoding.UTF8.GetBytes(nes.SaveState()) : gb!.SaveState(); return kept.Length; }
