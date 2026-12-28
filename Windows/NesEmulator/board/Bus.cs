@@ -538,6 +538,9 @@ public class Bus : IBus
 		cpu = activeCpu;
 		// Prefer FMC PPU by default; fall back to any available. Create lazily, but never allow null assignment.
 		activePpu = GetOrCreatePpu("FMC") ?? GetOrCreatePpu("CUBE") ?? CreateFirstAvailablePpu() ?? throw new System.Exception("No PPU cores found");
+#if BROKENNES_SLIM
+		NesEmulator.Systems.SlimLibrary.PowerOnPalette(activePpu);
+#endif
 		ppu = activePpu;
 		// APU defaults (lazy)
 		apu = GetOrCreateApu("FIX") ?? CreateFirstAvailableApu() ?? throw new System.Exception("No APU cores found");

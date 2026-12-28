@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Security.Cryptography;
 using NesEmulator.Gb;
 using NesEmulator.Mix;
+#if !BROKENNES_SLIM
 using NesEmulator.Snes;
+#endif
 
 namespace NesEmulator.Systems;
 
@@ -18,15 +20,22 @@ public static class ConsoleSessions
                                          Func<string[], (string name, byte[] data)?>? loadFirmware = null, string fileName = "", NesEmulator.Sega.SegaOptions? sega = null,
                                          string pcMachine = "classic") => console switch
     {
+#if BROKENNES_SLIM
+        _ when !SlimLibrary.HasConsole(console) => throw new NotSupportedException(SlimLibrary.NoConsole(console)),
+#else
         ConsoleKind.Snes => new SnesSession(rom, cpu, ppu, apu, loadFirmware),
         ConsoleKind.WideMess => new SnesSession(rom, cpu, ppu, apu, loadFirmware, wideMess: true),
+#endif
         ConsoleKind.GameBoy or ConsoleKind.GameBoyColor => new GbSession(rom, console, cpu, ppu, apu),
+#if !BROKENNES_SLIM
         ConsoleKind.MasterSystem or ConsoleKind.GameGear or ConsoleKind.Genesis => CreateSega(console, rom, cpu, ppu, apu, fileName, sega),
         ConsoleKind.N64 => Consoles.IsAvailable(ConsoleKind.N64) ? N64Factory!(rom, fileName, ppu, apu) : throw new NotSupportedException(Consoles.N64UnavailableWhy ?? "the Nintendo 64 is not built into this app"),
         ConsoleKind.Pc => Consoles.IsAvailable(ConsoleKind.Pc) ? new NesEmulator.X86.PcSession(rom, fileName, apu, cpu, ppu, machine: pcMachine) : throw new NotSupportedException("the x86 console is not offered here"),
+#endif
         _ => throw new ArgumentException("The NES runs on the NES class, not a console session"),
     };
 
+#if !BROKENNES_SLIM
     /// <summary>
     /// The Sega consoles. While a console has no core, only the foundation preview can start it, and what it starts is a clearly labelled placeholder. A
     /// track replaces the placeholder with its session in the same change that sets the console's Ready flag; a Ready console that still has no session is a
@@ -48,6 +57,8 @@ public static class ConsoleSessions
             throw new NotSupportedException($"{Consoles.DisplayName(console)} is not supported yet");
         return new NesEmulator.Sega.SegaPlaceholderSession(console, rom, cpu, ppu, apu);
     }
+
+#endif
 
     /// <summary>
     /// The N64 session maker (rom, fileName, ppu, apu), set at start-up by the hosts that reference cor64 (NesEmulator.N64.N64Host.Register). Null elsewhere (Lite, the plugin, Core): the console
@@ -83,6 +94,7 @@ public static class ConsoleSessions
     }
 }
 
+#if !BROKENNES_SLIM   // the slim library has no SNES
 /// <summary>A SNES game: the SFC board, its picture on the SFC chip or any NES chip (through the SNES->NES downgrade,
 /// which keeps every layer and sprite on PPU_FIXS), its sound on the SFC unit, the HLE unit or any NES APU.
 /// <para>The same session is the <b>WideMess</b> console (<c>wideMess: true</c>, docs/projects/widemess-spec.md): the SFC board with the WideMess picture chip (<see cref="PPU_WMS"/>) and its registers
@@ -400,6 +412,8 @@ public sealed partial class SnesSession : IConsoleSession, IButcherHost, IPointe
     // save states: SnesSession.State.cs (the board, the 65816, the S-PPU, the SPC700 and S-DSP and the cartridge chips each save their own part)
 }
 
+#endif
+
 /// <summary>A Game Boy (DMG) or Game Boy Color game: the GB board with the SM83 at its own or another console's clock,
 /// or the 65816; the picture on the Game Boy chip, any NES chip or the SNES chip; the sound on the Game Boy unit or any
 /// NES APU.</summary>
@@ -424,12 +438,19 @@ public sealed class GbSession : IConsoleSession, IButcherHost
 
     public GbSession(byte[] rom, ConsoleKind console, string cpu, string ppu, string apu)
     {
+#if BROKENNES_SLIM
+        SlimLibrary.RequireGameBoy(cpu, ppu, apu);   // a part this build does not hold is refused by name, never replaced
+#endif
         GameId = ConsoleSessions.Sha1(rom);
         var cart = GbCartridge.Load(rom);
         // A Game Boy Color game - or any game when the Game Boy look is Color: a DMG game then runs on a GBC in its
         // compatibility mode, colourised by title as a real GBC does.
         var model = console == ConsoleKind.GameBoyColor || GbLook.Color ? GbModel.Cgb : GbModel.Dmg;
+#if BROKENNES_SLIM
+        Func<IGbCpuBus, IGbCpu>? cpuFactory = null;
+#else
         Func<IGbCpuBus, IGbCpu>? cpuFactory = cpu.Equals("65816", StringComparison.OrdinalIgnoreCase) ? bus => new Cpu65816OnGb(bus) : null;
+#endif
         board = new BOARD_GB(cart, model, SoundFactory(apu), cpuFactory);
         board.CpuClockFactor = ClockOf(cpu);
         ApplyCpuCharacter(cpu);
@@ -442,15 +463,25 @@ public sealed class GbSession : IConsoleSession, IButcherHost
 
     private static Func<GbModel, IGbApu>? SoundFactory(string apu)
     {
+#if !BROKENNES_SLIM
         if (apu.StartsWith("NES:", StringComparison.OrdinalIgnoreCase)) { MixConfig.GbBackNesApu = apu[4..]; return m => new GbApuOnNes(m); }
         if (CoreCatalog.IsDirectRoute(apu)) return m => new GbApuOnChip(m, apu);          // another console's enhanced sound chip, directly
         if (apu.Equals("GBS", StringComparison.OrdinalIgnoreCase)) return m => new APU_GBS(m);
+#endif
+#if !BROKENNES_SLIM || BNSLIM_GB_APU_GNUB
         if (apu.Equals("GNUB", StringComparison.OrdinalIgnoreCase)) return m => new APU_GNUB(m);   // gnuboy 1.0.3's sound engine (foreign-apu-project)
+#endif
+#if !BROKENNES_SLIM || BNSLIM_GB_APU_VBA
         if (apu.Equals("VBA", StringComparison.OrdinalIgnoreCase)) return m => new APU_VBA(m);   // VisualBoyAdvance 1.7.2's sound engine (foreign-apu-project)
+#endif
+#if !BROKENNES_SLIM
         if (apu.Equals("VBAM", StringComparison.OrdinalIgnoreCase)) return m => new APU_VBAM(m); // VBA-M 2007 pre-Gb_Apu sound engine (foreign-apu-project)
         if (apu.Equals("TGBD", StringComparison.OrdinalIgnoreCase)) return m => new APU_TGBD(m);   // TGB Dual's apu.cpp (foreign-apu-project)
         if (apu.Equals("GYOB", StringComparison.OrdinalIgnoreCase)) return m => new APU_GYOB(m);   // GameYob's DS sound mapping (foreign-apu-project)
+#endif
+#if !BROKENNES_SLIM || BNSLIM_GB_APU_MGB
         if (apu.Equals("MGB", StringComparison.OrdinalIgnoreCase)) return m => new APU_MGB(m);   // minigb_apu @024175d (apu-harvest)
+#endif
         return null;
     }
 
@@ -477,14 +508,20 @@ public sealed class GbSession : IConsoleSession, IButcherHost
     {
         toNes = null; toSnes = null;
         foreignView?.Detach(); foreignView = null;
+#if !BROKENNES_SLIM || BNSLIM_GB_PPU_SB01
         if (ppu.Equals("SB01", StringComparison.OrdinalIgnoreCase)) { foreignView = new SameBoyV01Display(board.Ppu); return; }   // SameBoy v0.1's renderer (ppu-harvest)
+#endif
+#if !BROKENNES_SLIM || BNSLIM_GB_PPU_PGB
         if (ppu.Equals("PGB", StringComparison.OrdinalIgnoreCase)) { foreignView = new PeanutGbDisplay(board.Ppu); return; }      // Peanut-GB @8a692e4's renderer (ppu-harvest)
+#endif
+#if !BROKENNES_SLIM
         if (ppu.Equals("GNUB", StringComparison.OrdinalIgnoreCase)) { foreignView = new GnuboyDisplay(board.Ppu); return; }      // gnuboy 1.0.3's lcd.c (ppu-harvest)
         if (ppu.Equals("GMB031", StringComparison.OrdinalIgnoreCase)) { foreignView = new Gambatte031Display(board.Ppu); return; } // Gambatte 0.3.1's video.cpp (ppu-harvest)
         if (ppu.Equals("VBA172", StringComparison.OrdinalIgnoreCase)) { foreignView = new Vba172Display(board.Ppu); return; }      // VisualBoyAdvance 1.7.2's gbGfx.cpp (ppu-harvest)
         if (ppu.StartsWith("NES:", StringComparison.OrdinalIgnoreCase)) { cap ??= new GbLineCapture(board.Ppu); toNes = new GbToNes(ppu[4..]); }
         else if (CoreCatalog.IsDirectRoute(ppu)) { cap ??= new GbLineCapture(board.Ppu); toNes = new GbToNes(EnhancedChips.Picture(ppu), ppu); }     // another console's enhanced chip: the Game Boy's layers at its 160 x 144
         else if (ppu.StartsWith("SNES:", StringComparison.OrdinalIgnoreCase)) { cap ??= new GbLineCapture(board.Ppu); toSnes = new GbToSnes(ppu[5..]); }
+#endif
     }
 
     public string SwapRefusal(CoreSlot slot, string id) => ConsoleSessions.NotOffered(Console, slot, id);
@@ -542,7 +579,11 @@ public sealed class GbSession : IConsoleSession, IButcherHost
                 if (from != to)
                 {
                     parkedCpus[from] = board.Core;
+#if BROKENNES_SLIM
+                    var next = parkedCpus.TryGetValue(to, out var parked) ? parked : new CPU_GB(board);   // the 65816 is not offered here: refused above
+#else
                     var next = parkedCpus.TryGetValue(to, out var parked) ? parked : to == "65816" ? new Cpu65816OnGb(board) : new CPU_GB(board);
+#endif
                     parkedCpus.Remove(to);
                     board.SwapCpu(next);
                 }

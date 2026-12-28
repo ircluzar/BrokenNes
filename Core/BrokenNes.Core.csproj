@@ -29,15 +29,19 @@
     <NesRoot>..\Windows\NesEmulator\</NesRoot>
   </PropertyGroup>
 
-  <ItemGroup>
+  <!-- The opt-in slim library for Web Worker hosts (-p:BrokenNesSlim=true, docs/slim-library.md): its own short file list, trim descriptor and exports. Everything below is the full library, as always. -->
+  <Import Project="Slim\Slim.targets" Condition="'$(BrokenNesSlim)'=='true'" />
+
+  <ItemGroup Condition="'$(BrokenNesSlim)'!='true'">
     <!-- Cores are discovered by reflection (CoreRegistry, NullProviderRegistry) and savestates
          serialize by reflection (NES.PlainSerialize). This descriptor keeps the whole assembly
          under trimming / Native AOT, the same job Web/LinkerConfig.xml does for the web build,
          so every core id stays selectable in a plugin. -->
     <EmbeddedResource Include="ILLink.Descriptors.xml" LogicalName="ILLink.Descriptors.xml" />
+    <Compile Remove="Slim\**" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(BrokenNesSlim)'!='true'">
     <!-- board/: explicit list (a glob pulls in the old Blazor shell) - same list as Workshop/. -->
     <Compile Include="$(NesRoot)board\NES.cs"                 Link="NesEmulator\board\NES.cs" />
     <Compile Include="$(NesRoot)board\Bus.cs"                 Link="NesEmulator\board\Bus.cs" />

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Embedded in BrokenNes.Core by the slim build (Slim.targets) in the place of the full library's keep-everything descriptor. It keeps what is reached by reflection only:
+     the cores (CoreRegistry finds them by name), the mappers and state classes (NES.SaveState writes their public fields, EngineState.Stash walks a sound core's fields), the null providers,
+     and the JavaScript exports. Only compiled cores exist here, so the patterns name whole families. The trimmer follows everything else by itself. -->
+<linker>
+  <assembly fullname="BrokenNes.Core">
+    <type fullname="NesEmulator.CPU_*" preserve="all" />
+    <type fullname="NesEmulator.BatchCpuBase*" preserve="all" />
+    <type fullname="NesEmulator.PPU_*" preserve="all" />
+    <type fullname="NesEmulator.APU_*" preserve="all" />
+    <type fullname="NesEmulator.NofrendoApu*" preserve="all" />
+    <type fullname="NesEmulator.CpuSharedState" preserve="all" />
+    <type fullname="NesEmulator.PpuSharedState" preserve="all" />
+    <type fullname="NesEmulator.NES/NesState" preserve="all" />
+    <type fullname="NesEmulator.Mapper*" preserve="all" />
+    <type fullname="NesEmulator.DiscreteMapperBase*" preserve="all" />
+    <type fullname="NesEmulator.RegisterMapperBase*" preserve="all" />
+    <type fullname="NesEmulator.NullProviders.*" preserve="all" />
+    <type fullname="NesEmulator.Slim.WorkerExports" preserve="all" />
+  </assembly>
+</linker>
