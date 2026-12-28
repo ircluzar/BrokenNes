@@ -40,10 +40,10 @@ public interface INesInstructionHook
 /// </summary>
 public sealed class NesLazySwitches
 {
-	public static readonly string[] Names = { "LOOP", "MMC5DEBT", "PRGPAGES", "APUDEBT", "CHRPAGES" };
+	public static readonly string[] Names = { "LOOP", "MMC5DEBT", "PRGPAGES", "APUDEBT", "CHRPAGES", "PPUDEBT", "PPURUN", "APURUN" };
 	/// <summary>The switches on when the environment names none (NESLAZY / NESLAZY_&lt;name&gt; unset): the ones that won their fleet A/Bs
 	/// (docs/projects/nes-lazy-switches.md). NESLAZY_&lt;name&gt;=0 turns one off; NESLAZY=NONE turns them all off.</summary>
-	public static readonly string[] DefaultOn = { "LOOP", "MMC5DEBT", "PRGPAGES", "APUDEBT", "CHRPAGES" };
+	public static readonly string[] DefaultOn = { "LOOP", "MMC5DEBT", "PRGPAGES", "APUDEBT", "CHRPAGES", "PPUDEBT", "PPURUN", "APURUN" };
 	private static bool FromEnvironment(string name)
 	{
 		try
@@ -59,29 +59,29 @@ public sealed class NesLazySwitches
 	}
 #if NES_TWIN
 	public const string Flavour = "instance";
-	private readonly bool loop, mmc5Debt, prgPages, apuDebt, chrPages;
+	private readonly bool loop, mmc5Debt, prgPages, apuDebt, chrPages, ppuDebt, ppuRun, apuRun;
 	/// <summary>The switches of the next machine built on this thread ("" = all off; null = the environment's). The twin sets it per machine.</summary>
 	[System.ThreadStatic] public static string? NextSpec;
 	private NesLazySwitches(string? spec)
 	{
 		bool On(string name) => spec == null ? FromEnvironment(name) : System.Array.IndexOf(spec.ToUpperInvariant().Split(',', ';', ' '), name) >= 0;
-		loop = On("LOOP"); mmc5Debt = On("MMC5DEBT"); prgPages = On("PRGPAGES"); apuDebt = On("APUDEBT"); chrPages = On("CHRPAGES");
+		loop = On("LOOP"); mmc5Debt = On("MMC5DEBT"); prgPages = On("PRGPAGES"); apuDebt = On("APUDEBT"); chrPages = On("CHRPAGES"); ppuDebt = On("PPUDEBT"); ppuRun = On("PPURUN"); apuRun = On("APURUN");
 	}
 	internal static NesLazySwitches ForNewBus() => new NesLazySwitches(NextSpec);
-	public bool Loop => loop; public bool Mmc5Debt => mmc5Debt; public bool PrgPages => prgPages; public bool ApuDebt => apuDebt; public bool ChrPages => chrPages;
+	public bool Loop => loop; public bool Mmc5Debt => mmc5Debt; public bool PrgPages => prgPages; public bool ApuDebt => apuDebt; public bool ChrPages => chrPages; public bool PpuDebt => ppuDebt; public bool PpuRun => ppuRun; public bool ApuRun => apuRun;
 #else
 	public const string Flavour = "static";
-	private static readonly bool s_loop = FromEnvironment("LOOP"), s_mmc5Debt = FromEnvironment("MMC5DEBT"), s_prgPages = FromEnvironment("PRGPAGES"), s_apuDebt = FromEnvironment("APUDEBT"), s_chrPages = FromEnvironment("CHRPAGES");
+	private static readonly bool s_loop = FromEnvironment("LOOP"), s_mmc5Debt = FromEnvironment("MMC5DEBT"), s_prgPages = FromEnvironment("PRGPAGES"), s_apuDebt = FromEnvironment("APUDEBT"), s_chrPages = FromEnvironment("CHRPAGES"), s_ppuDebt = FromEnvironment("PPUDEBT"), s_ppuRun = FromEnvironment("PPURUN"), s_apuRun = FromEnvironment("APURUN");
 	private static readonly NesLazySwitches Shared = new NesLazySwitches();
 	private NesLazySwitches() { }
 	internal static NesLazySwitches ForNewBus() => Shared;
-	public bool Loop => s_loop; public bool Mmc5Debt => s_mmc5Debt; public bool PrgPages => s_prgPages; public bool ApuDebt => s_apuDebt; public bool ChrPages => s_chrPages;
+	public bool Loop => s_loop; public bool Mmc5Debt => s_mmc5Debt; public bool PrgPages => s_prgPages; public bool ApuDebt => s_apuDebt; public bool ChrPages => s_chrPages; public bool PpuDebt => s_ppuDebt; public bool PpuRun => s_ppuRun; public bool ApuRun => s_apuRun;
 #endif
 	/// <summary>The switches that are on, comma separated ("" = none).</summary>
 	public string Describe()
 	{
 		var on = new System.Collections.Generic.List<string>();
-		if (Loop) on.Add("LOOP"); if (Mmc5Debt) on.Add("MMC5DEBT"); if (PrgPages) on.Add("PRGPAGES"); if (ApuDebt) on.Add("APUDEBT"); if (ChrPages) on.Add("CHRPAGES");
+		if (Loop) on.Add("LOOP"); if (Mmc5Debt) on.Add("MMC5DEBT"); if (PrgPages) on.Add("PRGPAGES"); if (ApuDebt) on.Add("APUDEBT"); if (ChrPages) on.Add("CHRPAGES"); if (PpuDebt) on.Add("PPUDEBT"); if (PpuRun) on.Add("PPURUN"); if (ApuRun) on.Add("APURUN");
 		return string.Join(",", on);
 	}
 }
@@ -354,7 +354,7 @@ public class Bus : IBus
 		}
 		private bool oamDmaPending; private long oamDmaWriteCycle; private int oamDmaPage = -1; private bool lastPreciseAccessWrite;
 		// One DMA cycle with the CPU halted: the PPU/APU advance a cycle (settling any dots a write borrowed).
-		private void TickHaltedCycle() { int dots = 3 + preciseCarryDots; preciseCarryDots = 0; if (dots > 0) ppu!.Step(dots); else preciseCarryDots = dots; StepAPU(1); }
+		private void TickHaltedCycle() { if (lzOn) { LazyHaltedCycles(1); return; } int dots = 3 + preciseCarryDots; preciseCarryDots = 0; if (dots > 0) ppu!.Step(dots); else preciseCarryDots = dots; StepAPU(1); }
 		/// <summary>Runs an OAM DMA started by the instruction that just finished, cycle by cycle, following
 		/// Mesen 2.1.1's DMA loop: a halt cycle, then 256 get/put read-write pairs, aligned to get cycles. A DMC
 		/// fetch requested meanwhile uses the DMA's cycles as its own halt and dummy cycles and then takes a get
@@ -386,7 +386,14 @@ public class Bus : IBus
 					// Mesen 2.1.1's DMA: the byte read on the get cycle goes to $2004 on the put cycle, through the PPU's
 					// own $2004 rules (a put while rendering is lost and only bumps OAMADDR).
 					bool wasIn = insidePreciseTick; insidePreciseTick = true;
-					try { byte b = Read((ushort)((oamDmaPage << 8) | dmaIndex)); ((PPU_FIX)ppu!).WriteOamDmaByte(b); }
+					if (lzOn && lzPpu!.QuietUntil(lzPos))
+					{
+						// PPUDEBT: in the vertical blank the put needs no catch-up (a source page in PPU space levels it by itself, before the put as always)
+						byte q = Read((ushort)((oamDmaPage << 8) | dmaIndex)); lzPpu.WriteOamDmaByteQuiet(q, lzPos);
+						insidePreciseTick = wasIn;
+					}
+					else
+					try { byte b = Read((ushort)((oamDmaPage << 8) | dmaIndex)); if (lzOn) SyncPpu(); ((PPU_FIX)ppu!).WriteOamDmaByte(b); }
 					finally { insidePreciseTick = wasIn; }
 				}
 #if NES_TWIN
@@ -851,7 +858,13 @@ public class Bus : IBus
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 	public byte Read(ushort address)
 	{
-		if (preciseWindow) // see BeginPreciseWindow - normally false, branch is free
+		if (fastTick)   // PPUDEBT: the same cycle, owed instead of run (see LazySlowTick)
+		{
+			long b = lzBase + 3;
+			if (b < lzStop) { lzBase = b; lzPos = b - 3 + PreDotsRead; preciseAccessCycles++; lastPreciseAccessWrite = false; }
+			else LazySlowTick(address, false);
+		}
+		else if (preciseWindow) // see BeginPreciseWindow - normally false, branch is free
 		{
 			preciseReadAddress = address; PreciseTick(false);
 			// PPUSTATUS reads see the PPU StatusReadExtraDots further into their cycle than other reads do,
@@ -864,7 +877,7 @@ public class Bus : IBus
 		}
 		instr.Reads++;
 		// Page table fast path: internal RAM and any future linear mapped regions
-		var page = pages[address >> 8];
+		ref Page page = ref pages[address >> 8];
 		if (page.data != null)
 		{
 			// address & 0xFF + page.offset gives direct index (mirroring handled in offset computation)
@@ -895,6 +908,7 @@ public class Bus : IBus
 		if (address < 0x4000)
 		{
 			ushort reg = (ushort)(0x2000 + (address & 0x0007));
+			if (lzOn) { if (reg == 0x2002 && fastTick) lzPos += StatusReadExtraDots; SyncPpu(); }   // PPUDEBT: level first (a $2002 read's extra dots: see Read)
 			if (Butcher != null && reg == 0x2002) return Butcher.Sprite0Guard(ppu.ReadPPURegister(reg), ppu);
 			return ppu.ReadPPURegister(reg);
 		}
@@ -942,12 +956,18 @@ public class Bus : IBus
 #if NES_TWIN
 		twinWriteAddress = address;
 #endif
-		if (preciseWindow) PreciseTick(true); // see BeginPreciseWindow - normally false, branch is free
+		if (fastTick)
+		{
+			long b = lzBase + 3;
+			if (b < lzStop) { lzBase = b; lzPos = b - 3 + PreDotsWrite; preciseAccessCycles++; lastPreciseAccessWrite = true; }
+			else LazySlowTick(address, true);
+		}
+		else if (preciseWindow) PreciseTick(true); // see BeginPreciseWindow - normally false, branch is free
 		instr.Writes++;
 		// A write always drives its value onto the data bus, whether or not any device at this
 		// address latches it - so it always updates the open-bus value (see lastBusValue).
 		lastBusValue = value;
-		var page = pages[address >> 8];
+		ref Page page = ref pages[address >> 8];
 		if (page.data != null && page.writable)
 		{
 #if NES_TWIN
@@ -972,7 +992,9 @@ public class Bus : IBus
 		{
 			ushort reg = (ushort)(0x2000 + (address & 0x0007));
 			if (Butcher?.VideoBusFaults != null) { var (r2, v2) = Butcher.VideoBusBend(reg & 7, value, 3); reg = (ushort)(0x2000 + (r2 & 7)); value = (byte)v2; }
+			if (lzOn) SyncPpu();
 			ppu.WritePPURegister(reg, value);
+			if (lzOn && reg == 0x2001) LazyRestop();   // rendering switched: the next event may be nearer
 			if (Butcher != null && reg <= 0x2001) Butcher.NotePpuRegister(reg, value);
 			// Zero cost when nobody is watching: one null test on a reference field, on a path that
 			// is already the SLOW path (the page table sends every RAM write straight to pages[],
@@ -1018,7 +1040,7 @@ public class Bus : IBus
 		{
 			int idx = address - 0x4000;
 			if (idx >=0 && idx < apuRegLatch.Length) { apuRegLatch[idx] = value; apuRegLatchWritten |= 1u << idx; }
-			ApuWriteTap?.Invoke(address, value, ApuClock);
+			if (ApuWriteTap != null) { if (lzOn) LazyFoldApu(); ApuWriteTap(address, value, ApuClock); }
 			if (Butcher?.SoundBus != null && address != 0x4014 && address <= 0x4015)
 			{
 				var (r2, v2) = Butcher.SoundBusBend(address - 0x4000, value, 5);
@@ -1030,7 +1052,18 @@ public class Bus : IBus
 			SyncApu(); activeApu.WriteAPURegister(address, value); return;
 		}
 	// $4020-$4FFF reaches only boards that decode registers there (ILowRegisterMapper: NINA-03/06, Sachen).
-	if (address >= 0x4020) ChrMapSeq++;
+		if (lzOn && address >= 0x4020 && (address >= 0x8000 || address < 0x6000 || !lzPlainWram))
+		{
+			SyncPpu(); ChrMapSeq++; WriteCartridge(address, value); LazyRestop();   // the dots before the write see the old banks; an MMC3 acknowledge is seen by Step's release test at the next access
+			return;
+		}
+		if (address >= 0x4020) ChrMapSeq++;
+		WriteCartridge(address, value);
+	}
+
+	// A CPU write at $4018 and up: the cartridge's (and the debug port's).
+	private void WriteCartridge(ushort address, byte value)
+	{
 	if (address >= 0x4020 && address < 0x5000) { if (cartridge.mapper is ILowRegisterMapper) cartridge.CPUWrite(address, value); return; }
 	// Mapper expansion registers (e.g., MMC5 $5000-$5FFF)
 	if (address >= 0x5000 && address < 0x6000)
@@ -1331,6 +1364,7 @@ public class Bus : IBus
 	private byte DebugReadSlow(ushort address)
 	{
 		var tap = DebugTap!;
+		if (lzOn) SyncPpu();   // the tap's checks look at the PPU's position (a tap set in the middle of a frame)
 		byte v;
 		if (address < 0x2000) v = ram[address & 0x07FF];
 		else { debugTapBusy = true; try { v = ReadSlow(address); } finally { debugTapBusy = false; } }
@@ -1342,6 +1376,7 @@ public class Bus : IBus
 	private void DebugWriteSlow(ushort address, byte value)
 	{
 		var tap = DebugTap!;
+		if (lzOn) SyncPpu();
 		if (!tap.BeforeWrite(address, ref value)) return;   // the debugger's write hooks: a dropped write lands nowhere
 		lastBusValue = value;                               // (a rewritten one drives its new value)
 		if (address < 0x2000) ram[address & 0x07FF] = value;
@@ -1383,6 +1418,7 @@ public class Bus : IBus
 	public void SyncApu()
 	{
 		if (lazyApu == null) return;
+		if (lzOn) { LazyFoldApu(); lzStop = long.MinValue; }
 		apuHorizon = -1;
 		if (apuDebt != 0) SyncApuSlow();
 	}
@@ -1403,6 +1439,147 @@ public class Bus : IBus
 	}
 	/// <summary>Drops the debt mode (after running the debt) before a core switch; the next frame re-decides it.</summary>
 	private void DropLazyApu() { SyncApu(); lazyApu = null; apuHorizon = -1; }
+
+	// === PPUDEBT (VR sprint; docs/projects/nes-ppu-lumps.md): the PPU's dots and the APU's cycles owed together ===
+	// Inside NES.RunLazyInstructions a CPU cycle is three additions and one compare: lzBase is the dot on which the next CPU cycle starts, lzPos the dot
+	// an eager bus would have run the PPU to by now (PreDotsRead / PreDotsWrite into the cycle, as PreciseTick), and lzStop the first lzBase
+	// at which something must run: the PPU's next event (PPU_FIX.NextEventAt), the APU's horizon (t004), a DMC DMA waiting for a read. The access that reaches it
+	// goes through LazySlowTick, which does what PreciseTick does in the same order. Everything that looks at the PPU or changes what it draws
+	// levels it first (SyncPpu): its registers, cartridge writes, the OAM DMA, the debugger's tap; everything outside the instruction loop sees
+	// a levelled machine, because the mode is left (EndLazyPpu) before any callback and at every exit from the loop.
+	private PPU_FIX? lzPpu;
+	private bool lzOn, fastTick, lzPlainWram;
+	private long lzBase, lzPos, lzEventAt, lzStop;
+	private long lzApuMark;   // lzBase when the owed APU cycles were last counted into apuDebt / ApuClock
+
+	/// <summary>Starts owing dots, if this machine is one the debt is exact for: CPU_FIX + exactly PPU_FIX + exactly APU_FIX (its own debt on), precise stepping, no MMC5, no
+	/// CPU-clocked board, no Butchering mode, no debugger tap or register observer. Otherwise false, and the caller stays on the eager loop.</summary>
+	internal bool TryBeginLazyPpu()
+	{
+		if (lzOn) return true;
+		if (!Lazy.PpuDebt || !Lazy.Mmc5Debt || lazyApu == null || !preciseSteppingActive || ppu is not PPU_FIX p || p.GetType() != typeof(PPU_FIX) || cpu is not CPU_FIX
+			|| clockedMapper != null || cartridge?.mapper is null or Mapper5 || butcher != null || debugTap != null || PpuRegisterWriteObserver != null || MapperRegisterWriteObserver != null
+			|| PendingCpuStallCycles != 0 || PendingDmcStallCycles != 0 || oamDmaPending || insidePreciseTick || preciseCarryDots < -1 || preciseCarryDots > 2) return false;
+#if NES_TWIN
+		if (TwinPlantStatusDots != 0 || TwinPlantDmcStall != 0 || TwinPlantPreRead != 0 || TwinPlantOpenBus != 0 || TwinPlantPpuWriteDots != 0 || TwinPlantMmc5Skip != 0 || TwinPlantApuHorizon != 0
+			|| p.TwinPlantSprite0 != 0 || p.TwinPlantNmiDots != 0 || p.TwinPlantM3Early != 0) return false;   // the planted bugs live on the eager path
+#endif
+		var m = cartridge.mapper; var t = m.GetType();
+		lzPlainWram = t == typeof(Mapper0) || t == typeof(Mapper1) || t == typeof(Mapper2) || t == typeof(Mapper3) || t == typeof(Mapper7) || t == typeof(Mapper30) || (t == typeof(Mapper4) && !((Mapper4)m).Mmc6);   // $6000-$7FFF is RAM only: nothing the PPU sees
+		lzPpu = p; p.BeginLumps();
+		lzPos = p.DotsRun; lzBase = lzPos + preciseCarryDots; lzApuMark = lzBase;
+		lzOn = true; apuHorizon = -1;
+		LazyRestop();
+		return true;
+	}
+	/// <summary>Runs everything owed and goes back to eager stepping: from here on the machine is exactly what an eager run would have left.</summary>
+	internal void EndLazyPpu()
+	{
+		if (!lzOn) return;
+		SyncPpu(); LazyFoldApu();
+		preciseCarryDots = (int)(lzBase - lzPos);
+		lzOn = false; fastTick = false; lzPpu = null;
+		SyncApu();
+	}
+	/// <summary>PPUDEBT: runs the PPU's owed dots.</summary>
+	internal void SyncPpu()
+	{
+		var p = lzPpu!; int n = (int)(lzPos - p.DotsRun);
+		if (n <= 0) return;
+		p.StepLump(n);
+		if (lzPos >= lzEventAt) LazyRestop();
+	}
+	private void LazyRestop()
+	{
+		lzEventAt = lzPpu!.NextEventAt();
+#if NES_TWIN
+		if (TwinPlantPpuHorizon != 0) lzEventAt += TwinPlantPpuHorizon;
+#endif
+		LazyStopAt();
+	}
+	private void LazyStopAt()
+	{
+		if (dmcDmaPending) { lzStop = long.MinValue; return; }
+		long apuStop = lzApuMark + 3L * (apuHorizon - apuDebt + 1), ppuStop = lzEventAt + 3 - PreDotsWrite;   // a write sees the PPU at lzBase + PreDotsWrite of the cycle it starts
+		lzStop = apuStop < ppuStop ? apuStop : ppuStop;
+	}
+	private void LazyFoldApu()
+	{
+		int k = (int)((lzBase - lzApuMark) / 3);
+		if (k == 0) return;
+		lzApuMark = lzBase; apuDebt += k; ApuClock += k; instr.ApuSteps += k; Mmc5Owe(k);
+	}
+	// The end of a CPU cycle (or a DMC halt): the PPU's event if it was reached, then the APU's horizon if it was passed - StepAPU's order.
+	private void LazyRunDue()
+	{
+		if (lzPos >= lzEventAt) { SyncPpu(); if (lzPos >= lzEventAt) LazyRestop(); }
+		if (lzBase - lzApuMark > 3L * (apuHorizon - apuDebt))
+		{
+			LazyFoldApu();
+			int d = apuDebt; apuDebt = 0;
+			lazyApu!.Step(d);
+			apuHorizon = lazyApu.LazyHorizon();
+			if (apuHorizon > 1 << 20) apuHorizon = 1 << 20;
+		}
+		LazyStopAt();
+	}
+	/// <summary>The access of a CPU cycle at which something is due: PreciseTick, on the owed counters.</summary>
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+	private void LazySlowTick(ushort address, bool isWrite)
+	{
+		fastTick = false; insidePreciseTick = true;
+		if (!isWrite && dmcDmaPending)
+		{
+			dmcDmaPending = false;
+			DebugTap?.OnDmcDmaHalt(address);
+			int dma = DmcDmaLength(instructionStartCycle + preciseAccessCycles + preciseStallCycles);
+#if NES_TWIN
+			Twin?.OnInterrupt(this, NesTwinTap.KindDmcHalt, instructionStartCycle + preciseAccessCycles + preciseStallCycles, address, dma);
+#endif
+			lzBase += dma * 3; if (lzPos < lzBase) lzPos = lzBase;
+			LazyRunDue();
+			preciseStallCycles += dma;
+			if (address == 0x4016) input.Read4016(lastBusValue);   // the DPCM controller glitch: see PreciseTick
+			else if (address == 0x4017) input2.Read4016(lastBusValue);
+		}
+		lastPreciseAccessWrite = isWrite;
+		long pos = lzBase + (isWrite ? PreDotsWrite : PreDotsRead);
+		if (pos > lzPos) lzPos = pos;
+		lzBase += 3;
+		LazyRunDue();
+		preciseAccessCycles++;
+		insidePreciseTick = false; fastTick = true;
+	}
+	// CPU cycles with no access of their own (an instruction's tail, an OAM DMA): TickHaltedCycle, n times.
+	private void LazyHaltedCycles(int n)
+	{
+		lzBase += 3 * n; lzPos = lzBase;
+		if (lzBase >= lzStop) LazyRunDue();
+	}
+	/// <summary>MarkInstructionStart + BeginPreciseWindow.</summary>
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+	internal void BeginLazyInstruction(long cpuCycle)
+	{
+		instructionStartCycle = cpuCycle;
+		accessCountAtInstructionStart = instr.Reads + instr.Writes;
+		InstructionStartDot = lzBase;   // DotCounter + min(carry, 0): at an instruction's start the PPU is never behind lzBase
+		preciseWindow = true; preciseAccessCycles = 0; preciseStallCycles = 0; fastTick = true;
+	}
+	/// <summary>EndPreciseWindow: the finished instruction's last dots are due.</summary>
+	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+	internal void EndLazyInstruction(out int accessCycles, out int stallCycles)
+	{
+		preciseWindow = false; fastTick = false;
+		if (lzPos < lzBase) { lzPos = lzBase; if (lzPos >= lzEventAt) LazyRunDue(); }
+		accessCycles = preciseAccessCycles; stallCycles = preciseStallCycles;
+	}
+	internal int LazyPpuLine => lzPpu!.LineNow;
+#if NES_TWIN
+	/// <summary>Planted bug for PPUDEBT (<c>--plant ppuhorizon:N</c>, with <c>--switches ...PPUDEBT</c>): the PPU's events are found N dots late. 0 = off.</summary>
+	public int TwinPlantPpuHorizon;
+	/// <summary>Planted bug for PPURUN (<c>--plant pixel</c>): one pixel of line 100 wrong. 0 = off.</summary>
+	public int TwinPlantPixel;
+#endif
 
 	public void StepAPU(int cpuCycles)
 	{
@@ -1460,6 +1637,7 @@ public class Bus : IBus
 	private void Mmc5Owe(int apuCycles) { mmc5Owed += apuCycles; if (mmc5Owed > 1 << 20) Mmc5Level(); }
 	private void Mmc5Level()
 	{
+					if (lzOn) LazyFoldApu();
 		if (mmc5Owed == 0) return;
 		int n = mmc5Owed; mmc5Owed = 0;
 		mmc5Audio?.StepLump(n);

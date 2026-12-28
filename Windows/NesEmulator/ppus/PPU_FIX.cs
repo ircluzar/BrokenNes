@@ -145,8 +145,11 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 		dataPortCollision = bus?.PpuCaughtUpPerInstruction ?? false;
 		// Per-line caches for the pixel pipeline: only MMC5 listens to per-tile fetch hooks, and with no
 		// cartridge the power-on test pattern is left on screen.
-		mmc5TileHooks = bus?.cartridge?.mapper is Mapper5;
 		hasCartridge = bus?.cartridge != null;
+		if (inLump && ReferenceEquals(bus!.cartridge?.mapper, flagsMapper)) return;   // PPURUN: the rest depends on the mapper object only, and the page table moves with ChrMapSeq inside a lump
+		flagsMapper = bus?.cartridge?.mapper;
+		mmc3Lines = flagsMapper is Mapper4;
+		mmc5TileHooks = bus?.cartridge?.mapper is Mapper5;
 		// speed: these mappers (exact types) keep IMapper's default nametable hooks (no override, -1 / false), so a nametable fetch can skip the two interface calls
 		var mt = bus?.cartridge?.mapper?.GetType();
 		ntPlainMapper = mt == typeof(Mapper0) || mt == typeof(Mapper1) || mt == typeof(Mapper2) || mt == typeof(Mapper3) || mt == typeof(Mapper4) || mt == typeof(Mapper7) || mt == typeof(Mapper30);
@@ -501,6 +504,288 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 				}
 				UpdateVPipelineFlag();
 			}
+		}
+	}
+
+
+
+	// =====================================================================================
+	// Lumps (VR sprint, NES-LAZY switches PPUDEBT and PPURUN; docs/projects/nes-ppu-lumps.md)
+	// =====================================================================================
+	//
+	// PPUDEBT: the bus owes this PPU its dots and runs them in one call, at the latest in the bus access in which the PPU does something the
+	// CPU can see without asking (NextEventAt), and before anything looks at or changes the PPU. PPURUN: inside such a call, dots that
+	// nothing can interrupt are run in groups - a background tile (8 dots) at a time, a line with rendering off, the sprite fetches - with the
+	// same fetches, the same latches at the end and the same pixels as Step()'s dot-by-dot code, which stays the reference and still runs
+	// every dot that is not part of such a group (MMC5, Butchering mode, a $2006 copy in flight, a group cut by a register access).
+	private bool inLump, mmc3Lines;
+	private IMapper? flagsMapper;
+	internal long DotsRun => ppuDotCounter;
+	internal int LineNow => scanline;
+	/// <summary>A frame run with PPUDEBT starts: whatever was changed from outside between two frames (ROM edits, corruption, mapper pokes) is picked up as an eager run would at its next line.</summary>
+	internal void BeginLumps() { chrSeq = unchecked(bus.ChrMapSeq - 1); }
+
+	/// <summary>PPUDEBT: the smallest dot count D such that running the PPU to D may show the CPU something by itself: the vblank NMI (241:1), an MMC3 clock (dot 261 of a
+	/// rendered line, or the later sprite-fetch dots while the line is not clocked), and the entries into lines 240, 241 and 0, which <c>NES.NotePpuProgress</c> watches.
+	/// May be too early (an early catch-up is always exact), never too late. Holds until $2001 is written or a state is loaded.</summary>
+	internal long NextEventAt()
+	{
+		long d = ppuDotCounter; int c = scanlineCycle, s = scanline;
+		if ((uint)c > 340 || (uint)s > 261) return d + 1;
+		if (mmc3Lines && bus.cpu is CPU_FIX { Mmc3IrqHeld: true } && bus.cartridge.mapper is Mapper4 { IrqLine: false }) return d + 1;   // Step's release test must run at the next access
+		bool m3 = mmc3Lines && (PPUMASK & 0x18) != 0;
+		int left = 341 - c;   // dots to the start of the next line
+		if (s < 240)
+		{
+			if (m3)
+			{
+				if (c <= 261) return d + 262 - c;
+				if (c <= 319 && mmc3ClockedLine != s) return d + 1;
+				if (s < 239) return d + left + 262;
+			}
+			return d + left + (239 - s) * 341;
+		}
+		if (s == 240) return d + left;
+		if (s == 241 && c <= 1) return d + 2 - c;
+		if (s < 261) return d + left + (260 - s) * 341 + (m3 ? 262 : 340);
+		if (m3 && c <= 261) return d + 262 - c;
+		if (m3 && c <= 319 && mmc3ClockedLine != s) return d + 1;
+		return d + (c < 339 ? 340 - c : 1);   // the odd frame's pre-render line is a dot short
+	}
+
+	/// <summary>Runs <paramref name="n"/> dots exactly as Step(n) does, in groups where it can (PPURUN).</summary>
+	internal void StepLump(int n)
+	{
+		if (!bus.Lazy.PpuRun) { Step(n); return; }
+#if NES_TWIN
+		if (TwinPlantSprite0 != 0 || TwinPlantNmiDots != 0 || TwinPlantM3Early != 0) { Step(n); return; }
+#endif
+		inLump = true;
+		while (n > 0)
+		{
+			int k = 0, c = scanlineCycle;
+			if (scanline < 240)
+			{
+				if (vUpdateDelay == 0) k = RunGroup(n);
+				if (k == 0) { k = (uint)(c - 1) < 256 ? 8 - ((c - 1) & 7) : c >= 257 && c < 262 && mmc3Lines ? 262 - c : 1; if (k > n) k = n; Step(k); }
+			}
+			else { k = 341 - c; if (k > n || k <= 0) k = n; Step(k); }
+			n -= k;
+		}
+		inLump = false;
+	}
+
+	// One group of dots of a visible line, starting at the current dot: returns how many were run (0 = none fits here: the caller steps).
+	private int RunGroup(int n)
+	{
+		int c = scanlineCycle;
+		if (mmc5TileHooks || !hasCartridge || bandAny || bus.Butcher != null) return 0;
+		if (c == 0) { if (frameBuffer == null) return 0; scanlineCycle = 1; ppuDotCounter++; return 1; }   // dot 0: nothing
+		int k;
+		if (!vPipelineOn)
+		{
+			// rendering off: the backdrop on dots 1-256, the empty sprite evaluation on 257, nothing after it
+			if (c <= 256)
+			{
+				if (frameBuffer == null) return 0;
+				k = 257 - c; if (k > n) k = n;
+				uint col = EmphasisPaletteRgba[emphRow + (paletteRAM[0] & greyMask)];
+				System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(frameBuffer.AsSpan((scanline * ScreenWidth + c - 1) * 4, k * 4)).Fill(col);
+				if (c <= 3 && c + k > 3) mmc3ClockedLine = -1;
+			}
+			else
+			{
+				k = 340 - c; if (k <= 0) return 0; if (k > n) k = n;
+				if (c == 257) { nSprCount = 0; nSprZeroOnLine = false; }
+			}
+			scanlineCycle = c + k; ppuDotCounter += k;
+			return k;
+		}
+		if (c <= 249)
+		{
+			if ((c & 7) != 1 || n < 8 || frameBuffer == null) return 0;
+			int tiles = (257 - c) >> 3; if (tiles > n >> 3) tiles = n >> 3;
+			RunTiles(c - 1, tiles);
+			k = tiles * 8;
+		}
+		else if (c >= 258 && c <= 320)
+		{
+			if (mmc3Lines && mmc3ClockedLine != scanline) return 0;   // MMC3 has not counted this line yet: its dots one by one
+			k = 321 - c; if (k > n) k = n;
+			int last = c + k - 1;
+			for (int s = 0; s < nSprCount; s++)
+			{
+				int lo = 262 + s * 8;   // dot 257 + 8s + 5: the low byte; two dots later the high one
+				if (lo >= c && lo <= last) FetchSpritePattern(s, false);
+				if (lo + 2 >= c && lo + 2 <= last) FetchSpritePattern(s, true);
+			}
+			if (dataPortCollision) for (int d = last - 7 > c ? last - 7 : c; d <= last; d++) TrackFetchAddr(d);   // the latch is rewritten at least every 5 dots, and v stands still here
+		}
+		else if (c == 321 || c == 329)
+		{
+			if (n < 8) return 0;
+			if (c == 321 && !ntPlainMapper) bus.cartridge?.mapper?.PpuPhaseHint(false, (PPUCTRL & 0x20) != 0, true);
+			bgShiftLo <<= 1; bgShiftHi <<= 1; atShiftLo <<= 1; atShiftHi <<= 1;
+			LoadBgShifters(); FetchBgNametable(); FetchBgAttribute();
+			bgPatternAddr = BgPatternAddress(); bgNextLo = FetchChr(bgPatternAddr); bgNextHi = FetchChr((ushort)(bgPatternAddr + 8));
+			bgShiftLo <<= 7; bgShiftHi <<= 7; atShiftLo <<= 7; atShiftHi <<= 7;
+			if (dataPortCollision) fetchAddr = (ushort)(bgPatternAddr + 8);
+			IncrementX(ref v);
+			k = 8;
+		}
+		else if (c == 337 && n >= 4)
+		{
+			// the last tile into the shifters, the next line's first nametable byte, and the end of the line
+			bgShiftLo <<= 1; bgShiftHi <<= 1; atShiftLo <<= 1; atShiftHi <<= 1;
+			LoadBgShifters(); FetchBgNametable();
+			if (dataPortCollision) fetchAddr = (ushort)(0x2000 | (v & 0x0FFF));
+			ppuDotCounter += 4; scanlineCycle = 0;
+			CommitNextLineSprites();
+			scanline++;
+			UpdateVPipelineFlag();
+			return 4;
+		}
+		else return 0;
+		scanlineCycle = c + k; ppuDotCounter += k;
+		return k;
+	}
+
+	// 8 pixels of one bit plane byte as 8 bytes, the leftmost pixel (bit 7) in the lowest byte.
+	private readonly ulong[] spread = BuildSpread();
+	private static ulong[] BuildSpread()
+	{
+		var t = new ulong[256];
+		for (int b = 0; b < 256; b++) { ulong q = 0; for (int j = 0; j < 8; j++) if ((b & (0x80 >> j)) != 0) q |= 1UL << (j * 8); t[b] = q; }
+		return t;
+	}
+	private readonly uint[] rgbaTable = EmphasisPaletteRgba;
+	private readonly uint[] lineRgba = new uint[32];   // the 32 palette entries as output pixels; entries 4, 8, 12 = the backdrop
+
+	// This line's sprites laid out once: per column 0 = no opaque sprite pixel, else 0x10 | palette << 2 | pixel, + 0x20 behind the background, + 0x40 sprite 0.
+	private readonly byte[] sprLine = new byte[264];
+	private bool sprLineBuilt; private int sprLineLo, sprLineHi;
+	private void BuildSpriteLine()
+	{
+		var b = sprLine;
+		if (sprLineHi > sprLineLo) Array.Clear(b, sprLineLo, sprLineHi - sprLineLo);
+		sprLineLo = sprSpanLo; sprLineHi = sprSpanHi; sprLineBuilt = true;
+		for (int i = sprCount - 1; i >= 0; i--)   // the lowest sprite with an opaque pixel wins
+		{
+			int lo = sprLo[i], hi = sprHi[i];
+			if ((lo | hi) == 0) continue;
+			int at = sprAttr[i], x = sprX[i];
+			int v = 0x10 | (at & 3) << 2 | (at & 0x20) | (i == 0 && sprZeroOnLine ? 0x40 : 0);
+			bool flip = (at & 0x40) != 0;
+			for (int dx = 0; dx < 8; dx++)
+			{
+				int bit = flip ? dx : 7 - dx;
+				int p = ((lo >> bit) & 1) | (((hi >> bit) & 1) << 1);
+				if (p != 0) b[x + dx] = (byte)(v | p);
+			}
+		}
+	}
+
+	// Dots x+1 .. x+8*tiles of a rendered visible line (x a multiple of 8). Per tile, what RenderDot and the loopy-v schedule do over its 8 dots: the
+	// shifters move 8 times (the first dot loads the tile fetched before; dot 1 of the line neither shifts nor loads: dots 321-337 did), nametable,
+	// attribute and pattern bytes are fetched from the same v, 8 pixels come out of the shifters, then coarse X (and at dot 256 Y) moves on.
+	private void RunTiles(int x, int tiles)
+	{
+		if (x == 0) mmc3ClockedLine = -1;   // dot 3
+		int mask = PPUMASK;
+		var lut = lineRgba;
+		{
+			var pr = paletteRAM; var rgba = rgbaTable; int row = emphRow, grey = greyMask;
+			for (int i = 0; i < lut.Length; i++) lut[i] = rgba[row + (pr[i] & grey)];
+			lut[4] = lut[8] = lut[12] = lut[0];
+		}
+		bool pages = chrPagesOn;
+		if (pages && chrSeq != bus.ChrMapSeq) RebuildChrPages();
+		if (!sprLineBuilt) BuildSpriteLine();
+		int sprLoX = (mask & 0x10) != 0 ? sprSpanLo : 256, sprHiX = sprSpanHi;
+		if ((mask & 0x04) == 0 && sprLoX < 8) sprLoX = 8;
+		int patBase = (PPUCTRL & 0x10) << 8, fineShift = 8 - fineX;
+		var sp = spread; var nt = vram; var ntOff = ntPageOff; var chr = chrPage; var chrOff = chrPageOff;
+		uint sLo = bgShiftLo, sHi = bgShiftHi, aLo = atShiftLo, aHi = atShiftHi;
+		int tile = bgNextNt, at = bgNextAt, pLo = bgNextLo, pHi = bgNextHi, pAddr = bgPatternAddr, vv = v;
+		ref uint dst = ref System.Runtime.CompilerServices.Unsafe.As<byte, uint>(ref frameBuffer![(scanline * ScreenWidth + x) * 4]);
+		int end = x + tiles * 8;
+		for (; x < end; x += 8)
+		{
+			if (x != 0)
+			{
+				sLo = (sLo << 1 & 0xFF00) | (uint)pLo; sHi = (sHi << 1 & 0xFF00) | (uint)pHi;
+				aLo = (aLo << 1 & 0xFF00) | ((at & 1) != 0 ? 0xFFu : 0u); aHi = (aHi << 1 & 0xFF00) | ((at & 2) != 0 ? 0xFFu : 0u);
+				tile = pages ? nt[ntOff[(vv >> 10) & 3] + (vv & 0x3FF)] : FetchNt((ushort)(0x2000 | (vv & 0x0FFF)));
+			}
+			int atLow = 0x3C0 | ((vv >> 4) & 0x38) | ((vv >> 2) & 0x07);
+			int a = pages ? nt[ntOff[(vv >> 10) & 3] + atLow] : FetchNt((ushort)(0x2000 | (vv & 0x0C00) | atLow));
+			at = (a >> (((vv >> 4) & 4) | (vv & 2))) & 3;
+			pAddr = patBase + tile * 16 + ((vv >> 12) & 7);
+			var page = pages ? chr[pAddr >> 10] : null;
+			if (page != null) { int o = chrOff[pAddr >> 10] + (pAddr & 0x3FF); pLo = page[o]; pHi = page[o + 8]; }
+			else { pLo = FetchChr((ushort)pAddr); pHi = FetchChr((ushort)(pAddr + 8)); }
+
+			uint lo = (sLo >> fineShift) & 0xFF, hi = (sHi >> fineShift) & 0xFF;
+			if ((mask & 0x08) == 0 || (x == 0 && (mask & 0x02) == 0)) lo = hi = 0;
+			if (x + 8 > sprLoX && x < sprHiX) SpriteTile(ref dst, x, lo, hi, (aLo >> fineShift) & 0xFF, (aHi >> fineShift) & 0xFF, sprLoX);
+			else if ((lo | hi) == 0)
+			{
+				var fill = System.Runtime.Intrinsics.Vector128.Create(lut[0]);
+				System.Runtime.CompilerServices.Unsafe.WriteUnaligned(ref System.Runtime.CompilerServices.Unsafe.As<uint, byte>(ref dst), fill);
+				System.Runtime.CompilerServices.Unsafe.WriteUnaligned(ref System.Runtime.CompilerServices.Unsafe.As<uint, byte>(ref System.Runtime.CompilerServices.Unsafe.Add(ref dst, 4)), fill);
+			}
+			else
+			{
+				ulong q = sp[(int)lo] | sp[(int)hi] << 1 | sp[(int)((aLo >> fineShift) & 0xFF)] << 2 | sp[(int)((aHi >> fineShift) & 0xFF)] << 3;
+				uint q0 = (uint)q, q1 = (uint)(q >> 32);
+				dst = lut[(int)(q0 & 15)];
+				System.Runtime.CompilerServices.Unsafe.Add(ref dst, 1) = lut[(int)(q0 >> 8 & 15)];
+				System.Runtime.CompilerServices.Unsafe.Add(ref dst, 2) = lut[(int)(q0 >> 16 & 15)];
+				System.Runtime.CompilerServices.Unsafe.Add(ref dst, 3) = lut[(int)(q0 >> 24)];
+				System.Runtime.CompilerServices.Unsafe.Add(ref dst, 4) = lut[(int)(q1 & 15)];
+				System.Runtime.CompilerServices.Unsafe.Add(ref dst, 5) = lut[(int)(q1 >> 8 & 15)];
+				System.Runtime.CompilerServices.Unsafe.Add(ref dst, 6) = lut[(int)(q1 >> 16 & 15)];
+				System.Runtime.CompilerServices.Unsafe.Add(ref dst, 7) = lut[(int)(q1 >> 24)];
+			}
+			dst = ref System.Runtime.CompilerServices.Unsafe.Add(ref dst, 8);
+			sLo = sLo << 7 & 0xFFFF; sHi = sHi << 7 & 0xFFFF; aLo = aLo << 7 & 0xFFFF; aHi = aHi << 7 & 0xFFFF;
+			if ((vv & 0x1F) == 31) vv = (vv & 0xFFE0) ^ 0x0400; else vv++;
+		}
+		bgShiftLo = (ushort)sLo; bgShiftHi = (ushort)sHi; atShiftLo = (ushort)aLo; atShiftHi = (ushort)aHi;
+		bgNextNt = (byte)tile; bgNextAt = (byte)at; bgNextLo = (byte)pLo; bgNextHi = (byte)pHi; bgPatternAddr = (ushort)pAddr;
+		if (dataPortCollision) fetchAddr = (ushort)(pAddr + 8);
+#if NES_TWIN
+		if (bus.TwinPlantPixel != 0 && scanline == 100 && end == 256) { System.Runtime.CompilerServices.Unsafe.Add(ref dst, -1) ^= 1; bus.TwinFired++; }
+#endif
+		v = (ushort)vv;
+		if (end == 256) IncrementY();
+	}
+
+	// The 8 pixels of a tile that sprites may touch: the priority mux and the sprite-0 hit of OutputPixel.
+	private void SpriteTile(ref uint dst, int x, uint lo, uint hi, uint aLo, uint aHi, int from)
+	{
+		var lut = lineRgba; var line = sprLine;
+		for (int j = 0; j < 8; j++)
+		{
+			int b = 7 - j, px = x + j;
+			int bg = (int)((lo >> b & 1) | (hi >> b & 1) << 1), idx = bg == 0 ? 0 : (int)((aLo >> b & 1) << 2 | (aHi >> b & 1) << 3) | bg;
+			int s = px >= from ? line[px] : 0;
+			if (s != 0)
+			{
+				if (bg == 0) idx = s & 0x1F;
+				else
+				{
+					if ((s & 0x40) != 0 && px != 255)
+					{
+#if NES_TWIN
+						if ((PPUSTATUS & 0x40) == 0) bus.Twin?.OnPpuEvent(bus, NesTwinTap.EvSprite0Hit, scanline, px);
+#endif
+						PPUSTATUS |= 0x40;
+					}
+					if ((s & 0x20) == 0) idx = s & 0x1F;
+				}
+			}
+			System.Runtime.CompilerServices.Unsafe.Add(ref dst, j) = lut[idx];
 		}
 	}
 
@@ -899,7 +1184,7 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 			if (x0 < lo) lo = x0;
 			if (x0 + 8 > hi) hi = x0 + 8;
 		}
-		sprSpanLo = lo; sprSpanHi = hi;
+		sprSpanLo = lo; sprSpanHi = hi; sprLineBuilt = false;
 	}
 
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -1428,6 +1713,21 @@ public class PPU_FIX : IPPU, IPpuFixTiming, IPpuViewProbe
 
 	/// <summary>One byte of a cycle-timed OAM DMA (the precise CPU_FIX path): a $2004 write on its put cycle.</summary>
 	public void WriteOamDmaByte(byte value) => WritePPURegister(0x2004, value);
+
+	/// <summary>PPUDEBT: true while every dot up to (not including) absolute dot <paramref name="pos"/> is in the vertical blank (lines 241-260, after 241's dot 1): the
+	/// PPU does nothing there that a $2004 write could see, so the OAM DMA need not catch it up.</summary>
+	internal bool QuietUntil(long pos) => scanline >= 241 && scanline <= 260 && (scanline != 241 || scanlineCycle > 1) && pos <= ppuDotCounter + (260 - scanline) * 341 + (341 - scanlineCycle);
+	/// <summary>PPUDEBT: <see cref="WriteOamDmaByte"/> on a PPU that is behind but <see cref="QuietUntil"/> <paramref name="pos"/>: the $2004 write as WritePPURegister does it outside
+	/// rendering, with the open-bus decay counted from the true dot. No Butchering mode (the debt is off under it).</summary>
+	internal void WriteOamDmaByteQuiet(byte value, long pos)
+	{
+		ppuOpenBus = value;
+		long deadline = pos + PpuOpenBusDecayDots; var d = ppuOpenBusDecayAt;
+		for (int b = 0; b < d.Length; b++) d[b] = deadline;
+		OAMDATA = value;
+		oam[OAMADDR] = (OAMADDR & 3) == 2 ? (byte)(value & 0xE3) : value;
+		OAMADDR++;
+	}
 
 	public void WriteOAMDMA(byte page)
 	{
