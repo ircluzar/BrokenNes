@@ -785,7 +785,10 @@ public sealed class PPU_GB
         if (tiles <= 0 || spriteFetchDots != 0 || dummyFetch || discard != 0 || !scxLatched || fetchStage != 3 || dot <= 83 || Butcher != null
             || dot == bgpWriteDot || dot == obp0WriteDot || dot == obp1WriteDot || dot == lcdcWriteDot) return false;
 
-        // The pixels still in the palette stage all come out within these dots.
+        // The pixels still in the palette stage all come out within these dots. (An LCD switched off in mid-line leaves pixels with that
+        // line's later dots in there, which hold up the next line's: gekido.gbc. Those lines go dot by dot.)
+        if (pendCount > 8) return false;
+        for (int i = 0; i < pendCount; i++) if (pendDue[(pendHead + i) & 7] >= dot + 8) return false;
         while (pendCount != 0)
         {
             int h = pendHead;
